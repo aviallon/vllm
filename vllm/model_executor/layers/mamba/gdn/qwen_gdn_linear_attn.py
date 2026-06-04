@@ -2124,7 +2124,8 @@ class QwenGatedDeltaNetAttention(GatedDeltaNetAttention):
         assert isinstance(attn_metadata, GDNAttentionMetadata)
 
         if (
-            attn_metadata.spec_sequence_masks is None
+            GDN_AITER_TRITON_AVAILABLE
+            and attn_metadata.spec_sequence_masks is None
             and attn_metadata.num_prefills == 0
             and attn_metadata.num_decodes > 0
             and not is_conv_state_dim_first()
