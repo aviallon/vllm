@@ -487,7 +487,14 @@ def rocm_unquantized_gemm_impl(
 
         return linear_batch_invariant(x, weight, bias)
 
-    from vllm.platforms.rocm import on_gfx1x, on_gfx9, on_gfx11, on_gfx950, on_rdna4
+    from vllm.platforms.rocm import (
+        on_gfx1x,
+        on_gfx9,
+        on_gfx11,
+        on_gfx90a,
+        on_gfx950,
+        on_rdna4,
+    )
 
     n = x.numel() // x.size(-1)
     m = weight.shape[0]
@@ -563,12 +570,27 @@ def rocm_unquantized_gemm_impl(
         on_gfx11() and weight.stride(1) == 1
     )
 
+    # n == 5 is excluded on gfx90a deliberately: wvSplitK's N_p2=8 regime is
+    # pathological at exactly 5 input rows while n=1..4 win (measured on
+    # MI210/gfx90a, mins of 20x10, aragorn
+    # research/gdn-profile-2026-10-17/gdn_gemm_results.json):
+    #   in_proj 6144x2048  n=5: 254.2us vs 42.6us F.linear (6.0x slower)
+    #   in_proj 12288x2048 n=5: 479.2us vs 63.8us (7.5x slower)
+    #   out_proj 2048x4096 n=5:  58.3us vs 42.4us (1.4x slower)
+    # while out_proj 2048x2048 (34.5 vs 42.7) and ba 64x2048 (13.4 vs
+    # 41.2) still win at n=5 and regress by falling back (+8.2us and
+    # +27.8us per call). Net measured at TP=2 GDN projection shapes is
+    # -175.6us per layer per decode step at 5 tokens/GPU, so n=5 goes to
+    # the same tgemm/torch fallback prod already uses for n>=6. Restore
+    # n=5 here once wvSplitK's n=5 shard choice is fixed (see the audit
+    # research/int8-kernel-audit-2026-10-18/REPORT.md, item 2).
     use_wvsplitk = (
         skinny_gemm_enabled
         and weight_ok_for_wvsplitk
         and (bias is None or bias.is_contiguous())
         and (m == 1 or m > 8)
         and 0 < n <= 5
+        and not (on_gfx90a() and n == 5)
         and lmhead_skinny_guard_permits(weight, n)
     )
 
