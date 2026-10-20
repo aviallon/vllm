@@ -392,6 +392,13 @@ def fused_moe_kernel(
     USE_TMA_B: tl.constexpr = False,
     USE_TMA_A: tl.constexpr = False,
     C_IS_SORTED: tl.constexpr = False,
+    # Fused top-k reduction (moe_sum): when set, C is a ZERO-INITIALISED fp32
+    # [M, N] accumulator (not the [M, topk, N] row cache) and the epilogue
+    # atomically adds each routed, weighted expert row into its token's row
+    # (row // SUM_TOPK), summing the top-k contributions across workgroups.
+    # The output rows then never leave fp32 before the final (host-side) cast.
+    FUSE_MOE_SUM: tl.constexpr = False,
+    SUM_TOPK: tl.constexpr = 1,
 ):
     """Implements the fused computation for a Mixture of Experts (MOE) using
     token and expert matrices.
@@ -461,6 +468,10 @@ def fused_moe_kernel(
 
     off_experts = tl.load(expert_ids_ptr + pid_m).to(tl.int64)
     if off_experts == -1:
+        if FUSE_MOE_SUM:
+            # A dropped expert contributes nothing to the top-k sum; the fp32
+            # accumulator was zero-initialised on the host side.
+            return
         # -----------------------------------------------------------
         # Write back zeros to the output when the expert is not
         # in the current expert parallel rank.
@@ -672,19 +683,31 @@ def fused_moe_kernel(
 
     # Final precision conversion:
     # Cast once at the end to the desired compute/output dtype.
-    accumulator = accumulator.to(compute_type)
+    # The fused top-k sum keeps fp32: the contributions are added across
+    # workgroups before the single final rounding on the host side.
+    tl.static_assert(not (FUSE_MOE_SUM and naive_block_assignment))
+    if FUSE_MOE_SUM:
+        offs_crow = offs_token // SUM_TOPK
+    else:
+        accumulator = accumulator.to(compute_type)
+        offs_crow = offs_token
 
     # -----------------------------------------------------------
     # Write back the block of the output
     offs_cn = pid_n * BLOCK_SIZE_N + tl.arange(0, BLOCK_SIZE_N)
-    c_rows = offs_token_id if C_IS_SORTED else offs_token
+    c_rows = offs_token_id if C_IS_SORTED else offs_crow
     c_ptrs = c_ptr + stride_cm * c_rows[:, None] + stride_cn * offs_cn[None, :]
     c_mask = (c_rows[:, None] < EM if C_IS_SORTED else token_mask[:, None]) & (
         offs_cn[None, :] < N
     )
     if C_IS_SORTED:
         accumulator = tl.where(token_mask[:, None], accumulator, 0)
-    tl.store(c_ptrs, accumulator, mask=c_mask)
+    if FUSE_MOE_SUM:
+        # Atomic, because one token's top-k rows are computed by different
+        # workgroups (different experts) in arbitrary order.
+        tl.atomic_add(c_ptrs, accumulator, mask=c_mask)
+    else:
+        tl.store(c_ptrs, accumulator, mask=c_mask)
 
 
 # NOTE(zyongye): we can remove all the wna16 kernel
@@ -898,6 +921,8 @@ def invoke_fused_moe_triton_kernel(
     per_out_ch_quant: bool | None = None,
     A_is_sorted: bool = False,
     C_is_sorted: bool = False,
+    fuse_moe_sum: bool = False,
+    sum_topk: int = 1,
 ):
     assert topk_weights is not None or not mul_routed_weight
     if topk_weights is not None and not topk_weights.is_contiguous():
@@ -1026,6 +1051,16 @@ def invoke_fused_moe_triton_kernel(
     if A_scale is not None and A_scale.ndim == 0:
         A_scale = A_scale.reshape(1)
 
+    if fuse_moe_sum:
+        # C is the fp32 [M, N] top-k-sum accumulator, not the [M, topk, N]
+        # row cache: its flattened row stride is stride(0), not stride(1).
+        assert C.dim() == 2 and C.dtype == torch.float32, (
+            "fuse_moe_sum expects a 2-D fp32 accumulator"
+        )
+        stride_cm, stride_cn = C.stride(0), C.stride(1)
+    else:
+        stride_cm, stride_cn = C.stride(1), C.stride(2)
+
     fused_moe_kernel[grid](
         A,
         B,
@@ -1048,8 +1083,8 @@ def invoke_fused_moe_triton_kernel(
         B.stride(0),
         B.stride(2),
         B.stride(1),
-        C.stride(1),
-        C.stride(2),
+        stride_cm,
+        stride_cn,
         A_scale.stride(0) if A_scale is not None and A_scale.ndim == 2 else 0,
         A_scale.stride(1) if A_scale is not None and A_scale.ndim == 2 else 0,
         B_scale.stride(0) if B_scale is not None else 0,
@@ -1077,6 +1112,8 @@ def invoke_fused_moe_triton_kernel(
         USE_TMA_B=use_tma_b,
         USE_TMA_A=use_tma_a,
         C_IS_SORTED=C_is_sorted,
+        FUSE_MOE_SUM=fuse_moe_sum,
+        SUM_TOPK=sum_topk,
         **config,
     )
 

@@ -6,6 +6,7 @@ import torch
 
 import vllm.model_executor.layers.fused_moe.modular_kernel as mk
 from vllm import _custom_ops as ops
+from vllm import envs
 from vllm.logger import init_logger
 from vllm.model_executor.layers.fused_moe.activation import (
     MoEActivation,
@@ -772,6 +773,36 @@ class TritonExperts(LoRAExpertsMixin, mk.FusedMoEExpertsModular):
         # sorted_token_ids_lora computed above. Same dual-stream pattern as
         # the w13 pair: base GEMM on default stream, LoRA delta on aux,
         # join via .add_() into intermediate_cache3.
+        # Optional fused top-k reduction (VLLM_MOE_SUM_FUSION): gemm2's
+        # epilogue accumulates the routed, weighted expert rows directly into
+        # a zero-initialised fp32 [num_tokens, K] output with atomics, so the
+        # [M, topk, K] intermediate write and the separate moe_sum pass never
+        # happen. Restricted to the plain path: LoRA adds a delta into
+        # intermediate_cache3 and the EP path uses the pad-aware moe_sum.
+        # `defer` is excluded: the deferred finalize leaves GEMM2's router
+        # weights UNapplied (`not defer` below) and hands the route-major rows
+        # to `route_major_moe_output`; the fused epilogue needs the weights.
+        # `apply_router_weight_on_input` likewise pre-applies them, so the
+        # epilogue would sum unweighted rows.
+        fuse_moe_sum = (
+            envs.VLLM_MOE_SUM_FUSION
+            and lora_context is None
+            and expert_map is None
+            and not defer
+            and not apply_router_weight_on_input
+        )
+        if fuse_moe_sum:
+            out_acc = torch.zeros(
+                (num_tokens, K), dtype=torch.float32, device=output.device
+            )
+            logger.info_once(
+                "moe_sum fusion ACTIVE (VLLM_MOE_SUM_FUSION=1): the fused_moe "
+                "down-projection epilogue accumulates the weighted top-k rows "
+                "into a fp32 output (atomic add) and moe_sum is not launched"
+            )
+        else:
+            out_acc = intermediate_cache3
+
         def _base_w2_fn():
             if use_sorted_a:
                 assert tma_down_config is not None
@@ -784,7 +815,7 @@ class TritonExperts(LoRAExpertsMixin, mk.FusedMoEExpertsModular):
             invoke_fused_moe_triton_kernel(
                 qintermediate_cache2,
                 w2,
-                intermediate_cache3,
+                out_acc,
                 a2q_scale,
                 self.w2_scale,
                 topk_weights,
@@ -805,6 +836,8 @@ class TritonExperts(LoRAExpertsMixin, mk.FusedMoEExpertsModular):
                 block_shape=self.block_shape,
                 B_bias=self.w2_bias,
                 A_is_sorted=use_sorted_a,
+                fuse_moe_sum=fuse_moe_sum,
+                sum_topk=top_k_num,
             )
 
         if lora_context is not None and lora_context.aux_stream is not None:
@@ -854,7 +887,10 @@ class TritonExperts(LoRAExpertsMixin, mk.FusedMoEExpertsModular):
                     top_k_num=top_k_num,
                 )
 
-        if defer:
+        if fuse_moe_sum:
+            # fp32 -> model dtype; the single final rounding of the top-k sum.
+            output.copy_(out_acc)
+        elif defer:
             routed = route_major_moe_output(
                 intermediate_cache3, topk_weights, topk_ids, expert_map
             )
