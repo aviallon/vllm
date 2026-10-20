@@ -1190,7 +1190,10 @@ def _allreduce_add_rmsnorm_reference(
 
     reduced = tensor_model_parallel_all_reduce(input_)
     w = (1.0 + weight.float()) if gemma_norm else weight
-    out = reduced
+    # _C.fused_add_rms_norm mutates its first argument in place -- never let
+    # that touch the all-reduce output (which a fast-path could alias back to
+    # the caller's input): hand it a private buffer.
+    out = reduced.clone()
     res_io = residual.clone()
     torch.ops._C.fused_add_rms_norm(out, res_io, w, epsilon)
     return out, res_io

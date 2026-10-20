@@ -187,8 +187,16 @@ class PostGradPassManager(CustomGraphPass):  # type: ignore[misc]
                     # unconditionally on ROCm raised NameError and killed the
                     # engine whenever fuse_allreduce_rms was set without an
                     # AITER backend. With no backend available the flag is a
-                    # documented no-op instead of a crash.
+                    # documented no-op instead of a crash -- and a silent no-op
+                    # is its own trap, so it is logged once.
                     self.passes += [AllReduceFusionPass(config)]
+                else:
+                    logger.warning_once(
+                        "fuse_allreduce_rms is set but no all-reduce+RMSNorm "
+                        "fusion backend is available on this platform "
+                        "(needs VLLM_ROCM_USE_AITER with AITER custom "
+                        "all-reduce, or CUDA): the flag is a no-op."
+                    )
 
             if enable_transformers_norm_canonicalization:
                 # Let AR+RMS match before moving output reshapes ahead of the
