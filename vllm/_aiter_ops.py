@@ -1325,6 +1325,9 @@ def _rocm_aiter_fused_allreduce_rmsnorm_fake(
     return torch.empty_like(input_), torch.empty_like(residual)
 
 
+_AR_RMS_QUANT_FUSED_LOGGED = False
+
+
 def _rocm_aiter_fused_allreduce_rmsnorm_quant_impl(
     input_: torch.Tensor,
     residual: torch.Tensor,
@@ -1351,6 +1354,7 @@ def _rocm_aiter_fused_allreduce_rmsnorm_quant_impl(
     QuickReduce INT8 transport (the winning prefill regime, M >= 2048) is
     preserved: the fusion never takes over that regime.
     """
+    global _AR_RMS_QUANT_FUSED_LOGGED
     aiter_ar = rocm_aiter_ops.get_aiter_allreduce()
     reason: str | None = None
     if aiter_ar is None:
@@ -1375,6 +1379,16 @@ def _rocm_aiter_fused_allreduce_rmsnorm_quant_impl(
             quant_dtype=torch.int8,
         )
         if result is not None:
+            # Positive proof-of-branching: this one-shot line is the only way
+            # to tell "the fused kernel ran" from "the fallback silently ran"
+            # (the fallback is correct in both cases -- see the docstring).
+            if not _AR_RMS_QUANT_FUSED_LOGGED:
+                _AR_RMS_QUANT_FUSED_LOGGED = True
+                logger.info(
+                    "rocm_aiter_fused_allreduce_rmsnorm_quant: fused "
+                    "one-stage int8 path ACTIVE (one-shot; shape=%s)",
+                    tuple(input_.shape),
+                )
             return result[0], result[1], result[2]
         reason = "aiter custom_fused_ar_rms_quant returned None"
 
