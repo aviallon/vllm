@@ -758,6 +758,14 @@ class KVCacheManager:
         """Get the block ids of a request."""
         return self.get_blocks(request_id).get_block_ids()
 
+    def set_spec_scratch_hint(self, num_speculative_blocks: int) -> None:
+        """Bound the mamba speculative scratch later allocations reserve."""
+        self.coordinator.set_spec_scratch_hint(num_speculative_blocks)
+
+    def min_spec_scratch_width(self, request_ids: Sequence[str]) -> int | None:
+        """Smallest speculative scratch width held by the given requests."""
+        return self.coordinator.min_spec_scratch_width(request_ids)
+
     def get_block_ids_for_computed_tokens(
         self,
         request_id: str,

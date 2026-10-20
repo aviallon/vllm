@@ -478,6 +478,35 @@ class KVCacheCoordinator(ABC):
         sparse-retention group has not cached yet; 0 unless hybrid)."""
         pass
 
+    def set_spec_scratch_hint(self, num_speculative_blocks: int) -> None:
+        """Bound the mamba speculative scratch later allocations reserve.
+
+        The scheduler derives the hint from the step's planned speculative
+        token count (e.g. ``num_speculative_tokens_per_batch_size``): requests
+        allocated while the engine runs without speculation reserve no
+        speculative state blocks at all.
+        """
+        for manager in self.single_type_managers:
+            if isinstance(manager, MambaManager):
+                manager.set_spec_scratch_hint(num_speculative_blocks)
+
+    def min_spec_scratch_width(self, request_ids: Sequence[str]) -> int | None:
+        """Smallest speculative scratch width held by the given requests.
+
+        ``None`` when no mamba group reserves speculative scratch (nothing can
+        bound the step's speculative token count). The scheduler clamps the
+        step's speculation to this so no speculative state write can pass a
+        request's reserved tail.
+        """
+        req_ids = tuple(request_ids)
+        widths = [
+            manager.held_spec_scratch_width(request_id)
+            for manager in self.single_type_managers
+            if isinstance(manager, MambaManager)
+            for request_id in req_ids
+        ]
+        return min(widths) if widths else None
+
     def new_step_starts(self) -> None:
         """Notify each manager that a new step is starting."""
         for manager in self.single_type_managers:

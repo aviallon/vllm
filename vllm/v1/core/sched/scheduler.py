@@ -570,6 +570,19 @@ class Scheduler(SchedulerInterface):
 
     def schedule(self, throttle_prefills: bool = False) -> SchedulerOutput:
         self.current_step += 1
+        # Bound the mamba speculative scratch this step's allocations reserve
+        # to the speculation the batch is planned to run: with
+        # ``num_speculative_tokens_per_batch_size`` the engine plans no
+        # speculation above some concurrency, and requests allocated there
+        # must not pay the (large) per-request speculative state reserve.
+        # The running-set size is a tight estimate of this step's batch for
+        # decode steps; under-estimates only over-reserve.
+        if self.num_spec_tokens > 0:
+            if self.dynamic_sd_lookup is not None:
+                planned_spec = self.dynamic_sd_lookup[max(1, len(self.running))]
+            else:
+                planned_spec = self.num_spec_tokens
+            self.kv_cache_manager.set_spec_scratch_hint(planned_spec)
         # NOTE(woosuk) on the scheduling algorithm:
         # There's no "decoding phase" nor "prefill phase" in the scheduler.
         # Each request just has the num_computed_tokens and
@@ -1464,6 +1477,23 @@ class Scheduler(SchedulerInterface):
             num_spec_tokens_to_schedule = self.dynamic_sd_lookup[
                 len(num_scheduled_tokens)
             ]
+            # A request's mamba groups only reserve as much speculative state
+            # scratch as was planned when they allocated; the verification of
+            # K drafted tokens writes K speculative states past the request's
+            # state block. Clamp so no write can pass a request's reserved
+            # tail (e.g. when fewer requests than planned get scheduled).
+            scratch_bound = self.kv_cache_manager.min_spec_scratch_width(
+                num_scheduled_tokens
+            )
+            if scratch_bound is not None and num_spec_tokens_to_schedule > scratch_bound:
+                logger.warning_once(
+                    "Speculative tokens for this step clamped from %d to %d: "
+                    "requests' mamba spec scratch was reserved for a smaller "
+                    "batch (num_speculative_tokens_per_batch_size tiering).",
+                    num_spec_tokens_to_schedule,
+                    scratch_bound,
+                )
+                num_spec_tokens_to_schedule = scratch_bound
 
         scheduled_encoder_input_stats = None
         if (
