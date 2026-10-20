@@ -766,6 +766,10 @@ class KVCacheManager:
         """Smallest speculative scratch width held by the given requests."""
         return self.coordinator.min_spec_scratch_width(request_ids)
 
+    def has_draft_null(self, request_ids: Sequence[str]) -> bool:
+        """Whether any request runs without a drafter cache."""
+        return self.coordinator.has_draft_null(request_ids)
+
     def get_block_ids_for_computed_tokens(
         self,
         request_id: str,

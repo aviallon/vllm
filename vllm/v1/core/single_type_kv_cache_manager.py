@@ -158,6 +158,52 @@ class SingleTypeKVCacheManager(ABC):
         self._pending_boundary_state_offloads: list[
             tuple[str, int, KVCacheBlock, int]
         ] = []
+        # Requests routed to null blocks only: a drafter's group whose private
+        # pool cannot serve them. Their rows fill with the null block (a sink
+        # that consumes no pool) so neither their slot writes nor their
+        # staleness can reach another request's cache, and the scheduler
+        # zeroes the step's speculation while any of them is scheduled.
+        self.draft_null_request_ids: set[str] = set()
+        # Set by bind_private_pool: this manager's blocks come from a pool of
+        # their own (a speculative drafter's), never from the shared one.
+        self._is_draft_pool = False
+
+    def bind_private_pool(self, block_pool: BlockPool) -> None:
+        """Replace the shared pool this group was built with by a private one."""
+        self.block_pool = block_pool
+        self._null_block = block_pool.null_block
+        self._is_draft_pool = True
+
+    def set_draft_null(self, request_id: str) -> None:
+        """Route ``request_id``'s rows to null blocks (no pool consumption)."""
+        self.draft_null_request_ids.add(request_id)
+
+    def is_draft_null(self, request_id: str) -> bool:
+        return request_id in self.draft_null_request_ids
+
+    def _alloc_blocks(
+        self, request_id: str, num_new_blocks: int
+    ) -> list[KVCacheBlock]:
+        """Real blocks, or null blocks when this drafter pool cannot serve.
+
+        A request whose drafter pool runs out switches to null blocks for
+        good (its rows would otherwise mix live cache with stale ids), and
+        the scheduler zeroes the step's speculation while it is scheduled.
+        """
+        if request_id in self.draft_null_request_ids:
+            return [self._null_block] * num_new_blocks
+        if (
+            self._is_draft_pool
+            and num_new_blocks > self.block_pool.get_num_free_blocks()
+        ):
+            logger.warning_once(
+                "Drafter KV pool exhausted for request %s; it will run "
+                "without drafting (draft KV cache is budget-bounded).",
+                request_id,
+            )
+            self.draft_null_request_ids.add(request_id)
+            return [self._null_block] * num_new_blocks
+        return self.block_pool.get_new_blocks(num_new_blocks)
 
     @classmethod
     def _get_num_evictable_blocks(cls, blocks: Sequence[KVCacheBlock]):
@@ -213,6 +259,10 @@ class SingleTypeKVCacheManager(ABC):
             The number of blocks to allocate.
 
         """
+        if self._is_draft_pool or request_id in self.draft_null_request_ids:
+            # Drafter blocks come from a private pool: they never count against
+            # the shared pool's admission.
+            return 0
         num_required_blocks = cdiv(num_tokens, self.block_size)
         if apply_admission_cap and self.max_admission_blocks_per_request is not None:
             # Recycling-aware specs (SWA, chunked-local) cap the per-request
@@ -292,6 +342,15 @@ class SingleTypeKVCacheManager(ABC):
         # requests are short-circuited there), so the request has no blocks yet.
         req_blocks = self.req_to_blocks[request_id]
         assert len(req_blocks) == 0
+        if request_id in self.draft_null_request_ids:
+            num_total_computed_tokens = (
+                num_local_computed_tokens + num_external_computed_tokens
+            )
+            num_skipped_tokens = self.get_num_skipped_tokens(num_total_computed_tokens)
+            num_blocks = num_skipped_tokens // self.block_size + len(new_computed_blocks)
+            req_blocks.extend(self._alloc_blocks(request_id, num_blocks))
+            self.num_cached_block[request_id] = len(req_blocks)
+            return
         num_total_computed_tokens = (
             num_local_computed_tokens + num_external_computed_tokens
         )
@@ -364,6 +423,9 @@ class SingleTypeKVCacheManager(ABC):
         num_new_blocks = max(
             0, cdiv(num_total_computed_tokens, self.block_size) - len(req_blocks)
         )
+        if request_id in self.draft_null_request_ids or self._is_draft_pool:
+            req_blocks.extend(self._alloc_blocks(request_id, num_new_blocks))
+            return
         allocated_blocks = self.block_pool.get_new_blocks(num_new_blocks)
         req_blocks.extend(allocated_blocks)
         if self._record_new_block_ids and record_for_zeroing:
@@ -404,12 +466,18 @@ class SingleTypeKVCacheManager(ABC):
         num_new_blocks = num_required_blocks - len(req_blocks)
         if num_new_blocks <= 0:
             return cow_blocks
+        if request_id in self.draft_null_request_ids or self._is_draft_pool:
+            new_blocks = self._alloc_blocks(request_id, num_new_blocks)
         else:
             new_blocks = self.block_pool.get_new_blocks(num_new_blocks)
-            req_blocks.extend(new_blocks)
-            if self._record_new_block_ids:
-                self.new_block_ids.extend(b.block_id for b in new_blocks)
-            return cow_blocks + new_blocks
+        req_blocks.extend(new_blocks)
+        if (
+            self._record_new_block_ids
+            and request_id not in self.draft_null_request_ids
+            and not self._is_draft_pool
+        ):
+            self.new_block_ids.extend(b.block_id for b in new_blocks)
+        return cow_blocks + new_blocks
 
     @property
     def records_new_block_ids(self) -> bool:
@@ -579,6 +647,7 @@ class SingleTypeKVCacheManager(ABC):
         req_blocks = self.req_to_blocks.pop(request_id, [])
         self.num_cached_block.pop(request_id, None)
         self._partial_hit_reqs.pop(request_id, None)
+        self.draft_null_request_ids.discard(request_id)
         return req_blocks
 
     def free(self, request_id: str) -> None:

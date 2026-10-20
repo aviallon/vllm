@@ -1118,10 +1118,15 @@ def get_max_concurrency_for_kv_cache_config(
     call sites agree.
 
     Host groups use a separate pool; the smaller concurrency limit applies.
+    Drafter groups (``is_draft_group``) draw from a budget-bounded private
+    pool that never blocks admission (a request it cannot serve just runs
+    without drafting), so they do not bound concurrency either.
     """
     num_blocks_per_request = 0
     host_blocks_per_request = 0
     for group in kv_cache_config.kv_cache_groups:
+        if group.is_draft_group:
+            continue
         required = cdiv(
             group.kv_cache_spec.max_memory_usage_bytes(vllm_config),
             group.kv_cache_spec.page_size_bytes,
@@ -1130,7 +1135,9 @@ def get_max_concurrency_for_kv_cache_config(
             host_blocks_per_request += required
         else:
             num_blocks_per_request += required
-    limits = [kv_cache_config.num_blocks / num_blocks_per_request]
+    limits = []
+    if num_blocks_per_request:
+        limits.append(kv_cache_config.num_blocks / num_blocks_per_request)
     if host_blocks_per_request:
         assert kv_cache_config.hisparse_host_num_blocks is not None
         limits.append(
@@ -1781,13 +1788,37 @@ def get_kv_cache_config_from_groups(
         )
 
     layout = vllm_config.cache_config.get_resolved_kv_cache_layout()
-    validate_kv_cache_layout(layout, kv_cache_groups)
-    bytes_per_block = _get_kv_cache_bytes_per_block(kv_cache_groups)
+    target_groups = [g for g in kv_cache_groups if not g.is_draft_group]
+    draft_groups = [g for g in kv_cache_groups if g.is_draft_group]
+    for subset in (target_groups, draft_groups):
+        if subset:
+            validate_kv_cache_layout(layout, subset)
+    bytes_per_block = (
+        _get_kv_cache_bytes_per_block(target_groups) if target_groups else 0
+    )
+    draft_bytes_per_block = (
+        _get_kv_cache_bytes_per_block(draft_groups) if draft_groups else 0
+    )
+
+    draft_num_blocks = 0
+    draft_region_start = 0
+    if draft_groups:
+        draft_num_blocks = _draft_pool_num_blocks(
+            vllm_config, draft_groups, draft_bytes_per_block, available_memory
+        )
     interleaved_block_stride = bytes_per_block if layout.is_block_outermost else None
 
-    num_blocks = available_memory // bytes_per_block
-    num_blocks = may_override_num_blocks(vllm_config, num_blocks)
+    num_blocks = 0
+    if target_groups:
+        num_blocks = (available_memory - draft_num_blocks * draft_bytes_per_block) // bytes_per_block
+        num_blocks = may_override_num_blocks(vllm_config, num_blocks)
     size = bytes_per_block * num_blocks
+    # One backing allocation (the transfer connectors register it as a single
+    # region): the target's pool first, then the drafter's own region with its
+    # own block-id space. The regions do not alias, so both id spaces can be in
+    # use at once.
+    draft_region_start = round_up(size, 4096)
+    size = draft_region_start + draft_bytes_per_block * draft_num_blocks
 
     # Groups alias from byte 0. Spec regions are laid out differently:
     #
@@ -1802,6 +1833,14 @@ def get_kv_cache_config_from_groups(
 
     kv_cache_tensors = []
     for group in kv_cache_groups:
+        is_draft = group.is_draft_group
+        group_num_blocks = draft_num_blocks if is_draft else num_blocks
+        group_block_stride = (
+            (draft_bytes_per_block if is_draft else bytes_per_block)
+            if layout.is_block_outermost
+            else None
+        )
+        group_region_start = draft_region_start if is_draft else 0
         group_spec = group.kv_cache_spec
         layers_by_spec: defaultdict[KVCacheSpec, list[str]] = defaultdict(list)
         if isinstance(group_spec, UniformTypeKVCacheSpecs):
@@ -1814,12 +1853,12 @@ def get_kv_cache_config_from_groups(
         for spec, layer_names in layers_by_spec.items():
             layer_stride, block_stride, _, _, _ = compute_layout_strides(
                 spec,
-                num_blocks,
+                group_num_blocks,
                 len(layer_names),
                 layout,
-                fixed_strides=(None, interleaved_block_stride, None, None, None),
+                fixed_strides=(None, group_block_stride, None, None, None),
             )
-            offset = (
+            offset = group_region_start + (
                 byte_offset
                 * max(layer_stride, spec.page_size_bytes)
                 // spec.page_size_bytes
@@ -1831,6 +1870,7 @@ def get_kv_cache_config_from_groups(
                     layer_stride=layer_stride,
                     block_stride=block_stride,
                     offset=offset,
+                    draft_resident=is_draft,
                 )
             )
             byte_offset += len(layer_names) * spec.page_size_bytes
@@ -1839,10 +1879,41 @@ def get_kv_cache_config_from_groups(
         num_blocks=num_blocks,
         kv_cache_tensors=kv_cache_tensors,
         kv_cache_groups=kv_cache_groups,
+        draft_num_blocks=draft_num_blocks or None,
         prefix_cache_retention_interval=(
             vllm_config.cache_config.prefix_cache_retention_interval
         ),
     )
+
+
+def _draft_pool_num_blocks(
+    vllm_config: VllmConfig,
+    draft_groups: list[KVCacheGroupSpec],
+    draft_bytes_per_block: int,
+    available_memory: int,
+) -> int:
+    """Blocks in the drafter's private pool.
+
+    Sized for the largest batch the schedule still drafts for (the
+    ``num_speculative_tokens_per_batch_size`` tiers), at max model length,
+    capped at a quarter of the KV budget. The cap only bounds what the
+    drafter can ever hold: a request the pool cannot serve degrades to no
+    drafting (the scheduler zeroes the step's speculation), it never blocks
+    admission.
+    """
+    spec_config = vllm_config.speculative_config
+    max_drafting_batch = vllm_config.scheduler_config.max_num_seqs
+    tiers = getattr(spec_config, "num_speculative_tokens_per_batch_size", None)
+    if tiers:
+        drafting_ends = [end for start, end, k in tiers if k > 0]
+        if drafting_ends:
+            max_drafting_batch = max(drafting_ends)
+    per_request = sum(
+        group.kv_cache_spec.max_memory_usage_bytes(vllm_config)
+        for group in draft_groups
+    )
+    budget = min(max_drafting_batch * per_request, available_memory // 4)
+    return max(budget // draft_bytes_per_block, 1)
 
 
 def _promote_local_kv_cache_specs(
@@ -2314,6 +2385,44 @@ def _ensure_min_page_size(
     return scaled, common_page
 
 
+def _split_drafter_kv_cache_specs(
+    vllm_config: VllmConfig, kv_cache_spec: dict[str, KVCacheSpec]
+) -> dict[str, KVCacheSpec]:
+    """The speculative drafter's own KV layers.
+
+    A drafter with its own KV layers (DFlash, EAGLE, MTP) registers them
+    after the target's (see ``_uses_trailing_mtp_layers`` for the same
+    assumption), so the trailing ``draft_layers`` entries of the registration
+    -ordered spec are the drafter's. Splitting them out lets each side be
+    grouped and page-sized on its own: the drafter no longer degenerates the
+    target's grouping (its small layer buckets otherwise force group_size=1
+    for every layer) nor inflates the unified page size (its per-token KV is
+    larger than the target's), and its cache can live in a private pool.
+
+    Returns {} when the split does not apply: no drafter, a drafter that
+    shares the target's KV (or has none), or a layer count that does not add
+    up -- in which case grouping behaves exactly as before.
+    """
+    spec_config = vllm_config.speculative_config
+    if spec_config is None or not spec_config.use_eagle():
+        return {}
+    draft_config = getattr(spec_config, "draft_model_config", None)
+    model_config = vllm_config.model_config
+    if draft_config is None or model_config is None:
+        return {}
+    get_draft_layers = getattr(draft_config, "get_total_num_hidden_layers", None)
+    get_target_layers = getattr(model_config, "get_total_num_hidden_layers", None)
+    if get_draft_layers is None or get_target_layers is None:
+        return {}
+    draft_layers = get_draft_layers()
+    target_layers = get_target_layers()
+    if draft_layers <= 0 or len(kv_cache_spec) != target_layers + draft_layers:
+        return {}
+    return {
+        name: kv_cache_spec[name] for name in list(kv_cache_spec)[-draft_layers:]
+    }
+
+
 def get_kv_cache_groups(
     vllm_config: VllmConfig,
     kv_cache_spec: dict[str, KVCacheSpec],
@@ -2331,6 +2440,38 @@ def get_kv_cache_groups(
     if vllm_config.scheduler_config.disable_hybrid_kv_cache_manager:
         unify_hybrid_kv_cache_specs(kv_cache_spec)
 
+    draft_spec: dict[str, KVCacheSpec] = {}
+    if not vllm_config.scheduler_config.disable_hybrid_kv_cache_manager:
+        attention_config = getattr(vllm_config, "attention_config", None)
+        if getattr(attention_config, "hisparse_config", None) is None:
+            draft_spec = _split_drafter_kv_cache_specs(vllm_config, kv_cache_spec)
+
+    if draft_spec:
+        target_spec = {k: v for k, v in kv_cache_spec.items() if k not in draft_spec}
+        groups = _get_kv_cache_groups_one_side(
+            vllm_config, target_spec, annotate=False
+        ) + _get_kv_cache_groups_one_side(vllm_config, draft_spec, annotate=False)
+        for group in groups:
+            if all(name in draft_spec for name in group.layer_names):
+                group.is_draft_group = True
+        _annotate_eagle_groups(
+            vllm_config,
+            kv_cache_spec,
+            groups,
+            use_trailing_layer_fallback=_uses_trailing_mtp_layers(vllm_config),
+        )
+        _warn_if_unannotated_eagle_mamba(vllm_config, groups)
+        return groups
+    return _get_kv_cache_groups_one_side(vllm_config, kv_cache_spec, annotate=True)
+
+
+def _get_kv_cache_groups_one_side(
+    vllm_config: VllmConfig,
+    kv_cache_spec: dict[str, KVCacheSpec],
+    *,
+    annotate: bool,
+) -> list[KVCacheGroupSpec]:
+    """Group one side of the layer set (all layers, or a drafter's split)."""
     if is_kv_cache_type_attention_free(kv_cache_spec):
         # This returns an empty list to allow for the KVCacheManager to handle
         # attention free models.
@@ -2404,13 +2545,14 @@ def get_kv_cache_groups(
             aligned = replace(spec, block_size=new_bs, page_size_padded=common_page)
             groups.append(KVCacheGroupSpec([name], aligned))
 
-    _annotate_eagle_groups(
-        vllm_config,
-        kv_cache_spec,
-        groups,
-        use_trailing_layer_fallback=_uses_trailing_mtp_layers(vllm_config),
-    )
-    _warn_if_unannotated_eagle_mamba(vllm_config, groups)
+    if annotate:
+        _annotate_eagle_groups(
+            vllm_config,
+            kv_cache_spec,
+            groups,
+            use_trailing_layer_fallback=_uses_trailing_mtp_layers(vllm_config),
+        )
+        _warn_if_unannotated_eagle_mamba(vllm_config, groups)
     return groups
 
 

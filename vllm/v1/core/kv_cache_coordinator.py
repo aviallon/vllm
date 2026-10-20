@@ -147,6 +147,25 @@ class KVCacheCoordinator(ABC):
             )
             for i, kv_cache_group in enumerate(self.kv_cache_config.kv_cache_groups)
         )
+        # Drafter groups draw from a private pool over the drafter's own
+        # region of the backing allocation (see KVCacheConfig.draft_num_blocks),
+        # so the drafter's cache is accounted separately from the target's and
+        # can never starve the shared pool.
+        if kv_cache_config.draft_num_blocks:
+            self.draft_block_pool: BlockPool | None = BlockPool(
+                num_gpu_blocks=kv_cache_config.draft_num_blocks,
+                enable_caching=enable_caching,
+                hash_block_size=hash_block_size,
+                enable_kv_cache_events=enable_kv_cache_events,
+                metrics_collector=None,
+            )
+            for manager, kv_cache_group in zip(
+                self.single_type_managers, self.kv_cache_config.kv_cache_groups
+            ):
+                if kv_cache_group.is_draft_group:
+                    manager.bind_private_pool(self.draft_block_pool)
+        else:
+            self.draft_block_pool = None
         # Match Mamba checkpoints to Eagle's attention replay boundary.
         if use_eagle:
             for manager in self.single_type_managers:
@@ -506,6 +525,32 @@ class KVCacheCoordinator(ABC):
             for request_id in req_ids
         ]
         return min(widths) if widths else None
+
+    def set_draft_null(self, request_id: str) -> None:
+        """Route ``request_id``'s drafter rows to null blocks.
+
+        Used when a request must run without a drafter cache (the private
+        drafter pool is budget-bounded): its slot writes land on the null
+        block instead of another request's cache, and the scheduler zeroes
+        the step's speculation while it is scheduled.
+        """
+        for manager, kv_cache_group in zip(
+            self.single_type_managers, self.kv_cache_config.kv_cache_groups
+        ):
+            if kv_cache_group.is_draft_group:
+                manager.set_draft_null(request_id)
+
+    def has_draft_null(self, request_ids: Sequence[str]) -> bool:
+        """Whether any of the requests runs without a drafter cache."""
+        req_ids = tuple(request_ids)
+        return any(
+            manager.is_draft_null(request_id)
+            for manager, kv_cache_group in zip(
+                self.single_type_managers, self.kv_cache_config.kv_cache_groups
+            )
+            if kv_cache_group.is_draft_group
+            for request_id in req_ids
+        )
 
     def new_step_starts(self) -> None:
         """Notify each manager that a new step is starting."""

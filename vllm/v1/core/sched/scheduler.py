@@ -1494,6 +1494,16 @@ class Scheduler(SchedulerInterface):
                     scratch_bound,
                 )
                 num_spec_tokens_to_schedule = scratch_bound
+            # A request running without a drafter cache (the budget-bounded
+            # drafter pool could not serve it) would draft over an empty
+            # context: drop the step's speculation entirely.
+            if self.kv_cache_manager.has_draft_null(num_scheduled_tokens):
+                logger.warning_once(
+                    "Speculation disabled for this step: a scheduled request "
+                    "runs without a drafter cache (the drafter's KV pool is "
+                    "budget-bounded)."
+                )
+                num_spec_tokens_to_schedule = 0
 
         scheduled_encoder_input_stats = None
         if (

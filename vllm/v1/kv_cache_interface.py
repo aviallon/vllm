@@ -1431,6 +1431,14 @@ class KVCacheTensor:
     block_stride: int
     offset: int = 0  # byte offset of layers[0]'s block 0
     host_resident: bool = False
+    draft_resident: bool = False
+    """Layers of a speculative drafter with a pool of their own.
+
+    Drafter tensors live in their own region of the backing allocation with
+    their own block-id space (``KVCacheConfig.draft_num_blocks``), so the
+    drafter's cache can be sized and accounted separately from the target's
+    unified pool without splitting the single backing allocation the transfer
+    connectors register."""
 
 
 class KVCacheGroupRole(str, Enum):
@@ -1451,6 +1459,13 @@ class KVCacheGroupSpec:
     kv_cache_spec: KVCacheSpec
     # Whether this group contains EAGLE/MTP draft attention layers.
     is_eagle_group: bool = False
+    # Whether this group holds a speculative drafter's own KV layers, which
+    # draw from a private block-id space (KVCacheConfig.draft_num_blocks)
+    # instead of the shared pool. Deliberately distinct from is_eagle_group:
+    # that flag drives the EAGLE last-block drop, whose coordinator fallback
+    # treats *every* group as eagle when none is flagged, and that behaviour
+    # must not change just because the drafter's cache moved.
+    is_draft_group: bool = False
     # Host groups use the dedicated HiSparse pool; others share the device pool.
     host_resident: bool = False
     # Whether this group is part of the externally transferable KV state.
@@ -1482,6 +1497,13 @@ class KVCacheConfig:
     """The KV cache layout resolved by the engine core, adopted by all workers."""
     hisparse_host_num_blocks: int | None = None
     """Capacity of the dedicated HiSparse host-block manager, when enabled."""
+
+    draft_num_blocks: int | None = None
+    """Capacity of the speculative drafter's private block-id space.
+
+    Set when drafter layers are grouped into ``is_eagle_group`` groups whose
+    tensors are ``draft_resident``: their block ids index the drafter's own
+    region of the backing allocation, not the shared pool."""
 
     hisparse_host_block_stride: int | None = None
     """Physical bytes between consecutive HiSparse host blocks."""
@@ -1555,6 +1577,9 @@ class KVCacheConfig:
 
     def num_blocks_of(self, tensor: KVCacheTensor) -> int:
         """Number of blocks addressable by the pool backing ``tensor``."""
+        if tensor.draft_resident:
+            assert self.draft_num_blocks is not None
+            return self.draft_num_blocks
         if not tensor.host_resident:
             return self.num_blocks
         assert self.hisparse_host_num_blocks is not None
