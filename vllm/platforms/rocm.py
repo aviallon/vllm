@@ -200,7 +200,11 @@ def _get_gcn_arch() -> str:
         return _query_gcn_arch_from_amdsmi()
     except Exception as e:
         logger.debug("Failed to get GCN arch via amdsmi: %s", e)
-    # Ultimate fallback: use torch.cuda (will initialize CUDA)
+    # Ultimate fallback: use torch.cuda (will initialize CUDA). On a
+    # GPU-less process (CPU-only builds, import-time validation, unit
+    # tests) there is nothing to query: report no arch instead of raising.
+    if not torch.cuda.is_available():
+        return ""
     return torch.cuda.get_device_properties("cuda").gcnArchName
 
 
