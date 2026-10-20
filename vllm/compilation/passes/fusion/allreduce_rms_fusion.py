@@ -42,6 +42,7 @@ from ..vllm_inductor_pass import (
     VllmInductorPass,
     VllmPatternMatcherPass,
     VllmPatternReplacement,
+    log_pattern_match_summary,
 )
 from .matcher_utils import MatcherQuantFP8, MatcherQuantInt8
 
@@ -1840,6 +1841,10 @@ class RocmAiterAllReduceFusionPass(VllmFusionPatternMatcherPass):
     def __call__(self, graph: fx.Graph) -> None:
         self.matched_count = self.pm_pass.apply(graph)
         VllmPatternMatcherPass.match_table[self.pass_name] += self.matched_count
+        # Per-motif summary (INFO): the proof-of-branching an A/B reads off the
+        # engine log (which motif matched how many sites). The base class's
+        # __call__ logs this; the override must too.
+        log_pattern_match_summary(self.pass_name, self.matched_count)
         logger.debug(
             "%s Replaced %s patterns", self.__class__.__name__, self.matched_count
         )
