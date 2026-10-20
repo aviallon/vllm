@@ -2329,6 +2329,8 @@ def _warn_if_unannotated_eagle_mamba(
         return
     if any(group.is_eagle_group for group in kv_cache_groups):
         return
+    if any(group.is_draft_group for group in kv_cache_groups):
+        return
     mamba_groups = [
         idx
         for idx, group in enumerate(kv_cache_groups)
