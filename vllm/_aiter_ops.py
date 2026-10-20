@@ -1170,6 +1170,98 @@ def _rocm_aiter_rmsnorm_fused_dynamic_quant_fake(
     return out, y_scale
 
 
+def _allreduce_add_rmsnorm_reference(
+    input_: torch.Tensor,
+    residual: torch.Tensor,
+    weight: torch.Tensor,
+    epsilon: float,
+    gemma_norm: bool = False,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Explicit ``all_reduce -> add-RMSNorm`` (the unfused chain).
+
+    Documented fallback for the fused AR+RMS op: used when the AITER custom
+    allreduce cannot take the input (disabled, size gate, no ``gemma_norm``
+    support in this aiter build, or outside the one-stage regime where the
+    two-stage CA kernel is documented slower than this chain). Semantics match
+    the model's unfused path exactly; ``gemma_norm`` applies the Gemma
+    ``(1 + w)`` scaling here instead of inside the kernel.
+    """
+    from vllm.distributed import tensor_model_parallel_all_reduce
+
+    reduced = tensor_model_parallel_all_reduce(input_)
+    w = (1.0 + weight.float()) if gemma_norm else weight
+    out = reduced
+    res_io = residual.clone()
+    torch.ops._C.fused_add_rms_norm(out, res_io, w, epsilon)
+    return out, res_io
+
+
+def _try_fused_qr_rmsnorm(
+    input_: torch.Tensor,
+    residual: torch.Tensor,
+    weight: torch.Tensor,
+    epsilon: float,
+    gemma_norm: bool = False,
+) -> tuple[torch.Tensor, torch.Tensor] | None:
+    """Fused QuickReduce all-reduce + RMSNorm path, when available.
+
+    This is the only fused path that keeps the QuickReduce INT8 transport.
+    It needs ``aiter.qr_all_reduce_rmsnorm`` (ROCm/aiter #4104, not in every
+    aiter build) and an extra AITER QR DeviceComms instance. Returns None when
+    unavailable or inapplicable.
+    """
+    if gemma_norm:
+        # aiter.qr_all_reduce_rmsnorm cannot apply the Gemma (1 + w) scaling.
+        return None
+    from vllm.distributed import get_tp_group
+
+    device_comm = get_tp_group().device_communicator
+    qr_comm = getattr(device_comm, "qr_comm", None)
+    hidden_dim = input_.shape[-1]
+    row_size = hidden_dim * input_.element_size()
+    fused_qr_rmsnorm_ok = (
+        qr_comm is not None
+        and not getattr(qr_comm, "disabled", True)
+        and hasattr(qr_comm, "should_quick_allreduce")
+        and qr_comm.should_quick_allreduce(input_)
+        and input_.shape == residual.shape
+        and input_.dtype in (torch.bfloat16, torch.float16)
+        and input_.dtype == residual.dtype
+        and input_.dtype == weight.dtype
+        and weight.dim() == 1
+        and weight.numel() == hidden_dim
+        and input_.numel() % hidden_dim == 0
+        and row_size > 0
+        and row_size <= 32 * KB
+        and (32 * KB) % row_size == 0
+    )
+    if not fused_qr_rmsnorm_ok:
+        return None
+    assert qr_comm is not None
+    aiter_qr_comm = _get_or_create_aiter_qr_rmsnorm_comm(device_comm)
+    if aiter_qr_comm is None:
+        return None
+    import aiter
+
+    ptr, _, cast_bf2half = aiter_qr_comm
+    quant_level = qr_comm._get_qr_quant_level(input_)
+    out = torch.empty_like(input_)
+    residual_out = torch.empty_like(residual)
+    aiter.qr_all_reduce_rmsnorm(
+        ptr,
+        input_,
+        residual,
+        residual_out,
+        out,
+        weight,
+        epsilon,
+        hidden_dim,
+        quant_level,
+        cast_bf2half,
+    )
+    return out, residual_out
+
+
 def _rocm_aiter_fused_allreduce_rmsnorm_impl(
     input_: torch.Tensor,
     residual: torch.Tensor,
@@ -1178,67 +1270,49 @@ def _rocm_aiter_fused_allreduce_rmsnorm_impl(
     gemma_norm: bool = False,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     aiter_ar = rocm_aiter_ops.get_aiter_allreduce()
-    assert aiter_ar is not None, "aiter allreduce must be initialized"
-    ca = aiter_ar.aiter_ca
-    use_1stage = aiter_ar.use_1stage_fused_ar_rms(input_)
+    reason: str | None = None
+    if aiter_ar is None:
+        reason = "aiter allreduce is not initialized"
+    elif aiter_ar.disabled:
+        reason = "aiter custom allreduce is disabled"
+    else:
+        ca = aiter_ar.aiter_ca
+        use_1stage = aiter_ar.use_1stage_fused_ar_rms(input_)
+        if gemma_norm and not aiter_ar.supports_gemma_norm:
+            reason = "this aiter build has no gemma_norm support"
+        elif not use_1stage:
+            # Prefer the fused QR path (keeps the QuickReduce INT8 transport)
+            # when this aiter build has it; otherwise fall back to the explicit
+            # chain, because the CA two-stage variant is documented slower than
+            # an explicit all_reduce + norm and would regress these regimes
+            # (decode batches 81-256, prefill).
+            qr_result = _try_fused_qr_rmsnorm(
+                input_, residual, weight, epsilon, gemma_norm=gemma_norm
+            )
+            if qr_result is not None:
+                return qr_result
+            reason = "outside the one-stage regime (>80 rows or limits)"
+        elif not aiter_ar.should_custom_ar(input_):
+            reason = "aiter custom allreduce rejects the input (size/dtype gate)"
+        else:
+            kwargs: dict[str, Any] = {"use_1stage": use_1stage}
+            if aiter_ar.supports_gemma_norm:
+                kwargs["gemma_norm"] = gemma_norm
+            result = ca.custom_fused_ar_rms(
+                input_, residual, weight, epsilon, **kwargs
+            )
+            if result is not None:
+                return result[0], result[1]
+            reason = "aiter custom_fused_ar_rms returned None"
 
-    if not use_1stage:
-        from vllm.distributed import get_tp_group
-
-        device_comm = get_tp_group().device_communicator
-        qr_comm = getattr(device_comm, "qr_comm", None)
-        hidden_dim = input_.shape[-1]
-        row_size = hidden_dim * input_.element_size()
-        fused_qr_rmsnorm_ok = (
-            qr_comm is not None
-            and not getattr(qr_comm, "disabled", True)
-            and hasattr(qr_comm, "should_quick_allreduce")
-            and qr_comm.should_quick_allreduce(input_)
-            and input_.shape == residual.shape
-            and input_.dtype in (torch.bfloat16, torch.float16)
-            and input_.dtype == residual.dtype
-            and input_.dtype == weight.dtype
-            and weight.dim() == 1
-            and weight.numel() == hidden_dim
-            and input_.numel() % hidden_dim == 0
-            and row_size > 0
-            and row_size <= 32 * KB
-            and (32 * KB) % row_size == 0
-        )
-        if fused_qr_rmsnorm_ok:
-            assert qr_comm is not None
-            aiter_qr_comm = _get_or_create_aiter_qr_rmsnorm_comm(device_comm)
-            if aiter_qr_comm is not None:
-                import aiter
-
-                ptr, _, cast_bf2half = aiter_qr_comm
-                quant_level = qr_comm._get_qr_quant_level(input_)
-                out = torch.empty_like(input_)
-                residual_out = torch.empty_like(residual)
-                aiter.qr_all_reduce_rmsnorm(
-                    ptr,
-                    input_,
-                    residual,
-                    residual_out,
-                    out,
-                    weight,
-                    epsilon,
-                    hidden_dim,
-                    quant_level,
-                    cast_bf2half,
-                )
-                return out, residual_out
-
-    result = ca.custom_fused_ar_rms(
-        input_,
-        residual,
-        weight,
-        epsilon,
-        use_1stage=use_1stage,
-        gemma_norm=gemma_norm,
+    logger.warning_once(
+        "rocm_aiter_fused_allreduce_rmsnorm falling back to explicit "
+        "all_reduce+norm: %s (one-shot)",
+        reason,
     )
-    assert result is not None
-    return result[0], result[1]
+    return _allreduce_add_rmsnorm_reference(
+        input_, residual, weight, epsilon, gemma_norm=gemma_norm
+    )
 
 
 def _rocm_aiter_fused_allreduce_rmsnorm_fake(
@@ -1249,6 +1323,94 @@ def _rocm_aiter_fused_allreduce_rmsnorm_fake(
     gemma_norm: bool = False,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     return torch.empty_like(input_), torch.empty_like(residual)
+
+
+def _rocm_aiter_fused_allreduce_rmsnorm_quant_impl(
+    input_: torch.Tensor,
+    residual: torch.Tensor,
+    weight: torch.Tensor,
+    epsilon: float,
+    quant_dtype: torch.dtype,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Fused AllReduce + add-RMSNorm + dynamic per-token quant, one kernel.
+
+    The one kernel replaces the w8a8 hot motif
+    ``all_reduce -> fused_add_rms_norm -> dynamic int8 quant`` (80 sites/step
+    on the qwen3.6-35b layers). Semantics: ``residual_out = input + residual``
+    (all-reduced ``input``), ``quant_out = quant(rms_norm(residual_out) * w)``,
+    ``scale_out[t] = absmax / qmax`` (dequant multiplier, one fp32 per token) --
+    the same convention as ``_C.rms_norm_dynamic_per_token_quant``.
+
+    Regime gate (decided at runtime, capture-static on shape/dtype/TP): the
+    fused path is taken only inside the AITER custom-allreduce **one-stage**
+    regime (<= 80 rows). Outside it -- or when the aiter build lacks the int8
+    epilogue, or the CA rejects the input -- the op silently falls back to the
+    exact chain it replaces (``tensor_model_parallel_all_reduce`` +
+    ``_C.rms_norm_dynamic_per_token_quant``), logged one-shot per reason. The
+    fallback deliberately keeps the normal all-reduce dispatch chain, so the
+    QuickReduce INT8 transport (the winning prefill regime, M >= 2048) is
+    preserved: the fusion never takes over that regime.
+    """
+    aiter_ar = rocm_aiter_ops.get_aiter_allreduce()
+    reason: str | None = None
+    if aiter_ar is None:
+        reason = "aiter allreduce is not initialized"
+    elif aiter_ar.disabled:
+        reason = "aiter custom allreduce is disabled"
+    elif quant_dtype != torch.int8:
+        reason = f"unsupported quant_dtype {quant_dtype}"
+    elif not aiter_ar.supports_per_token_int8_quant:
+        reason = "this aiter build lacks the int8 fused AR+RMS+quant epilogue"
+    elif not aiter_ar.use_1stage_fused_ar_rms(input_):
+        reason = "outside the one-stage regime (>80 rows or limits)"
+    elif not aiter_ar.should_custom_ar(input_):
+        reason = "aiter custom allreduce rejects the input (size/dtype gate)"
+    else:
+        result = aiter_ar.aiter_ca.custom_fused_ar_rms_quant(
+            input_,
+            residual,
+            weight.to(input_.dtype),
+            epsilon,
+            use_1stage=True,
+            quant_dtype=torch.int8,
+        )
+        if result is not None:
+            return result[0], result[1], result[2]
+        reason = "aiter custom_fused_ar_rms_quant returned None"
+
+    logger.warning_once(
+        "rocm_aiter_fused_allreduce_rmsnorm_quant falling back to explicit "
+        "all_reduce+norm+quant: %s (one-shot)",
+        reason,
+    )
+    from vllm.distributed import tensor_model_parallel_all_reduce
+
+    reduced = tensor_model_parallel_all_reduce(input_)
+    rows = reduced.numel() // reduced.shape[-1]
+    result_buf = torch.empty(
+        reduced.shape, dtype=quant_dtype, device=reduced.device
+    )
+    scale_buf = torch.empty((rows, 1), dtype=torch.float32, device=reduced.device)
+    res_io = residual.clone()
+    torch.ops._C.rms_norm_dynamic_per_token_quant(
+        result_buf, reduced, weight, scale_buf, epsilon, None, res_io
+    )
+    return result_buf, res_io, scale_buf
+
+
+def _rocm_aiter_fused_allreduce_rmsnorm_quant_fake(
+    input_: torch.Tensor,
+    residual: torch.Tensor,
+    weight: torch.Tensor,
+    epsilon: float,
+    quant_dtype: torch.dtype,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    hidden_dim = input_.shape[-1]
+    rows = input_.numel() // hidden_dim
+    quant_out = torch.empty(input_.shape, dtype=quant_dtype, device=input_.device)
+    residual_out = torch.empty_like(residual)
+    scale_out = torch.empty((rows, 1), dtype=torch.float32, device=input_.device)
+    return quant_out, residual_out, scale_out
 
 
 def _rocm_aiter_fused_allreduce_rmsnorm_quant_per_group_impl(
@@ -2995,6 +3157,12 @@ class rocm_aiter_ops:
             )
 
             direct_register_custom_op(
+                op_name="rocm_aiter_fused_allreduce_rmsnorm_quant",
+                op_func=_rocm_aiter_fused_allreduce_rmsnorm_quant_impl,
+                fake_impl=_rocm_aiter_fused_allreduce_rmsnorm_quant_fake,
+            )
+
+            direct_register_custom_op(
                 op_name="rocm_aiter_fused_allreduce_rmsnorm_quant_per_group",
                 op_func=(_rocm_aiter_fused_allreduce_rmsnorm_quant_per_group_impl),
                 fake_impl=(_rocm_aiter_fused_allreduce_rmsnorm_quant_per_group_fake),
@@ -3073,6 +3241,14 @@ class rocm_aiter_ops:
     @staticmethod
     def get_fused_allreduce_rmsnorm_op() -> OpOverload:
         return torch.ops.vllm.rocm_aiter_fused_allreduce_rmsnorm.default
+
+    @staticmethod
+    def get_fused_allreduce_rmsnorm_quant_op() -> OpOverload:
+        """Fused AllReduce + add-RMSNorm + per-token quant (int8 or fp8).
+
+        Used by the w8a8 int8 3-way motif in ``RocmAiterAllReduceFusionPass``.
+        """
+        return torch.ops.vllm.rocm_aiter_fused_allreduce_rmsnorm_quant.default
 
     @staticmethod
     def get_fused_allreduce_rmsnorm_quant_per_group_op() -> OpOverload:

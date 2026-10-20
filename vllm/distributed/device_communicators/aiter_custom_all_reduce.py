@@ -139,3 +139,63 @@ class AiterCustomAllreduce:
     @property
     def supports_per_group_quant(self) -> bool:
         return self.build_supports_per_group_quant()
+
+    @staticmethod
+    def build_supports_per_token_int8_quant() -> bool:
+        """True if this AITER build can quantize the fused AR+RMSNorm epilogue
+        to per-token symmetric int8 (``quant_dtype`` on
+        ``custom_fused_ar_rms_quant``).
+
+        Upstream AITER only emits FP8 e4m3 from that kernel; the int8 epilogue
+        is what the W8A8 (int8) activation chain needs. The pattern
+        registration in ``RocmAiterAllReduceFusionPass`` keys off this so vLLM
+        degrades to the unfused all_reduce + norm + quant chain on builds that
+        lack it (the FP8-only kernel would produce tensors the int8 linear
+        cannot consume).
+        """
+        import inspect
+
+        from aiter.dist.device_communicators.custom_all_reduce import (
+            CustomAllreduce as _AiterCustomAllreduce,
+        )
+
+        try:
+            params = inspect.signature(
+                _AiterCustomAllreduce.custom_fused_ar_rms_quant
+            ).parameters
+        except (TypeError, ValueError):
+            return False
+        return "quant_dtype" in params
+
+    @property
+    def supports_per_token_int8_quant(self) -> bool:
+        return self.build_supports_per_token_int8_quant()
+
+    @staticmethod
+    def build_supports_gemma_norm() -> bool:
+        """True if this AITER build's ``custom_fused_ar_rms`` understands the
+        ``gemma_norm`` flag (Gemma-style ``(1 + w)`` scaling inside the fused
+        kernel).
+
+        vLLM's fused-AR+RMS op forwards ``gemma_norm=`` unconditionally; AITER
+        builds without the parameter raise ``TypeError`` at the first fused
+        call. Callers probe this and take the explicit all_reduce + norm
+        fallback (which applies ``(1 + w)`` itself) instead of crashing.
+        """
+        import inspect
+
+        from aiter.dist.device_communicators.custom_all_reduce import (
+            CustomAllreduce as _AiterCustomAllreduce,
+        )
+
+        try:
+            params = inspect.signature(
+                _AiterCustomAllreduce.custom_fused_ar_rms
+            ).parameters
+        except (TypeError, ValueError):
+            return False
+        return "gemma_norm" in params
+
+    @property
+    def supports_gemma_norm(self) -> bool:
+        return self.build_supports_gemma_norm()

@@ -29,6 +29,7 @@ from vllm.model_executor.layers.quantization.utils.quant_utils import (
     QuantKey,
     ScaleDesc,
     kFp8StaticTensorSym,
+    kInt8DynamicTokenSym,
 )
 from vllm.platforms import current_platform
 from vllm.utils.torch_utils import (
@@ -42,7 +43,7 @@ from ..vllm_inductor_pass import (
     VllmPatternMatcherPass,
     VllmPatternReplacement,
 )
-from .matcher_utils import MatcherQuantFP8
+from .matcher_utils import MatcherQuantFP8, MatcherQuantInt8
 
 FP8_DTYPE = current_platform.fp8_dtype()
 
@@ -1267,6 +1268,142 @@ class AiterAllreduceFusedAddRMSNormOutputOnlyPattern(
         return _replacement
 
 
+class AiterAllreduceFusedAddRMSNormQuantInt8Pattern(BasePattern, VllmPatternReplacement):
+    """Fuse ``all_reduce -> fused_add_rms_norm -> per-token int8 quant`` into
+    a single AITER custom op.
+
+    The w8a8 (int8) hot motif: the normed post-AR activation is quantized for
+    the next (int8) linear, so per layer the chain is
+    ``[all_reduce] + [add-RMSNorm + int8 quant]`` = 2 kernels / 2 graph nodes
+    per site (the norm is already fused with the quant by
+    ``RMSNormQuantFusionPass``). This 3-way motif makes it **1 kernel / 1
+    node** per site.
+
+    The quant is matched via ``MatcherQuantInt8`` with the quant call's
+    ``result``/``scale`` allocations as *pattern inputs* (see
+    ``MatcherQuantInt8.forward_custom``): buffers are wildcards, so no shape
+    is baked into the pattern and every alloc provenance matches. The
+    replacement op allocates its own outputs and never writes those buffers.
+
+    Runtime regime (inside the op, capture-static): the fused kernel is only
+    used in the AITER custom-allreduce one-stage regime (<= 80 rows, i.e.
+    decode); outside it the op falls back -- documented, one-shot log -- to the
+    exact ``all_reduce + add-RMSNorm + int8 quant`` chain it replaces, which
+    keeps the normal all-reduce dispatch (and with it the QuickReduce INT8
+    transport of the prefill regime). FP8 output is deliberately not matched
+    here: the int8 linear cannot consume it.
+    """
+
+    def __init__(
+        self,
+        epsilon: float,
+        dtype: torch.dtype,
+        device: str | None,
+    ) -> None:
+        super().__init__(dtype, device)
+        self.epsilon = epsilon
+        self.FUSED_AR_RMS_QUANT_OP = (
+            rocm_aiter_ops.get_fused_allreduce_rmsnorm_quant_op()
+        )
+        self.quant_dtype = torch.int8
+        self.quant_matcher = MatcherQuantInt8(kInt8DynamicTokenSym)
+
+    def get_inputs(self) -> list[torch.Tensor]:
+        # residual, input, weight, result_buf, scale_buf
+        return [
+            self.empty(5, 16),
+            self.empty(5, 16),
+            self.empty(16),
+            *self.quant_matcher.buffer_examples(5, 16),
+        ]
+
+    @property
+    def pattern(self):
+        def _pattern(
+            residual: torch.Tensor,
+            input: torch.Tensor,
+            weight: torch.Tensor,
+            result_buf: torch.Tensor,
+            scale_buf: torch.Tensor,
+        ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+            allreduce_output = tensor_model_parallel_all_reduce(input)
+            rms, residual_out = vllm.ir.ops.fused_add_rms_norm(
+                allreduce_output, residual, weight, self.epsilon
+            )
+            result, scale = self.quant_matcher(
+                rms, result_buf=result_buf, scale_buf=scale_buf
+            )
+            return result, residual_out, scale
+
+        return _pattern
+
+    @property
+    def replacement(self):
+        def _replacement(
+            residual: torch.Tensor,
+            input: torch.Tensor,
+            weight: torch.Tensor,
+            result_buf: torch.Tensor,
+            scale_buf: torch.Tensor,
+        ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+            # weight is passed as-is (fp32 for Gemma-style ``(1 + w)`` norms):
+            # the op casts to the input dtype for the fused kernel and keeps
+            # the fp32 weight on its reference fallback, exactly like the
+            # chain this pattern replaces.
+            quant_out, residual_out, scale_out = self.FUSED_AR_RMS_QUANT_OP(
+                input_=input,
+                residual=residual,
+                weight=weight,
+                epsilon=self.epsilon,
+                quant_dtype=self.quant_dtype,
+            )
+            return quant_out, residual_out, scale_out
+
+        return _replacement
+
+
+class AiterAllreduceFusedAddRMSNormQuantInt8OutputOnlyPattern(
+    AiterAllreduceFusedAddRMSNormQuantInt8Pattern
+):
+    """int8 3-way variant for sites whose residual output is dead."""
+
+    @property
+    def pattern(self):
+        pattern = super().pattern
+
+        def _pattern(
+            residual: torch.Tensor,
+            input: torch.Tensor,
+            weight: torch.Tensor,
+            result_buf: torch.Tensor,
+            scale_buf: torch.Tensor,
+        ) -> tuple[torch.Tensor, torch.Tensor]:
+            result, _, scale = pattern(
+                residual, input, weight, result_buf, scale_buf
+            )
+            return result, scale
+
+        return _pattern
+
+    @property
+    def replacement(self):
+        replacement = super().replacement
+
+        def _replacement(
+            residual: torch.Tensor,
+            input: torch.Tensor,
+            weight: torch.Tensor,
+            result_buf: torch.Tensor,
+            scale_buf: torch.Tensor,
+        ) -> tuple[torch.Tensor, torch.Tensor]:
+            result, _, scale = replacement(
+                residual, input, weight, result_buf, scale_buf
+            )
+            return result, scale
+
+        return _replacement
+
+
 class AiterAllreduceFusedRMSNormGroupQuantFP8Pattern(
     BasePattern, VllmPatternReplacement
 ):
@@ -1602,13 +1739,44 @@ class RocmAiterAllReduceFusionPass(VllmFusionPatternMatcherPass):
                 "FP8 quant fusion."
             )
 
+        # The w8a8 (int8) 3-way motif needs the int8 quant epilogue of the
+        # fused AR+RMSNorm kernel (upstream AITER only emits FP8 there). On
+        # builds without it the site keeps its current unfused chain --
+        # correct, just 2 kernels instead of 1.
+        supports_per_token_int8_quant = ca_comm.supports_per_token_int8_quant
+        if not supports_per_token_int8_quant:
+            logger.warning_once(
+                "AITER AR+RMS+per-token-int8-quant fusion disabled: this "
+                "aiter build cannot quantize the fused AR+RMSNorm epilogue to "
+                "int8 (no 'quant_dtype' on custom_fused_ar_rms_quant). The "
+                "w8a8 all_reduce->norm->quant motif keeps its unfused chain."
+            )
+
         for epsilon in [1e-5, 1e-6]:
             # Quant-fused variants must register first so the pattern matcher
             # tries them before the AR+RMS-only variants. Otherwise the
             # AR+RMS-only fusion runs first and consumes the all_reduce node,
             # leaving the trailing quant op stranded as an unfused kernel.
             # Register larger subgraphs first (DeepSeek indexer fan-out, then
-            # quant-only AR+RMS+quant, then AR+RMS-only).
+            # quant-only AR+RMS+quant, then AR+RMS-only). The w8a8 int8 3-way
+            # is the most specific form of the AR+fused_add+quant motif, so it
+            # is registered before the FP8 per-group family as well.
+            if supports_per_token_int8_quant:
+                self.register(
+                    AiterAllreduceFusedAddRMSNormQuantInt8Pattern(
+                        epsilon,
+                        self.model_dtype,
+                        self.device,
+                    )
+                )
+                self.register(
+                    AiterAllreduceFusedAddRMSNormQuantInt8OutputOnlyPattern(
+                        epsilon,
+                        self.model_dtype,
+                        self.device,
+                    )
+                )
+
             if supports_per_group_quant:
                 self.register(
                     AiterAllreduceFusedAddRMSNormGroupQuantWithIndexerPattern(
