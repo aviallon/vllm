@@ -181,7 +181,13 @@ class PostGradPassManager(CustomGraphPass):  # type: ignore[misc]
             if self.pass_config.fuse_allreduce_rms:
                 if rocm_aiter_ops.is_enabled():
                     self.passes += [RocmAiterAllReduceFusionPass(config)]
-                else:
+                elif current_platform.is_cuda():
+                    # AllReduceFusionPass (FlashInfer/TRT-LLM) is imported for
+                    # CUDA only (see the import block above); registering it
+                    # unconditionally on ROCm raised NameError and killed the
+                    # engine whenever fuse_allreduce_rms was set without an
+                    # AITER backend. With no backend available the flag is a
+                    # documented no-op instead of a crash.
                     self.passes += [AllReduceFusionPass(config)]
 
             if enable_transformers_norm_canonicalization:
