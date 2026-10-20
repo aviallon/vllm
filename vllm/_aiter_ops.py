@@ -1359,13 +1359,19 @@ def _rocm_aiter_fused_allreduce_rmsnorm_quant_impl(
     """
     global _AR_RMS_QUANT_FUSED_LOGGED
     aiter_ar = rocm_aiter_ops.get_aiter_allreduce()
+    if quant_dtype != torch.int8:
+        # Contract violation (a pattern wired a non-int8 site), not a runtime
+        # regime: fail loud instead of quietly producing a different dtype
+        # than the fake/meta advertises.
+        raise ValueError(
+            "rocm_aiter_fused_allreduce_rmsnorm_quant: only per-token int8 "
+            f"output is supported, got {quant_dtype}"
+        )
     reason: str | None = None
     if aiter_ar is None:
         reason = "aiter allreduce is not initialized"
     elif aiter_ar.disabled:
         reason = "aiter custom allreduce is disabled"
-    elif quant_dtype != torch.int8:
-        reason = f"unsupported quant_dtype {quant_dtype}"
     elif not aiter_ar.supports_per_token_int8_quant:
         reason = "this aiter build lacks the int8 fused AR+RMS+quant epilogue"
     elif not aiter_ar.use_1stage_fused_ar_rms(input_):
@@ -1387,12 +1393,18 @@ def _rocm_aiter_fused_allreduce_rmsnorm_quant_impl(
             # (the fallback is correct in both cases -- see the docstring).
             if not _AR_RMS_QUANT_FUSED_LOGGED:
                 _AR_RMS_QUANT_FUSED_LOGGED = True
+                assert result[0].dtype == torch.int8 and result[2].dtype == torch.float32, (
+                    "fused AR+RMS+quant returned unexpected dtypes "
+                    f"({result[0].dtype}, {result[2].dtype})"
+                )
                 logger.info(
                     "rocm_aiter_fused_allreduce_rmsnorm_quant: fused "
                     "one-stage int8 path ACTIVE (one-shot; shape=%s)",
                     tuple(input_.shape),
                 )
-            return result[0], result[1], result[2]
+            # (rows, 1) in every rank: the fake and the fallback flatten the
+            # scale that way, and the aiter kernel writes one float per row.
+            return result[0], result[1], result[2].reshape(-1, 1)
         reason = "aiter custom_fused_ar_rms_quant returned None"
 
     logger.warning_once(
@@ -3176,6 +3188,15 @@ class rocm_aiter_ops:
             direct_register_custom_op(
                 op_name="rocm_aiter_fused_allreduce_rmsnorm_quant",
                 op_func=_rocm_aiter_fused_allreduce_rmsnorm_quant_impl,
+                # Registered PURE and MUST stay pure: it contains the
+                # all-reduce collective, so an in-place touch of any input
+                # would silently corrupt under functionalization (and a DCE
+                # dropping dead outputs would desync the ranks -- the pattern
+                # only ever replaces sites whose outputs are consumed).
+                # Invariant: neither path mutates input_/residual/weight (the
+                # fallback clones residual before handing it to the mutating
+                # _C op).
+                mutates_args=[],
                 fake_impl=_rocm_aiter_fused_allreduce_rmsnorm_quant_fake,
             )
 
