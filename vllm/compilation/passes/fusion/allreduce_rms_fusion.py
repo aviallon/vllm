@@ -100,8 +100,7 @@ def _norm_output_not_int8_quant(match: pm.Match) -> bool:
                     if producer is node:
                         return False
                 if user.target is operator.getitem or (
-                    isinstance(user.target, torch.ops.OpOverload)
-                    and op_base_name(user.target) in _NOOP_FORWARD
+                    op_base_name(user.target) in _NOOP_FORWARD
                 ):
                     frontier.append(user)
     return True
