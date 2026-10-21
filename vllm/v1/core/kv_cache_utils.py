@@ -1929,6 +1929,14 @@ def _draft_pool_num_blocks(
     # Block ids are shared across drafter groups (they overlay per id), so a
     # request costs per_request_blocks ids, each costing the widest group's
     # bytes -- not the sum of its own pages.
+    #
+    # 25% headroom over the computed per-request cost: the admission estimate
+    # (max_admission_blocks_per_request) under-counted the blocks a request
+    # really touches at K=8 by ~7% (observed: a capture writing ~198 block ids
+    # into a pool sized for 185 walked out of the view and page-faulted the
+    # engine). The budget is capped at a quarter of available memory anyway, so
+    # the headroom is free unless memory is tight.
+    per_request_blocks += -(-per_request_blocks // 4)
     budget = min(
         max_drafting_batch * per_request_blocks * draft_bytes_per_block,
         available_memory // 4,
