@@ -1329,44 +1329,70 @@ def _rocm_aiter_fused_allreduce_rmsnorm_fake(
 
 
 _AR_RMS_QUANT_FUSED_LOGGED = False
+_AR_RMS_QUANT_WEIGHT_CASTS: dict[tuple[int, torch.dtype], tuple[torch.Tensor, torch.Tensor]] = {}
+
+
+def _cast_weight_for_fused_ar(weight: torch.Tensor, dtype: torch.dtype) -> torch.Tensor:
+    """Cast a norm weight once per (tensor, dtype), not once per call.
+
+    The op runs inside a captured graph: a ``weight.to(dtype)`` inside the
+    impl is captured as one cast KERNEL per site per step (80/step on this
+    model), which would eat the node-count gain the fusion exists for. Norm
+    weights are process-lifetime constants, so memoise the cast; retaining the
+    original tensor keeps ``id(weight)`` valid and the identity check guards
+    against id reuse.
+    """
+    if weight.dtype == dtype:
+        return weight
+    key = (id(weight), dtype)
+    hit = _AR_RMS_QUANT_WEIGHT_CASTS.get(key)
+    if hit is not None and hit[0] is weight:
+        return hit[1]
+    cast = weight.to(dtype)
+    _AR_RMS_QUANT_WEIGHT_CASTS[key] = (weight, cast)
+    return cast
 
 
 def _rocm_aiter_fused_allreduce_rmsnorm_quant_impl(
-    input_: torch.Tensor,
-    residual: torch.Tensor,
+    result: torch.Tensor,
+    input: torch.Tensor,
     weight: torch.Tensor,
+    scale: torch.Tensor,
     epsilon: float,
-    quant_dtype: torch.dtype,
-) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Fused AllReduce + add-RMSNorm + dynamic per-token quant, one kernel.
+    scale_ub: torch.Tensor | None,
+    residual: torch.Tensor,
+) -> None:
+    """Fused AllReduce + add-RMSNorm + dynamic per-token int8 quant, one kernel.
 
-    The one kernel replaces the w8a8 hot motif
-    ``all_reduce -> fused_add_rms_norm -> dynamic int8 quant`` (80 sites/step
-    on the qwen3.6-35b layers). Semantics: ``residual_out = input + residual``
-    (all-reduced ``input``), ``quant_out = quant(rms_norm(residual_out) * w)``,
-    ``scale_out[t] = absmax / qmax`` (dequant multiplier, one fp32 per token) --
-    the same convention as ``_C.rms_norm_dynamic_per_token_quant``.
+    Schema mirrors ``_C.rms_norm_dynamic_per_token_quant`` exactly (mutable
+    ``result``/``scale`` buffers plus in/out ``residual``), so the pattern's
+    replacement is the same shape as the reference int8 norm->quant pattern
+    and torch's auto_functionalize machinery handles residual aliasing the
+    same way for both. The difference: ``input`` here is the PRE-all-reduce
+    partial sum -- the op performs the all-reduce itself.
 
-    Regime gate (decided at runtime, capture-static on shape/dtype/TP): the
-    fused path is taken only inside the AITER custom-allreduce **one-stage**
-    regime (<= 80 rows). Outside it -- or when the aiter build lacks the int8
-    epilogue, or the CA rejects the input -- the op silently falls back to the
-    exact chain it replaces (``tensor_model_parallel_all_reduce`` +
-    ``_C.rms_norm_dynamic_per_token_quant``), logged one-shot per reason. The
-    fallback deliberately keeps the normal all-reduce dispatch chain, so the
-    QuickReduce INT8 transport (the winning prefill regime, M >= 2048) is
-    preserved: the fusion never takes over that regime.
+    Runtime regime (capture-static): the fused kernel is taken only in the
+    AITER custom-allreduce one-stage regime (<= 80 rows). Outside it -- or if
+    the aiter build lacks the int8 epilogue, or CA rejects the input -- the op
+    falls back (documented, one-shot warning naming the reason) to the EXACT
+    chain it replaces: ``tensor_model_parallel_all_reduce`` +
+    ``_C.rms_norm_dynamic_per_token_quant`` writing the same buffers, which
+    keeps the normal all-reduce dispatch (and with it the QuickReduce INT8
+    transport of the prefill regime) and costs nothing over the unfused graph.
+
+    Fused-path aliasing note: the kernel reads ``residual[i]`` before writing
+    ``residual_out[i]``, so ``res_out=residual`` is element-wise safe and the
+    fused path writes all three buffers in place -- no extra kernels.
     """
     global _AR_RMS_QUANT_FUSED_LOGGED
-    aiter_ar = rocm_aiter_ops.get_aiter_allreduce()
-    if quant_dtype != torch.int8:
+    if result.dtype != torch.int8:
         # Contract violation (a pattern wired a non-int8 site), not a runtime
-        # regime: fail loud instead of quietly producing a different dtype
-        # than the fake/meta advertises.
+        # regime: fail loud rather than quietly produce a different dtype.
         raise ValueError(
             "rocm_aiter_fused_allreduce_rmsnorm_quant: only per-token int8 "
-            f"output is supported, got {quant_dtype}"
+            f"output is supported, got result dtype {result.dtype}"
         )
+    aiter_ar = rocm_aiter_ops.get_aiter_allreduce()
     reason: str | None = None
     if aiter_ar is None:
         reason = "aiter allreduce is not initialized"
@@ -1374,38 +1400,41 @@ def _rocm_aiter_fused_allreduce_rmsnorm_quant_impl(
         reason = "aiter custom allreduce is disabled"
     elif not aiter_ar.supports_per_token_int8_quant:
         reason = "this aiter build lacks the int8 fused AR+RMS+quant epilogue"
-    elif not aiter_ar.use_1stage_fused_ar_rms(input_):
+    elif not aiter_ar.use_1stage_fused_ar_rms(input):
         reason = "outside the one-stage regime (>80 rows or limits)"
-    elif not aiter_ar.should_custom_ar(input_):
+    elif not aiter_ar.should_custom_ar(input):
         reason = "aiter custom allreduce rejects the input (size/dtype gate)"
     else:
-        result = aiter_ar.aiter_ca.custom_fused_ar_rms_quant(
-            input_,
+        out = aiter_ar.aiter_ca.fused_ar_rms(
+            input,
             residual,
-            weight.to(input_.dtype),
-            epsilon,
+            res_out=residual,
+            out=result,
+            scale_out=scale,
+            w=_cast_weight_for_fused_ar(weight, input.dtype),
+            eps=epsilon,
+            registered=torch.cuda.is_current_stream_capturing(),
             use_1stage=True,
+            post_per_token_quant=True,
             quant_dtype=torch.int8,
         )
-        if result is not None:
+        if out is not None:
             # Positive proof-of-branching: this one-shot line is the only way
             # to tell "the fused kernel ran" from "the fallback silently ran"
             # (the fallback is correct in both cases -- see the docstring).
             if not _AR_RMS_QUANT_FUSED_LOGGED:
                 _AR_RMS_QUANT_FUSED_LOGGED = True
-                assert result[0].dtype == torch.int8 and result[2].dtype == torch.float32, (
-                    "fused AR+RMS+quant returned unexpected dtypes "
-                    f"({result[0].dtype}, {result[2].dtype})"
+                assert result.dtype == torch.int8 and scale.dtype == torch.float32, (
+                    "fused AR+RMS+quant wrote unexpected dtypes "
+                    f"({result.dtype}, {scale.dtype})"
                 )
                 logger.info(
                     "rocm_aiter_fused_allreduce_rmsnorm_quant: fused "
                     "one-stage int8 path ACTIVE (one-shot; shape=%s)",
-                    tuple(input_.shape),
+                    tuple(input.shape),
                 )
-            # (rows, 1) in every rank: the fake and the fallback flatten the
-            # scale that way, and the aiter kernel writes one float per row.
-            return result[0], result[1], result[2].reshape(-1, 1)
-        reason = "aiter custom_fused_ar_rms_quant returned None"
+            return
+        reason = "aiter fused_ar_rms returned None"
 
     logger.warning_once(
         "rocm_aiter_fused_allreduce_rmsnorm_quant falling back to explicit "
@@ -1414,32 +1443,23 @@ def _rocm_aiter_fused_allreduce_rmsnorm_quant_impl(
     )
     from vllm.distributed import tensor_model_parallel_all_reduce
 
-    reduced = tensor_model_parallel_all_reduce(input_)
-    rows = reduced.numel() // reduced.shape[-1]
-    result_buf = torch.empty(
-        reduced.shape, dtype=quant_dtype, device=reduced.device
-    )
-    scale_buf = torch.empty((rows, 1), dtype=torch.float32, device=reduced.device)
-    res_io = residual.clone()
+    reduced = tensor_model_parallel_all_reduce(input)
     torch.ops._C.rms_norm_dynamic_per_token_quant(
-        result_buf, reduced, weight, scale_buf, epsilon, None, res_io
+        result, reduced, weight, scale, epsilon, None, residual
     )
-    return result_buf, res_io, scale_buf
 
 
 def _rocm_aiter_fused_allreduce_rmsnorm_quant_fake(
-    input_: torch.Tensor,
-    residual: torch.Tensor,
+    result: torch.Tensor,
+    input: torch.Tensor,
     weight: torch.Tensor,
+    scale: torch.Tensor,
     epsilon: float,
-    quant_dtype: torch.dtype,
-) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    hidden_dim = input_.shape[-1]
-    rows = input_.numel() // hidden_dim
-    quant_out = torch.empty(input_.shape, dtype=quant_dtype, device=input_.device)
-    residual_out = torch.empty_like(residual)
-    scale_out = torch.empty((rows, 1), dtype=torch.float32, device=input_.device)
-    return quant_out, residual_out, scale_out
+    scale_ub: torch.Tensor | None,
+    residual: torch.Tensor,
+) -> None:
+    # Mutating op: the buffers carry the metas, nothing to return.
+    return None
 
 
 def _rocm_aiter_fused_allreduce_rmsnorm_quant_per_group_impl(
@@ -3188,15 +3208,13 @@ class rocm_aiter_ops:
             direct_register_custom_op(
                 op_name="rocm_aiter_fused_allreduce_rmsnorm_quant",
                 op_func=_rocm_aiter_fused_allreduce_rmsnorm_quant_impl,
-                # Registered PURE and MUST stay pure: it contains the
-                # all-reduce collective, so an in-place touch of any input
-                # would silently corrupt under functionalization (and a DCE
-                # dropping dead outputs would desync the ranks -- the pattern
-                # only ever replaces sites whose outputs are consumed).
-                # Invariant: neither path mutates input_/residual/weight (the
-                # fallback clones residual before handing it to the mutating
-                # _C op).
-                mutates_args=[],
+                # Schema mirrors _C.rms_norm_dynamic_per_token_quant (mutable
+                # result/scale buffers + in/out residual) so torch's
+                # auto_functionalize machinery treats the two identically.
+                # Neither path mutates anything else (input/weight are read
+                # only -- the fallback clones nothing and the fused kernel's
+                # residual read precedes its write per element).
+                mutates_args=["result", "scale", "residual"],
                 fake_impl=_rocm_aiter_fused_allreduce_rmsnorm_quant_fake,
             )
 

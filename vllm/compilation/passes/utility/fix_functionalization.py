@@ -104,6 +104,16 @@ class FixFunctionalizationPass(VllmInductorPass):
             elif at_target == torch.ops._C.rms_norm_dynamic_per_token_quant.default:  # noqa: E501
                 mutated_args = {1: "result", 2: "scale", 3: "residual"}
                 self.defunctionalize(graph, node, mutated_args)
+            elif (
+                hasattr(torch.ops.vllm, "rocm_aiter_fused_allreduce_rmsnorm_quant")
+                and at_target
+                == torch.ops.vllm.rocm_aiter_fused_allreduce_rmsnorm_quant.default
+            ):
+                # Same mutation shape as _C.rms_norm_dynamic_per_token_quant
+                # (mutable result/scale buffers + in/out residual):
+                # defunctionalize it the same way.
+                mutated_args = {1: "result", 2: "scale", 3: "residual"}
+                self.defunctionalize(graph, node, mutated_args)
             elif at_target in [
                 torch.ops._C.rms_norm.default,
                 torch.ops._C.rms_norm_static_fp8_quant.default,

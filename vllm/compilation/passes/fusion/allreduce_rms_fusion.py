@@ -1347,20 +1347,24 @@ class AiterAllreduceFusedAddRMSNormQuantInt8Pattern(BasePattern, VllmPatternRepl
             result_buf: torch.Tensor,
             scale_buf: torch.Tensor,
         ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-            # No weight-dtype guard here (unlike the FlashInfer patterns'
-            # _norm_input_weight_dtype_match): Gemma-style sites carry an fp32
-            # ``(1 + w)`` weight and must match. The op handles both forms --
-            # it casts to the input dtype for the fused kernel and keeps the
-            # fp32 weight on its reference fallback, exactly like the chain
-            # this pattern replaces.
-            quant_out, residual_out, scale_out = self.FUSED_AR_RMS_QUANT_OP(
-                input_=input,
-                residual=residual,
+            # Mirrors FusedAddRMSNormDynamicQuantPattern._register_int8
+            # exactly: the op writes the alloc buffers and the in/out
+            # residual, and the weight is passed as-is (fp32 for Gemma-style
+            # ``(1 + w)`` norms -- no dtype guard on this pattern; the op
+            # memo-casts it for the fused kernel and keeps fp32 on its
+            # reference fallback).
+            at = auto_functionalized(
+                self.FUSED_AR_RMS_QUANT_OP,
+                result=result_buf,
+                input=input,
                 weight=weight,
+                scale=scale_buf,
                 epsilon=self.epsilon,
-                quant_dtype=self.quant_dtype,
+                scale_ub=None,
+                residual=residual,
             )
-            return quant_out, residual_out, scale_out
+            # Schema-indexed mutable order: result, scale, residual.
+            return at[1], at[3], at[2]
 
         return _replacement
 
