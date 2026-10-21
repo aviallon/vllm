@@ -676,6 +676,18 @@ class GPUModelRunner(LoRAModelRunnerMixin):
             additional_attn_cg_support=additional_attn_cg_support,
         )
 
+        # Blocks addressable in each group's pool (a drafter's private pool is
+        # smaller than the target's): dummy block ids must stay inside them.
+        group_pool_blocks = []
+        for group in self.kv_cache_config.kv_cache_groups:
+            layer_name = group.layer_names[0]
+            tensor = next(
+                t
+                for t in self.kv_cache_config.kv_cache_tensors
+                if layer_name in t.layers
+            )
+            group_pool_blocks.append(self.kv_cache_config.num_blocks_of(tensor))
+
         self.block_tables = BlockTables(
             block_sizes=block_sizes,
             max_num_reqs=self.max_num_reqs,
@@ -688,6 +700,7 @@ class GPUModelRunner(LoRAModelRunnerMixin):
             cp_size=self.dcp_size,
             cp_rank=self.dcp_rank,
             cp_interleave=self.cp_interleave,
+            num_blocks_per_pool=group_pool_blocks,
         )
         self.pcp_manager = pcp.maybe_build_pcp_manager(
             self.vllm_config,

@@ -31,6 +31,7 @@ class BlockTables:
         cp_interleave: int = 1,
         slot_mapping_enabled: list[bool] | None = None,
         dcp_sharded: list[bool] | None = None,
+        num_blocks_per_pool: list[int] | None = None,
     ):
         self.block_sizes = block_sizes
         self.kernel_block_sizes = kernel_block_sizes
@@ -56,6 +57,16 @@ class BlockTables:
         self.blocks_per_kv_block = [
             bs // kbs for bs, kbs in zip(block_sizes, kernel_block_sizes)
         ]
+        # Blocks addressable in each group's own pool. A drafter's private pool
+        # is much smaller than the target's, and every block id staged into a
+        # group's table must stay inside THAT pool: an id past it addresses past
+        # the group's layer views and writes land on whatever follows -- with
+        # the weights mmap read-only there, a GPU page fault.
+        self.num_blocks_per_pool = (
+            list(num_blocks_per_pool)
+            if num_blocks_per_pool is not None
+            else None
+        )
 
         # num_kv_cache_groups x [max_num_reqs, max_num_blocks]
         self.block_tables: list[StagedWriteTensor] = []
