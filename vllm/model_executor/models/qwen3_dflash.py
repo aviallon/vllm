@@ -410,6 +410,23 @@ class DFlashQwen3DecoderLayer(nn.Module):
 
 
 @support_torch_compile
+
+def _diag_flush(tag: str) -> None:
+    """Diagnostics: pin asynchronous GPU faults to a single op (opt-in)."""
+    import os as _os
+
+    import torch as _torch
+
+    if _os.environ.get("VLLM_DFLASH_DIAG", "0") != "on":
+        return
+    if _torch.cuda.is_current_stream_capturing():
+        return
+    _torch.cuda.synchronize()
+    from vllm.logger import init_logger as _il
+
+    _il(__name__).info("gpu-flush-ok: precompute/%s", tag)
+
+
 class DFlashQwen3Model(nn.Module):
     decoder_layer_cls = DFlashQwen3DecoderLayer
 
@@ -612,10 +629,12 @@ class DFlashQwen3Model(nn.Module):
             self._hidden_norm_weight,
             self._rms_norm_eps,
         )
+        _diag_flush("rms_norm-hidden")
         if self._fused_kv_weight is not None:
             all_kv_flat = F.linear(
                 normed_context_states, self._fused_kv_weight, self._fused_kv_bias
             )
+            _diag_flush("linear-kv")
             all_kv = all_kv_flat.view(num_ctx, num_layers, 2, num_kv_heads, head_dim)
         else:
             layer_kv = []
@@ -632,6 +651,7 @@ class DFlashQwen3Model(nn.Module):
         # layer-major layout. Result: [2, L, num_ctx, nkv, hd] contiguous.
         # Indexing dim-0 gives contiguous [L, num_ctx, nkv, hd] for K and V.
         all_kv = all_kv.permute(2, 1, 0, 3, 4).contiguous()
+        _diag_flush("permute-contiguous")
         all_k = all_kv[0]  # [L, num_ctx, nkv, hd], contiguous
         all_v = all_kv[1]  # [L, num_ctx, nkv, hd], contiguous
         return all_k, all_v
@@ -646,6 +666,7 @@ class DFlashQwen3Model(nn.Module):
             self._k_norm_weights,
             self._rms_norm_eps,
         )
+        _diag_flush("rms_norm-k")
         return all_k_normed
 
     def precompute_and_store_context_kv(
@@ -698,6 +719,7 @@ class DFlashQwen3Model(nn.Module):
             cos_sin_cache,
             self._rope_is_neox,
         )
+        _diag_flush("rope")
 
         if context_slot_mapping is None:
             return
@@ -705,6 +727,7 @@ class DFlashQwen3Model(nn.Module):
         v_scale = getattr(self.layers[0].self_attn, "v_scale", None)
         if v_scale is not None:
             all_v.mul_(v_scale)
+        _diag_flush("vmul")
 
         # --- Per-layer cache insert ---
         all_k_final = all_k_flat.view(L, num_ctx, nkv, hd)
