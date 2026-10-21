@@ -867,6 +867,21 @@ class Worker(WorkerBase):
             self.model_runner._init_kv_zero_meta()
 
     @instrument(span_name="Warmup (GPU)")
+    def _flush_gpu(self, tag: str) -> None:
+        """Pin asynchronous GPU faults to a startup phase (diagnostics).
+
+        GPU memory faults are reported asynchronously; a barrier makes the
+        process die within the phase that launched the bad kernel, so the
+        last "gpu-flush-ok" line names it. Skipped while a stream is
+        capturing (a synchronize there aborts the capture).
+        """
+        if os.environ.get("VLLM_DFLASH_DIAG", "0") != "on":
+            return
+        if torch.cuda.is_current_stream_capturing():
+            return
+        torch.accelerator.synchronize(self.device)
+        logger.info("gpu-flush-ok: %s", tag)
+
     def compile_or_warm_up_model(self) -> CompilationTimes:
         warmup_sizes: list[int] = []
 
@@ -925,19 +940,6 @@ class Worker(WorkerBase):
             with self._get_cudagraph_capture_context():
                 cuda_graph_memory_bytes = self.model_runner.capture_model()
             self._flush_gpu("post-capture")
-
-    def _flush_gpu(self, tag: str) -> None:
-        """Pin asynchronous GPU faults to a startup phase (diagnostics).
-
-        GPU memory faults are reported asynchronously; a barrier makes the
-        process die within the phase that launched the bad kernel, so the
-        last "gpu-flush-ok" line names it. Skipped while a stream is
-        capturing (a synchronize there aborts the capture).
-        """
-        if torch.cuda.is_current_stream_capturing():
-            return
-        torch.accelerator.synchronize(self.device)
-        logger.info("gpu-flush-ok: %s", tag)
 
         # Compare actual vs estimated CUDA graph memory (if we did profiling)
         if (

@@ -730,7 +730,7 @@ class DFlashQwen3Model(nn.Module):
         from vllm.logger import init_logger as _il
 
         if (
-            _os.environ.get("VLLM_DFLASH_DIAG", "1") != "off"
+            _os.environ.get("VLLM_DFLASH_DIAG", "0") == "on"
             and not _torch.cuda.is_current_stream_capturing()
         ):
             _torch.cuda.synchronize()

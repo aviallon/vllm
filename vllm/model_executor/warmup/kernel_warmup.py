@@ -11,6 +11,8 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import os
+
 import torch
 
 import vllm.envs as envs
@@ -63,6 +65,8 @@ def _flush_phase(tag: str, device) -> None:
     the phase that launched the bad kernel. Skipped while a stream is
     capturing (a synchronize there aborts the capture).
     """
+    if os.environ.get("VLLM_DFLASH_DIAG", "0") != "on":
+        return
     if torch.cuda.is_current_stream_capturing():
         return
     torch.accelerator.synchronize(device)

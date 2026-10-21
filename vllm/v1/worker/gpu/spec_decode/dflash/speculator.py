@@ -41,7 +41,7 @@ def _dbg_flush(tag: str, device) -> None:
     Set VLLM_DFLASH_DIAG=off to disable entirely (e.g. to re-expose a race
     the barriers may mask).
     """
-    if os.environ.get("VLLM_DFLASH_DIAG", "1") == "off":
+    if os.environ.get("VLLM_DFLASH_DIAG", "0") != "on":
         return
     if torch.cuda.is_current_stream_capturing():
         return
