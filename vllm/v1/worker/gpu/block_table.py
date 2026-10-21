@@ -67,6 +67,9 @@ class BlockTables:
             if num_blocks_per_pool is not None
             else None
         )
+        self.has_draft_group = self.num_blocks_per_pool is not None and any(
+            b != self.num_blocks_per_pool[0] for b in self.num_blocks_per_pool
+        )
 
         # num_kv_cache_groups x [max_num_reqs, max_num_blocks]
         self.block_tables: list[StagedWriteTensor] = []

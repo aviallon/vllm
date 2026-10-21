@@ -253,6 +253,14 @@ def set_dummy_context(
 
     seq_len = context_len + query_len
     per_pool = getattr(block_tables, "num_blocks_per_pool", None)
+    if per_pool is None and getattr(block_tables, "has_draft_group", False):
+        # A drafter's private pool needs the per-group bound: the global one
+        # hands its groups target-space ids and page-faults the engine.
+        raise RuntimeError(
+            "BlockTables.num_blocks_per_pool is required when a drafter "
+            "private pool exists; a global bound hands drafter groups "
+            "target-space ids and page-faults the engine"
+        )
     for gid, (block_table, block_size, bpk) in enumerate(
         zip(
             input_block_tables,

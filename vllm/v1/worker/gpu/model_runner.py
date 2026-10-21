@@ -678,15 +678,26 @@ class GPUModelRunner(LoRAModelRunnerMixin):
 
         # Blocks addressable in each group's pool (a drafter's private pool is
         # smaller than the target's): dummy block ids must stay inside them.
+        layer_pool_blocks: dict[str, int] = {}
+        for tensor in self.kv_cache_config.kv_cache_tensors:
+            per_tensor = self.kv_cache_config.num_blocks_of(tensor)
+            for layer_name in tensor.layers:
+                layer_pool_blocks[layer_name] = per_tensor
         group_pool_blocks = []
         for group in self.kv_cache_config.kv_cache_groups:
+            if not group.layer_names:
+                raise RuntimeError(
+                    "KV cache group with no layers cannot be mapped to a pool "
+                    f"size (group_id={group.kv_cache_group_id})"
+                )
             layer_name = group.layer_names[0]
-            tensor = next(
-                t
-                for t in self.kv_cache_config.kv_cache_tensors
-                if layer_name in t.layers
-            )
-            group_pool_blocks.append(self.kv_cache_config.num_blocks_of(tensor))
+            if layer_name not in layer_pool_blocks:
+                raise RuntimeError(
+                    f"Layer {layer_name!r} of KV cache group "
+                    f"{group.kv_cache_group_id} is not carried by any KV cache "
+                    "tensor, so its pool size cannot be determined"
+                )
+            group_pool_blocks.append(layer_pool_blocks[layer_name])
 
         self.block_tables = BlockTables(
             block_sizes=block_sizes,
