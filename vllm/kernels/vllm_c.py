@@ -14,10 +14,20 @@ IS_ROCM = current_platform.is_rocm()
 """ROCm needs shape normalization before calling some vLLM C kernels."""
 GPGPU_DEVICE = CUDA_ALIKE or current_platform.is_xpu()
 
-rms_no_var_size = lambda x, weight, epsilon, variance_size=None: (
-    variance_size is None and (weight is None or weight.dtype == x.dtype)
+_weight_ok = lambda x, weight: weight is None or weight.dtype == x.dtype or (
+    # Mixed-dtype extension (same class as rms_norm_dynamic_per_token_quant):
+    # an fp32 weight with a bf16/fp16 activation is cast to the activation
+    # dtype before the kernel call (the Gemma-style ``weight.float() + 1.0``
+    # sites of the w8a8 qwen3.6 models carry fp32 weights). The cast is RNE
+    # like any .to(), and inductor folds it into the weight pointwise chain.
+    weight.dtype == torch.float32
+    and x.dtype in (torch.bfloat16, torch.float16)
 )
-"""vLLM kernel requires no variance_size override and matching input/weight dtype."""
+rms_no_var_size = lambda x, weight, epsilon, variance_size=None: (
+    variance_size is None and _weight_ok(x, weight)
+)
+"""vLLM kernel requires no variance_size override; the weight may be the input
+dtype or an fp32 Gemma-style weight (cast to the input dtype before the call)."""
 
 
 @ir.ops.rms_norm.register_impl(
@@ -27,6 +37,8 @@ def rms_norm(
     x: Tensor, weight: Tensor | None, epsilon: float, variance_size: int | None = None
 ) -> Tensor:
     assert variance_size is None
+    if weight is not None and weight.dtype != x.dtype:
+        weight = weight.to(x.dtype)
     # ROCm's vLLM C RMSNorm kernel operates on contiguous 2D tensors.
     # Higher-rank callers still normalize over the last dimension, so flatten
     # all leading dims. reshape handles strided views from q/k/v splits.
@@ -45,10 +57,10 @@ def rms_norm(
 
 
 rms_add_no_var_size = lambda x, x_residual, weight, epsilon, variance_size=None: (
-    variance_size is None and (weight is None or weight.dtype == x.dtype)
+    variance_size is None and _weight_ok(x, weight)
 )
-"""vLLM Kernel does not support variance_size parameter and requires
-matching input/weight dtype."""
+"""vLLM Kernel does not support variance_size parameter; the weight may be the
+input dtype or an fp32 Gemma-style weight (cast to the input dtype first)."""
 
 
 @ir.ops.fused_add_rms_norm.register_impl(
@@ -65,6 +77,8 @@ def fused_add_rms_norm(
     variance_size: int | None = None,
 ) -> tuple[Tensor, Tensor]:
     assert variance_size is None
+    if weight is not None and weight.dtype != x.dtype:
+        weight = weight.to(x.dtype)
     if IS_ROCM and (not x.is_contiguous() or not x_residual.is_contiguous()):
         output, residual = ir.ops.fused_add_rms_norm.impls["native"].impl_fn(
             x, x_residual, weight, epsilon

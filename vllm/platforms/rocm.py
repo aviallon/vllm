@@ -1244,6 +1244,13 @@ class RocmPlatform(Platform):
         cc = vllm_config.compilation_config
         using_inductor = cc.backend == "inductor" and cc.mode != CompilationMode.NONE
         default = ["native"] if using_inductor else ["vllm_c", "native"]
+        # VLLM_ROCM_NORM_KERNEL_PATH=1 forces the kernel path for the norm IR
+        # ops even when inductor compiles (the 3-way AR+RMS+quant campaign:
+        # the fused kernel's parity target is the _C kernel chain, and the
+        # native/inductor path is bit-exact only against inductor's own
+        # reduction order). Default off = historical behaviour.
+        if envs.VLLM_ROCM_NORM_KERNEL_PATH:
+            default = ["vllm_c", "native"]
 
         #  Aiter rms norm perform best when CUDA Graph capture is enabled.
         # TODO(luka/TJ) remove env vars completely
