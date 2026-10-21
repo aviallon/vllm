@@ -1803,9 +1803,22 @@ def get_kv_cache_config_from_groups(
     draft_num_blocks = 0
     draft_region_start = 0
     if draft_groups:
-        draft_num_blocks = _draft_pool_num_blocks(
-            vllm_config, draft_groups, draft_bytes_per_block, available_memory
+        override = getattr(
+            vllm_config.cache_config, "num_gpu_blocks_override", None
         )
+        if override and available_memory <= 0:
+            # The graph-capture memory profile allocates a MINIMAL KV cache:
+            # available_memory is 0 on purpose and the target pool is capped to
+            # `num_gpu_blocks_override` blocks. The drafter's private pool must
+            # follow the same cap: sizing it from the zero budget silently fell
+            # through to a 1-block pool, whose view the capture's block ids
+            # walked straight out of -- the GPU page fault ("write to a
+            # read-only page") that killed every DFlash startup.
+            draft_num_blocks = max(int(override), 1)
+        else:
+            draft_num_blocks = _draft_pool_num_blocks(
+                vllm_config, draft_groups, draft_bytes_per_block, available_memory
+            )
     num_blocks = 0
     if target_groups:
         num_blocks = (available_memory - draft_num_blocks * draft_bytes_per_block) // bytes_per_block
