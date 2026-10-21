@@ -1458,6 +1458,11 @@ class NixlBaseConnectorWorker:
 
         registration_ranges: dict[tuple[int, str], tuple[int, int, int]] = {}
         region_mem_types: list[str] = []
+        # Which pool each region's block ids index: the drafter's groups alias
+        # each other at one base address, so region_group_ids collapses to
+        # _SHARED_REGION_GROUP_ID for them and cannot say which pool they are
+        # from. Distinct pools never share a base address.
+        region_pool_draft: list[bool] = []
         seen_base_addresses: list[int] = []
         self._ssm_region_indices = []
         self._scratch_region_indices = []
@@ -1731,6 +1736,9 @@ class NixlBaseConnectorWorker:
                         self.region_num_blocks[region_index] = num_blocks
                     if self.region_group_ids[region_index] != group_id:
                         self.region_group_ids[region_index] = _SHARED_REGION_GROUP_ID
+                    region_pool_draft[region_index] = (
+                        region_pool_draft[region_index] or group.is_draft_group
+                    )
                 else:
                     region_index = len(seen_base_addresses)
                     seen_base_addresses.append(base_addr)
@@ -1741,6 +1749,7 @@ class NixlBaseConnectorWorker:
                     self.region_num_blocks.append(num_blocks)
                     self._region_is_mla.append(is_mla_region)
                     region_mem_types.append(mem_type)
+                    region_pool_draft.append(group.is_draft_group)
 
                 if track_region_layers:
                     if region_index == len(region_layers):
@@ -1803,17 +1812,10 @@ class NixlBaseConnectorWorker:
         if self._has_mamba:
             # Mamba regions' block counts are per pool: drafter groups have
             # their own block-id space, the rest share the device pool.
-            draft_group_ids = {
-                idx
-                for idx, g in enumerate(self.kv_cache_config.transfer_groups)
-                if g.is_draft_group
-            }
             self.region_num_blocks = [
-                (
-                    self.kv_cache_config.draft_num_blocks
-                    if self.region_group_ids[i] in draft_group_ids
-                    else self.num_blocks
-                )
+                self.kv_cache_config.draft_num_blocks
+                if region_pool_draft[i]
+                else self.num_blocks
                 for i in range(self.num_regions)
             ]
 
