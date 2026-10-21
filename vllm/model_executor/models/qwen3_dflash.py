@@ -410,48 +410,31 @@ class DFlashQwen3DecoderLayer(nn.Module):
 
 
 def _diag_scatter_check(layer_idx: int, slot_mapping, kv_cache) -> None:
-    """Diagnostics: validate the scatter's slot range and view geometry.
-
-    The startup fault is a WRITE landing on a read-only page (the safetensors
-    mmap) during this scatter -- i.e. a slot addressing past the layer's view.
-    Log the view geometry and the slot range, and fail loudly first if the
-    slots are already out of range (opt-in).
+    """Metadata-only scatter diagnostics (opt-in): view geometry + slot table
+    shape. Deliberately NO tensor reductions -- `slot_mapping.min()` both aborts
+    graph capture (hipErrorStreamCaptureUnsupported) AND inflates the memory
+    profiler's reading, which silently shrank the draft pool to 1 block and
+    turned the very fault being chased into a different one. Metadata only.
     """
     import os as _os
 
-    import torch as _torch
-
     if _os.environ.get("VLLM_DFLASH_DIAG", "0") != "on":
         return
-    if _torch.accelerator.is_current_stream_capturing():
-        # Graph capture: min()/max() would abort the capture
-        # (hipErrorStreamCaptureUnsupported), the very trap _diag_flush
-        # guards against. Capture runs on dummy slots anyway.
-        return
-    # [B, H, N, C] under LBHNC; the scatter indexes B*N flattened slots.
-    num_slots = kv_cache.shape[0] * kv_cache.shape[2]
-    smin = int(slot_mapping.min())
-    smax = int(slot_mapping.max())
     from vllm.logger import init_logger as _il
 
     _il(__name__).info(
-        "diag-scatter L=%d kv.shape=%s stride=%s dtype=%s ptr=%#x "
-        "numel=%d slot_dtype=%s slot_range=[%d,%d] num_slots=%d",
+        "diag-scatter L=%d kv.shape=%s stride=%s dtype=%s ptr=%#x numel=%d "
+        "slots.shape=%s slots.dtype=%s slots.device=%s slots.ptr=%#x",
         layer_idx,
         tuple(kv_cache.shape),
         kv_cache.stride(),
         kv_cache.dtype,
         kv_cache.data_ptr(),
         kv_cache.numel(),
+        tuple(slot_mapping.shape),
         slot_mapping.dtype,
-        smin,
-        smax,
-        num_slots,
-    )
-    assert smin >= -1 and smax < num_slots, (
-        f"scatter slot out of range on layer {layer_idx}: [{smin},{smax}] "
-        f"vs num_slots={num_slots}, kv.shape={tuple(kv_cache.shape)}, "
-        f"slot_dtype={slot_mapping.dtype}"
+        slot_mapping.device,
+        slot_mapping.data_ptr(),
     )
 
 
