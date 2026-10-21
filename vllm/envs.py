@@ -1404,6 +1404,9 @@ environment_variables: dict[str, Callable[[], Any]] = {
     "VLLM_ROCM_USE_SKINNY_GEMM": lambda: (
         os.getenv("VLLM_ROCM_USE_SKINNY_GEMM", "True").lower() in ("true", "1")
     ),
+    "VLLM_ROCM_NORM_KERNEL_PATH": lambda: (
+        os.getenv("VLLM_ROCM_NORM_KERNEL_PATH", "False").lower() in ("true", "1")
+    ),
     # Pad the fp8 weights to 256 bytes for ROCm
     "VLLM_ROCM_FP8_PADDING": lambda: bool(int(os.getenv("VLLM_ROCM_FP8_PADDING", "1"))),
     # Pad the weights for the moe kernel
