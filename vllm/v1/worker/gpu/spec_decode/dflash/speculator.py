@@ -5,6 +5,7 @@ from typing import Any
 
 import torch
 import torch.nn as nn
+import os
 
 from vllm.config import VllmConfig, replace
 from vllm.config.compilation import CUDAGraphMode
@@ -37,7 +38,11 @@ def _dbg_flush(tag: str, device) -> None:
 
     Skipped while a stream is capturing: a synchronize inside capture is
     illegal (hipErrorStreamCaptureUnsupported) and would abort the capture.
+    Set VLLM_DFLASH_DIAG=off to disable entirely (e.g. to re-expose a race
+    the barriers may mask).
     """
+    if os.environ.get("VLLM_DFLASH_DIAG", "1") == "off":
+        return
     if torch.cuda.is_current_stream_capturing():
         return
     torch.cuda.synchronize(device)

@@ -256,6 +256,11 @@ class WorkspaceManager:
             # Resizing all ubatches here would orphan the other ubatch's
             # old tensor when it still holds views into it (DBO leak).
             self._current_workspaces[workspace_id] = None
+            # Drain in-flight kernels before releasing the old segment:
+            # a queued kernel may still address it, and del+empty_cache can
+            # return its VA to the driver underneath that kernel (observed
+            # as an asynchronous GPU page fault at engine startup).
+            torch.accelerator.synchronize(self._device)
             del current_workspace
             # Release the freed segment back to CUDA so the caching
             # allocator can reuse the GPU memory for the larger
