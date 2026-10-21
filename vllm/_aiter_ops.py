@@ -1454,7 +1454,7 @@ def _rocm_aiter_fused_allreduce_rmsnorm_quant_impl(
     # weight is cast to the input dtype because _C.fused_add_rms_norm
     # TORCH_CHECKs same-dtype weights -- the same cast the baseline lowering
     # performs, so the values are identical.
-    normed = reduced if reduced.data_ptr() != input_.data_ptr() else input_.clone()
+    normed = reduced if reduced.data_ptr() != input.data_ptr() else input.clone()
     w = weight if weight.dtype == input.dtype else weight.to(input.dtype)
     torch.ops._C.fused_add_rms_norm(normed, residual, w, epsilon)
     torch.ops._C.dynamic_scaled_int8_quant(result, normed, scale, None)
