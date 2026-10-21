@@ -1189,12 +1189,12 @@ def _allreduce_add_rmsnorm_reference(
     from vllm.distributed import tensor_model_parallel_all_reduce
 
     reduced = tensor_model_parallel_all_reduce(input_)
-    w = (1.0 + weight.float()) if gemma_norm else weight
-    # _C.fused_add_rms_norm mutates its first argument in place. The all-
-    # reduce output is a fresh buffer in the normal path; only pay a copy if
-    # it really aliases the caller's input (the measured cost of cloning
-    # unconditionally was one extra kernel per site per step).
+    # _C.fused_add_rms_norm mutates its first argument in place and
+    # TORCH_CHECKs a weight of the input dtype. The all-reduce output is a
+    # fresh buffer in the normal path; only pay a copy if it really aliases
+    # the caller's input.
     out = reduced if reduced.data_ptr() != input_.data_ptr() else input_.clone()
+    w = (1.0 + weight.float()).to(input_.dtype) if gemma_norm else weight
     res_io = residual.clone()
     torch.ops._C.fused_add_rms_norm(out, res_io, w, epsilon)
     return out, res_io
@@ -1445,9 +1445,19 @@ def _rocm_aiter_fused_allreduce_rmsnorm_quant_impl(
     from vllm.distributed import tensor_model_parallel_all_reduce
 
     reduced = tensor_model_parallel_all_reduce(input)
-    torch.ops._C.rms_norm_dynamic_per_token_quant(
-        result, reduced, weight, scale, epsilon, None, residual
-    )
+    # Bit-parity fallback: run the EXACT two kernels of the unfused chain
+    # (_C.fused_add_rms_norm + _C.dynamic_scaled_int8_quant) into the same
+    # buffers. Do NOT substitute _C.rms_norm_dynamic_per_token_quant here:
+    # it quantizes from the unrounded fp32 normed value (and uses fp32 weight
+    # math), which measured as a real divergence (B7 prompt perplexity +22..91
+    # %, amplified along sequences by the hybrid GDN recurrent state). The
+    # weight is cast to the input dtype because _C.fused_add_rms_norm
+    # TORCH_CHECKs same-dtype weights -- the same cast the baseline lowering
+    # performs, so the values are identical.
+    normed = reduced if reduced.data_ptr() != input_.data_ptr() else input_.clone()
+    w = weight if weight.dtype == input.dtype else weight.to(input.dtype)
+    torch.ops._C.fused_add_rms_norm(normed, residual, w, epsilon)
+    torch.ops._C.dynamic_scaled_int8_quant(result, normed, scale, None)
 
 
 def _rocm_aiter_fused_allreduce_rmsnorm_quant_fake(
