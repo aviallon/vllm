@@ -409,8 +409,6 @@ class DFlashQwen3DecoderLayer(nn.Module):
         return hidden_states, residual
 
 
-@support_torch_compile
-
 def _diag_flush(tag: str) -> None:
     """Diagnostics: pin asynchronous GPU faults to a single op (opt-in)."""
     import os as _os
@@ -427,6 +425,7 @@ def _diag_flush(tag: str) -> None:
     _il(__name__).info("gpu-flush-ok: precompute/%s", tag)
 
 
+@support_torch_compile
 class DFlashQwen3Model(nn.Module):
     decoder_layer_cls = DFlashQwen3DecoderLayer
 
