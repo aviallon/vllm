@@ -1543,6 +1543,11 @@ class NixlBaseConnectorWorker:
             if group.host_resident:
                 logical_num_blocks = self.kv_cache_config.hisparse_host_num_blocks
                 assert logical_num_blocks is not None
+            elif group.is_draft_group:
+                # Drafter groups draw from their own block-id space
+                # (KVCacheConfig.draft_num_blocks), not the shared pool's.
+                logical_num_blocks = self.kv_cache_config.draft_num_blocks
+                assert logical_num_blocks is not None
             else:
                 logical_num_blocks = self.kv_cache_config.num_blocks
             group_id = group_index
@@ -1796,7 +1801,21 @@ class NixlBaseConnectorWorker:
         self._uses_region_group_mapping = len(set(self.region_group_ids)) > 1
         self._mixed_mem_types = len(set(region_mem_types)) > 1
         if self._has_mamba:
-            self.region_num_blocks = [self.num_blocks] * self.num_regions
+            # Mamba regions' block counts are per pool: drafter groups have
+            # their own block-id space, the rest share the device pool.
+            draft_group_ids = {
+                idx
+                for idx, g in enumerate(self.kv_cache_config.transfer_groups)
+                if g.is_draft_group
+            }
+            self.region_num_blocks = [
+                (
+                    self.kv_cache_config.draft_num_blocks
+                    if self.region_group_ids[i] in draft_group_ids
+                    else self.num_blocks
+                )
+                for i in range(self.num_regions)
+            ]
 
         self._set_region_layers(region_layers)
 

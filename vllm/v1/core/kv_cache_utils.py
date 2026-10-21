@@ -1806,8 +1806,6 @@ def get_kv_cache_config_from_groups(
         draft_num_blocks = _draft_pool_num_blocks(
             vllm_config, draft_groups, draft_bytes_per_block, available_memory
         )
-    interleaved_block_stride = bytes_per_block if layout.is_block_outermost else None
-
     num_blocks = 0
     if target_groups:
         num_blocks = (available_memory - draft_num_blocks * draft_bytes_per_block) // bytes_per_block
@@ -1908,11 +1906,20 @@ def _draft_pool_num_blocks(
         drafting_ends = [end for start, end, k in tiers if k > 0]
         if drafting_ends:
             max_drafting_batch = max(drafting_ends)
-    per_request = sum(
-        group.kv_cache_spec.max_memory_usage_bytes(vllm_config)
+    per_request_blocks = sum(
+        cdiv(
+            group.kv_cache_spec.max_memory_usage_bytes(vllm_config),
+            group.kv_cache_spec.page_size_bytes,
+        )
         for group in draft_groups
     )
-    budget = min(max_drafting_batch * per_request, available_memory // 4)
+    # Block ids are shared across drafter groups (they overlay per id), so a
+    # request costs per_request_blocks ids, each costing the widest group's
+    # bytes -- not the sum of its own pages.
+    budget = min(
+        max_drafting_batch * per_request_blocks * draft_bytes_per_block,
+        available_memory // 4,
+    )
     return max(budget // draft_bytes_per_block, 1)
 
 
@@ -2418,7 +2425,21 @@ def _split_drafter_kv_cache_specs(
         return {}
     draft_layers = get_draft_layers()
     target_layers = get_target_layers()
-    if draft_layers <= 0 or len(kv_cache_spec) != target_layers + draft_layers:
+    if draft_layers <= 0:
+        return {}
+    if len(kv_cache_spec) != target_layers + draft_layers:
+        # The drafter shares the target's KV, has no KV of its own, or the
+        # layers registered in an unexpected order (e.g. under PP). Fall back
+        # to the single-pool grouping -- and say so: a silent fallback is how
+        # the 46-group degeneration would mask its own return.
+        logger.warning_once(
+            "Drafter KV split skipped: %d KV layers for %d target + %d draft "
+            "layers; keeping the single-pool grouping (the drafter shares the "
+            "target's cache, or layer registration differs).",
+            len(kv_cache_spec),
+            target_layers,
+            draft_layers,
+        )
         return {}
     return {
         name: kv_cache_spec[name] for name in list(kv_cache_spec)[-draft_layers:]

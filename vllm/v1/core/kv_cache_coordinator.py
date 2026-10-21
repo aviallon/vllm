@@ -526,20 +526,6 @@ class KVCacheCoordinator(ABC):
         ]
         return min(widths) if widths else None
 
-    def set_draft_null(self, request_id: str) -> None:
-        """Route ``request_id``'s drafter rows to null blocks.
-
-        Used when a request must run without a drafter cache (the private
-        drafter pool is budget-bounded): its slot writes land on the null
-        block instead of another request's cache, and the scheduler zeroes
-        the step's speculation while it is scheduled.
-        """
-        for manager, kv_cache_group in zip(
-            self.single_type_managers, self.kv_cache_config.kv_cache_groups
-        ):
-            if kv_cache_group.is_draft_group:
-                manager.set_draft_null(request_id)
-
     def has_draft_null(self, request_ids: Sequence[str]) -> bool:
         """Whether any of the requests runs without a drafter cache."""
         req_ids = tuple(request_ids)
@@ -820,6 +806,13 @@ class HybridKVCacheCoordinator(KVCacheCoordinator):
         during cache hit lookup.
         """
         self.attention_groups: list[SpecGroup] = []
+        # Drafter groups live in a budget-bounded pool that evicts; they must
+        # never REDUCE anyone's prefix hit (their shortfall is handled by
+        # flipping the request to no-drafting in add_local_computed_blocks).
+        self.draft_group_ids = {
+            i for i, g in enumerate(self.kv_cache_config.kv_cache_groups)
+            if g.is_draft_group
+        }
         for i, g in enumerate(self.kv_cache_config.kv_cache_groups):
             # Skip groups that opt out of prefix caching (e.g. GLM-5.3-Flash
             # kpool tail): their blocks are per-request scratch, never
@@ -951,6 +944,7 @@ class HybridKVCacheCoordinator(KVCacheCoordinator):
                 self.attention_groups
             ):
                 first_group_id = group_ids[0]
+                is_draft = all(gid in self.draft_group_ids for gid in group_ids)
                 # DCP/PCP shard each block's KV across ranks, so the manager's
                 # effective block size may exceed the spec's.
                 group_block_size = self.single_type_managers[first_group_id].block_size
@@ -959,9 +953,10 @@ class HybridKVCacheCoordinator(KVCacheCoordinator):
                     # Full attention is downward-closed: we only need to look
                     # up cached blocks once; on subsequent iterations just trim
                     # to the (reduced) current hit length.
-                    curr_hit_length = min(
-                        curr_hit_length, hit_length_by_group[first_group_id]
-                    )
+                    if not is_draft:
+                        curr_hit_length = min(
+                            curr_hit_length, hit_length_by_group[first_group_id]
+                        )
                     continue
 
                 drop_eagle_block = use_eagle and idx not in eagle_verified
@@ -1003,7 +998,11 @@ class HybridKVCacheCoordinator(KVCacheCoordinator):
                 elif _new_hit_length < curr_hit_length:
                     # length shrunk; invalidate previous eagle verifications
                     eagle_verified.clear()
-                curr_hit_length = _new_hit_length
+                if not is_draft:
+                    # A drafter group's shorter hit must not reduce everyone's
+                    # length: its own shortfall flips that request to
+                    # no-drafting instead (see add_local_computed_blocks).
+                    curr_hit_length = _new_hit_length
                 for group_id, blocks in zip(group_ids, hit_blocks):
                     hit_blocks_by_group[group_id] = blocks
                     hit_length_by_group[group_id] = _new_hit_length

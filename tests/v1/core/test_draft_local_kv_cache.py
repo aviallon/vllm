@@ -212,10 +212,16 @@ def test_mamba_scratch_width_follows_the_planned_hint():
     # A step that plans no speculation reserves no scratch at all...
     manager.set_spec_scratch_hint(0)
     assert manager._plan_scratch_width("r1") == (0, 0)
-    # ...a later drafting step grows the row (append-only), once...
+    # ...probes (get_num_blocks_to_allocate) must NOT adopt the width, or a
+    # request whose allocation is deferred would carry a phantom width...
+    assert manager.held_spec_scratch_width("r1") == 0
+    # ...a later drafting step grows the row (append-only), once, on the REAL
+    # allocation...
     manager.set_spec_scratch_hint(8)
     assert manager._plan_scratch_width("r1") == (8, 8)
+    assert manager.held_spec_scratch_width("r1") == 0
+    assert manager._adopt_scratch_width("r1") == (8, 8)
     assert manager.held_spec_scratch_width("r1") == 8
     # ...and the width never shrinks below what the row carries.
     manager.set_spec_scratch_hint(0)
-    assert manager._plan_scratch_width("r1") == (8, 0)
+    assert manager._adopt_scratch_width("r1") == (8, 0)

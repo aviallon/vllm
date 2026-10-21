@@ -342,6 +342,24 @@ class SingleTypeKVCacheManager(ABC):
         # requests are short-circuited there), so the request has no blocks yet.
         req_blocks = self.req_to_blocks[request_id]
         assert len(req_blocks) == 0
+        if (
+            self._is_draft_pool
+            and request_id not in self.draft_null_request_ids
+            and len(new_computed_blocks) * self.block_size < num_local_computed_tokens
+        ):
+            # The drafter's cache does not cover the prefix this request
+            # adopts (its budget-bounded pool evicts): the uncovered region is
+            # never written -- the drafter would attend over empty context.
+            # Run without drafting instead (the scheduler zeroes the step's
+            # speculation while this request is scheduled).
+            logger.warning_once(
+                "Drafter KV prefix hit covers %d of %d adopted tokens for "
+                "request %s; it will run without drafting.",
+                len(new_computed_blocks) * self.block_size,
+                num_local_computed_tokens,
+                request_id,
+            )
+            self.set_draft_null(request_id)
         if request_id in self.draft_null_request_ids:
             num_total_computed_tokens = (
                 num_local_computed_tokens + num_external_computed_tokens
@@ -456,9 +474,10 @@ class SingleTypeKVCacheManager(ABC):
             # correct; the extra block was reserved by
             # get_num_blocks_to_allocate.
             block_idx, source_block = self._partial_hit_reqs.pop(request_id)
-            cow_block = self.block_pool.get_new_blocks(1)[0]
+            cow_block = self._alloc_blocks(request_id, 1)[0]
             self._apply_cow(request_id, block_idx, source_block, cow_block)
-            self.new_block_ids.append(cow_block.block_id)
+            if self.records_new_block_ids:
+                self.new_block_ids.append(cow_block.block_id)
             cow_blocks.append(cow_block)
 
         req_blocks = self.req_to_blocks[request_id]
@@ -471,18 +490,20 @@ class SingleTypeKVCacheManager(ABC):
         else:
             new_blocks = self.block_pool.get_new_blocks(num_new_blocks)
         req_blocks.extend(new_blocks)
-        if (
-            self._record_new_block_ids
-            and request_id not in self.draft_null_request_ids
-            and not self._is_draft_pool
-        ):
+        if self.records_new_block_ids:
             self.new_block_ids.extend(b.block_id for b in new_blocks)
         return cow_blocks + new_blocks
 
     @property
     def records_new_block_ids(self) -> bool:
-        """Whether this manager's new blocks are zeroed by the worker."""
-        return self._record_new_block_ids
+        """Whether this manager's new blocks are zeroed by the worker.
+
+        Drafter-pool blocks are never zeroed by the worker: their ids live in
+        a block-id space of their own, and the zeroing list is a flat list of
+        shared-pool ids -- recording drafter ids there would zero live target
+        blocks that happen to share the id.
+        """
+        return self._record_new_block_ids and not self._is_draft_pool
 
     def take_new_block_ids(self) -> list[int]:
         """Drain and return block IDs allocated since the last call."""
@@ -1588,17 +1609,24 @@ class MambaManager(SingleTypeKVCacheManager):
         return self.req_scratch_width.get(request_id, 0)
 
     def _plan_scratch_width(self, request_id: str) -> tuple[int, int]:
-        """Scratch width to reserve for ``request_id`` and its growth.
+        """Speculative scratch width for ``request_id`` and its growth.
 
-        Returns ``(width, growth)`` where ``growth`` is how many more scratch
-        blocks this reservation needs than the request's row already carries.
-        The width is adopted (monotone, never shrinks) so a later step cannot
-        plan below what the row holds.
+        Pure: probes (``get_num_blocks_to_allocate``) must not adopt the
+        width, or a request whose allocation is deferred (preempt-and-retry)
+        would carry a phantom width its block row never got -- tripping
+        ``allocate_new_blocks``' max_new_blocks assert and pointing
+        ``last_state_block_idx`` at the wrong column. ``_adopt_scratch_width``
+        performs the (monotone) adoption, from the real allocation path only.
         """
         held = self.req_scratch_width.get(request_id, 0)
         width = max(held, self.spec_scratch_hint)
-        self.req_scratch_width[request_id] = width
         return width, width - held
+
+    def _adopt_scratch_width(self, request_id: str) -> tuple[int, int]:
+        """_plan_scratch_width + record the adopted width on the request."""
+        width, growth = self._plan_scratch_width(request_id)
+        self.req_scratch_width[request_id] = width
+        return width, growth
 
     @classmethod
     def find_longest_cache_hit(
@@ -1940,7 +1968,7 @@ class MambaManager(SingleTypeKVCacheManager):
         if self.mamba_cache_mode != "align":
             # Allocate extra scratch blocks for speculative decoding
             # (MTP/EAGLE) with linear attention.
-            scratch_width, _ = self._plan_scratch_width(request_id)
+            scratch_width, _ = self._adopt_scratch_width(request_id)
             if scratch_width > 0:
                 num_tokens += self.block_size * scratch_width
             return super().allocate_new_blocks(
@@ -1955,9 +1983,10 @@ class MambaManager(SingleTypeKVCacheManager):
             num_tokens = num_tokens_main_model
             req_blocks: list[KVCacheBlock] = self.req_to_blocks[request_id]
             # The row's existing tail is sized for the scratch width it was
-            # built with; plan against the (monotone) adopted width.
+            # built with; adopt the (monotone) planned width on this real
+            # allocation.
             held_width = self.held_spec_scratch_width(request_id)
-            scratch_width, scratch_growth = self._plan_scratch_width(request_id)
+            scratch_width, scratch_growth = self._adopt_scratch_width(request_id)
             # NOTE(tdouble): this is an over-estimate of how many blocks we need because
             # num_tokens can include draft tokens that will later be rejected.
             num_required_blocks = cdiv(num_tokens, self.block_size) + scratch_width
