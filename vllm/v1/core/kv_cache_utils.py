@@ -1920,7 +1920,18 @@ def _draft_pool_num_blocks(
         max_drafting_batch * per_request_blocks * draft_bytes_per_block,
         available_memory // 4,
     )
-    return max(budget // draft_bytes_per_block, 1)
+    num_blocks = max(budget // draft_bytes_per_block, 1)
+    logger.info(
+        "draft-pool sizing: max_drafting_batch=%d per_request_blocks=%d "
+        "bytes_per_block=%d available_memory=%d budget=%d -> num_blocks=%d",
+        max_drafting_batch,
+        per_request_blocks,
+        draft_bytes_per_block,
+        available_memory,
+        budget,
+        num_blocks,
+    )
+    return num_blocks
 
 
 def _promote_local_kv_cache_specs(

@@ -423,6 +423,11 @@ def _diag_scatter_check(layer_idx: int, slot_mapping, kv_cache) -> None:
 
     if _os.environ.get("VLLM_DFLASH_DIAG", "0") != "on":
         return
+    if _torch.accelerator.is_current_stream_capturing():
+        # Graph capture: min()/max() would abort the capture
+        # (hipErrorStreamCaptureUnsupported), the very trap _diag_flush
+        # guards against. Capture runs on dummy slots anyway.
+        return
     # [B, H, N, C] under LBHNC; the scatter indexes B*N flattened slots.
     num_slots = kv_cache.shape[0] * kv_cache.shape[2]
     smin = int(slot_mapping.min())
