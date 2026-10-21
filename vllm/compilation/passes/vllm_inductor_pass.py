@@ -468,7 +468,9 @@ class VllmFusionPatternMatcherPass(VllmPatternMatcherPass):
             pr.get_inputs(),
             self._trace_fn,
             self.pm_pass,
-            extra_check=counted_extra_check(self.pass_name, type(pr).__name__),
+            extra_check=counted_extra_check(
+                self.pass_name, type(pr).__name__, getattr(pr, "extra_check", None)
+            ),
         )
         self._pattern_replacements.append(pr)
 
