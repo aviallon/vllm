@@ -1405,8 +1405,10 @@ class AiterAllreduceFusedAddRMSNormQuantInt8Pattern(BasePattern, VllmPatternRepl
             # exactly: the op writes the alloc buffers and the in/out
             # residual, and the weight is passed as-is (fp32 for Gemma-style
             # ``(1 + w)`` norms -- no dtype guard on this pattern; the op
-            # memo-casts it for the fused kernel and keeps fp32 on its
-            # reference fallback).
+            # memo-casts it to the input dtype on BOTH paths (fused kernel and
+            # fallback) -- a choice matching the _C kernel chain, NOT the
+            # baseline, which runs the IR native impl with the fp32 gamma;
+            # see REPORT 4.2.3).
             at = auto_functionalized(
                 self.FUSED_AR_RMS_QUANT_OP,
                 result=result_buf,
