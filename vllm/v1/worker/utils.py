@@ -452,6 +452,23 @@ def allocate_kv_cache(
         if isinstance(spec, MLAAttentionSpec) and spec.storage_block_size is not None:
             kernel_block_size = spec.storage_block_size
 
+        # Every byte a kernel may address through this tensor must lie inside
+        # the backing allocation: a view pointing past it turns any kernel
+        # touching it into an asynchronous GPU page fault.
+        span_end = (
+            tensor.offset
+            + tensor.layer_stride * max(len(tensor.layers) - 1, 0)
+            + tensor.block_stride * max(num_blocks - 1, 0)
+            + spec.page_size_bytes
+        )
+        assert span_end <= buf_size, (
+            f"KV cache view for {tensor.layers[0]} spans past the backing "
+            f"allocation: end={span_end} > alloc={buf_size} "
+            f"(offset={tensor.offset}, layer_stride={tensor.layer_stride}, "
+            f"block_stride={tensor.block_stride}, num_blocks={num_blocks}, "
+            f"page={spec.page_size_bytes})"
+        )
+
         views = create_kv_cache_views(
             buf,
             spec,

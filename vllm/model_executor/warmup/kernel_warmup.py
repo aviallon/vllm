@@ -54,6 +54,18 @@ logger = init_logger(__name__)
 _LL_BF16_WARMUP_M_RANGE = range(1, 17)
 
 
+def _flush_phase(tag: str, device) -> None:
+    """Synchronize so an asynchronous GPU fault is pinned to its phase.
+
+    GPU memory faults are reported asynchronously: without a barrier the
+    process dies pages after the kernel that faulted. Synchronizing after
+    every named phase means the last "gpu-flush-ok" line in the log names
+    the phase that launched the bad kernel.
+    """
+    torch.accelerator.synchronize(device)
+    logger.info("gpu-flush-ok: %s", tag)
+
+
 def _ll_bf16_router_shapes_from_model(
     model: torch.nn.Module,
 ) -> tuple[tuple[int, int], ...]:
@@ -168,6 +180,10 @@ def kernel_warmup(worker: "Worker", *, process_local_only: bool = False):
         if zeroer is not None:
             zeroer.warmup(worker.model_runner.kv_cache_config.num_blocks)
 
+    # Any asynchronous fault queued by profiling or graph capture surfaces
+    # here; the flush pins it to "before kernel_warmup".
+    _flush_phase("kernel_warmup-entry", worker.model_runner.device)
+
     enable_jit_warmup = worker.vllm_config.kernel_config.enable_jit_warmup
     if enable_jit_warmup:
         logger.info("JIT kernel warmup starting.")
@@ -189,8 +205,11 @@ def kernel_warmup(worker: "Worker", *, process_local_only: bool = False):
         )
 
     qwen_triton_warmup(worker.model_runner, worker.vllm_config.model_config)
+    _flush_phase("qwen_triton_warmup", worker.model_runner.device)
     qwen_vl_triton_warmup(worker.model_runner)
+    _flush_phase("qwen_vl_triton_warmup", worker.model_runner.device)
     mamba_triton_warmup(worker.model_runner)
+    _flush_phase("mamba_triton_warmup", worker.model_runner.device)
 
     compilation_config = worker.vllm_config.compilation_config
     cudagraph_capture_sizes = list(compilation_config.cudagraph_capture_sizes or [])
@@ -198,8 +217,11 @@ def kernel_warmup(worker: "Worker", *, process_local_only: bool = False):
     # Run next so input-prep kernels JIT against pristine runner state.
     if enable_jit_warmup:
         kimi_k3_triton_warmup(worker)
+        _flush_phase("kimi_k3_triton_warmup", worker.model_runner.device)
         watermark_sample_warmup(worker)
+        _flush_phase("watermark_sample_warmup", worker.model_runner.device)
         qwen4_exp_qsa_triton_warmup(worker)
+        _flush_phase("qwen4_exp_qsa_triton_warmup", worker.model_runner.device)
 
     if enable_jit_warmup and current_platform.is_device_capability_family(100):
         _warmup_bf16x3_router_gemm(
@@ -209,14 +231,17 @@ def kernel_warmup(worker: "Worker", *, process_local_only: bool = False):
 
     if current_platform.has_device_capability(90):
         _warmup_ll_bf16_router_gemm(worker.get_model())
+        _flush_phase("ll_bf16_router_gemm", worker.model_runner.device)
 
     _warmup_gemm_rs_ar()
+    _flush_phase("gemm_rs_ar", worker.model_runner.device)
 
     if worker.vllm_config.kernel_config.enable_cutedsl_warmup:
         # TODO(roberto): Remove after registered CuTeDSL warmups are migrated
         # to the shared JIT warmup infrastructure.
         # https://github.com/vllm-project/vllm/pull/47451
         cutedsl_warmup()
+    _flush_phase("cutedsl_warmup", worker.model_runner.device)
 
     if process_local_only:
         return

@@ -906,10 +906,12 @@ class Worker(WorkerBase):
                 randomize_inputs=self.randomize_dummy_inputs,
             )
         self.model_runner.maybe_remove_all_loras(self.model_runner.lora_config)
+        self._flush_gpu("pre-kernel-warmup")
 
         # Warmup and tune the kernels used during model execution before
         # cuda graph capture.
         kernel_warmup(self)
+        self._flush_gpu("post-kernel-warmup")
 
         if self.use_v2_model_runner:  # noqa: SIM102
             if self.vllm_config.kernel_config.enable_jit_warmup:
@@ -922,6 +924,17 @@ class Worker(WorkerBase):
         if not self.model_config.enforce_eager:
             with self._get_cudagraph_capture_context():
                 cuda_graph_memory_bytes = self.model_runner.capture_model()
+            self._flush_gpu("post-capture")
+
+    def _flush_gpu(self, tag: str) -> None:
+        """Pin asynchronous GPU faults to a startup phase (diagnostics).
+
+        GPU memory faults are reported asynchronously; a barrier makes the
+        process die within the phase that launched the bad kernel, so the
+        last "gpu-flush-ok" line names it.
+        """
+        torch.accelerator.synchronize(self.device)
+        logger.info("gpu-flush-ok: %s", tag)
 
         # Compare actual vs estimated CUDA graph memory (if we did profiling)
         if (
