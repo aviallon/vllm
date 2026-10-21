@@ -931,8 +931,11 @@ class Worker(WorkerBase):
 
         GPU memory faults are reported asynchronously; a barrier makes the
         process die within the phase that launched the bad kernel, so the
-        last "gpu-flush-ok" line names it.
+        last "gpu-flush-ok" line names it. Skipped while a stream is
+        capturing (a synchronize there aborts the capture).
         """
+        if torch.cuda.is_current_stream_capturing():
+            return
         torch.accelerator.synchronize(self.device)
         logger.info("gpu-flush-ok: %s", tag)
 

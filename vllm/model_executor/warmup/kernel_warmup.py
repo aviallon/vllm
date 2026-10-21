@@ -60,8 +60,11 @@ def _flush_phase(tag: str, device) -> None:
     GPU memory faults are reported asynchronously: without a barrier the
     process dies pages after the kernel that faulted. Synchronizing after
     every named phase means the last "gpu-flush-ok" line in the log names
-    the phase that launched the bad kernel.
+    the phase that launched the bad kernel. Skipped while a stream is
+    capturing (a synchronize there aborts the capture).
     """
+    if torch.cuda.is_current_stream_capturing():
+        return
     torch.accelerator.synchronize(device)
     logger.info("gpu-flush-ok: %s", tag)
 

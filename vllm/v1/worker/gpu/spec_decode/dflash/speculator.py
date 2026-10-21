@@ -33,7 +33,13 @@ logger = init_logger(__name__)
 
 
 def _dbg_flush(tag: str, device) -> None:
-    """Diagnostics: pin asynchronous GPU faults to a propose() sub-phase."""
+    """Diagnostics: pin asynchronous GPU faults to a propose() sub-phase.
+
+    Skipped while a stream is capturing: a synchronize inside capture is
+    illegal (hipErrorStreamCaptureUnsupported) and would abort the capture.
+    """
+    if torch.cuda.is_current_stream_capturing():
+        return
     torch.cuda.synchronize(device)
     logger.info("gpu-flush-ok: propose/%s", tag)
 

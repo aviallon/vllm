@@ -728,8 +728,9 @@ class DFlashQwen3Model(nn.Module):
         import torch as _torch
         from vllm.logger import init_logger as _il
 
-        _torch.cuda.synchronize()
-        _il(__name__).info("gpu-flush-ok: propose/precompute-scatter")
+        if not _torch.cuda.is_current_stream_capturing():
+            _torch.cuda.synchronize()
+            _il(__name__).info("gpu-flush-ok: propose/precompute-scatter")
 
     def forward(
         self,
