@@ -409,6 +409,47 @@ class DFlashQwen3DecoderLayer(nn.Module):
         return hidden_states, residual
 
 
+def _diag_scatter_check(layer_idx: int, slot_mapping, kv_cache) -> None:
+    """Diagnostics: validate the scatter's slot range and view geometry.
+
+    The startup fault is a WRITE landing on a read-only page (the safetensors
+    mmap) during this scatter -- i.e. a slot addressing past the layer's view.
+    Log the view geometry and the slot range, and fail loudly first if the
+    slots are already out of range (opt-in).
+    """
+    import os as _os
+
+    import torch as _torch
+
+    if _os.environ.get("VLLM_DFLASH_DIAG", "0") != "on":
+        return
+    # [B, H, N, C] under LBHNC; the scatter indexes B*N flattened slots.
+    num_slots = kv_cache.shape[0] * kv_cache.shape[2]
+    smin = int(slot_mapping.min())
+    smax = int(slot_mapping.max())
+    from vllm.logger import init_logger as _il
+
+    _il(__name__).info(
+        "diag-scatter L=%d kv.shape=%s stride=%s dtype=%s ptr=%#x "
+        "numel=%d slot_dtype=%s slot_range=[%d,%d] num_slots=%d",
+        layer_idx,
+        tuple(kv_cache.shape),
+        kv_cache.stride(),
+        kv_cache.dtype,
+        kv_cache.data_ptr(),
+        kv_cache.numel(),
+        slot_mapping.dtype,
+        smin,
+        smax,
+        num_slots,
+    )
+    assert smin >= -1 and smax < num_slots, (
+        f"scatter slot out of range on layer {layer_idx}: [{smin},{smax}] "
+        f"vs num_slots={num_slots}, kv.shape={tuple(kv_cache.shape)}, "
+        f"slot_dtype={slot_mapping.dtype}"
+    )
+
+
 def _diag_flush(tag: str) -> None:
     """Diagnostics: pin asynchronous GPU faults to a single op (opt-in)."""
     import os as _os
@@ -739,6 +780,7 @@ class DFlashQwen3Model(nn.Module):
                 continue  # dummy run: skip cache ops
             attn = self._attn_layers[i]
             kv_cache = attn.kv_cache
+            _diag_scatter_check(i, slot_mapping, kv_cache)
             attn.impl.do_kv_cache_update(
                 attn,
                 all_k_final[i],
