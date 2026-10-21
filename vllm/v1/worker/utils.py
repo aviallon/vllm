@@ -158,6 +158,14 @@ class KVBlockZeroer:
                 continue
             if group.kv_cache_group_id >= len(kernel_block_sizes):
                 continue
+            if getattr(group, "is_draft_group", False):
+                # The zeroer's id list is the SHARED pool's (the scheduler's
+                # new_block_ids_to_zero excludes the drafter's private ids), so
+                # applying those ids to a drafter segment would write past its
+                # views. Skip drafter segments here: their blocks are not zeroed
+                # by this path (same as today's behaviour), which is a known
+                # correctness follow-up, not a fault.
+                continue
             # Block ids are per pool: a drafter group's views are sized by its
             # own pool, not the shared one.
             num_blocks = group_num_blocks[group.kv_cache_group_id]

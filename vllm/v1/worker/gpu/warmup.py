@@ -64,6 +64,20 @@ def _reserved_block_count(
     return cdiv(num_tokens, kvcache_spec.block_size) + num_speculative_blocks
 
 
+def _draft_group_flags(kv_cache_groups) -> list[bool]:
+    """True for groups whose block ids come from the drafter's private pool."""
+    return [bool(getattr(g, "is_draft_group", False)) for g in kv_cache_groups]
+
+
+def _pool_block_budgets(model_runner) -> tuple[int, int]:
+    """(target pool, drafter pool) block counts; the draft one falls back to
+    the target pool's when there is no private pool."""
+    cfg = model_runner.kv_cache_config
+    target = cfg.num_blocks
+    draft = getattr(cfg, "draft_num_blocks", None) or target
+    return target, draft
+
+
 def _warmup_block_counter(
     model_runner: GPUModelRunner,
 ) -> Callable[[int, KVCacheSpec], int]:
@@ -121,23 +135,41 @@ def run_mixed_prefill_decode_warmup(
         for decode, prefill in zip(decode_block_counts, decode_prefill_block_counts)
     ]
     prefill_block_counts = [block_count(prefill_len, s) for s in kv_cache_specs]
-    required_blocks = sum(decode_block_counts) + sum(prefill_block_counts)
-    if model_runner.kv_cache_config.num_blocks <= required_blocks:
+    is_draft = _draft_group_flags(kv_cache_groups)
+    target_pool_blocks, draft_pool_blocks = _pool_block_budgets(model_runner)
+    required_target = sum(
+        d + p
+        for d, p, dr in zip(decode_block_counts, prefill_block_counts, is_draft)
+        if not dr
+    )
+    required_draft = sum(
+        d + p
+        for d, p, dr in zip(decode_block_counts, prefill_block_counts, is_draft)
+        if dr
+    )
+    if target_pool_blocks <= required_target or draft_pool_blocks <= required_draft:
         logger.warning(
-            "Skipping V2 mixed prefill+decode warmup because only %d KV blocks "
-            "are available for %d required warmup blocks.",
-            model_runner.kv_cache_config.num_blocks,
-            required_blocks,
+            "Skipping V2 mixed prefill+decode warmup because only %d target / "
+            "%d drafter KV blocks are available for %d / %d required warmup "
+            "blocks.",
+            target_pool_blocks,
+            draft_pool_blocks,
+            required_target,
+            required_draft,
         )
         return False
 
-    next_block_id = 1
+    # Per-pool id counters: a drafter's private pool is a separate id space, so
+    # its groups must draw ids bounded by THAT pool -- a single shared counter
+    # hands them target-space ids, which address past the drafter's layer views
+    # and write onto the read-only weights mmap (GPU page fault).
+    next_block_id = {"target": 1, "draft": 1}
 
-    def _alloc_blocks(num_blocks: int) -> list[int]:
-        nonlocal next_block_id
-        block_ids = list(range(next_block_id, next_block_id + num_blocks))
-        next_block_id += num_blocks
-        return block_ids
+    def _alloc_blocks(num_blocks: int, draft: bool) -> list[int]:
+        key = "draft" if draft else "target"
+        start = next_block_id[key]
+        next_block_id[key] = start + num_blocks
+        return list(range(start, start + num_blocks))
 
     sampling_params = SamplingParams(
         max_tokens=2,
@@ -156,7 +188,10 @@ def run_mixed_prefill_decode_warmup(
             mm_features=[],
             sampling_params=sampling_params,
             pooling_params=None,
-            block_ids=tuple(_alloc_blocks(n) for n in decode_prefill_block_counts),
+            block_ids=tuple(
+                _alloc_blocks(n, d)
+                for n, d in zip(decode_prefill_block_counts, is_draft)
+            ),
             num_computed_tokens=0,
             lora_request=None,
             prefill_token_ids=decode_token_ids,
@@ -168,7 +203,9 @@ def run_mixed_prefill_decode_warmup(
     decode_prefill_output.total_num_scheduled_tokens = decode_prompt_len
     decode_prefill_output.num_common_prefix_blocks = [0] * num_kv_cache_groups
 
-    decode_new_blocks = tuple(_alloc_blocks(n) for n in decode_block_deltas)
+    decode_new_blocks = tuple(
+        _alloc_blocks(n, d) for n, d in zip(decode_block_deltas, is_draft)
+    )
     cached_decode_req = CachedRequestData.make_empty()
     cached_decode_req.req_ids = [decode_req_id]
     cached_decode_req.num_computed_tokens = [decode_prompt_len]
@@ -187,7 +224,9 @@ def run_mixed_prefill_decode_warmup(
             mm_features=[],
             sampling_params=sampling_params,
             pooling_params=None,
-            block_ids=tuple(_alloc_blocks(n) for n in prefill_block_counts),
+            block_ids=tuple(
+                _alloc_blocks(n, d) for n, d in zip(prefill_block_counts, is_draft)
+            ),
             num_computed_tokens=0,
             lora_request=None,
             prefill_token_ids=prefill_token_ids,
@@ -295,7 +334,14 @@ def _warmup_kernels(
     kv_cache_specs = [g.kv_cache_spec for g in kv_cache_groups]
     prefill_block_counts = [block_count(prompt_len, s) for s in kv_cache_specs]
     decode_block_counts = [block_count(decode_len, s) for s in kv_cache_specs]
-    max_blocks_per_req = sum(decode_block_counts)
+    is_draft = _draft_group_flags(kv_cache_groups)
+    target_pool_blocks, draft_pool_blocks = _pool_block_budgets(model_runner)
+    max_blocks_target = sum(
+        c for c, dr in zip(decode_block_counts, is_draft) if not dr
+    )
+    max_blocks_draft = sum(
+        c for c, dr in zip(decode_block_counts, is_draft) if dr
+    )
 
     num_reqs = min(
         model_runner.scheduler_config.max_num_seqs,
@@ -306,13 +352,21 @@ def _warmup_kernels(
     null_blocks = block_tables is not None and (
         block_tables.redirect_writes_to_null_block
     )
-    if max_blocks_per_req > 0 and not null_blocks:
-        # Reserve block 0 (null block) and ensure we have enough blocks.
-        # Encoder-only models allocate no KV blocks, so this cap doesn't apply.
-        num_reqs = min(
-            num_reqs,
-            max(1, (model_runner.kv_cache_config.num_blocks - 1) // max_blocks_per_req),
-        )
+    if not null_blocks:
+        # Reserve block 0 (null block) and ensure we have enough blocks IN EACH
+        # POOL: a drafter's private pool is a separate id space, so its capacity
+        # caps the warmup batch on its own. Encoder-only models allocate no KV
+        # blocks, so this cap doesn't apply.
+        if max_blocks_target > 0:
+            num_reqs = min(
+                num_reqs,
+                max(1, (target_pool_blocks - 1) // max_blocks_target),
+            )
+        if max_blocks_draft > 0:
+            num_reqs = min(
+                num_reqs,
+                max(1, (draft_pool_blocks - 1) // max_blocks_draft),
+            )
 
     req_ids = [f"_warmup_{i}_" for i in range(num_reqs)]
 
@@ -328,12 +382,18 @@ def _warmup_kernels(
         sampling_params = SamplingParams.for_sampler_warmup()
         pooling_params = None
 
-    # Assign distinct block IDs per request per group. 0 null block, start from 1.
-    next_block_id = 1
+    # Assign distinct block IDs per request per group, per pool. 0 null block,
+    # start from 1 -- and a drafter's private pool gets a counter of its own,
+    # bounded by its own block count: a shared counter hands its groups
+    # target-space ids, which address past the drafter's layer views and write
+    # onto the read-only weights mmap (GPU page fault during warmup).
+    next_block_id = {"target": 1, "draft": 1}
 
-    def _alloc_blocks(num_blocks: int) -> list[int]:
-        nonlocal next_block_id
-        return list(range(next_block_id, next_block_id := next_block_id + num_blocks))
+    def _alloc_blocks(num_blocks: int, draft: bool) -> list[int]:
+        key = "draft" if draft else "target"
+        start = next_block_id[key]
+        next_block_id[key] = start + num_blocks
+        return list(range(start, start + num_blocks))
 
     # The KV-block zeroing kernel is driven by the scheduler's
     # new_block_ids_to_zero, so none of the steps below reach it.
@@ -350,7 +410,9 @@ def _warmup_kernels(
                 pooling_params,
                 mm_features=warmup_mm_features,
             ),
-            block_ids=tuple(_alloc_blocks(n) for n in prefill_block_counts),
+            block_ids=tuple(
+                _alloc_blocks(n, d) for n, d in zip(prefill_block_counts, is_draft)
+            ),
             prefill_token_ids=prompt_token_ids,
         )
         for i in range(num_reqs)
@@ -407,7 +469,9 @@ def _warmup_kernels(
                     for spec, held in zip(kv_cache_specs, req_blocks[i])
                 ]
                 cached_req_data.new_block_ids.append(
-                    tuple(_alloc_blocks(n) for n in deltas) if any(deltas) else None
+                    tuple(_alloc_blocks(n, d) for n, d in zip(deltas, is_draft))
+                    if any(deltas)
+                    else None
                 )
                 req_blocks[i] = [
                     held + delta for held, delta in zip(req_blocks[i], deltas)
