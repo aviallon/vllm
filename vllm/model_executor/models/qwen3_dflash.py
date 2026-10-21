@@ -724,6 +724,12 @@ class DFlashQwen3Model(nn.Module):
                 kv_cache,
                 slot_mapping,
             )
+        # Diagnostics: pin asynchronous GPU faults to the scatter.
+        import torch as _torch
+        from vllm.logger import init_logger as _il
+
+        _torch.cuda.synchronize()
+        _il(__name__).info("gpu-flush-ok: propose/precompute-scatter")
 
     def forward(
         self,
