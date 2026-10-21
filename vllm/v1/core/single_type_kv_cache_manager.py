@@ -342,6 +342,19 @@ class SingleTypeKVCacheManager(ABC):
         # requests are short-circuited there), so the request has no blocks yet.
         req_blocks = self.req_to_blocks[request_id]
         assert len(req_blocks) == 0
+        if self._is_draft_pool and self._has_partial_local_hit(
+            new_computed_blocks, num_local_computed_tokens
+        ):
+            # A partial hit would need a CoW copy, and block copies are
+            # applied to every pool (copy_kv_cache_blocks_inplace has a single
+            # id space): copying drafter ids would corrupt live target blocks.
+            # Drop the partial tail block instead -- the drafter's context
+            # misses at most one block of tokens at the hit boundary, which
+            # degrades proposals but never correctness (they are verified).
+            new_computed_blocks = new_computed_blocks[:-1]
+            num_local_computed_tokens = (
+                len(new_computed_blocks) * self.block_size
+            )
         if (
             self._is_draft_pool
             and request_id not in self.draft_null_request_ids

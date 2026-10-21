@@ -790,7 +790,13 @@ class GPUModelRunner(LoRAModelRunnerMixin):
             attn_groups_iter=(g for groups in self.attn_groups for g in groups),
             kernel_block_sizes=self.kernel_block_sizes,
             static_forward_context=self.compilation_config.static_forward_context,
-            num_blocks=self.kv_cache_config.num_blocks,
+            # Per pool: drafter groups index their own block-id space.
+            group_num_blocks=[
+                self.kv_cache_config.draft_num_blocks
+                if group.is_draft_group
+                else self.kv_cache_config.num_blocks
+                for group in self.kv_cache_config.kv_cache_groups
+            ],
         )
 
     @torch.inference_mode()

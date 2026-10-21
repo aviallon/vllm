@@ -116,7 +116,7 @@ class KVBlockZeroer:
         attn_groups_iter: Iterable["AttentionGroup"],
         kernel_block_sizes: list[int],
         static_forward_context: dict[str, Any],
-        num_blocks: int,
+        group_num_blocks: Sequence[int],
         runner_only_attn_layers: set[str] | None = None,
     ) -> None:
         """Precompute the absolute-address table for the Triton zeroing kernel.
@@ -158,6 +158,9 @@ class KVBlockZeroer:
                 continue
             if group.kv_cache_group_id >= len(kernel_block_sizes):
                 continue
+            # Block ids are per pool: a drafter group's views are sized by its
+            # own pool, not the shared one.
+            num_blocks = group_num_blocks[group.kv_cache_group_id]
             kernel_bs = kernel_block_sizes[group.kv_cache_group_id]
             assert spec.block_size % kernel_bs == 0
             for layer_name in group.layer_names:
