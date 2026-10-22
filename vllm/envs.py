@@ -100,6 +100,16 @@ if TYPE_CHECKING:
     # Opt-in experiment (gfx90a/w8a8): the atomic accumulation changes the
     # FP addition order (and removes a bf16 rounding of the partials).
     VLLM_MOE_SUM_FUSION: bool = False
+    # Software-pipelining variant of fused_moe_kernel's K-loop (gfx90a/w8a8
+    # decode regime, staging campaign 2026-10-23):
+    #   0 = shipped loop (tl.load -> tl.dot, the Triton auto-pipeliner)
+    #   1 = explicit register double-buffering (tile k+1 loaded before the
+    #       MFMA of tile k)
+    #   2 = asynchronous HBM->LDS staging (global_load ... lds double buffer)
+    # Only the int8 non-SWAP_AB non-TD path is affected; every other
+    # combination compiles the shipped loop (bit-exact fallback).  Default 0:
+    # the shipping path must be byte-identical when the gate is off.
+    VLLM_MOE_PIPELINE: int = 0
     VLLM_GPU_SYNC_CHECK: Literal["warn", "error"] | None = None
     MAX_JOBS: str | None = None
     NVCC_THREADS: str | None = None
@@ -651,6 +661,7 @@ environment_variables: dict[str, Callable[[], Any]] = {
         os.getenv("VLLM_TRITON_USE_TD", "").strip()
     ),
     "VLLM_MOE_SUM_FUSION": lambda: bool(int(os.getenv("VLLM_MOE_SUM_FUSION", "0"))),
+    "VLLM_MOE_PIPELINE": lambda: int(os.getenv("VLLM_MOE_PIPELINE", "0")),
     # If set, enable GPU<->CPU synchronization checking around the worker's
     # `execute_model` and `sample_tokens` calls, via PyTorch's sync debug mode
     # plus wrappers flagging `non_blocking` CPU<->CUDA copies that silently

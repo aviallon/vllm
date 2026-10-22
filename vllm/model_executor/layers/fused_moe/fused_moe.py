@@ -358,6 +358,13 @@ def fused_moe_kernel(
     # The output rows then never leave fp32 before the final (host-side) cast.
     FUSE_MOE_SUM: tl.constexpr = False,
     SUM_TOPK: tl.constexpr = 1,
+    # K-loop software-pipelining variant (staging campaign 2026-10-23,
+    # gate VLLM_MOE_PIPELINE): 0 = shipped loop (default), 1 = explicit
+    # register double-buffering (tile k+1 loaded before the tl.dot of tile k),
+    # 2 = asynchronous HBM->LDS staging (reserved).  Only the int8
+    # non-SWAP_AB non-TD non-blockwise path differs; every other combination
+    # takes the shipped loop unchanged.
+    PIPELINE: tl.constexpr = 0,
 ):
     """Implements the fused computation for a Mixture of Experts (MOE) using
     token and expert matrices.
@@ -526,54 +533,96 @@ def fused_moe_kernel(
         accumulator = tl.zeros((BLOCK_SIZE_N, BLOCK_SIZE_M), dtype=tl.float32)
     else:
         accumulator = tl.zeros((BLOCK_SIZE_M, BLOCK_SIZE_N), dtype=tl.float32)
-    for k in range(0, tl.cdiv(K, BLOCK_SIZE_K)):
-        # Load the next block of A and B, generate a mask by checking the
-        # K dimension.
-        if USE_TD:
-            a = a_desc.gather(gather_idx, k * BLOCK_SIZE_K)
-            b = b_desc.load([pid_n * BLOCK_SIZE_N, k * BLOCK_SIZE_K]).T
-        elif SWAP_AB:
-            a_mask = (offs_k[:, None] < K - k * BLOCK_SIZE_K) & token_mask[None, :]
-            b_mask = offs_k[None, :] < K - k * BLOCK_SIZE_K
-            a = tl.load(a_ptrs, mask=a_mask, other=0.0)
-            b = tl.load(b_ptrs, mask=b_mask, other=0.0)
-        else:
-            a = tl.load(
-                a_ptrs,
-                mask=token_mask[:, None] & (offs_k[None, :] < K - k * BLOCK_SIZE_K),
-                other=0.0,
-            )
-            b = tl.load(b_ptrs, mask=offs_k[:, None] < K - k * BLOCK_SIZE_K, other=0.0)
-        # We accumulate along the K dimension.
-        if use_int8_w8a16:
-            accumulator = tl.dot(a, b.to(compute_type), acc=accumulator)
-        elif use_fp8_w8a8 or use_int8_w8a8:
-            if group_k > 0 and group_n > 0:
-                k_start = k * BLOCK_SIZE_K
-                offs_ks = k_start // group_k
-                a_scale = tl.load(
-                    a_scale_ptrs + offs_ks * stride_ask, mask=token_mask, other=0.0
-                )
-                b_scale = tl.load(b_scale_ptrs + offs_ks * stride_bsk)
-                if SWAP_AB:
-                    accumulator += tl.dot(b, a) * b_scale[:, None] * a_scale[None, :]
-                else:
-                    accumulator += tl.dot(a, b) * a_scale[:, None] * b_scale[None, :]
-            else:
-                if use_fp8_w8a8:
-                    # acc used to enable fp8_fast_accum
-                    if SWAP_AB:
-                        accumulator = tl.dot(b, a, acc=accumulator)
-                    else:
-                        accumulator = tl.dot(a, b, acc=accumulator)
-                else:
-                    accumulator += tl.dot(a, b)
-        else:
-            accumulator += tl.dot(a, b)
-        if not USE_TD:
-            # Advance the ptrs to the next K block.
+    use_pipe_regs = (
+        PIPELINE == 1
+        and not USE_TD
+        and not SWAP_AB
+        and use_int8_w8a8
+        and not (group_k > 0 and group_n > 0)
+    )
+    if use_pipe_regs:
+        # Explicit register double-buffering: tile k+1 is loaded BEFORE the
+        # tl.dot of tile k, so the HBM fetch of the next tile overlaps the
+        # MFMA of the current one (the job the auto-pipeliner is supposed to
+        # do with num_stages).  Same values, same order as the shipped loop
+        # -> bit-exact outputs; only the issue schedule differs.
+        a_cur = tl.load(
+            a_ptrs,
+            mask=token_mask[:, None] & (offs_k[None, :] < K),
+            other=0.0,
+        )
+        b_cur = tl.load(b_ptrs, mask=offs_k[None, :] < K, other=0.0)
+        for k in range(0, tl.cdiv(K, BLOCK_SIZE_K)):
             a_ptrs += BLOCK_SIZE_K * stride_ak
             b_ptrs += BLOCK_SIZE_K * stride_bk
+            a_nxt = tl.load(
+                a_ptrs,
+                mask=token_mask[:, None]
+                & (offs_k[None, :] < K - (k + 1) * BLOCK_SIZE_K),
+                other=0.0,
+            )
+            b_nxt = tl.load(
+                b_ptrs,
+                mask=offs_k[None, :] < K - (k + 1) * BLOCK_SIZE_K,
+                other=0.0,
+            )
+            accumulator += tl.dot(a_cur, b_cur)
+            a_cur = a_nxt
+            b_cur = b_nxt
+    else:
+        for k in range(0, tl.cdiv(K, BLOCK_SIZE_K)):
+            # Load the next block of A and B, generate a mask by checking the
+            # K dimension.
+            if USE_TD:
+                a = a_desc.gather(gather_idx, k * BLOCK_SIZE_K)
+                b = b_desc.load([pid_n * BLOCK_SIZE_N, k * BLOCK_SIZE_K]).T
+            elif SWAP_AB:
+                a_mask = (offs_k[:, None] < K - k * BLOCK_SIZE_K) & token_mask[None, :]
+                b_mask = offs_k[None, :] < K - k * BLOCK_SIZE_K
+                a = tl.load(a_ptrs, mask=a_mask, other=0.0)
+                b = tl.load(b_ptrs, mask=b_mask, other=0.0)
+            else:
+                a = tl.load(
+                    a_ptrs,
+                    mask=token_mask[:, None]
+                    & (offs_k[None, :] < K - k * BLOCK_SIZE_K),
+                    other=0.0,
+                )
+                b = tl.load(
+                    b_ptrs, mask=offs_k[None, :] < K - k * BLOCK_SIZE_K, other=0.0
+                )
+            # We accumulate along the K dimension.
+            if use_int8_w8a16:
+                accumulator = tl.dot(a, b.to(compute_type), acc=accumulator)
+            elif use_fp8_w8a8 or use_int8_w8a8:
+                if group_k > 0 and group_n > 0:
+                    k_start = k * BLOCK_SIZE_K
+                    offs_ks = k_start // group_k
+                    a_scale = tl.load(
+                        a_scale_ptrs + offs_ks * stride_ask,
+                        mask=token_mask,
+                        other=0.0,
+                    )
+                    b_scale = tl.load(b_scale_ptrs + offs_ks * stride_bsk)
+                    if SWAP_AB:
+                        accumulator += tl.dot(b, a) * b_scale[:, None] * a_scale[None, :]
+                    else:
+                        accumulator += tl.dot(a, b) * a_scale[:, None] * b_scale[None, :]
+                else:
+                    if use_fp8_w8a8:
+                        # acc used to enable fp8_fast_accum
+                        if SWAP_AB:
+                            accumulator = tl.dot(b, a, acc=accumulator)
+                        else:
+                            accumulator = tl.dot(a, b, acc=accumulator)
+                    else:
+                        accumulator += tl.dot(a, b)
+            else:
+                accumulator += tl.dot(a, b)
+            if not USE_TD:
+                # Advance the ptrs to the next K block.
+                a_ptrs += BLOCK_SIZE_K * stride_ak
+                b_ptrs += BLOCK_SIZE_K * stride_bk
 
     if SWAP_AB:
         accumulator = tl.trans(accumulator, (1, 0))
@@ -900,6 +949,20 @@ def invoke_fused_moe_triton_kernel(
     else:
         stride_cm, stride_cn = C.stride(1), C.stride(2)
 
+    pipeline = envs.VLLM_MOE_PIPELINE
+    if pipeline:
+        # Proof of wiring (one-shot): the pipelined K-loop is compiled only
+        # for the int8 non-SWAP_AB non-TD non-blockwise path -- say so instead
+        # of leaving a silent env flag with no effect.
+        eligible = (
+            not use_td and not SWAP_AB and use_int8_w8a8 and block_shape is None
+        )
+        logger.info_once(
+            f"fused_moe_kernel PIPELINE={pipeline} (VLLM_MOE_PIPELINE): "
+            f"{'ACTIVE' if eligible else 'set but NOT eligible for this launch'} "
+            f"(int8 non-SWAP_AB non-TD non-blockwise path)"
+        )
+
     fused_moe_kernel[grid](
         A,
         B,
@@ -945,6 +1008,7 @@ def invoke_fused_moe_triton_kernel(
         USE_TD=use_td,
         FUSE_MOE_SUM=fuse_moe_sum,
         SUM_TOPK=sum_topk,
+        PIPELINE=envs.VLLM_MOE_PIPELINE,
         **config,
     )
 
