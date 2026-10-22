@@ -1863,11 +1863,13 @@ class RocmAiterAllReduceFusionPass(VllmFusionPatternMatcherPass):
                     )
                 )
 
-            # 2-way AR+RMS variants. When the int8 3-way is registered, these
-            # must DECLINE the sites it owns (see _norm_output_not_int8_quant):
-            # inductor dispatches per output-node target, so without the guard
-            # the 2-way patterns are tried first at the norm node and steal the
-            # AR+norm half of the 3-way's chain (measured: 69/80 sites).
+            # 2-way AR+RMS variants. When a 3-way owner is registered (the
+            # AITER int8 epilogue, or the Triton AR+norm+quant pass gated by
+            # ``pass_config.fuse_ar_norm_quant``), these must DECLINE the sites
+            # it owns (see _norm_output_not_int8_quant): inductor dispatches
+            # per output-node target, so without the guard the 2-way patterns
+            # are tried first at the norm node and steal the AR+norm half of
+            # the 3-way's chain (measured: 69/80 sites).
             _rms_only = AiterAllreduceFusedRMSNormPattern(
                 epsilon,
                 self.model_dtype,
@@ -1883,7 +1885,10 @@ class RocmAiterAllReduceFusionPass(VllmFusionPatternMatcherPass):
                 self.model_dtype,
                 self.device,
             )
-            if supports_per_token_int8_quant:
+            owns_int8_3way = supports_per_token_int8_quant or bool(
+                config.compilation_config.pass_config.fuse_ar_norm_quant
+            )
+            if owns_int8_3way:
                 for _pr in (_rms_only, _add_rms, _add_rms_out_only):
                     _pr.extra_check = _norm_output_not_int8_quant
             self.register(_rms_only)
