@@ -551,7 +551,7 @@ def fused_moe_kernel(
             mask=token_mask[:, None] & (offs_k[None, :] < K),
             other=0.0,
         )
-        b_cur = tl.load(b_ptrs, mask=offs_k[None, :] < K, other=0.0)
+        b_cur = tl.load(b_ptrs, mask=offs_k[:, None] < K, other=0.0)
         for k in range(0, tl.cdiv(K, BLOCK_SIZE_K)):
             a_ptrs += BLOCK_SIZE_K * stride_ak
             b_ptrs += BLOCK_SIZE_K * stride_bk
@@ -563,7 +563,7 @@ def fused_moe_kernel(
             )
             b_nxt = tl.load(
                 b_ptrs,
-                mask=offs_k[None, :] < K - (k + 1) * BLOCK_SIZE_K,
+                mask=offs_k[:, None] < K - (k + 1) * BLOCK_SIZE_K,
                 other=0.0,
             )
             accumulator += tl.dot(a_cur, b_cur)
