@@ -195,7 +195,7 @@ def _dma_chunk_to_lds(src_addr, m0_val):
             "\tglobal_load_ushort $2, off lds\n"
             "\tv_mov_b32 $0, $3"
         ),
-        constraints="=v,=s,v,v",
+        constraints="=&v,=&s,v,v",
         args=[src_addr, m0_val],
         dtype=[tl.int32, tl.int32],
         is_pure=False,
@@ -266,7 +266,7 @@ def _asm_vmcnt_drain(dummy):
     region, so the region's ``vmcnt`` counts only our own staging ops."""
     (out,) = tl.inline_asm_elementwise(
         asm="s_waitcnt vmcnt(0)\n\tv_mov_b32 $0, $1",
-        constraints="=v,v",
+        constraints="=&v,v",
         args=[dummy],
         dtype=[tl.int32],
         is_pure=False,
@@ -292,7 +292,7 @@ def _consume_chunk_lds(m0_base):
     m0 = LDS_GUARD_BYTES + m0_base + ((tl.arange(0, PIPELINE_CHUNK) >> 6) << 8)
     (v, _sv, _ss) = tl.inline_asm_elementwise(
         asm=_LDS_READ_ZERO_ASM,
-        constraints="=v,=v,=s,v",
+        constraints="=&v,=&v,=&s,v",
         args=[m0],
         dtype=[tl.bfloat16, tl.int32, tl.int32],
         is_pure=False,
@@ -553,11 +553,13 @@ def _norm_quant_int8_pipeline_kernel(
             # consume chunk i: wait until only chunk i+1's ops are in flight
             # (mid-walk: vmcnt(n_ops) emitted inline; final chunk: vmcnt(0))
             if i + 1 < n_chunks:
-                m0x = ((0) * n_chunks + (i)) * LDS_SLOT_BYTES + wave_off
-                m0r = ((1) * n_chunks + (i)) * LDS_SLOT_BYTES + wave_off
+                m0x = (LDS_GUARD_BYTES + (0) * n_chunks * LDS_SLOT_BYTES
+                      + (i) * LDS_SLOT_BYTES + wave_off)
+                m0r = (LDS_GUARD_BYTES + (1) * n_chunks * LDS_SLOT_BYTES
+                      + (i) * LDS_SLOT_BYTES + wave_off)
                 (xs, _sx1, _sx2) = tl.inline_asm_elementwise(
                     asm=_lds_read_asm(PEER, 2),
-                    constraints="=v,=v,=s,v",
+                    constraints="=&v,=&v,=&s,v",
                     args=[m0x],
                     dtype=[tl.bfloat16, tl.int32, tl.int32],
                     is_pure=False,
@@ -565,7 +567,7 @@ def _norm_quant_int8_pipeline_kernel(
                 )
                 (rs, _sr1, _sr2) = tl.inline_asm_elementwise(
                     asm=_lds_read_asm(PEER, 2),
-                    constraints="=v,=v,=s,v",
+                    constraints="=&v,=&v,=&s,v",
                     args=[m0r],
                     dtype=[tl.bfloat16, tl.int32, tl.int32],
                     is_pure=False,
@@ -573,10 +575,11 @@ def _norm_quant_int8_pipeline_kernel(
                 )
                 if PEER:
                     if PEER_LDS:
-                        m0p = ((2) * n_chunks + (i)) * LDS_SLOT_BYTES + wave_off
+                        m0p = (LDS_GUARD_BYTES + (2) * n_chunks * LDS_SLOT_BYTES
+                              + (i) * LDS_SLOT_BYTES + wave_off)
                         (ps, _sp1, _sp2) = tl.inline_asm_elementwise(
                             asm=_lds_read_asm(PEER, 2),
-                            constraints="=v,=v,=s,v",
+                            constraints="=&v,=&v,=&s,v",
                             args=[m0p],
                             dtype=[tl.bfloat16, tl.int32, tl.int32],
                             is_pure=False,
@@ -594,7 +597,7 @@ def _norm_quant_int8_pipeline_kernel(
                         )
                         (ps,) = tl.inline_asm_elementwise(
                             asm=_reg_load_asm(PEER, 2),
-                            constraints="=v,v",
+                            constraints="=&v,v",
                             args=[paddr],
                             dtype=[tl.bfloat16],
                             is_pure=False,
@@ -614,7 +617,7 @@ def _norm_quant_int8_pipeline_kernel(
                         )
                         (ps,) = tl.inline_asm_elementwise(
                             asm=_REG_LOAD_ZERO_ASM,
-                            constraints="=v,v",
+                            constraints="=&v,v",
                             args=[paddr],
                             dtype=[tl.bfloat16],
                             is_pure=False,
