@@ -32,6 +32,7 @@ Run: pytest tests/kernels/triton/test_ar_norm_quant.py -v
 """
 
 import os
+import re
 
 import pytest
 import torch
@@ -203,6 +204,78 @@ class TestGfx90aCodegen:
                     # the barrier primitives must survive lowering
                     assert "global_atomic" in asm
 
+    def test_pipeline_kernel_compiles_for_gfx90a(self):
+        """Real compilation of the pipeline variant, INCLUDING the proof that
+        the direct-to-LDS DMA is actually emitted (instruction + m0 +
+        vmcnt tracking + ds_read read-back) -- codegen evidence, not hope."""
+        triton = pytest.importorskip("triton")
+        from triton.backends.compiler import GPUTarget
+        from triton.compiler import ASTSource, compile as triton_compile
+
+        sig = {
+            "x_ptr": "*bf16",
+            "res_ptr": "*bf16",
+            "weight_ptr": "*fp32",
+            "out_ptr": "*i8",
+            "scale_ptr": "*fp32",
+            "slot_ptr": "i64",
+            "peer_ptr": "i64",
+            "flag_ptr": "i64",
+            "peer_flag_ptr": "i64",
+            "eps": "fp32",
+            "stride_x": "i32",
+            "stride_res": "i32",
+            "stride_out": "i32",
+            "stride_slot": "i32",
+        }
+        for stage in (0, 1):
+            peer_lds_choices = (0, 1) if stage else (0,)
+            for peer in (0, 1):
+                for peer_lds in peer_lds_choices:
+                    src = ASTSource(
+                        fn=k._norm_quant_int8_pipeline_kernel,
+                        signature=sig,
+                        constexprs={
+                            "H": 2048,
+                            "BLOCK_H": 2048,
+                            "PEER": peer,
+                            "FLAG_STRIDE": 32,
+                            "STAGE_LDS": stage,
+                            "PEER_LDS": peer_lds,
+                        },
+                    )
+                    compiled = triton_compile(
+                        src, target=GPUTarget("hip", "gfx90a", 32),
+                        options={"num_warps": 8},
+                    )
+                    asm = compiled.asm.get("amdgcn", "")
+                    tag = f"stage={stage} peer={peer} peer_lds={peer_lds}"
+                    assert len(asm) > 1000, tag
+                    assert "v_rndne_f32" in asm, tag
+                    if stage:
+                        assert re.search(
+                            r"global_load_dword[^\n]*\blds\b", asm
+                        ), f"no direct-to-LDS DMA in codegen ({tag})"
+                        assert "s_mov_b32 m0" in asm, tag
+                        assert "ds_read_b32" in asm, tag
+                        assert "s_waitcnt" in asm and "vmcnt" in asm, tag
+                        # the staging region owns raw LDS byte offsets above
+                        # the guard: Triton squashes its own shared memory
+                        # into one object at offset 0, so its usage must fit
+                        # UNDER the guard (measured 2026-10-23: 32 bytes)
+                        shared = getattr(compiled.metadata, "shared", None)
+                        if shared is not None:
+                            assert shared <= k.LDS_GUARD_BYTES.value, (
+                                f"Triton LDS usage {shared} collides with "
+                                f"the staging region ({tag})"
+                            )
+                    else:
+                        assert not re.search(
+                            r"global_load_dword[^\n]*\blds\b", asm
+                        ), f"unexpected LDS DMA in the ablation arm ({tag})"
+                    if stage and peer and not peer_lds:
+                        assert "flat_load_dword" in asm, tag
+
 
 # ---------------------------------------------------------------------------
 # 3/4/5. GPU execution
@@ -300,7 +373,81 @@ class TestKernelExecution:
         assert torch.equal(out2.cpu(), q_ref.cpu())
 
 
-def _two_rank_worker(rank, world, port, outdir):
+# ---------------------------------------------------------------------------
+# 3b. pipeline variant execution (needs 1 GPU): same contract as the shipped
+# kernel, plus a direct A/B against it.
+# ---------------------------------------------------------------------------
+@needs_gpu
+class TestPipelineKernel:
+    def _run_mode(self, mode, peer_lds, x, res, w, eps):
+        os.environ["VLLM_AR_NORM_QUANT_LDS_PIPELINE"] = str(mode)
+        os.environ["VLLM_AR_NORM_QUANT_PEER_LDS"] = str(int(peer_lds))
+        try:
+            return _run_op(k._norm_quant_int8_impl, x, res, w, eps)
+        finally:
+            os.environ.pop("VLLM_AR_NORM_QUANT_LDS_PIPELINE", None)
+            os.environ.pop("VLLM_AR_NORM_QUANT_PEER_LDS", None)
+
+    @pytest.mark.parametrize(
+        "mode", [1, 2], ids=["pipeline-lds", "pipeline-nostage"]
+    )
+    def test_unit_variance_rows_are_bit_exact(self, mode):
+        # |s| = 1 rows: var = 1 exactly in ANY reduction order, so the whole
+        # quant path must be bit-exact even though the pipeline sums per
+        # chunk (gate S1 (i), same as the shipped kernel).
+        torch.manual_seed(0)
+        rows, hidden = 80, 2048
+        s = torch.randint(0, 2, (rows, hidden), device="cuda") * 2 - 1
+        res = s.to(torch.bfloat16)
+        x = torch.zeros(rows, hidden, dtype=torch.bfloat16, device="cuda")
+        w = torch.randn(hidden, device="cuda").to(torch.float32)
+        q_ref, scale_ref, res_ref = k.reference_norm_quant_int8(x, res, w, 0.0)
+        out, scale, res_out = self._run_mode(mode, 0, x, res, w, 0.0)
+        assert torch.equal(res_out.cpu(), res_ref.cpu()), "res_out not exact"
+        assert torch.equal(scale.cpu(), scale_ref.cpu()), "scale not exact"
+        assert torch.equal(out.cpu(), q_ref.cpu()), "quant not bit-exact"
+
+    @pytest.mark.parametrize(
+        "mode", [1, 2], ids=["pipeline-lds", "pipeline-nostage"]
+    )
+    def test_matches_shipped_kernel(self, mode):
+        # pipeline vs the shipped variant on the same inputs: res_out is
+        # bit-exact (s is per-element), scale is class-3 only (the pipeline
+        # sums var per chunk), q may flip at most 1 LSB and rarely.
+        torch.manual_seed(1)
+        rows, hidden = 16, 2048
+        x = torch.randn(rows, hidden, device="cuda").to(torch.bfloat16)
+        res = torch.randn(rows, hidden, device="cuda").to(torch.bfloat16)
+        w = torch.randn(hidden, device="cuda").to(torch.float32)
+        out0, scale0, res0 = self._run_mode(0, 0, x, res.clone(), w, 1e-6)
+        out1, scale1, res1 = self._run_mode(mode, 0, x, res.clone(), w, 1e-6)
+        assert torch.equal(
+            res1.cpu(), res0.cpu()
+        ), "pipeline res_out not bit-exact vs shipped"
+        assert torch.allclose(
+            scale1.cpu(), scale0.cpu(), rtol=1e-4, atol=1e-8
+        ), "pipeline scale beyond class-3 vs shipped"
+        diff = (out1.cpu().int() - out0.cpu().int()).abs()
+        assert (diff <= 1).all(), f"q diverged by more than 1 LSB: {diff.max()}"
+        flips = int((diff > 0).sum())
+        print(f"pipeline vs shipped q +/-1 LSB flips: {flips}/{diff.numel()}")
+        assert flips <= diff.numel() // 100
+
+    def test_chunk_guard_falls_back_to_shipped_kernel(self):
+        # hidden not divisible by PIPELINE_CHUNK: the staging helpers assume
+        # whole chunks, so the launcher must fall back (and stay correct)
+        torch.manual_seed(2)
+        rows, hidden = 4, 256
+        x = torch.randn(rows, hidden, device="cuda").to(torch.bfloat16)
+        res = torch.randn(rows, hidden, device="cuda").to(torch.bfloat16)
+        w = torch.randn(hidden, device="cuda").to(torch.float32)
+        q_ref, scale_ref, res_ref = k.reference_norm_quant_int8(x, res, w, 1e-6)
+        out, scale, res_out = self._run_mode(1, 0, x, res, w, 1e-6)
+        assert torch.equal(res_out.cpu(), res_ref.cpu())
+        assert torch.equal(out.cpu(), q_ref.cpu())
+
+
+def _two_rank_worker(rank, world, port, outdir, mode=0, peer_lds=0):
     """Module-level so spawn can pickle it (a nested closure cannot be
     pickled -- measured 2026-10-22 in the gpu-test session).
 
@@ -311,6 +458,8 @@ def _two_rank_worker(rank, world, port, outdir):
     """
     import torch.distributed as dist
 
+    os.environ["VLLM_AR_NORM_QUANT_LDS_PIPELINE"] = str(mode)
+    os.environ["VLLM_AR_NORM_QUANT_PEER_LDS"] = str(peer_lds)
     os.environ["MASTER_ADDR"] = "127.0.0.1"
     os.environ["MASTER_PORT"] = str(port)
     dist.init_process_group("gloo", rank=rank, world_size=world)
@@ -361,7 +510,13 @@ class TestTwoRankOneShot:
         os.environ.get("AR_NORM_QUANT_2GPU_TEST") != "1",
         reason="set AR_NORM_QUANT_2GPU_TEST=1 on an XGMI pair",
     )
-    def test_ar_norm_quant_two_ranks(self):
+    @pytest.mark.parametrize(
+        "mode,peer_lds",
+        [(0, 0), (1, 0), (1, 1), (2, 0)],
+        ids=["shipped", "pipeline-lds-peer-reg", "pipeline-lds-peer-lds",
+             "pipeline-nostage"],
+    )
+    def test_ar_norm_quant_two_ranks(self, mode, peer_lds):
         import torch.multiprocessing as mp
 
         try:
@@ -375,7 +530,10 @@ class TestTwoRankOneShot:
         outdir = os.environ.get("AR_NORM_QUANT_TEST_OUT", "/tmp/ar-v2-2rank")
         os.makedirs(outdir, exist_ok=True)
         procs = [
-            ctx.Process(target=_two_rank_worker, args=(r, 2, 29517, outdir))
+            ctx.Process(
+                target=_two_rank_worker,
+                args=(r, 2, 29517, outdir, mode, peer_lds),
+            )
             for r in (0, 1)
         ]
         for p in procs:
@@ -402,7 +560,17 @@ class TestTwoRankOneShot:
                 got[rank]["scale"],
                 got[rank]["res"],
             )
-            assert torch.equal(scale, scale_ref), f"rank {rank}: scale mismatch"
+            if mode == 0:
+                # the shipped kernel matched the reference sum order on these
+                # inputs (observed 2026-10-22); the pipeline variant sums
+                # per-chunk, which the contract allows as class-3 only.
+                assert torch.equal(scale, scale_ref), (
+                    f"rank {rank}: scale mismatch"
+                )
+            else:
+                assert torch.allclose(
+                    scale, scale_ref, rtol=1e-4, atol=1e-8
+                ), f"rank {rank}: scale beyond class-3"
             assert torch.equal(res_out, res_ref), f"rank {rank}: res mismatch"
             flips = (result.int() - q_ref.int()).abs()
             assert (flips <= 1).all(), f"rank {rank}: q off by >1 LSB"
