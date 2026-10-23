@@ -256,11 +256,18 @@ class TestGfx90aCodegen:
                     assert "v_rndne_f32" in asm, tag
                     if stage:
                         assert re.search(
-                            r"global_load_dword[^\n]*\blds\b", asm
+                            r"global_load_ushort[^\n]*\blds\b", asm
                         ), f"no direct-to-LDS DMA in codegen ({tag})"
                         assert "s_mov_b32 m0" in asm, tag
                         assert "ds_read_b32" in asm, tag
                         assert "s_waitcnt" in asm and "vmcnt" in asm, tag
+                        # no register spills anywhere (review W-3): a spill
+                        # is a VMEM op the vmcnt accounting cannot see
+                        # (note: flat_scratch_init is boilerplate metadata,
+                        # not a spill -- only scratch_load/store matter)
+                        assert "scratch_load" not in asm and (
+                            "scratch_store" not in asm
+                        ), f"register spills break the vmcnt model ({tag})"
                         # ORDER matters as much as presence (review M-3):
                         # every ds_read must be preceded by a vmcnt wait
                         # (the staging DMA completes on vmcnt) and the first
@@ -294,6 +301,10 @@ class TestGfx90aCodegen:
                         # into one object at offset 0, so its usage must fit
                         # UNDER the guard (measured 2026-10-23: 32 bytes)
                         shared = getattr(compiled.metadata, "shared", None)
+                        assert shared is not None, (
+                            f"metadata.shared missing -- the LDS guard "
+                            f"assertion would silently pass ({tag})"
+                        )
                         if shared is not None:
                             assert shared <= k.LDS_GUARD_BYTES.value, (
                                 f"Triton LDS usage {shared} collides with "
@@ -301,10 +312,10 @@ class TestGfx90aCodegen:
                             )
                     else:
                         assert not re.search(
-                            r"global_load_dword[^\n]*\blds\b", asm
+                            r"global_load_ushort[^\n]*\blds\b", asm
                         ), f"unexpected LDS DMA in the ablation arm ({tag})"
                     if stage and peer and not peer_lds:
-                        assert "flat_load_dword" in asm, tag
+                        assert "flat_load_ushort" in asm, tag
 
 
 # ---------------------------------------------------------------------------
@@ -440,12 +451,13 @@ class TestPipelineKernel:
     @pytest.mark.parametrize(
         "mode", [1, 2], ids=["pipeline-lds", "pipeline-nostage"]
     )
-    def test_matches_shipped_kernel(self, mode):
+    @pytest.mark.parametrize("hidden", [2048, 4096])
+    def test_matches_shipped_kernel(self, mode, hidden):
         # pipeline vs the shipped variant on the same inputs: res_out is
         # bit-exact (s is per-element), scale is class-3 only (the pipeline
         # sums var per chunk), q may flip at most 1 LSB and rarely.
         torch.manual_seed(1)
-        rows, hidden = 16, 2048
+        rows = 16
         x = torch.randn(rows, hidden, device="cuda").to(torch.bfloat16)
         res = torch.randn(rows, hidden, device="cuda").to(torch.bfloat16)
         w = torch.randn(hidden, device="cuda").to(torch.float32)
@@ -465,15 +477,14 @@ class TestPipelineKernel:
 
     @pytest.mark.parametrize(
         "hidden",
-        [256, 4096],
-        ids=["not-divisible", "more-than-two-chunks"],
+        [256, 8192],
+        ids=["not-divisible", "beyond-lds-capacity"],
     )
     def test_chunk_guard_falls_back_to_shipped_kernel(self, hidden):
         # Two shapes the launcher must refuse: hidden not divisible by
-        # PIPELINE_CHUNK, and hidden > 2 chunks (the double buffer would
-        # leave passes 2-3 reading another chunk's staging -- review B-1,
-        # silent corruption). Both must fall back to the shipped kernel and
-        # stay correct.
+        # PIPELINE_CHUNK, and hidden beyond the LDS staging capacity
+        # (12 * hidden bytes + guard > 64 KiB). Both must fall back to the
+        # shipped kernel and stay correct.
         torch.manual_seed(2)
         rows = 4
         x = torch.randn(rows, hidden, device="cuda").to(torch.bfloat16)

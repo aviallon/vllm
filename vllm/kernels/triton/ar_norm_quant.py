@@ -81,14 +81,18 @@ req/ack/data set sharing 16-byte allocation granularity)."""
 
 _NUM_WARPS = 8
 
-PIPELINE_CHUNK = tl.constexpr(1024)
-"""Elements per staging chunk of the pipeline variant. Chosen so that one
-chunk = 2 elements per thread (512 threads) = exactly ONE dword per lane per
-inline-asm instance (pack=2) = one ``global_load_dword ... lds`` per wave per
-array and chunk. Must divide H (the model's H is 2048 -> 2 chunks, a true
-double buffer). Instantiated as ``tl.constexpr`` because Triton 3.8 only lets
-JIT code read globals that are constexpr instances (smoke-tested 2026-10-23);
-host code reads ``PIPELINE_CHUNK.value``."""
+PIPELINE_CHUNK = tl.constexpr(512)
+"""Elements per staging chunk of the pipeline variant = ONE element per
+thread (512 threads). Load-bearing: with exactly one element per thread the
+element-to-thread mapping is FORCED to the identity whatever Triton's
+blocked layout is (review C-1 2026-10-23: the default layout of a [1024]
+tensor is sizePerThread=[1] with a register basis -- thread t holds
+{t, t+512} -- so a dword-granularity staging mis-pairs elements and collides
+wave slabs). One chunk = one inline-asm instance per thread = one
+``global_load_ushort ... lds`` per wave per array and chunk. Instantiated as
+``tl.constexpr`` because Triton 3.8 only lets JIT code read globals that are
+constexpr instances (smoke-tested 2026-10-23); host code reads
+``PIPELINE_CHUNK.value``."""
 
 LDS_GUARD_BYTES = tl.constexpr(256)
 """Guard at the bottom of LDS.
@@ -96,23 +100,24 @@ LDS_GUARD_BYTES = tl.constexpr(256)
 Two invariants live here (review M-2 2026-10-23):
 
 1. Triton 3.8 allocates a small shared-memory object of its own in this
-   kernel (measured: 32 bytes) at offset 0 -- the staging regions start
-   after this guard, and the codegen test asserts Triton's usage never
-   exceeds it.
+   kernel (measured: 32 bytes, the ``tl.sum`` reduction scratch) at offset
+   0 -- the staging regions start after this guard, and the codegen test
+   asserts Triton's usage never exceeds it.
 2. The workgroup's LDS ALLOCATION is sized from ``metadata.shared`` (32
-   bytes), NOT from the raw offsets this kernel writes (up to
-   256 + 6 * 2048 = 12544). The staging is therefore only sound when AT
-   MOST ONE workgroup of this kernel is resident per CU, so its writes
-   cannot land in a co-resident workgroup's partition. That holds while
-   grid = rows <= MAX_ROWS = 80 < 104 CUs (MI210) AND the scheduler
-   spreads workgroups evenly; the probe's P1 phase runs the round trip at
-   grid=80 to make co-residency corruption fail loudly. NAMED GATE: if
-   MAX_ROWS or the launch grid is ever raised above the CU count, the
-   staging must move into a properly declared shared allocation first."""
+   bytes), NOT from the raw offsets this kernel writes. The staging is
+   therefore only sound when AT MOST ONE workgroup of this kernel is
+   resident per CU. That holds while grid = rows <= MAX_ROWS = 80 < 104
+   CUs (MI210) AND the scheduler spreads workgroups evenly; the probe's P1
+   phase runs the round trip at grid=80 to make co-residency corruption
+   fail loudly. NAMED GATE: if MAX_ROWS or the launch grid is ever raised
+   above the CU count, the staging must move into a properly declared
+   shared allocation first."""
 
 LDS_SLOT_BYTES = tl.constexpr(2048)
-"""LDS bytes per (array, buffer-slot) staging region: one chunk of bf16
-(= PIPELINE_CHUNK * 2)."""
+"""LDS bytes per (array, chunk) staging region: one 512-element chunk, 4
+bytes per element (the DMA lands at ``M0 + 4 * lane_id`` whatever the data
+size)."""
+
 
 
 # ---------------------------------------------------------------------------
@@ -172,53 +177,31 @@ LDS_SLOT_BYTES = tl.constexpr(2048)
 
 @triton.jit
 def _dma_chunk_to_lds(src_addr, m0_val):
-    """Stage one dword (2 bf16 elements) per lane into LDS.
+    """Stage ONE bf16 element per lane into LDS (element granularity).
 
     ``src_addr``: [CHUNK] i64 per-element global source addresses.
     ``m0_val``: [CHUNK] i32 wave-uniform slot base of this instance
-    (``readfirstlane`` inside; the hardware adds ``4 * lane_id``).
+    (``readfirstlane`` inside; the hardware writes at ``m0 + 4 * lane_id``).
     Fire-and-forget: completion is waited with ``vmcnt`` at consumption.
 
-    Constraint slots (pack=2): outputs i32 -> 2 (the dummy value AND the
-    readfirstlane scratch, deliberately an ``=s`` SGPR slot); inputs src i64
-    -> 2 (addr0 pair $2, addr1 pair $3) + m0 i32 -> 2 ($4, $5).
+    Constraint slots (pack=1): outputs i32 -> 1 + the readfirstlane scratch
+    (an ``=s`` SGPR slot); inputs src i64 -> 1, m0 i32 -> 1.
     """
-    (dummy,) = tl.inline_asm_elementwise(
+    (dummy, _scratch) = tl.inline_asm_elementwise(
         asm=(
-            "v_readfirstlane_b32 $1, $4\n"
+            "v_readfirstlane_b32 $1, $3\n"
             "\ts_mov_b32 m0, $1\n"
             "\ts_nop 0\n"
-            "\tglobal_load_dword $2, off lds\n"
-            "\tv_mov_b32 $0, $4"
+            "\tglobal_load_ushort $2, off lds\n"
+            "\tv_mov_b32 $0, $3"
         ),
-        constraints="=v,=s,v,v,v,v",
+        constraints="=v,=s,v,v",
         args=[src_addr, m0_val],
-        dtype=[tl.int32],
+        dtype=[tl.int32, tl.int32],
         is_pure=False,
-        pack=2,
+        pack=1,
     )
     return dummy
-
-
-@triton.jit
-def _flat_chunk_load_dword(src_addr):
-    """Register-path peer staging: one dword (2 bf16) per lane into VGPRs.
-
-    Same per-lane i64 operand form as the 2026-10-22 A2b probe (which ran
-    exact on gfx90a), WITHOUT the lds modifier and WITHOUT a wait -- the
-    wait is the consumer's (``_reg_sync_asm`` / ``_sync_w0``).
-
-    Constraint slots (pack=2): output bf16 -> 1, input src i64 -> 2.
-    """
-    (v,) = tl.inline_asm_elementwise(
-        asm="flat_load_dword $0, $1",
-        constraints="=v,v,v",
-        args=[src_addr],
-        dtype=[tl.bfloat16],
-        is_pure=False,
-        pack=2,
-    )
-    return v
 
 
 # The wait-0 templates are plain module globals INSTANTIATED AS CONSTEXPR --
@@ -234,26 +217,25 @@ _LDS_READ_ZERO_ASM = tl.constexpr(
     "\tv_mbcnt_hi_u32_b32 $1, -1, $1\n"
     "\tv_lshlrev_b32 $1, 2, $1\n"
     "\tv_add_u32 $1, $2, $1\n"
-    "\tds_read_b32 $0, $1\n"
+    "\tds_read_u16 $0, $1\n"
     "\ts_waitcnt lgkmcnt(0)"
 )
 
-_REG_SYNC_ZERO_ASM = tl.constexpr("s_waitcnt vmcnt(0)\n\tv_mov_b32 $0, $1")
+_REG_LOAD_ZERO_ASM = tl.constexpr(
+    "flat_load_ushort $0, $1\n\ts_waitcnt vmcnt(0)"
+)
 
 
 @constexpr_function
-def _reg_sync_asm(peer, extra):
-    """Mid-walk register-path sync: ``vmcnt(n_ops)`` (n_ops = extra + peer).
-
-    WHY a constexpr_function: Triton 3.8's call_JitFunction materialises
-    EVERY argument as an IR value (a callee's ``tl.constexpr`` parameter is
-    NOT honoured), and kernel-scope arithmetic yields a tensor, which
-    visit_JoinedStr refuses. This builder runs as plain Python at trace
-    time; its result is passed DIRECTLY as the ``asm=`` argument (an f-string
-    result cannot even be assigned to a variable -- measured 2026-10-23).
+def _reg_load_asm(peer, extra):
+    """Peer register-path load with its wait INSIDE the same asm block
+    (review W-2: a load and its wait in different inline-asms leave a window
+    where the register allocator may copy the pending VGPR before the VMEM
+    write lands). ``n_ops`` = extra + peer (the vmcnt count of one staging
+    wave pass).
     """
     n_ops = int(extra) + (1 if peer else 0)
-    return f"s_waitcnt vmcnt({n_ops})\n\tv_mov_b32 $0, $1"
+    return f"flat_load_ushort $0, $1\n\ts_waitcnt vmcnt({n_ops})"
 
 
 @constexpr_function
@@ -263,7 +245,7 @@ def _lds_read_asm(peer, extra):
     The per-lane LDS address is rebuilt exactly as the hardware wrote it:
     ``readfirstlane(m0_val) + 4 * lane_id`` (lane_id = the mbcnt_lo+mbcnt_hi
     wave64 idiom -- mbcnt_lo ALONE gives 32 to every lane >= 32), so the
-    read side does not depend on which tensor elements this instance holds.
+    read side does not depend on the blocked layout.
     """
     n_ops = int(extra) + (1 if peer else 0)
     return (
@@ -273,7 +255,7 @@ def _lds_read_asm(peer, extra):
         "\tv_mbcnt_hi_u32_b32 $1, -1, $1\n"
         "\tv_lshlrev_b32 $1, 2, $1\n"
         "\tv_add_u32 $1, $2, $1\n"
-        "\tds_read_b32 $0, $1\n"
+        "\tds_read_u16 $0, $1\n"
         "\ts_waitcnt lgkmcnt(0)"
     )
 
@@ -281,20 +263,42 @@ def _lds_read_asm(peer, extra):
 @triton.jit
 def _asm_vmcnt_drain(dummy):
     """Drain the wave's VMEM pipe (``s_waitcnt vmcnt(0)``) before the staged
-    region, so the region's ``vmcnt`` counts only our own staging ops.
-
-    Constraint slots (pack=2): output i32 -> 2 slots (one tensor, two
-    packed elements -> two registers, both written), input i32 -> 2 slots.
-    """
+    region, so the region's ``vmcnt`` counts only our own staging ops."""
     (out,) = tl.inline_asm_elementwise(
-        asm="s_waitcnt vmcnt(0)\n\tv_mov_b32 $0, $2\n\tv_mov_b32 $1, $3",
-        constraints="=v,=v,v,v",
+        asm="s_waitcnt vmcnt(0)\n\tv_mov_b32 $0, $1",
+        constraints="=v,v",
         args=[dummy],
         dtype=[tl.int32],
         is_pure=False,
-        pack=2,
+        pack=1,
     )
     return out
+
+
+@triton.jit
+def _stage_chunk_dma(ptr, row, row_stride, elem_base, m0_base):
+    """Fire the DMA staging of one chunk of one array into LDS region m0_base."""
+    offs = elem_base + tl.arange(0, PIPELINE_CHUNK)
+    addr = tl.cast(ptr + row * row_stride + offs, tl.int64)
+    m0 = LDS_GUARD_BYTES + m0_base + ((tl.arange(0, PIPELINE_CHUNK) >> 6) << 8)
+    _dma_chunk_to_lds(addr, m0)
+
+
+@triton.jit
+def _consume_chunk_lds(m0_base):
+    """Read my staged chunk back from LDS (the ``vmcnt(0)`` form: no staging
+    in flight). The mid-walk form with a partial wait is emitted inline in
+    the kernel (see _lds_read_asm)."""
+    m0 = LDS_GUARD_BYTES + m0_base + ((tl.arange(0, PIPELINE_CHUNK) >> 6) << 8)
+    (v, _sv, _ss) = tl.inline_asm_elementwise(
+        asm=_LDS_READ_ZERO_ASM,
+        constraints="=v,=v,=s,v",
+        args=[m0],
+        dtype=[tl.bfloat16, tl.int32, tl.int32],
+        is_pure=False,
+        pack=1,
+    )
+    return v
 
 
 @triton.jit
@@ -432,55 +436,6 @@ def _norm_quant_int8_kernel(
 
 
 @triton.jit
-def _stage_chunk_dma(ptr, row, row_stride, elem_base, m0_base):
-    """Fire the DMA staging of one chunk of one array into LDS region m0_base."""
-    offs = elem_base + tl.arange(0, PIPELINE_CHUNK)
-    addr = tl.cast(ptr + row * row_stride + offs, tl.int64)
-    m0 = LDS_GUARD_BYTES + m0_base + ((tl.arange(0, PIPELINE_CHUNK) >> 7) << 8)
-    _dma_chunk_to_lds(addr, m0)
-
-
-@triton.jit
-def _stage_chunk_reg(ptr, row, row_stride, elem_base):
-    """Register-path staging of one chunk (fire-and-forget prefetch)."""
-    offs = elem_base + tl.arange(0, PIPELINE_CHUNK)
-    addr = tl.cast(ptr + row * row_stride + offs, tl.int64)
-    return _flat_chunk_load_dword(addr)
-
-
-@triton.jit
-def _sync_w0(v):
-    """Register-path sync with the ``vmcnt(0)`` wait (final chunk / no
-    staging in flight)."""
-    (out,) = tl.inline_asm_elementwise(
-        asm=_REG_SYNC_ZERO_ASM,
-        constraints="=v,v",
-        args=[v],
-        dtype=[tl.bfloat16],
-        is_pure=False,
-        pack=2,
-    )
-    return out
-
-
-@triton.jit
-def _consume_chunk_lds(m0_base):
-    """Read my staged chunk back from LDS (the ``vmcnt(0)`` form: last chunk
-    of a walk, or a walk with no staging in flight). The mid-walk form with
-    a partial wait is emitted inline in the kernel (see _lds_read_asm)."""
-    m0 = LDS_GUARD_BYTES + m0_base + ((tl.arange(0, PIPELINE_CHUNK) >> 7) << 8)
-    (v, _scratch) = tl.inline_asm_elementwise(
-        asm=_LDS_READ_ZERO_ASM,
-        constraints="=v,=v,=s,v,v",
-        args=[m0],
-        dtype=[tl.bfloat16, tl.int32],
-        is_pure=False,
-        pack=2,
-    )
-    return v
-
-
-@triton.jit
 def _norm_quant_int8_pipeline_kernel(
     x_ptr,
     res_ptr,
@@ -507,25 +462,24 @@ def _norm_quant_int8_pipeline_kernel(
     chain, expression for expression -- only the data movement differs).
 
     Structure (the operator's 2026-10-22 idea): the row is walked in
-    ``PIPELINE_CHUNK`` sub-chunks. The staging DMA of chunk *i+1* is issued
-    **while** the VALU work on chunk *i* runs (double buffer over two LDS
-    slot sets), and x/res/the peer row are read from HBM/XGMI exactly ONCE:
-    the three numeric passes then re-derive ``xf``/``s`` from the LDS
-    staging (cheap adds) instead of re-reading memory -- which also frees
-    the registers that would otherwise hold ``s`` across the passes (the
-    "liberation des registres de staging" of the idea).
+    ``PIPELINE_CHUNK`` sub-chunks; the staging DMA of chunk *i+1* is issued
+    **while** the VALU work on chunk *i* runs (each chunk has its OWN LDS
+    slot set, so no staleness at any chunk count), and x/res/the peer row
+    are read from memory exactly ONCE: the three numeric passes re-derive
+    ``xf``/``s`` from the LDS staging (cheap adds) instead of re-reading
+    memory -- which also frees the registers that would otherwise hold
+    ``s`` across the passes.
 
     ``STAGE_LDS=1``: copies go through gfx90a's direct-to-LDS DMA
-    (``global_load_dword ... lds``) and come back with ``ds_read_b32``.
-    ``STAGE_LDS=0`` (ablation arm): same three-pass chunked structure, but
-    every pass re-reads the inputs with plain loads -- isolates the staging
-    effect from the chunking.
+    (``global_load_ushort ... lds``, one element per lane) and come back
+    with ``ds_read_u16``. ``STAGE_LDS=0`` (ablation arm): same three-pass
+    chunked structure, but every pass re-reads the inputs with plain loads.
 
     ``PEER_LDS`` partitions the peer row (question 1 of the study): 1 =
     DMA->LDS like local data (needs the XGMI question answered YES by the
-    probe), 0 = register loads in the staged walk (the proven peer
-    direction; passes 2-3 then re-read the peer row from memory -- that
-    triple read is the documented cost of the partition).
+    probe), 0 = register loads in the staged walk -- with the wait INSIDE
+    the load's asm block (review W-2) -- and plain re-reads from memory in
+    passes 2-3 (the documented cost of the partition).
 
     Reduction order note: ``var`` accumulates per-chunk ``tl.sum`` over
     ``PIPELINE_CHUNK`` instead of one sum over ``BLOCK_H``. The numeric
@@ -563,115 +517,108 @@ def _norm_quant_int8_pipeline_kernel(
             )
 
     # ---- LDS map of the staging regions (see _dma_chunk_to_lds):
-    #   (buffer slot b in {0,1}, array a in {0:x, 1:res, 2:peer}) lives at
-    #   byte (b * 3 + a) * LDS_SLOT_BYTES, wave w's 64 dwords at +256*w.
-    # Every memory op of the staged walk goes through our helpers, so the
-    # ``vmcnt`` waits of the double buffer count exactly our own ops
-    # (n_ops per chunk per wave) after the entry drain.
+    #   (array a in {0:x, 1:res, 2:peer}, chunk c) lives at
+    #   LDS_GUARD_BYTES + (a * n_chunks + c) * LDS_SLOT_BYTES, wave w's 64
+    #   elements at +256*w. Every chunk keeps its OWN slot set, so passes
+    #   2-3 can re-read any chunk at any time (no staleness).
     n_chunks = H // PIPELINE_CHUNK
-    # staging ops per chunk per wave: x + res (+ peer) -- the mid-walk
-    # vmcnt waits are built from this count (see _lds_read_asm/_reg_sync_asm)
     offs_c = tl.arange(0, PIPELINE_CHUNK)
-    wave_slab = LDS_GUARD_BYTES + ((offs_c >> 7) << 8).to(tl.int32)
+    wave_off = (offs_c >> 6) << 8
     var_acc = 0.0
-    peer_next = None
 
     # ==== PASS 1: staged walk, chunk i+1 DMA overlapping chunk i compute.
-    # One tl.sum per chunk (contract-allowed reduction order).
     if STAGE_LDS:
         # entry drain: the region's vmcnt must count only our staging ops
-        _asm_vmcnt_drain(((offs_c >> 7) << 8).to(tl.int32))
+        _asm_vmcnt_drain(offs_c.to(tl.int32))
         # prologue: stage chunk 0
-        _stage_chunk_dma(x_ptr, row, stride_x, 0, 0 * LDS_SLOT_BYTES)
-        _stage_chunk_dma(res_ptr, row, stride_res, 0, 1 * LDS_SLOT_BYTES)
-        if PEER:
-            if PEER_LDS:
-                _stage_chunk_dma(
-                    peer_p, row, stride_slot, 0, 2 * LDS_SLOT_BYTES
-                )
-            else:
-                peer_next = _stage_chunk_reg(peer_p, row, stride_slot, 0)
+        _stage_chunk_dma(x_ptr, row, stride_x, 0, ((0) * n_chunks + (0)) * LDS_SLOT_BYTES)
+        _stage_chunk_dma(res_ptr, row, stride_res, 0, ((1) * n_chunks + (0)) * LDS_SLOT_BYTES)
+        if PEER and PEER_LDS:
+            _stage_chunk_dma(peer_p, row, stride_slot, 0, ((2) * n_chunks + (0)) * LDS_SLOT_BYTES)
         for i in range(n_chunks):
-            b_cur = (i % 2) * 3
-            b_next = ((i + 1) % 2) * 3
-            peer_cur = peer_next
             # issue chunk i+1 staging BEFORE consuming chunk i (overlap)
             if i + 1 < n_chunks:
                 elem_next = (i + 1) * PIPELINE_CHUNK
                 _stage_chunk_dma(
-                    x_ptr, row, stride_x, elem_next,
-                    (b_next + 0) * LDS_SLOT_BYTES,
+                    x_ptr, row, stride_x, elem_next, ((0) * n_chunks + (i + 1)) * LDS_SLOT_BYTES
                 )
                 _stage_chunk_dma(
-                    res_ptr, row, stride_res, elem_next,
-                    (b_next + 1) * LDS_SLOT_BYTES,
+                    res_ptr, row, stride_res, elem_next, ((1) * n_chunks + (i + 1)) * LDS_SLOT_BYTES
                 )
-                if PEER:
-                    if PEER_LDS:
-                        _stage_chunk_dma(
-                            peer_p, row, stride_slot, elem_next,
-                            (b_next + 2) * LDS_SLOT_BYTES,
-                        )
-                    else:
-                        peer_next = _stage_chunk_reg(
-                            peer_p, row, stride_slot, elem_next
-                        )
-            # consume chunk i: wait until only chunk i+1's ops are in
-            # flight (mid-walk: vmcnt(n_ops) emitted inline through
-            # _lds_read_asm; final chunk: the vmcnt(0) helper).
+                if PEER and PEER_LDS:
+                    _stage_chunk_dma(
+                        peer_p, row, stride_slot, elem_next,
+                        ((2) * n_chunks + (i + 1)) * LDS_SLOT_BYTES,
+                    )
+            # consume chunk i: wait until only chunk i+1's ops are in flight
+            # (mid-walk: vmcnt(n_ops) emitted inline; final chunk: vmcnt(0))
             if i + 1 < n_chunks:
-                m0x = (b_cur + 0) * LDS_SLOT_BYTES + wave_slab
-                m0r = (b_cur + 1) * LDS_SLOT_BYTES + wave_slab
-                (xs, _sx) = tl.inline_asm_elementwise(
+                m0x = ((0) * n_chunks + (i)) * LDS_SLOT_BYTES + wave_off
+                m0r = ((1) * n_chunks + (i)) * LDS_SLOT_BYTES + wave_off
+                (xs, _sx1, _sx2) = tl.inline_asm_elementwise(
                     asm=_lds_read_asm(PEER, 2),
-                    constraints="=v,=v,=s,v,v",
+                    constraints="=v,=v,=s,v",
                     args=[m0x],
-                    dtype=[tl.bfloat16, tl.int32],
+                    dtype=[tl.bfloat16, tl.int32, tl.int32],
                     is_pure=False,
-                    pack=2,
+                    pack=1,
                 )
-                (rs, _sr) = tl.inline_asm_elementwise(
+                (rs, _sr1, _sr2) = tl.inline_asm_elementwise(
                     asm=_lds_read_asm(PEER, 2),
-                    constraints="=v,=v,=s,v,v",
+                    constraints="=v,=v,=s,v",
                     args=[m0r],
-                    dtype=[tl.bfloat16, tl.int32],
+                    dtype=[tl.bfloat16, tl.int32, tl.int32],
                     is_pure=False,
-                    pack=2,
+                    pack=1,
                 )
                 if PEER:
                     if PEER_LDS:
-                        m0p = (b_cur + 2) * LDS_SLOT_BYTES + wave_slab
-                        (ps, _sp) = tl.inline_asm_elementwise(
+                        m0p = ((2) * n_chunks + (i)) * LDS_SLOT_BYTES + wave_off
+                        (ps, _sp1, _sp2) = tl.inline_asm_elementwise(
                             asm=_lds_read_asm(PEER, 2),
-                            constraints="=v,=v,=s,v,v",
+                            constraints="=v,=v,=s,v",
                             args=[m0p],
-                            dtype=[tl.bfloat16, tl.int32],
+                            dtype=[tl.bfloat16, tl.int32, tl.int32],
                             is_pure=False,
-                            pack=2,
+                            pack=1,
                         )
                     else:
+                        # peer partition: register load with its wait INSIDE
+                        # the same asm block (review W-2). Its vmcnt count is
+                        # the same n_ops: this load joins chunk i's ops to
+                        # retire before chunk i+1's may remain in flight.
+                        paddr = tl.cast(
+                            peer_p + row * stride_slot
+                            + i * PIPELINE_CHUNK + offs_c,
+                            tl.int64,
+                        )
                         (ps,) = tl.inline_asm_elementwise(
-                            asm=_reg_sync_asm(PEER, 2),
+                            asm=_reg_load_asm(PEER, 2),
                             constraints="=v,v",
-                            args=[peer_cur],
+                            args=[paddr],
                             dtype=[tl.bfloat16],
                             is_pure=False,
-                            pack=2,
+                            pack=1,
                         )
             else:
-                xs = _consume_chunk_lds((b_cur + 0) * LDS_SLOT_BYTES)
-                rs = _consume_chunk_lds((b_cur + 1) * LDS_SLOT_BYTES)
+                xs = _consume_chunk_lds(((0) * n_chunks + (i)) * LDS_SLOT_BYTES)
+                rs = _consume_chunk_lds(((1) * n_chunks + (i)) * LDS_SLOT_BYTES)
                 if PEER:
                     if PEER_LDS:
-                        ps = _consume_chunk_lds((b_cur + 2) * LDS_SLOT_BYTES)
+                        ps = _consume_chunk_lds(((2) * n_chunks + (i)) * LDS_SLOT_BYTES)
                     else:
+                        paddr = tl.cast(
+                            peer_p + row * stride_slot
+                            + i * PIPELINE_CHUNK + offs_c,
+                            tl.int64,
+                        )
                         (ps,) = tl.inline_asm_elementwise(
-                            asm=_REG_SYNC_ZERO_ASM,
+                            asm=_REG_LOAD_ZERO_ASM,
                             constraints="=v,v",
-                            args=[peer_cur],
+                            args=[paddr],
                             dtype=[tl.bfloat16],
                             is_pure=False,
-                            pack=2,
+                            pack=1,
                         )
             if PEER:
                 xf = (xs.to(tl.float32) + ps.to(tl.float32)).to(tl.bfloat16)
@@ -704,12 +651,11 @@ def _norm_quant_int8_pipeline_kernel(
         m = offs < H
         w = tl.load(weight_ptr + offs, mask=m, other=0.0)
         if STAGE_LDS:
-            b_cur = (i % 2) * 3
-            xs = _consume_chunk_lds((b_cur + 0) * LDS_SLOT_BYTES)
-            rs = _consume_chunk_lds((b_cur + 1) * LDS_SLOT_BYTES)
+            xs = _consume_chunk_lds(((0) * n_chunks + (i)) * LDS_SLOT_BYTES)
+            rs = _consume_chunk_lds(((1) * n_chunks + (i)) * LDS_SLOT_BYTES)
             if PEER:
                 if PEER_LDS:
-                    ps = _consume_chunk_lds((b_cur + 2) * LDS_SLOT_BYTES)
+                    ps = _consume_chunk_lds(((2) * n_chunks + (i)) * LDS_SLOT_BYTES)
                 else:
                     ps = tl.load(peer_p + row * stride_slot + offs)
         else:
@@ -737,12 +683,11 @@ def _norm_quant_int8_pipeline_kernel(
         m = offs < H
         w = tl.load(weight_ptr + offs, mask=m, other=0.0)
         if STAGE_LDS:
-            b_cur = (i % 2) * 3
-            xs = _consume_chunk_lds((b_cur + 0) * LDS_SLOT_BYTES)
-            rs = _consume_chunk_lds((b_cur + 1) * LDS_SLOT_BYTES)
+            xs = _consume_chunk_lds(((0) * n_chunks + (i)) * LDS_SLOT_BYTES)
+            rs = _consume_chunk_lds(((1) * n_chunks + (i)) * LDS_SLOT_BYTES)
             if PEER:
                 if PEER_LDS:
-                    ps = _consume_chunk_lds((b_cur + 2) * LDS_SLOT_BYTES)
+                    ps = _consume_chunk_lds(((2) * n_chunks + (i)) * LDS_SLOT_BYTES)
                 else:
                     ps = tl.load(peer_p + row * stride_slot + offs)
         else:
@@ -1030,18 +975,19 @@ def _launch(
         peer_flag_ptr = comm.peer_flag_ptr
         flag_stride = comm.flag_stride
     mode = _pipeline_mode()
-    # The staging walk double-buffers TWO chunk slots: passes 2-3 re-read
-    # chunk i from slot i % 2, which is only still there while n_chunks <= 2
-    # (review B-1 2026-10-23: for n_chunks >= 3 the walk leaves the slots
-    # holding the LAST two chunks and the later passes would read another
-    # chunk's s -- silent garbage). Hidden sizes above 2 chunks need a
-    # re-stage design and are refused for now.
-    if mode and hidden not in (PIPELINE_CHUNK.value, 2 * PIPELINE_CHUNK.value):
+    # Staging capacity: every chunk keeps its own slot set (3 arrays * 2 KiB
+    # per 512-element chunk = 12 * hidden bytes) and the whole region must
+    # fit under the 64 KiB LDS of a CU with the guard. Hidden must also be
+    # a whole number of chunks (the staging is mask-free).
+    max_hidden = (60 * 1024) // 12
+    if mode and (
+        hidden % PIPELINE_CHUNK.value != 0 or hidden > max_hidden
+    ):
         _log_once(
             "pipeline_chunk_guard",
-            f"triton_ar_norm_quant: LDS pipeline needs hidden in "
-            f"{{{PIPELINE_CHUNK.value}, {2 * PIPELINE_CHUNK.value}}} "
-            f"(double-buffered staging; got {hidden}); using the shipped "
+            f"triton_ar_norm_quant: LDS pipeline needs hidden % "
+            f"{PIPELINE_CHUNK.value} == 0 and hidden <= {max_hidden} "
+            f"(LDS staging capacity; got {hidden}); using the shipped "
             f"kernel",
             "warning",
         )
