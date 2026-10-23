@@ -91,10 +91,24 @@ JIT code read globals that are constexpr instances (smoke-tested 2026-10-23);
 host code reads ``PIPELINE_CHUNK.value``."""
 
 LDS_GUARD_BYTES = tl.constexpr(256)
-"""Guard at the bottom of LDS: Triton 3.8 allocates a small shared-memory
-object of its own in this kernel (measured: 32 bytes) and squashes all its
-LDS usage into one object at offset 0. The staging regions start after this
-guard, and the codegen test asserts Triton's usage never exceeds it."""
+"""Guard at the bottom of LDS.
+
+Two invariants live here (review M-2 2026-10-23):
+
+1. Triton 3.8 allocates a small shared-memory object of its own in this
+   kernel (measured: 32 bytes) at offset 0 -- the staging regions start
+   after this guard, and the codegen test asserts Triton's usage never
+   exceeds it.
+2. The workgroup's LDS ALLOCATION is sized from ``metadata.shared`` (32
+   bytes), NOT from the raw offsets this kernel writes (up to
+   256 + 6 * 2048 = 12544). The staging is therefore only sound when AT
+   MOST ONE workgroup of this kernel is resident per CU, so its writes
+   cannot land in a co-resident workgroup's partition. That holds while
+   grid = rows <= MAX_ROWS = 80 < 104 CUs (MI210) AND the scheduler
+   spreads workgroups evenly; the probe's P1 phase runs the round trip at
+   grid=80 to make co-residency corruption fail loudly. NAMED GATE: if
+   MAX_ROWS or the launch grid is ever raised above the CU count, the
+   staging must move into a properly declared shared allocation first."""
 
 LDS_SLOT_BYTES = tl.constexpr(2048)
 """LDS bytes per (array, buffer-slot) staging region: one chunk of bf16
@@ -141,10 +155,10 @@ LDS_SLOT_BYTES = tl.constexpr(2048)
 #   bit-exact on unique per-element patterns.
 #
 # Sharp edges (kept explicit on purpose):
-# * the staging region owns raw LDS byte offsets starting at 0 -- valid
-#   because this kernel allocates NO Triton shared memory (the codegen test
-#   asserts ``metadata.shared == 0``); Triton squashes all its LDS into one
-#   object, so any future shared-memory use must re-base this region;
+# * the staging region owns raw LDS byte offsets above a 256-byte guard --
+#   see the LDS_GUARD_BYTES docstring for the two invariants this rests on
+#   (Triton's own 32-byte shared object at offset 0; at most one workgroup
+#   of this kernel per CU);
 # * ``vmcnt`` counting for the double buffer is only exact because the staged
 #   region contains NO Triton-native memory op: every memory access of the
 #   pipeline loop goes through these helpers (1 instruction per wave per
@@ -192,7 +206,7 @@ def _flat_chunk_load_dword(src_addr):
 
     Same per-lane i64 operand form as the 2026-10-22 A2b probe (which ran
     exact on gfx90a), WITHOUT the lds modifier and WITHOUT a wait -- the
-    wait is ``_reg_chunk_sync``'s, at consumption.
+    wait is the consumer's (``_reg_sync_asm`` / ``_sync_w0``).
 
     Constraint slots (pack=2): output bf16 -> 1, input src i64 -> 2.
     """
@@ -555,7 +569,8 @@ def _norm_quant_int8_pipeline_kernel(
     # ``vmcnt`` waits of the double buffer count exactly our own ops
     # (n_ops per chunk per wave) after the entry drain.
     n_chunks = H // PIPELINE_CHUNK
-    n_ops = 2 + PEER  # x + res (+ peer) staging instructions per chunk
+    # staging ops per chunk per wave: x + res (+ peer) -- the mid-walk
+    # vmcnt waits are built from this count (see _lds_read_asm/_reg_sync_asm)
     offs_c = tl.arange(0, PIPELINE_CHUNK)
     wave_slab = LDS_GUARD_BYTES + ((offs_c >> 7) << 8).to(tl.int32)
     var_acc = 0.0
@@ -1015,12 +1030,18 @@ def _launch(
         peer_flag_ptr = comm.peer_flag_ptr
         flag_stride = comm.flag_stride
     mode = _pipeline_mode()
-    if mode and hidden % PIPELINE_CHUNK.value != 0:
-        # the staging helpers assume whole chunks (mask-free DMA)
+    # The staging walk double-buffers TWO chunk slots: passes 2-3 re-read
+    # chunk i from slot i % 2, which is only still there while n_chunks <= 2
+    # (review B-1 2026-10-23: for n_chunks >= 3 the walk leaves the slots
+    # holding the LAST two chunks and the later passes would read another
+    # chunk's s -- silent garbage). Hidden sizes above 2 chunks need a
+    # re-stage design and are refused for now.
+    if mode and hidden not in (PIPELINE_CHUNK.value, 2 * PIPELINE_CHUNK.value):
         _log_once(
             "pipeline_chunk_guard",
-            f"triton_ar_norm_quant: LDS pipeline needs hidden % "
-            f"{PIPELINE_CHUNK.value} == 0 (got {hidden}); using the shipped "
+            f"triton_ar_norm_quant: LDS pipeline needs hidden in "
+            f"{{{PIPELINE_CHUNK.value}, {2 * PIPELINE_CHUNK.value}}} "
+            f"(double-buffered staging; got {hidden}); using the shipped "
             f"kernel",
             "warning",
         )
@@ -1048,6 +1069,12 @@ def _launch(
             num_warps=_NUM_WARPS,
         )
         return
+    _log_once(
+        "pipeline_active",
+        f"triton_ar_norm_quant: PIPELINE variant ACTIVE (mode={mode}, "
+        f"stage_lds={mode == 1}, peer_lds={_peer_lds_mode()}, "
+        f"shape={rows}x{hidden})",
+    )
     _norm_quant_int8_pipeline_kernel[grid](
         input,
         residual,

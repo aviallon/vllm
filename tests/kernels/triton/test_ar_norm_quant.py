@@ -232,11 +232,12 @@ class TestGfx90aCodegen:
             peer_lds_choices = (0, 1) if stage else (0,)
             for peer in (0, 1):
                 for peer_lds in peer_lds_choices:
+                  for hidden in (2048, 4096):
                     src = ASTSource(
                         fn=k._norm_quant_int8_pipeline_kernel,
                         signature=sig,
                         constexprs={
-                            "H": 2048,
+                            "H": hidden,
                             "BLOCK_H": 2048,
                             "PEER": peer,
                             "FLAG_STRIDE": 32,
@@ -249,7 +250,8 @@ class TestGfx90aCodegen:
                         options={"num_warps": 8},
                     )
                     asm = compiled.asm.get("amdgcn", "")
-                    tag = f"stage={stage} peer={peer} peer_lds={peer_lds}"
+                    tag = (f"stage={stage} peer={peer} peer_lds={peer_lds} "
+                           f"H={hidden}")
                     assert len(asm) > 1000, tag
                     assert "v_rndne_f32" in asm, tag
                     if stage:
@@ -259,6 +261,34 @@ class TestGfx90aCodegen:
                         assert "s_mov_b32 m0" in asm, tag
                         assert "ds_read_b32" in asm, tag
                         assert "s_waitcnt" in asm and "vmcnt" in asm, tag
+                        # ORDER matters as much as presence (review M-3):
+                        # every ds_read must be preceded by a vmcnt wait
+                        # (the staging DMA completes on vmcnt) and the first
+                        # DMA must be issued before the first read-back.
+                        lines = [ln.strip() for ln in asm.splitlines()]
+                        first_dma = next(
+                            (i for i, ln in enumerate(lines)
+                             if "global_load_dword" in ln and "lds" in ln),
+                            None,
+                        )
+                        first_read = next(
+                            (i for i, ln in enumerate(lines)
+                             if "ds_read_b32" in ln),
+                            None,
+                        )
+                        assert first_dma is not None and first_read is not None
+                        assert first_dma < first_read, (
+                            f"staging DMA not issued before read-back ({tag})"
+                        )
+                        last_wait = -1
+                        for i, ln in enumerate(lines):
+                            if "ds_read_b32" in ln:
+                                assert last_wait > first_dma, (
+                                    f"ds_read without a preceding s_waitcnt "
+                                    f"vmcnt at asm line {i} ({tag})"
+                                )
+                            if "s_waitcnt" in ln and "vmcnt" in ln:
+                                last_wait = i
                         # the staging region owns raw LDS byte offsets above
                         # the guard: Triton squashes its own shared memory
                         # into one object at offset 0, so its usage must fit
@@ -433,11 +463,19 @@ class TestPipelineKernel:
         print(f"pipeline vs shipped q +/-1 LSB flips: {flips}/{diff.numel()}")
         assert flips <= diff.numel() // 100
 
-    def test_chunk_guard_falls_back_to_shipped_kernel(self):
-        # hidden not divisible by PIPELINE_CHUNK: the staging helpers assume
-        # whole chunks, so the launcher must fall back (and stay correct)
+    @pytest.mark.parametrize(
+        "hidden",
+        [256, 4096],
+        ids=["not-divisible", "more-than-two-chunks"],
+    )
+    def test_chunk_guard_falls_back_to_shipped_kernel(self, hidden):
+        # Two shapes the launcher must refuse: hidden not divisible by
+        # PIPELINE_CHUNK, and hidden > 2 chunks (the double buffer would
+        # leave passes 2-3 reading another chunk's staging -- review B-1,
+        # silent corruption). Both must fall back to the shipped kernel and
+        # stay correct.
         torch.manual_seed(2)
-        rows, hidden = 4, 256
+        rows = 4
         x = torch.randn(rows, hidden, device="cuda").to(torch.bfloat16)
         res = torch.randn(rows, hidden, device="cuda").to(torch.bfloat16)
         w = torch.randn(hidden, device="cuda").to(torch.float32)
