@@ -584,13 +584,10 @@ def fused_moe_kernel(
             else:
                 a = tl.load(
                     a_ptrs,
-                    mask=token_mask[:, None]
-                    & (offs_k[None, :] < K - k * BLOCK_SIZE_K),
+                    mask=token_mask[:, None] & (offs_k[None, :] < K - k * BLOCK_SIZE_K),
                     other=0.0,
                 )
-                b = tl.load(
-                    b_ptrs, mask=offs_k[None, :] < K - k * BLOCK_SIZE_K, other=0.0
-                )
+                b = tl.load(b_ptrs, mask=offs_k[:, None] < K - k * BLOCK_SIZE_K, other=0.0)
             # We accumulate along the K dimension.
             if use_int8_w8a16:
                 accumulator = tl.dot(a, b.to(compute_type), acc=accumulator)
@@ -599,9 +596,7 @@ def fused_moe_kernel(
                     k_start = k * BLOCK_SIZE_K
                     offs_ks = k_start // group_k
                     a_scale = tl.load(
-                        a_scale_ptrs + offs_ks * stride_ask,
-                        mask=token_mask,
-                        other=0.0,
+                        a_scale_ptrs + offs_ks * stride_ask, mask=token_mask, other=0.0
                     )
                     b_scale = tl.load(b_scale_ptrs + offs_ks * stride_bsk)
                     if SWAP_AB:
