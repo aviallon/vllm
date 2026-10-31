@@ -2148,6 +2148,43 @@ def test_tree_w2ck_bit_invariance_naive():
         "W2CK chunké modifie les bits en NAIVE — contrat L1 violé")
 
 
+def test_tree_w2ck_reachability_codegen():
+    """REACHABILITY du chemin chunké (revue deepseek M2, 2026-10-31) : le
+    test de bit-invariance passe AUSSI si W2CK arrivait silencieusement à I
+    (les deux appels prendraient le chemin plein-I — le piège exact des args
+    constexpr à défaut documenté dans la campagne).  Ce canari COMPILE les
+    deux variantes et exige que le staging change réellement :
+    metadata.shared(W2CK=64) < metadata.shared(W2CK=256).  Mutant : si le
+    chemin chunké n'est jamais pris (ou si W2CK est ignoré), les deux
+    compiles sont identiques et le test est rouge."""
+    from triton.backends.compiler import GPUTarget
+    from triton.compiler import ASTSource, compile as triton_compile
+
+    sig = {"mid_ws_ptr": "*fp32", "w2_ptr": "*i8",
+           "w2_scale_ptr": "*fp32", "topk_w_ptr": "*fp32",
+           "ws_ptr": "*bf16", "sorted_token_ids_ptr": "*i32",
+           "expert_ids_ptr": "*i32", "num_valid": "i32",
+           "stride_w2e": "i64", "stride_w2k": "i64"}
+
+    def shared_of(w2ck):
+        const = {"top_k": 8, "K": 2048, "I": 256, "BM": MK_BM,
+                 "BN2": 256, "LOCAL_TILES": 2, "NAIVE": False,
+                 "MID_BF16": False, "W2CK": w2ck, "W2PIPE": 0}
+        src = ASTSource(fn=qwen3_moe_mk_tree_pass2_kernel,
+                        signature=dict(sig), constexprs=const)
+        c = triton_compile(src, target=GPUTarget("hip", "gfx90a", 64),
+                           options={"num_warps": 8, "num_stages": 2})
+        return getattr(c.metadata, "shared", None)
+
+    shared_64 = shared_of(64)
+    shared_full = shared_of(256)
+    assert shared_64 is not None and shared_full is not None
+    assert shared_64 < shared_full, (
+        f"le staging chunké ne change PAS le LDS (shared 64={shared_64} "
+        f"vs plein-I={shared_full}) — le chemin chunké n'est pas atteint "
+        "(W2CK ignoré ?) : la bit-invariance serait alors muette")
+
+
 @pytest.mark.parametrize("M", [32, 128])
 def test_tree_launch_regime_log_canary(M, caplog, monkeypatch):
     """M1 (revue deepseek) — preuve de CONSOMMATION du régime : la ligne
@@ -3262,8 +3299,16 @@ def test_tree_table_entry_validation_classes(monkeypatch, tmp_path):
     _write_tree_table(monkeypatch, tmp_path, {"2048": [e]})
     assert sel().source.startswith("repli:table-invalide")
     # 15. W2PIPE SANS W2CK effectif => champ mort (la boucle de chunks
-    # n'existe pas) => écartée, pas acceptée silencieusement
-    e = dict(good, W2PIPE=1)
+    # n'existe pas) => écartée, pas acceptée silencieusement — TOUS les
+    # W2PIPE explicites sont couverts, y compris 0 (revue mimo R5 : le 0
+    # explicite ne fait pas plus qu'un 2 sans chunk)
+    for _wp in (0, 1, 2):
+        e = dict(good, W2PIPE=_wp)
+        _write_tree_table(monkeypatch, tmp_path, {"2048": [e]})
+        assert sel().source.startswith("repli:table-invalide"), (
+            f"W2PIPE={_wp} sans W2CK accepté (champ mort)")
+    # 15b. idem avec W2CK == I explicite (chunk effectif = 1 chunk = r10)
+    e = dict(good, W2CK=256, W2PIPE=2)
     _write_tree_table(monkeypatch, tmp_path, {"2048": [e]})
     assert sel().source.startswith("repli:table-invalide")
     # 16. W2PIPE hors {0,1,2} => écartée

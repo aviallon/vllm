@@ -562,9 +562,11 @@ def _tree_entry_error(ent: Any, I: int) -> str | None:
     if (not isinstance(w2pipe, int) or isinstance(w2pipe, bool)
             or w2pipe not in (0, 1, 2)):
         return f"W2PIPE doit être 0, 1 ou 2 (got {w2pipe!r})"
-    if w2pipe and not (0 < w2ck < I):
-        # champ MORT = piège muet : sans chunk effectif, la boucle de chunks
-        # n'existe pas et W2PIPE ne serait jamais consommé.
+    if "W2PIPE" in ent and not (0 < w2ck < I):
+        # champ MORT = piège muet (revue mimo R5 : couvrir TOUT W2PIPE
+        # explicite, y compris 0 — un 0 explicite sans chunk ne fait pas
+        # plus qu'un 2) : sans chunk effectif, la boucle de chunks n'existe
+        # pas et W2PIPE n'est jamais consommé.
         return ("W2PIPE sans W2CK effectif (W2CK absent/0/== I) = champ "
                 "mort — donner W2CK < I ou retirer W2PIPE")
     m_max = ent["m_max"]
