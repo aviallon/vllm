@@ -353,14 +353,25 @@ class TreeTileConfig(NamedTuple):
     ns2: int
     source: str
     chain: str = "tree"   # "tree" | "standard" (dispatch mixte, cf. supra)
+    # L1 (2026-10-31) : staging w2 chunké en contraction — W2CK = largeur de
+    # chunk (0 = défaut = I = chemin r10 inchangé), W2PIPE = bras du chunk
+    # loop (0 staging seul / 1 +double-buffer vmcnt / 2 +précharge explicite).
+    # Champs OPTIONNELS de la table ; consommés par le launcher (canari
+    # `test_tree_table_entry_fields_consumed`).
+    W2CK: int = 0
+    W2PIPE: int = 0
 
 
 _ENTRY_KEYS = ("m_max", "naive", "chain", "BM", "BKO", "CI", "nw1", "ns1",
-               "BN2", "LOCAL_TILES", "nw2", "ns2")
+               "BN2", "LOCAL_TILES", "nw2", "ns2", "W2CK", "W2PIPE")
 _CHAIN_VALUES = ("tree", "standard")
-# champs de config : requis pour chain=tree, REFUSÉS pour chain=standard
+# champs de config : REQUIS pour chain=tree, REFUSÉS pour chain=standard
 _CFG_KEYS = ("BM", "BKO", "CI", "nw1", "ns1",
              "BN2", "LOCAL_TILES", "nw2", "ns2")
+# champs OPTIONNELS (défaut = comportement r10) — même contrat « tout champ
+# présent est consommé » : refusés sur une entrée chain=standard, validés
+# et CONSOMMÉS sur une entrée chain=tree.
+_OPT_CFG_KEYS = ("W2CK", "W2PIPE")
 
 
 def tree_default_config(M: int, naive: bool, source: str) -> TreeTileConfig:
@@ -500,7 +511,7 @@ def _tree_entry_error(ent: Any, I: int) -> str | None:
     if chain == "standard":
         # entrée de DISPATCH : aucune config (elle ne serait pas consommée —
         # champ mort = piège muet) ; consommateur = moe_megakernel_eligible.
-        for k in _CFG_KEYS:
+        for k in _CFG_KEYS + _OPT_CFG_KEYS:
             if k in ent:
                 return (f"entrée chain=standard: {k} non consommé par la "
                         "chaîne livrée (champ mort — à retirer)")
@@ -533,16 +544,51 @@ def _tree_entry_error(ent: Any, I: int) -> str | None:
                 f"le 1-D naive est mesuré +37 % à M=1 (got {lt!r})")
     if not isinstance(ent["naive"], bool):
         return f"naive doit être un booléen (got {ent['naive']!r})"
+    # L1 (2026-10-31) : champs OPTIONNELS de staging chunké — validés ici,
+    # CONSOMMÉS par le launcher (canari par champ).
+    w2ck = ent.get("W2CK", 0)
+    if w2ck:
+        if (not isinstance(w2ck, int) or isinstance(w2ck, bool)
+                or w2ck < 16):
+            return f"W2CK doit être un entier >= 16 (got {w2ck!r})"
+        if w2ck & (w2ck - 1):
+            return f"W2CK={w2ck} doit être une puissance de 2 (tl.arange)"
+        if w2ck > I or I % w2ck != 0:
+            return (f"W2CK={w2ck} ne divise pas I={I} (chunks de "
+                    "contraction)")
+    elif w2ck != 0:
+        return f"W2CK doit être 0 (défaut) ou un entier (got {w2ck!r})"
+    w2pipe = ent.get("W2PIPE", 0)
+    if (not isinstance(w2pipe, int) or isinstance(w2pipe, bool)
+            or w2pipe not in (0, 1, 2)):
+        return f"W2PIPE doit être 0, 1 ou 2 (got {w2pipe!r})"
+    if w2pipe and not (0 < w2ck < I):
+        # champ MORT = piège muet : sans chunk effectif, la boucle de chunks
+        # n'existe pas et W2PIPE ne serait jamais consommé.
+        return ("W2PIPE sans W2CK effectif (W2CK absent/0/== I) = champ "
+                "mort — donner W2CK < I ou retirer W2PIPE")
     m_max = ent["m_max"]
     if m_max is not None and (not isinstance(m_max, int)
                               or isinstance(m_max, bool) or m_max < 1):
         return f"m_max doit être None ou entier >= 1 (got {m_max!r})"
     if chain == "standard":
         return None
-    budget_p2 = (ent["ns2"] - 1) * I * ent["BN2"]
+    w2ck = ent.get("W2CK", 0) or I
+    if w2ck >= I:
+        # modèle historique (calibré sur les rapports « Required ») — non
+        # changé pour les entrées non chunkées (acceptation inchangée).
+        budget_p2 = (ent["ns2"] - 1) * I * ent["BN2"]
+    else:
+        # staging chunké : l'unité de staging = la tuile B du dot chunké
+        # (W2CK×BN2) — modèle M-A VALIDÉ par `l1_lds_probe` (2026-10-31 :
+        # metadata.shared = tuile B, insensible à num_stages).  max() couvre
+        # les deux mécanismes candidats (dot staging / anneau (ns2-1)×unité).
+        stage = w2ck * ent["BN2"]
+        budget_p2 = max(stage, (ent["ns2"] - 1) * stage)
     if budget_p2 > 65536:
-        return (f"budget LDS pass2: (ns2-1)*I*BN2={budget_p2} > 65536 "
-                "(OutOfResources au compile)")
+        return (f"budget LDS pass2: {budget_p2} > 65536 "
+                f"(W2CK={w2ck} BN2={ent['BN2']} ns2={ent['ns2']} — "
+                "OutOfResources au compile)")
     budget_p1 = (ent["ns1"] - 1) * ent["BKO"] * ent["CI"] * 3
     if budget_p1 > 65536:
         return (f"budget LDS pass1: (ns1-1)*BKO*CI*3={budget_p1} > 65536 "
@@ -689,7 +735,8 @@ def _tree_select_config_impl(M: int, naive: bool, E: int, I: int, K: int,
         return TreeTileConfig(
             ent["BM"], ent["BKO"], ent["CI"], ent["nw1"], ent["ns1"],
             ent["BN2"], ent["LOCAL_TILES"], ent["nw2"], ent["ns2"],
-            "table", ent.get("chain", "tree"))
+            "table", ent.get("chain", "tree"),
+            ent.get("W2CK", 0), ent.get("W2PIPE", 0))
     logger.warning_once(
         "moe-megakernel: tree table sans entrée pour M=%d naive=%s (%s) — "
         "config r10 (repli entree-absente)", M, naive, source)
@@ -1447,6 +1494,27 @@ def qwen3_moe_mk_tree_pass2_kernel(
     LOCAL_TILES: tl.constexpr,
     NAIVE: tl.constexpr,
     MID_BF16: tl.constexpr,
+    # L1 (campagne c128, 2026-10-31) : staging de w2 CHUNKÉ en contraction.
+    #   W2CK  : largeur de chunk de contraction du staging w2 — DOIT être
+    #           dans [16, I] et diviser I (le launcher normalise 0 → I) ;
+    #           W2CK >= I = chemin r10 INCHANGÉ (un dot pleine-I) ;
+    #   W2PIPE : bras du chunk loop — 0 = staging seul (chunks séquentiels),
+    #           1 = + double-buffer automatique (`tl.range(num_stages=2)`,
+    #           pipeliner AMD = issue + s_waitcnt vmcnt), 2 = + précharge
+    #           EXPLICITE du chunk suivant avant le dot (interleave
+    #           VMEM/VALU/MFMA — substitut atteignable de
+    #           `amdgcn_sched_group_barrier`, hint de scheduling compilateur
+    #           non exprimable depuis Triton).  DÉCLARÉ SANS DÉFAUT : un
+    #           argument de kernel à valeur par défaut n'est PAS traité comme
+    #           constexpr par triton 3.8 (les if deviennent dynamiques →
+    #           NameError sur les variables définies dans une branche —
+    #           mesuré 2026-10-31) : tout appel passe W2CK/W2PIPE explicitement.
+    # Modèle de LDS VALIDÉ par `l1_lds_probe` (compile-only, triton 3.8.0 /
+    # gfx90a) : `metadata.shared` = la tuile opérande B du dot = W2CK×BN2,
+    # INSIBLE à num_stages.  Le staging chunké réduit donc le LDS de I·BN2
+    # (64 Ko → 1 WG/CU à BN2=256) à W2CK·BN2 (16 Ko à W2CK=64 → 4 WG/CU).
+    W2CK: tl.constexpr,
+    W2PIPE: tl.constexpr,
 ):
     """1 CTA = 1 bloc de paires ; `LOCAL_TILES` tuiles de sortie traitées par
     CTA (régime mesuré : LOCAL_TILES=1 + grille (blocs, tuiles) gagne aux
@@ -1491,19 +1559,112 @@ def qwen3_moe_mk_tree_pass2_kernel(
         mid = mid.to(tl.float32)
     amax = tl.maximum(tl.max(tl.abs(mid), axis=1), 1e-10)
     s_row = amax / 127.0
-    q = _round_i8(mid * (127.0 / amax)[:, None])
+    # MÊME expression que le chemin r10 (`127.0 / amax`) — bits identiques :
+    # le facteur per-row est formé une fois, partagé par tous les chunks.
+    inv_row = 127.0 / amax
+    # q est formé INCONDITIONNELLEMENT : le chemin chunké ne le consomme pas
+    # (éliminé par DCE) — et surtout, une variable assignée dans une branche
+    # `if` devient un TENSEUR dans le traceur triton 3.8 (mesuré : int32[]),
+    # ce qui rendrait les conditions ultérieures dynamiques (scf.if) et
+    # écraserait la portée de q (NameError mesuré 2026-10-31).  Les
+    # CONDITIONS portent donc toujours des constexpr NUS (W2CK/I), comme
+    # `if NAIVE:` le fait déjà dans ce kernel.
+    q = _round_i8(mid * inv_row[:, None])
 
     offs_t = tl.arange(0, BN2)
     for tt in range(0, LOCAL_TILES):
         o = (tile0 + tt) * BN2 + offs_t
         m_o = o < K
         s2 = tl.load(w2_scale_ptr + e64 * K + o, mask=m_o, other=0.0)
-        # mimo S3 : masque sur la tuile de sortie (K non multiple de BN2)
-        w2t = tl.load(w2_ptr + e64 * stride_w2e
-                      + offs_i_full[:, None]
-                      + o[None, :] * stride_w2k,
-                      mask=m_o[None, :], other=0)
-        acc2 = tl.zeros((BM, BN2), dtype=tl.float32) + tl.dot(q, w2t)
+        if W2CK >= I:
+            # mimo S3 : masque sur la tuile de sortie (K non multiple de BN2)
+            w2t = tl.load(w2_ptr + e64 * stride_w2e
+                          + offs_i_full[:, None]
+                          + o[None, :] * stride_w2k,
+                          mask=m_o[None, :], other=0)
+            acc2 = tl.zeros((BM, BN2), dtype=tl.float32) + tl.dot(q, w2t)
+        else:
+            # ---- L1 : staging CHUNKÉ en contraction (W2CK < I) ----------
+            # NCH dots [BM,W2CK]×[W2CK,BN2] par tuile de sortie : acc2
+            # [BM,BN2] RÉSIDENT (le tuile de sortie mesuré est conservé),
+            # mais l'unité de staging LDS tombe de I·BN2 à W2CK·BN2.
+            # BITS : chunks de contraction croissants = l'ordre d'accumulation
+            # MFMA du dot plein-I (prouvé par test_tree_w2ck_bit_invariance).
+            offs_ic = tl.arange(0, W2CK)
+            acc2 = tl.zeros((BM, BN2), dtype=tl.float32)
+            if W2PIPE == 0:
+                # BRAS A — staging seul : chunks séquentiels, chaque load
+                # émis au chunk qui le consomme (aucun préchargement).
+                for c in range(0, I // W2CK):
+                    i_c = c * W2CK + offs_ic
+                    mid_c = tl.load(mid_ws_ptr + pairs_i64[:, None] * I
+                                    + i_c[None, :],
+                                    mask=valid[:, None], other=0.0)
+                    if MID_BF16:
+                        mid_c = mid_c.to(tl.float32)
+                    q_c = _round_i8(mid_c * inv_row[:, None])
+                    w2c = tl.load(w2_ptr + e64 * stride_w2e
+                                  + i_c[:, None]
+                                  + o[None, :] * stride_w2k,
+                                  mask=m_o[None, :], other=0)
+                    acc2 += tl.dot(q_c, w2c)
+            elif W2PIPE == 1:
+                # BRAS B — staging + double-buffer AUTOMATIQUE : la boucle
+                # de chunks survit dans l'IR (`tl.range`) et le pipeliner
+                # AMD émet le load du chunk c+1 pendant le dot du chunk c
+                # (modèle asynchrone gfx90a : issue + s_waitcnt vmcnt).
+                for c in tl.range(0, I // W2CK, num_stages=2):
+                    i_c = c * W2CK + offs_ic
+                    mid_c = tl.load(mid_ws_ptr + pairs_i64[:, None] * I
+                                    + i_c[None, :],
+                                    mask=valid[:, None], other=0.0)
+                    if MID_BF16:
+                        mid_c = mid_c.to(tl.float32)
+                    q_c = _round_i8(mid_c * inv_row[:, None])
+                    w2c = tl.load(w2_ptr + e64 * stride_w2e
+                                  + i_c[:, None]
+                                  + o[None, :] * stride_w2k,
+                                  mask=m_o[None, :], other=0)
+                    acc2 += tl.dot(q_c, w2c)
+            else:
+                # BRAS C — double-buffer MANUEL + interleave explicite : le
+                # load ET le quant (VALU) du chunk c+1 sont émis AVANT le dot
+                # du chunk c — patron Cohere « next tile's weights are
+                # already in flight while the current tile is still on the
+                # tensor cores ».  Substitut ATTEIGNABLE de
+                # `amdgcn_sched_group_barrier` : hint de scheduling compilateur
+                # (LLVM doc : « the ordering … is enforced by the instruction
+                # scheduler »), intrinsèque NON exposée par Triton 3.8
+                # (`tl.inline_asm` arrive APRÈS scheduling) — nommé, pas
+                # prétendu équivalent.
+                i_c = tl.arange(0, W2CK)
+                mid_c = tl.load(mid_ws_ptr + pairs_i64[:, None] * I
+                                + i_c[None, :],
+                                mask=valid[:, None], other=0.0)
+                if MID_BF16:
+                    mid_c = mid_c.to(tl.float32)
+                q_c = _round_i8(mid_c * inv_row[:, None])
+                w2c = tl.load(w2_ptr + e64 * stride_w2e
+                              + i_c[:, None]
+                              + o[None, :] * stride_w2k,
+                              mask=m_o[None, :], other=0)
+                for c in range(0, I // W2CK):
+                    i_n = (c + 1) * W2CK + offs_ic
+                    m_i = i_n < I
+                    mid_n = tl.load(mid_ws_ptr + pairs_i64[:, None] * I
+                                    + i_n[None, :],
+                                    mask=valid[:, None] & m_i[None, :],
+                                    other=0.0)
+                    if MID_BF16:
+                        mid_n = mid_n.to(tl.float32)
+                    q_n = _round_i8(mid_n * inv_row[:, None])
+                    w2n = tl.load(w2_ptr + e64 * stride_w2e
+                                  + i_n[:, None]
+                                  + o[None, :] * stride_w2k,
+                                  mask=m_i[:, None] & m_o[None, :], other=0)
+                    acc2 += tl.dot(q_c, w2c)
+                    q_c = q_n
+                    w2c = w2n
         contrib = acc2 * (s_row * wt)[:, None] * s2[None, :]
         tl.store(ws_ptr + pairs_i64[:, None] * K + o[None, :], contrib,
                  mask=valid[:, None] & m_o[None, :])
@@ -2212,6 +2373,11 @@ def fused_moe_megakernel(
                        else tcfg.LOCAL_TILES)
         grid2 = (grid_blocks,) if local_tiles == n_tiles else (
             grid_blocks, triton.cdiv(n_tiles, local_tiles))
+        # L1 : staging w2 chunké — W2CK normalisé (0 = I = r10) et garde de
+        # cohérence en profondeur (la sélection la refuse déjà).
+        w2ck = tcfg.W2CK or I
+        assert w2ck <= I and I % w2ck == 0, (
+            f"tree: W2CK={w2ck} doit diviser I={I} (garde table/sélection)")
         # PREUVE DE BRANCHEMENT du régime (revue deepseek M1) : une ligne
         # par régime exécuté, avec la config RÉELLEMENT lancée (BM/CI
         # EFFECTIF compris — pas la valeur brute de la table) et sa SOURCE
@@ -2222,17 +2388,20 @@ def fused_moe_megakernel(
         _log_once(
             f"mk-tree-regime-{M}-{int(naive)}-{tcfg.BM}-{CI}-{tcfg.BKO}-"
             f"{tcfg.BN2}-{local_tiles}-{tcfg.nw1}-{tcfg.ns1}-{tcfg.nw2}-"
-            f"{tcfg.ns2}-{tcfg.source}",
+            f"{tcfg.ns2}-{w2ck}-{tcfg.W2PIPE}-{tcfg.source}",
             "[moe-megakernel] tree regime M=%d naive=%s BM=%d CI=%d BN2=%d "
-            "LOCAL_TILES=%s nw1/ns1=%d/%d nw2/ns2=%d/%d src=%s",
+            "LOCAL_TILES=%s nw1/ns1=%d/%d nw2/ns2=%d/%d W2CK=%d W2PIPE=%d "
+            "src=%s",
             M, naive, tcfg.BM, CI, tcfg.BN2, local_tiles,
-            tcfg.nw1, tcfg.ns1, tcfg.nw2, tcfg.ns2, tcfg.source,
+            tcfg.nw1, tcfg.ns1, tcfg.nw2, tcfg.ns2, w2ck, tcfg.W2PIPE,
+            tcfg.source,
         )
         qwen3_moe_mk_tree_pass2_kernel[grid2](
             mid_ws, w2, w2_scale, topk_weights, ws, s1, e1, num_valid,
             w2.stride(0), w2.stride(1),
             top_k=top_k, K=K, I=I, BM=tcfg.BM, BN2=tcfg.BN2,
             LOCAL_TILES=local_tiles, NAIVE=naive, MID_BF16=MK_TREE_MID_BF16,
+            W2CK=w2ck, W2PIPE=tcfg.W2PIPE,
             num_warps=tcfg.nw2, num_stages=tcfg.ns2,
         )
         if moe_megakernel_int8_out_enabled():

@@ -1546,7 +1546,7 @@ def _tree_problem(M, top_k, E, I, K, scale_3d=True):
 def _tree_pipeline(x, w1, w2, w1s, w2s, ids, wts, naive, sorted_ids,
                    expert_ids, *, pass1_fn=None, pass2_fn=None,
                    reduce_fn=None, mid_bf16=False, local_tiles=None,
-                   pass2_cfg=None, cfg=None):
+                   pass2_cfg=None, cfg=None, w2ck=None, w2pipe=None):
     """Les 3 passes `tree` avec kernels remplaçables (harnais de mutation).
     Reproduit EXACTEMENT le launcher — `test_tree_pipeline_matches_launcher`
     le prouve bit-exact ; sans cette preuve les mutants ne diraient rien.
@@ -1611,6 +1611,9 @@ def _tree_pipeline(x, w1, w2, w1s, w2s, ids, wts, naive, sorted_ids,
         w2.stride(0), w2.stride(1),
         top_k=top_k, K=K, I=I, BM=BM, BN2=bn2,
         LOCAL_TILES=lt, NAIVE=naive, MID_BF16=mid_bf16,
+        # L1 : même normalisation que le launcher (W2CK 0 => I = r10).
+        W2CK=(tcfg.W2CK if w2ck is None else w2ck) or I,
+        W2PIPE=tcfg.W2PIPE if w2pipe is None else w2pipe,
         num_warps=nw2, num_stages=ns2)
     rd = reduce_fn or moe_megakernel_reduce_kernel
     out = torch.zeros(M, K, device=x.device, dtype=torch.bfloat16)
@@ -1687,6 +1690,10 @@ def _mut_pass2_drop_half_i(
     top_k: tl.constexpr, K: tl.constexpr, I: tl.constexpr,
     BM: tl.constexpr, BN2: tl.constexpr, LOCAL_TILES: tl.constexpr,
     NAIVE: tl.constexpr, MID_BF16: tl.constexpr,
+    # miroir de la signature du kernel sain (harnais passe W2CK/W2PIPE) —
+    # le mutant ne mute que le chemin r10 plein-I (W2CK=I), ces args sont
+    # donc inertes par construction.
+    W2CK: tl.constexpr, W2PIPE: tl.constexpr,
 ):
     """MUTANT : la moitié haute de l'intermédiaire (I/2:I) est annulée avant
     le quant — si la sortie ne bouge pas, le dot ne consomme pas tout I."""
@@ -1734,6 +1741,7 @@ def _mut_pass2_scale_squared(
     top_k: tl.constexpr, K: tl.constexpr, I: tl.constexpr,
     BM: tl.constexpr, BN2: tl.constexpr, LOCAL_TILES: tl.constexpr,
     NAIVE: tl.constexpr, MID_BF16: tl.constexpr,
+    W2CK: tl.constexpr, W2PIPE: tl.constexpr,
 ):
     """MUTANT : l'échelle per-token est MULTIPLIÉE PAR UN FACTEUR CONSTANT
     (2·s_row) — drift ≈ 1 par construction (revue deepseek W3 : le mutant
@@ -2097,6 +2105,49 @@ def test_tree_bn2_bit_invariance():
         "contrat launcher-match")
 
 
+@pytest.mark.parametrize("w2ck", [128, 64, 32])
+@pytest.mark.parametrize("w2pipe", [0, 1, 2])
+def test_tree_w2ck_bit_invariance(w2ck, w2pipe):
+    """L1 (2026-10-31) — staging w2 CHUNKÉ en contraction : les BITS ne
+    bougent pas.  Le chunk loop découpe la contraction I en NCH chunks
+    croissants ; chaque sortie reçoit la même suite d'accumulations MFMA
+    que le dot plein-I (ordre de chunks = ordre de K de MFMA).  Les 3 bras
+    (0 staging seul / 1 double-buffer vmcnt / 2 précharge explicite) sont
+    du SCHEDULING pur et doivent être bit-identiques entre eux ET au plein-I.
+    Mutation falsifiable : sauter un chunk, ou intervertir l'ordre des
+    chunks, rend ce test rouge (somme différente)."""
+    _tree_set_gates()
+    M, top_k, E, I, K = 128, 8, 256, 256, 2048
+    x, w1, w2, w1s, w2s, ids, wts, naive, sd, ed = _tree_grouped_ids(
+        M, top_k, E, I, K)
+    assert not naive
+    out_full = _tree_pipeline(x, w1, w2, w1s, w2s, ids, wts, naive, sd, ed,
+                              w2ck=0, w2pipe=0)   # W2CK=I : chemin r10
+    out_chk = _tree_pipeline(x, w1, w2, w1s, w2s, ids, wts, naive, sd, ed,
+                             w2ck=w2ck, w2pipe=w2pipe)
+    assert torch.equal(out_full, out_chk), (
+        f"W2CK={w2ck} W2PIPE={w2pipe} modifie les bits — le staging chunké "
+        "n'est pas un changement de scheduling pur : vérifier l'ordre "
+        "d'accumulation des chunks (contrat bit-invariance L1)")
+
+
+def test_tree_w2ck_bit_invariance_naive():
+    """Même invariance sur le régime NAIVE (c1 : la table y passe aussi le
+    staging chunké) — le chemin [BM,I] chargé par masque de validité doit
+    rester bit-identique au plein-I."""
+    _tree_set_gates()
+    M, top_k, E, I, K = 8, 8, 256, 256, 2048
+    x, w1, w2, w1s, w2s, ids, wts, naive, sd, ed = _tree_grouped_ids(
+        M, top_k, E, I, K)
+    assert naive
+    out_full = _tree_pipeline(x, w1, w2, w1s, w2s, ids, wts, naive, sd, ed,
+                              w2ck=0, w2pipe=0)
+    out_chk = _tree_pipeline(x, w1, w2, w1s, w2s, ids, wts, naive, sd, ed,
+                             w2ck=64, w2pipe=2)
+    assert torch.equal(out_full, out_chk), (
+        "W2CK chunké modifie les bits en NAIVE — contrat L1 violé")
+
+
 @pytest.mark.parametrize("M", [32, 128])
 def test_tree_launch_regime_log_canary(M, caplog, monkeypatch):
     """M1 (revue deepseek) — preuve de CONSOMMATION du régime : la ligne
@@ -2155,6 +2206,9 @@ def test_tree_launch_regime_log_canary(M, caplog, monkeypatch):
         f"BM={cfg.BM}", f"CI={cfg.CI}", f"BN2={cfg.BN2}",
         f"nw1/ns1={cfg.nw1}/{cfg.ns1}",
         f"nw2/ns2={cfg.nw2}/{cfg.ns2}", f"src={cfg.source}",
+        # L1 : la normalisation W2CK (0 => I) est visible elle aussi —
+        # le régime de staging est prouvé, pas supposé.
+        f"W2CK={cfg.W2CK or I}", f"W2PIPE={cfg.W2PIPE}",
     ]
     for token in expect:
         assert token in ln, (
@@ -2233,7 +2287,8 @@ def test_tree_isa_no_atomics():
             "expert_ids_ptr": "*i32", "num_valid": "i32",
             "stride_w2e": "i32", "stride_w2k": "i32",
         }, {"top_k": 8, "K": 2048, "I": 256, "BM": MK_BM,
-            "BN2": 64, "LOCAL_TILES": 32, "NAIVE": True}, 2, 1),
+            "BN2": 64, "LOCAL_TILES": 32, "NAIVE": True,
+            "W2CK": 256, "W2PIPE": 0}, 2, 1),
         ("tree-pass2-bn2", mk.qwen3_moe_mk_tree_pass2_kernel, {
             "mid_ws_ptr": "*fp32", "w2_ptr": "*i8",
             "w2_scale_ptr": "*fp32", "topk_w_ptr": "*fp32",
@@ -2241,7 +2296,38 @@ def test_tree_isa_no_atomics():
             "expert_ids_ptr": "*i32", "num_valid": "i32",
             "stride_w2e": "i32", "stride_w2k": "i32",
         }, {"top_k": 8, "K": 2048, "I": 256, "BM": MK_BM,
-            "BN2": 128, "LOCAL_TILES": 16, "NAIVE": True}, 4, 3),
+            "BN2": 128, "LOCAL_TILES": 16, "NAIVE": True,
+            "W2CK": 256, "W2PIPE": 0}, 4, 3),
+        # L1 (2026-10-31) : les 3 bras du staging chunké passent la gate
+        # codegen AUCUN-ATOMIC eux aussi (sinon la gate ne couvre que le
+        # chemin r10 et le chunk loop serait hors-gate).
+        ("tree-w2ck-pipe0", mk.qwen3_moe_mk_tree_pass2_kernel, {
+            "mid_ws_ptr": "*fp32", "w2_ptr": "*i8",
+            "w2_scale_ptr": "*fp32", "topk_w_ptr": "*fp32",
+            "ws_ptr": "*bf16", "sorted_token_ids_ptr": "*i32",
+            "expert_ids_ptr": "*i32", "num_valid": "i32",
+            "stride_w2e": "i32", "stride_w2k": "i32",
+        }, {"top_k": 8, "K": 2048, "I": 256, "BM": MK_BM,
+            "BN2": 256, "LOCAL_TILES": 2, "NAIVE": False,
+            "MID_BF16": False, "W2CK": 64, "W2PIPE": 0}, 8, 2),
+        ("tree-w2ck-pipe1", mk.qwen3_moe_mk_tree_pass2_kernel, {
+            "mid_ws_ptr": "*fp32", "w2_ptr": "*i8",
+            "w2_scale_ptr": "*fp32", "topk_w_ptr": "*fp32",
+            "ws_ptr": "*bf16", "sorted_token_ids_ptr": "*i32",
+            "expert_ids_ptr": "*i32", "num_valid": "i32",
+            "stride_w2e": "i32", "stride_w2k": "i32",
+        }, {"top_k": 8, "K": 2048, "I": 256, "BM": MK_BM,
+            "BN2": 256, "LOCAL_TILES": 2, "NAIVE": False,
+            "MID_BF16": False, "W2CK": 64, "W2PIPE": 1}, 8, 2),
+        ("tree-w2ck-pipe2", mk.qwen3_moe_mk_tree_pass2_kernel, {
+            "mid_ws_ptr": "*fp32", "w2_ptr": "*i8",
+            "w2_scale_ptr": "*fp32", "topk_w_ptr": "*fp32",
+            "ws_ptr": "*bf16", "sorted_token_ids_ptr": "*i32",
+            "expert_ids_ptr": "*i32", "num_valid": "i32",
+            "stride_w2e": "i32", "stride_w2k": "i32",
+        }, {"top_k": 8, "K": 2048, "I": 256, "BM": MK_BM,
+            "BN2": 256, "LOCAL_TILES": 2, "NAIVE": False,
+            "MID_BF16": False, "W2CK": 64, "W2PIPE": 2}, 8, 2),
         ("tree-reduce", mk.moe_megakernel_reduce_kernel, {
             "ws_ptr": "*bf16", "out_ptr": "*bf16",
         }, {"top_k": 8, "K": 2048, "BLOCK": 64, "OUT_FP32": False},
@@ -2587,7 +2673,7 @@ def test_tree_table_entry_fields_consumed(monkeypatch, tmp_path, caplog):
     import logging
     ent = {"m_max": 64, "naive": False, "BM": 32, "BKO": 128, "CI": 16,
            "nw1": 4, "ns1": 2, "BN2": 128, "LOCAL_TILES": 8, "nw2": 8,
-           "ns2": 2}
+           "ns2": 2, "W2CK": 64, "W2PIPE": 1}
     _write_tree_table(monkeypatch, tmp_path, {"2048": [ent]})
     _tree_set_gates()
     monkeypatch.setattr(mkmod, "_LOGGED", set())
@@ -2611,10 +2697,14 @@ def test_tree_table_entry_fields_consumed(monkeypatch, tmp_path, caplog):
     # pass1 : BM, BKO, CI, nw1, ns1
     assert kw1["BM"] == 32 and kw1["BKO"] == 128 and kw1["CI"] == 16
     assert kw1["num_warps"] == 4 and kw1["num_stages"] == 2
-    # pass2 : BM, BN2, LOCAL_TILES, nw2, ns2
+    # pass2 : BM, BN2, LOCAL_TILES, nw2, ns2, W2CK, W2PIPE
     assert kw2["BM"] == 32 and kw2["BN2"] == 128
     assert kw2["LOCAL_TILES"] == 8
     assert kw2["num_warps"] == 8 and kw2["num_stages"] == 2
+    # L1 (2026-10-31) : les champs de staging chunké arrivent AUSSI au
+    # kernel (valeurs DISTINCTIVES — jamais la valeur par défaut 0/I).
+    assert kw2["W2CK"] == 64, "W2CK n'est pas consommé par le launcher"
+    assert kw2["W2PIPE"] == 1, "W2PIPE n'est pas consommé par le launcher"
     # la grille consomme LOCAL_TILES : (blocs, n_tiles/8)
     n_tiles = triton.cdiv(K, 128)
     assert g2 == (g1[0], triton.cdiv(n_tiles, 8)), (
@@ -2624,7 +2714,8 @@ def test_tree_table_entry_fields_consumed(monkeypatch, tmp_path, caplog):
               if "tree regime" in r.getMessage()]
     assert regime, "ligne `tree regime` absente (preuve de branchement muette)"
     for token in ("BM=32", "CI=16", "BN2=128", "LOCAL_TILES=8",
-                  "nw1/ns1=4/2", "nw2/ns2=8/2", "src=table"):
+                  "nw1/ns1=4/2", "nw2/ns2=8/2", "W2CK=64", "W2PIPE=1",
+                  "src=table"):
         assert token in regime[-1], f"{token} absent de {regime[-1]}"
 
 
@@ -3161,6 +3252,41 @@ def test_tree_table_entry_validation_classes(monkeypatch, tmp_path):
     _write_tree_table(monkeypatch, tmp_path, {"2048": [dict(_TBL[0]), e]})
     cfg = sel_naive()
     assert cfg.source == "table" and cfg.chain == "tree"
+    # --- L1 (2026-10-31) : champs de staging chunké W2CK/W2PIPE ---
+    # 13. W2CK > I (ne peut pas découper I) => écartée
+    e = dict(good, W2CK=512)
+    _write_tree_table(monkeypatch, tmp_path, {"2048": [e]})
+    assert sel().source.startswith("repli:table-invalide")
+    # 14. W2CK non puissance de 2 => écartée (tl.arange l'exige)
+    e = dict(good, W2CK=48)
+    _write_tree_table(monkeypatch, tmp_path, {"2048": [e]})
+    assert sel().source.startswith("repli:table-invalide")
+    # 15. W2PIPE SANS W2CK effectif => champ mort (la boucle de chunks
+    # n'existe pas) => écartée, pas acceptée silencieusement
+    e = dict(good, W2PIPE=1)
+    _write_tree_table(monkeypatch, tmp_path, {"2048": [e]})
+    assert sel().source.startswith("repli:table-invalide")
+    # 16. W2PIPE hors {0,1,2} => écartée
+    e = dict(good, W2CK=64, W2PIPE=3)
+    _write_tree_table(monkeypatch, tmp_path, {"2048": [e]})
+    assert sel().source.startswith("repli:table-invalide")
+    # 17. chain=standard QUI PORTE W2CK => écartée (champ mort, comme BM)
+    e = {"m_max": 40, "naive": False, "chain": "standard", "W2CK": 64}
+    _write_tree_table(monkeypatch, tmp_path, {"2048": [e]})
+    assert sel().source.startswith("repli:table-invalide")
+    # 18. budget LDS chunké dépassé => écartée (max(staging, anneau))
+    e = dict(good, W2CK=128, BN2=256, ns2=5)   # (5-1)*128*256 = 131072
+    _write_tree_table(monkeypatch, tmp_path, {"2048": [e]})
+    assert sel().source.startswith("repli:table-invalide")
+    # 19. entrée L1 VALIDE : sélectionnée ET les champs sont portés jusqu'au
+    # TreeTileConfig (canari de consommation aval — sinon le launcher ne
+    # verrait que les défauts 0)
+    e = dict(good, W2CK=64, W2PIPE=2)
+    _write_tree_table(monkeypatch, tmp_path, {"2048": [e]})
+    cfg = sel()
+    assert cfg.source == "table", cfg.source
+    assert cfg.W2CK == 64 and cfg.W2PIPE == 2, (
+        f"W2CK/W2PIPE non portés par la config sélectionnée: {cfg}")
 
 
 def test_tree_table_corrupt_file_falls_back(monkeypatch, tmp_path):
