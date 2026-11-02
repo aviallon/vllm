@@ -253,33 +253,6 @@ def _i8x4_unpack_k0(w32):
 
 
 @triton.jit
-def _i8x4_unpack_k1(w32):
-    """[A, B] i32 -> [A, 4B] i8 — K sur l'axe 1 (chemin des rangées q)."""
-    b0 = (w32 & 0xFF).to(tl.int8)
-    b1 = ((w32 >> 8) & 0xFF).to(tl.int8)
-    b2 = ((w32 >> 16) & 0xFF).to(tl.int8)
-    b3 = ((w32 >> 24) & 0xFF).to(tl.int8)
-    j = tl.join(tl.join(b0, b2), tl.join(b1, b3))   # [A, B, 2, 2]
-    return tl.reshape(j, (w32.shape[0], w32.shape[1] * 4))  # K croissant
-
-
-@triton.jit
-def _q_ws_load_k1(q_ws_ptr, pairs_i64, i4, I, mask):
-    """P1 (arm staging propre) — charge q [BM, 4·len(i4)] int8 depuis le
-    workspace quantisé, en i32 empaqueté (4 octets K = 1 dword) puis
-    dépaquetage entier.  `i4` = indices dword K (alignés : W2CK % 4 == 0,
-    I % 4 == 0 validés table/lancement) ; `mask` = masque de chargement
-    (forme [BM, NK4] ou broadcast).  PIÈGE VÉCU (2026-11-02, sonde V7) :
-    ne PAS diviser l'ADRESSE par 4 — l'arithmétique pointeur int32 scale
-    déjà par 4 (`base + i` = addr + 4·i) ; `q_ws_ptr // 4` donne addr/4 =
-    accès hors allocation (fault GPU mesuré)."""
-    base_i64 = (q_ws_ptr.to(tl.int64) + pairs_i64 * I)[:, None]
-    q32 = tl.load(base_i64.to(tl.pointer_type(tl.int32)) + i4[None, :],
-                  mask=mask, other=0)
-    return _i8x4_unpack_k1(q32)
-
-
-@triton.jit
 def _w2_load_k0(w2_ptr, e64, o, stride_w2e, stride_w2k, i4, mask):
     """P1 (arm staging propre) — tuile w2 [4·len(i4), BN2] int8 chargée en
     i32 empaqueté puis dépaquetée (K sur l'axe 0).  `i4` = indices dword K
@@ -1710,8 +1683,10 @@ def qwen3_moe_mk_tree_pass2_kernel(
     if QSTAGE:
         # P2/P6 (arm staging propre) : quant externalisé dans
         # `qwen3_moe_mk_tree_quant_kernel` (expressions VERBATIM — bits
-        # identiques) ; pass2 ne recharge que q (int8) et s_row (fp32),
-        # et P1 recharge q en i32 empaqueté (4 octets K = 1 dword).
+        # identiques) ; pass2 ne recharge que q (int8) et s_row (fp32).
+        # q est chargé NU : la sonde p1_load_probe2 a montré que le chemin
+        # empaqueté ne vaut que sur l'opérande B (w2) — empaqueté A+B casse
+        # le lowering du dot (doublement v_mfma mesuré).
         s_row = tl.load(srow_ptr + pairs_i64, mask=valid, other=0.0)
         q = tl.load(q_ws_ptr + pairs_i64[:, None] * I
                     + offs_i_full[None, :],
@@ -2621,6 +2596,25 @@ def fused_moe_megakernel(
                        else tcfg.LOCAL_TILES)
         grid2 = (grid_blocks,) if local_tiles == n_tiles else (
             grid_blocks, triton.cdiv(n_tiles, local_tiles))
+        # P3 (garde profondeur, revue deepseek #5, 2026-11-02) : sous QSTAGE
+        # le masque de tuile est retiré quand K % BN2 == 0 — il faut alors
+        # que la grille couvre EXACTEMENT [0, n_tiles) (sinon le dernier
+        # groupe lit w2 hors bornes ; le store masqué protège les bits mais
+        # PAS la lecture).  Le harnais de test le vérifiait déjà — c'est
+        # maintenant gardé ici (fail loud), pour tout lancement direct.
+        assert local_tiles == n_tiles or n_tiles % local_tiles == 0, (
+            f"tree: LOCAL_TILES={local_tiles} ne divise pas "
+            f"n_tiles={n_tiles} — la grille de tuiles déborderait "
+            "(garde P3/QSTAGE)")
+        if MK_TREE_QSTAGE:
+            # P1 (revue deepseek #12) : le chargement empaqueté i32 impose
+            # l'alignement dword de TOUTES les adresses de tuile w2 — le
+            # chemin r10 (byte-wise) s'en moquait.  Nouvelle contrainte
+            # introduite par P1 : gardée ici, pas supposée.
+            assert (w2.data_ptr() % 4 == 0 and w2.stride(0) % 4 == 0
+                    and w2.stride(1) % 4 == 0), (
+                "tree QSTAGE: w2 doit être dword-aligned (data_ptr et "
+                "strides % 4 == 0) — sinon lecture d'octets décalés")
         # L1 : staging w2 chunké — W2CK normalisé (0 = I = r10) et garde de
         # cohérence en profondeur (la sélection la refuse déjà).
         w2ck = tcfg.W2CK or I

@@ -2266,8 +2266,9 @@ def test_tree_w2ck_reachability_codegen():
 # --- P1+P2+P3 (arm MK_TREE_QSTAGE, campagne tree_pass2 2026-11-02) -------
 
 @pytest.mark.parametrize("M", [8, 32, 128])
-@pytest.mark.parametrize("w2ck,w2pipe", [(0, 0), (64, 0), (64, 2)])
-def test_tree_qstage_bit_invariance(M, w2ck, w2pipe):
+@pytest.mark.parametrize("w2ck,w2pipe", [(0, 0), (64, 0), (64, 1), (64, 2)])
+@pytest.mark.parametrize("mid_bf16", [False, True])
+def test_tree_qstage_bit_invariance(M, w2ck, w2pipe, mid_bf16):
     """ARM STAGING PROPRE (P1+P2+P3) — SCHEDULING PUR : le quant
     externalisé (qwen3_moe_mk_tree_quant_kernel, expressions VERBATIM) et
     les tuiles w2 empaquetées i32 ne doivent changer AUCUN bit.  M=8 =
@@ -2284,9 +2285,11 @@ def test_tree_qstage_bit_invariance(M, w2ck, w2pipe):
     x, w1, w2, w1s, w2s, ids, wts, naive, sd, ed = _tree_grouped_ids(
         M, top_k, E, I, K)
     out_off = _tree_pipeline(x, w1, w2, w1s, w2s, ids, wts, naive, sd, ed,
-                             qstage=False, w2ck=w2ck, w2pipe=w2pipe)
+                             qstage=False, w2ck=w2ck, w2pipe=w2pipe,
+                             mid_bf16=mid_bf16)
     out_on = _tree_pipeline(x, w1, w2, w1s, w2s, ids, wts, naive, sd, ed,
-                            qstage=True, w2ck=w2ck, w2pipe=w2pipe)
+                            qstage=True, w2ck=w2ck, w2pipe=w2pipe,
+                            mid_bf16=mid_bf16)
     assert torch.equal(out_off, out_on), (
         f"M={M} W2CK={w2ck} W2PIPE={w2pipe} : QSTAGE modifie les bits — "
         "l'arm staging propre n'est pas "
@@ -2346,6 +2349,110 @@ def test_tree_qstage_quant_mutations(M):
         "quant kernel n'est pas consommé : la gate est décorative")
 
 
+def test_tree_qstage_quant_bits_direct():
+    """Preuve DIRECTE de bit-exactitude du quant externalisé (revue
+    deepseek #6 : la bit-invariance compare la sortie bf16 — un entonnoir
+    trop grossier pour matérialiser la claim « expressions verbatim »).
+    Ici : le quant kernel est comparé à des références torch INDÉPENDANTES
+    sur q_ws ET srow, à deux niveaux nommés :
+    (1) q_ws : bit-identique À LA LETTRE (round half-away + saturation —
+        mesuré : 16384/16384 valeurs exactes) ;
+    (2) srow : ≤ 1 ULP vs la division IEEE `amax / 127.0` (et vs le
+        mul-par-réciproque) — NOMMÉ : LLVM strength-reduit la division par
+        constante en multiplication par une réciproque approchée (v_mul_f32
+        observé dans le codegen), donc l'identité bit de s_row est définie
+        compilateur-à-compilateur (prouvée par la bit-invariance kernel↔kernel)
+        et NON contre une réimplémentation externe — 2 lignes sur 64
+        divergent de 1 ULP des deux références, mesuré 2026-11-02."""
+    _tree_set_gates()
+    torch.manual_seed(20261102)
+    M, top_k, I = 8, 8, 256
+    num_pairs = M * top_k
+    # index explicite et déterministe (autonome — pas de harnais) :
+    # 64 paires réparties en 4 blocs de 16, toutes valides.
+    sd = torch.arange(num_pairs, device="cuda", dtype=torch.int32)
+    ed = torch.zeros(num_pairs // 16, device="cuda", dtype=torch.int32)
+    # mid_ws rempli directement (valeurs finies mixtes, plage réaliste)
+    mid = (torch.randn(num_pairs, I, device="cuda") * 3.0)
+    q_ws = torch.zeros(num_pairs, I, device="cuda", dtype=torch.int8)
+    srow = torch.zeros(num_pairs, device="cuda")
+    mkmod.qwen3_moe_mk_tree_quant_kernel[(num_pairs // 16,)](
+        mid, q_ws, srow, sd, ed, num_pairs,
+        top_k=top_k, K=2048, I=I, BM=16, NAIVE=False, MID_BF16=False,
+        num_warps=2, num_stages=1)
+    torch.cuda.synchronize()
+    # référence : MÊMES expressions, torch fp32 (contrat libdevice.round =
+    # half-AWAY-from-zero — torch.round est half-even : implémenté à la main)
+    amax = torch.clamp(mid.abs().amax(dim=1), min=1e-10)
+    s_row_div = amax / 127.0
+    s_row_rcp = amax * torch.tensor(1.0 / 127.0, device="cuda",
+                                   dtype=torch.float32)
+    inv_row = 127.0 / amax
+    qf = mid * inv_row[:, None]
+    q_round = torch.sign(qf) * torch.floor(qf.abs() + 0.5)
+    q_ref = torch.clamp(q_round, -128, 127).to(torch.int8)
+    assert torch.equal(q_ws, q_ref), (
+        "q_ws n'est PAS bit-identique à round_half_away(mid·127/amax) — "
+        "les expressions du quant kernel ne sont pas verbatim")
+
+    def ulp(a, b):
+        return (a.view(torch.int32) - b.view(torch.int32)).abs()
+
+    u_div, u_rcp = ulp(srow, s_row_div), ulp(srow, s_row_rcp)
+    u_min = torch.minimum(u_div, u_rcp)
+    assert int(u_min.max()) <= 1, (
+        f"srow s'écarte de plus d'1 ULP des deux références "
+        f"(div: max={int(u_div.max())}, rcp: max={int(u_rcp.max())}) — "
+        "l'expression amax/127 n'est plus respectée")
+    assert int((u_min != 0).sum()) <= num_pairs // 8, (
+        f"{int((u_min != 0).sum())} lignes divergentes — au-delà du bruit "
+        "de strength-reduction attendu (2/64 mesuré)")
+
+
+def test_tree_qstage_masked_tail_branch():
+    """Revue deepseek #7b : la branche MASQUÉE de P3 (K % BN2 != 0) est
+n    sinon du code mort non compilé.  K=1920, BN2=256 => 1920 % 256 = 128 :
+    la dernière tuile est un reste masqué.  Bits QSTAGE on/off identiques
+    ET aucune lecture hors bornes (le run crasherait/fauterait sinon)."""
+    _tree_set_gates()
+    top_k, E, I, K = 8, 256, 256, 1920   # K non multiple de BN2=256
+    x, w1, w2, w1s, w2s, ids, wts, naive, sd, ed = _tree_grouped_ids(
+        32, top_k, E, I, K)
+    assert not naive
+    out_off = _tree_pipeline(x, w1, w2, w1s, w2s, ids, wts, naive, sd, ed,
+                             qstage=False, pass2_cfg=(256, None, 2, 1))
+    out_on = _tree_pipeline(x, w1, w2, w1s, w2s, ids, wts, naive, sd, ed,
+                            qstage=True, pass2_cfg=(256, None, 2, 1))
+    assert torch.equal(out_off, out_on), (
+        "K % BN2 != 0 : QSTAGE modifie les bits — la branche masquée "
+        "(reste de tuile) n'est pas bit-identique")
+
+
+def test_tree_qstage_grid_overflow_guard(monkeypatch):
+    """Revue deepseek #5 : le retrait du masque (P3) n'est sûr que si la
+n    grille couvre EXACTEMENT [0, n_tiles) — LOCAL_TILES qui ne divise pas
+    n_tiles ferait lire w2 hors bornes (le harnais le vérifiait, le
+    lanceur maintenant aussi : fail loud avant tout lancement)."""
+    _tree_set_gates()
+    monkeypatch.setenv("VLLM_MOE_MEGAKERNEL_TREE_TABLE", "0")
+    monkeypatch.setattr(mkmod, "MK_TREE_QSTAGE", True)
+    top_k, E, I, K = 8, 256, 256, 2048
+    x, w1, w2, w1s, w2s, ids, wts, naive, sd, ed = _tree_grouped_ids(
+        32, top_k, E, I, K)
+    assert not naive
+    # config avec LOCAL_TILES=3 (ne divise pas n_tiles=32 à BN2=64)
+    cfg = mkmod.TreeTileConfig(
+        BM=16, BKO=256, CI=64, nw1=2, ns1=1, BN2=64, LOCAL_TILES=3,
+        nw2=2, ns2=1, source="test:lt-3", chain="tree")
+    monkeypatch.setattr(mkmod, "tree_select_config",
+                        lambda *a, **k: cfg)
+    out = torch.zeros(32, K, device=x.device, dtype=torch.bfloat16)
+    with pytest.raises(AssertionError, match="LOCAL_TILES"):
+        mkmod.fused_moe_megakernel(
+            out, x, w1, w2, wts, ids, None, w1s, w2s,
+            naive=naive, sorted_token_ids=sd, expert_ids=ed)
+
+
 def test_tree_qstage_reachability_codegen():
     """REACHABILITY du bras P1+P2+P3 au CODEGEN (le même piège que W2CK :
     une bit-invariance passe aussi si QSTAGE est ignoré — les deux canaux
@@ -2389,10 +2496,17 @@ def test_tree_qstage_reachability_codegen():
         f"pass2 QSTAGE=1 contient encore {div1} v_div_scale_f32 — la math "
         "non-GEMM n'est pas sortie du kernel chaud (P2/P6 non branché)")
     b8_0, b8_1 = a0.count("ds_write_b8"), a1.count("ds_write_b8")
-    dw_1 = a1.count("global_load_dword")
-    assert dw_1 > 0 and b8_1 < b8_0, (
-        f"pass2 QSTAGE=1 ne montre pas le chargement empaqueté "
-        f"(dword={dw_1}, ds_write_b8 {b8_0}->{b8_1}) — P1 non branché")
+    ub_0, ub_1 = a0.count("global_load_ubyte"), a1.count("global_load_ubyte")
+    # revue deepseek #9 : `global_load_dword > 0` est VIDE (présent dans les
+    # deux bras — chargements fp32) : on asserter des DELTAS avec exigence
+    # de non-vacuité des deux côtés.
+    assert ub_0 >= 64 and ub_1 <= 8, (
+        f"global_load_ubyte {ub_0}->{ub_1} — le chemin empaqueté P1 n'est "
+        "pas branché (ou le baseline ne montre plus la pathologie : "
+        "re-vérifier le constat)")
+    assert b8_0 >= 64 and b8_1 <= 8, (
+        f"ds_write_b8 {b8_0}->{b8_1} — le staging octet n'a pas chuté : "
+        "P1 non branché")
     # la math est DÉPLACÉE, pas supprimée : le quant kernel l'a.
     qsig = {"mid_ws_ptr": "*fp32", "q_ws_ptr": "*i8", "srow_ptr": "*fp32",
             "sorted_token_ids_ptr": "*i32", "expert_ids_ptr": "*i32",
