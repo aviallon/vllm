@@ -103,6 +103,7 @@ if TYPE_CHECKING:
     VLLM_MOE_MEGAKERNEL_AR: bool = False
     VLLM_MOE_MEGAKERNEL_AR_MAX_CTAS: int = 96
     VLLM_MOE_MEGAKERNEL_TREE_TABLE: bool = True
+    VLLM_MOE_MEGAKERNEL_TREE_QSTAGE: bool = False
     VLLM_ROCM_INT8_SKINNY_N_TILES: bool = False
     VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION: bool = False
     VLLM_ROCM_FLA_PACKED_DECODE_NUM_WARPS: int = 1
@@ -733,6 +734,14 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # "1"/"true" = ON, tout le reste = OFF, jamais d'exception.
     "VLLM_MOE_MEGAKERNEL_TREE_TABLE": lambda: (
         os.getenv("VLLM_MOE_MEGAKERNEL_TREE_TABLE", "1") or "1"
+    ).strip().lower() in ("1", "true"),
+    # Arm MK_TREE_QSTAGE (staging propre P1+P2+P3, campagne tree_pass2
+    # 2026-11-02) : quant per-token externalisé + tuiles w2 empaquetées.
+    # Défaut OFF = chemin r10 verbatim.  Canal OPÉRATEUR du wall A/B
+    # mono-image : bras = cette variable seule (extraEnv pdtestab).
+    # "1"/"true" = ON, tout le reste = OFF (parser `_env_flag`).
+    "VLLM_MOE_MEGAKERNEL_TREE_QSTAGE": lambda: (
+        os.getenv("VLLM_MOE_MEGAKERNEL_TREE_QSTAGE", "0") or "0"
     ).strip().lower() in ("1", "true"),
     # N-aware tile selection for the Triton INT8 W8A8 scaled_mm at N<=32
     # (decode GDN in_proj_ba, 32 columns per GPU shard). Default OFF = the

@@ -2265,6 +2265,39 @@ def test_tree_w2ck_reachability_codegen():
 
 # --- P1+P2+P3 (arm MK_TREE_QSTAGE, campagne tree_pass2 2026-11-02) -------
 
+def test_tree_qstage_env_knob_consumed():
+    """Knob murier : `MK_TREE_QSTAGE` est initialisé depuis l'env
+    `VLLM_MOE_MEGAKERNEL_TREE_QSTAGE` (canal opérateur — le wall A/B
+    mono-image ne bascule QUE cette variable entre bras,
+    WALL-AB-QSTAGE.md).  La constante est lue à l'IMPORT : sous-processus
+    avec env unset / "1" / "0".  Mutant : si le canal env est ignoré (gate
+    muette — leçon des 3 gates muettes du wall), le sous-processus imprime
+    0 dans les trois cas et ce test est ROUGE.  Le canal de TEST
+    (monkeypatch de l'attribut module) est couvert par toute la suite
+    QSTAGE ci-dessous."""
+    import subprocess
+    code = (
+        "import vllm.model_executor.layers.fused_moe.moe_megakernel as m;"
+        "print('QSTAGE_FLAG', int(m.MK_TREE_QSTAGE))"
+    )
+
+    def run(val):
+        env = dict(os.environ)
+        env.pop("VLLM_MOE_MEGAKERNEL_TREE_QSTAGE", None)
+        if val is not None:
+            env["VLLM_MOE_MEGAKERNEL_TREE_QSTAGE"] = val
+        r = subprocess.run([sys.executable, "-c", code], env=env,
+                           capture_output=True, text=True, timeout=600)
+        assert r.returncode == 0, r.stderr[-2000:]
+        line = [ln for ln in r.stdout.splitlines()
+                if ln.startswith("QSTAGE_FLAG")][-1]
+        return line.split()[-1]
+
+    assert run(None) == "0", "défaut = OFF (chemin r10 verbatim)"
+    assert run("1") == "1", "env=1 doit armer QSTAGE (canal opérateur)"
+    assert run("0") == "0", "env=0 doit rester OFF"
+
+
 @pytest.mark.parametrize("M", [8, 32, 128])
 @pytest.mark.parametrize("w2ck,w2pipe", [(0, 0), (64, 0), (64, 1), (64, 2)])
 @pytest.mark.parametrize("mid_bf16", [False, True])

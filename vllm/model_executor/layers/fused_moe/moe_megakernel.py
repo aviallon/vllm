@@ -379,7 +379,13 @@ MK_TREE_MID_BF16 = False
 # num_warps différent de la prologue de pass2) — hors contrat (garbage
 # in = garbage out), les tests de couverture utilisent le NaN pour la
 # couverture, pas pour les valeurs.
-MK_TREE_QSTAGE = False
+# Knob basculé par l'env `VLLM_MOE_MEGAKERNEL_TREE_QSTAGE` (canal
+# opérateur, wall A/B mono-image — set_arm/wall driver) via le lecteur
+# dual-channel `_env_flag` ; les TESTS monkeypatchent l'attribut module
+# (canal de test) — la constante est lue au CALL time dans le launcher,
+# les deux canaux sont donc réellement consommés
+# (`test_tree_qstage_env_knob_consumed`).
+MK_TREE_QSTAGE = _env_flag("VLLM_MOE_MEGAKERNEL_TREE_QSTAGE")
 # Seuil de régime pass2 groupé (passe de tuiles 2026-10-29) :
 # PLAFONDS-TUILES.md §2/§4 — au-delà, BN2=128 + warps 4 + stages 3
 # (mesuré : M=128 424->383 µs, M=48 331->312 ; sous le seuil la config
@@ -2518,10 +2524,15 @@ def fused_moe_megakernel(
             f"tree: chain={tcfg.chain!r} — le launcher refuse un régime "
             "dispatché vers la chaîne livrée (garde dispatch)")
         # compteur d'appels AVEC la source de config (revue deepseek M3 :
-        # un bras placebo « table morte » serait indétectable sans elle).
+        # un bras placebo « table morte » serait indétectable sans elle) ET
+        # l'attribut de bras QSTAGE (leçon des gates muettes : la clé du
+        # compteur porte quel bras tourne — `bras:tree@table` vs
+        # `bras:tree@table-qstage`).
         # Émis ICI (et non au site) : le sélecteur est déjà appelé — coût
         # nul sur le chemin chaud (le double appel coûtait ~1 %, pont r12).
-        moe_megakernel_record_call(f"bras:tree@{tcfg.source}", M, naive)
+        moe_megakernel_record_call(
+            f"bras:tree@{tcfg.source}{'-qstage' if MK_TREE_QSTAGE else ''}",
+            M, naive)
         CI = min(tcfg.CI, I)
         n_chunks = triton.cdiv(I, CI)
         num_pairs = M * top_k
