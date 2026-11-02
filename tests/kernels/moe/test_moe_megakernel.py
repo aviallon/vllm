@@ -2266,26 +2266,30 @@ def test_tree_w2ck_reachability_codegen():
 # --- P1+P2+P3 (arm MK_TREE_QSTAGE, campagne tree_pass2 2026-11-02) -------
 
 @pytest.mark.parametrize("M", [8, 32, 128])
-def test_tree_qstage_bit_invariance(M):
+@pytest.mark.parametrize("w2ck,w2pipe", [(0, 0), (64, 0), (64, 2)])
+def test_tree_qstage_bit_invariance(M, w2ck, w2pipe):
     """ARM STAGING PROPRE (P1+P2+P3) — SCHEDULING PUR : le quant
     externalisé (qwen3_moe_mk_tree_quant_kernel, expressions VERBATIM) et
     les tuiles w2 empaquetées i32 ne doivent changer AUCUN bit.  M=8 =
     naive (LOCAL_TILES=1, le quant y était recalculé ×n_tiles), M=32/128 =
     grouped.  Mutation falsifiable : un inv_row faux dans le quant kernel
     (test_tree_qstage_quant_mutations) ou un dépaquetage désordonné rend
-    cette comparaison rouge.  Seule zone d'ombre NOMMÉE : payload NaN
-    d'amax en entrée NaN (ordre de réduction dépendant de num_warps) —
-    hors contrat, non testée ici (entrées finies)."""
+    cette comparaison rouge.  Paramétré aussi sur les chemins CHUNKÉS
+    (w2ck=64 bras 0 = staging seul, bras 2 = précharge) — sans cela le
+    couple QSTAGE×W2CK<I serait sans preuve de bits.  Seule zone d'ombre
+    NOMMÉE : payload NaN d'amax en entrée NaN (ordre de réduction
+    dépendant de num_warps) — hors contrat, non testée ici (entrées finies)."""
     _tree_set_gates()
     top_k, E, I, K = 8, 256, 256, 2048
     x, w1, w2, w1s, w2s, ids, wts, naive, sd, ed = _tree_grouped_ids(
         M, top_k, E, I, K)
     out_off = _tree_pipeline(x, w1, w2, w1s, w2s, ids, wts, naive, sd, ed,
-                             qstage=False)
+                             qstage=False, w2ck=w2ck, w2pipe=w2pipe)
     out_on = _tree_pipeline(x, w1, w2, w1s, w2s, ids, wts, naive, sd, ed,
-                            qstage=True)
+                            qstage=True, w2ck=w2ck, w2pipe=w2pipe)
     assert torch.equal(out_off, out_on), (
-        f"M={M} : QSTAGE modifie les bits — l'arm staging propre n'est pas "
+        f"M={M} W2CK={w2ck} W2PIPE={w2pipe} : QSTAGE modifie les bits — "
+        "l'arm staging propre n'est pas "
         "un changement de scheduling pur : vérifier le quant kernel "
         "(expressions VERBATIM ?) et le dépaquetage i32 (ordre K) "
         "— ou reclasser le changement en arithmétique (AIME25 exigée)")
