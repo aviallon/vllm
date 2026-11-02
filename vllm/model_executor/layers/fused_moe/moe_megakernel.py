@@ -2615,6 +2615,11 @@ def fused_moe_megakernel(
                     and w2.stride(1) % 4 == 0), (
                 "tree QSTAGE: w2 doit être dword-aligned (data_ptr et "
                 "strides % 4 == 0) — sinon lecture d'octets décalés")
+            # revue mimo #15 : le packing suppose I contigu (stride(2)==1)
+            # — sans lui, les dword liraient 4 éléments écartés.
+            assert w2.dim() == 3 and w2.stride(2) == 1, (
+                "tree QSTAGE: w2 doit être I-contigu (stride(2)==1) — "
+                "le chargement empaqueté l' suppose")
         # L1 : staging w2 chunké — W2CK normalisé (0 = I = r10) et garde de
         # cohérence en profondeur (la sélection la refuse déjà).
         w2ck = tcfg.W2CK or I
