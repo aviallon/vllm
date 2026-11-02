@@ -1546,7 +1546,8 @@ def _tree_problem(M, top_k, E, I, K, scale_3d=True):
 def _tree_pipeline(x, w1, w2, w1s, w2s, ids, wts, naive, sorted_ids,
                    expert_ids, *, pass1_fn=None, pass2_fn=None,
                    reduce_fn=None, mid_bf16=False, local_tiles=None,
-                   pass2_cfg=None, cfg=None, w2ck=None, w2pipe=None):
+                   pass2_cfg=None, cfg=None, w2ck=None, w2pipe=None,
+                   qstage=None, quant_fn=None):
     """Les 3 passes `tree` avec kernels remplaçables (harnais de mutation).
     Reproduit EXACTEMENT le launcher — `test_tree_pipeline_matches_launcher`
     le prouve bit-exact ; sans cette preuve les mutants ne diraient rien.
@@ -1555,7 +1556,10 @@ def _tree_pipeline(x, w1, w2, w1s, w2s, ids, wts, naive, sorted_ids,
     `pass2_cfg` (None = sélection du launcher) force un régime de lancement
     pass2 ; `local_tiles` force le groupement de tuiles — la couverture
     (« au moins une fois » : tout trou de couverture = NaN) est jugée par
-    le poison NaN.
+    le poison NaN.  `qstage` (None = la constante module MK_TREE_QSTAGE,
+    comme le launcher) pilote l'arm staging propre (P1+P2+P3) :
+    quant externalisé + tuiles w2 empaquetées ; `quant_fn` = kernel de
+    quant remplaçable (harnais de mutation).
     """
     from vllm.model_executor.layers.quantization.utils.int8_utils import (
         per_token_quant_int8,
@@ -1588,6 +1592,18 @@ def _tree_pipeline(x, w1, w2, w1s, w2s, ids, wts, naive, sorted_ids,
         top_k=top_k, K=K, I=I, BM=BM, BKO=BKO, CI=CI,
         NAIVE=naive, MID_BF16=mid_bf16, num_warps=tcfg.nw1,
         num_stages=tcfg.ns1)
+    if qstage is None:
+        qstage = mkmod.MK_TREE_QSTAGE
+    if qstage:
+        q_ws = torch.empty((num_pairs, I), device=x.device, dtype=torch.int8)
+        srow = torch.empty((num_pairs,), device=x.device)
+        pq = quant_fn or mkmod.qwen3_moe_mk_tree_quant_kernel
+        pq[(n_blocks,)](
+            mid_ws, q_ws, srow, s1, e1, num_pairs,
+            top_k=top_k, K=K, I=I, BM=BM,
+            NAIVE=naive, MID_BF16=mid_bf16, num_warps=2, num_stages=1)
+    else:
+        q_ws, srow = mid_ws, wts
     p2 = pass2_fn or qwen3_moe_mk_tree_pass2_kernel
     bn2, _lt_cfg, nw2, ns2 = (pass2_cfg
                               or (tcfg.BN2, tcfg.LOCAL_TILES,
@@ -1607,13 +1623,14 @@ def _tree_pipeline(x, w1, w2, w1s, w2s, ids, wts, naive, sorted_ids,
         grid2 = ((n_blocks,) if lt == n_tiles
                  else (n_blocks, triton.cdiv(n_tiles, lt)))
     p2[grid2](
-        mid_ws, w2, w2s2, wts, ws, s1, e1, num_pairs,
+        mid_ws, w2, w2s2, wts, q_ws, srow, ws, s1, e1, num_pairs,
         w2.stride(0), w2.stride(1),
         top_k=top_k, K=K, I=I, BM=BM, BN2=bn2,
         LOCAL_TILES=lt, NAIVE=naive, MID_BF16=mid_bf16,
         # L1 : même normalisation que le launcher (W2CK 0 => I = r10).
         W2CK=(tcfg.W2CK if w2ck is None else w2ck) or I,
         W2PIPE=tcfg.W2PIPE if w2pipe is None else w2pipe,
+        QSTAGE=qstage,
         num_warps=nw2, num_stages=ns2)
     rd = reduce_fn or moe_megakernel_reduce_kernel
     out = torch.zeros(M, K, device=x.device, dtype=torch.bfloat16)
@@ -1684,7 +1701,8 @@ def _mut_pass1_drop_half_cols(
 
 @triton.jit
 def _mut_pass2_drop_half_i(
-    mid_ws_ptr, w2_ptr, w2_scale_ptr, topk_w_ptr, ws_ptr,
+    mid_ws_ptr, w2_ptr, w2_scale_ptr, topk_w_ptr, q_ws_ptr, srow_ptr,
+    ws_ptr,
     sorted_token_ids_ptr, expert_ids_ptr, num_valid,
     stride_w2e, stride_w2k,
     top_k: tl.constexpr, K: tl.constexpr, I: tl.constexpr,
@@ -1693,7 +1711,7 @@ def _mut_pass2_drop_half_i(
     # miroir de la signature du kernel sain (harnais passe W2CK/W2PIPE) —
     # le mutant ne mute que le chemin r10 plein-I (W2CK=I), ces args sont
     # donc inertes par construction.
-    W2CK: tl.constexpr, W2PIPE: tl.constexpr,
+    W2CK: tl.constexpr, W2PIPE: tl.constexpr, QSTAGE: tl.constexpr,
 ):
     """MUTANT : la moitié haute de l'intermédiaire (I/2:I) est annulée avant
     le quant — si la sortie ne bouge pas, le dot ne consomme pas tout I."""
@@ -1735,13 +1753,14 @@ def _mut_pass2_drop_half_i(
 
 @triton.jit
 def _mut_pass2_scale_squared(
-    mid_ws_ptr, w2_ptr, w2_scale_ptr, topk_w_ptr, ws_ptr,
+    mid_ws_ptr, w2_ptr, w2_scale_ptr, topk_w_ptr, q_ws_ptr, srow_ptr,
+    ws_ptr,
     sorted_token_ids_ptr, expert_ids_ptr, num_valid,
     stride_w2e, stride_w2k,
     top_k: tl.constexpr, K: tl.constexpr, I: tl.constexpr,
     BM: tl.constexpr, BN2: tl.constexpr, LOCAL_TILES: tl.constexpr,
     NAIVE: tl.constexpr, MID_BF16: tl.constexpr,
-    W2CK: tl.constexpr, W2PIPE: tl.constexpr,
+    W2CK: tl.constexpr, W2PIPE: tl.constexpr, QSTAGE: tl.constexpr,
 ):
     """MUTANT : l'échelle per-token est MULTIPLIÉE PAR UN FACTEUR CONSTANT
     (2·s_row) — drift ≈ 1 par construction (revue deepseek W3 : le mutant
@@ -1825,15 +1844,19 @@ def _tree_grouped_ids(M, top_k, E, I, K):
 
 @pytest.mark.parametrize("M", [8, 32, 128])
 @pytest.mark.parametrize("mid_bf16", [False, True])
-def test_tree_pipeline_matches_launcher(M, mid_bf16, monkeypatch):
+@pytest.mark.parametrize("qstage", [False, True])
+def test_tree_pipeline_matches_launcher(M, mid_bf16, qstage, monkeypatch):
     """Le harnais de mutation reproduit le launcher au BIT près — sinon les
     mutants ne prouveraient rien (garde anti-harnais-faux).  Paramétré
     naive ET grouped : les deux branches de lancement (LOCAL_TILES=1 en
     grille 2-D, LOCAL_TILES=n_tiles en grille 1-D) doivent y passer (revue
-    deepseek W1) — et les DEUX canaux MID_BF16 (passe tuiles 2026-10-29).
-    Le launcher est basculé sur le canal testé via la constante module
-    (monkeypatch) : si le launcher ignore la constante, ce test casse."""
+    deepseek W1) — et les DEUX canaux MID_BF16 (passe tuiles 2026-10-29)
+    ainsi que les DEUX canaux QSTAGE (arm staging propre P1+P2+P3,
+    2026-11-02 — quant externalisé + w2 empaqueté).  Le launcher est
+    basculé sur le canal testé via la constante module (monkeypatch) : si
+    le launcher ignore la constante, ce test casse."""
     monkeypatch.setattr(mkmod, "MK_TREE_MID_BF16", mid_bf16)
+    monkeypatch.setattr(mkmod, "MK_TREE_QSTAGE", qstage)
     _tree_set_gates()
 
     # knob-off : ces tests lancent le TREE à M>=33 avec la table LIVRÉE
@@ -2080,6 +2103,59 @@ def test_tree_tile_coverage_poison_big_m(M, bn2, local_tiles):
         "workspaces empoisonnés — garbage non écrit ou tuile recouverte")
 
 
+@pytest.mark.parametrize("M,local_tiles", [(8, 1), (32, None), (32, 2)])
+def test_tree_qstage_coverage_poison(M, local_tiles):
+    """Arm staging propre — COUVERTURE des DEUX surfaces de travail :
+    le workspace q (nouveau, int8 — empoisonné en 0x5A, pas de NaN en
+    int8) doit être écrit pour TOUTES les rangées valides par le quant
+    kernel, et le ws de sortie pour TOUTES les tuiles (leçon tile0).
+    Un trou de couverture = divergence vs la run propre (le poison n'est
+    jamais consommé proprement).  M=8 = naive (quant recalculé ×n_tiles
+    sans QSTAGE — ici : une fois par bloc, la grille du quant kernel doit
+    couvrir tous les blocs)."""
+    _tree_set_gates()
+    top_k, E, I, K = 8, 256, 256, 2048
+    x, w1, w2, w1s, w2s, ids, wts, naive, sd, ed = _tree_grouped_ids(
+        M, top_k, E, I, K)
+
+    def run():
+        return _tree_pipeline(x, w1, w2, w1s, w2s, ids, wts, naive, sd, ed,
+                              qstage=True, local_tiles=local_tiles)
+
+    out_clean = run()
+    assert out_clean.abs().max() > 0
+
+    num_pairs = M * top_k
+    real_empty = torch.empty
+    seen: dict[tuple, bool] = {}
+
+    def poisoned_empty(*args, **kwargs):
+        t = real_empty(*args, **kwargs)
+        if (t.dim() == 2 and t.size(0) == num_pairs
+                and t.size(1) in (I, K)):
+            if t.dtype == torch.int8:
+                t.fill_(0x5A)   # pas de NaN en int8 — sentinel distinct
+            else:
+                t.fill_(float("nan"))
+            seen[(str(t.dtype), t.size(1))] = True
+        return t
+
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(mkmod.torch, "empty", poisoned_empty)
+        out_poisoned = run()
+
+    assert seen.get((str(torch.int8), I)), (
+        f"le poison n'a jamais frappé le workspace q int8 (vu={seen}) — "
+        "le test ne prouve rien pour la couverture du quant kernel")
+    assert not out_poisoned.isnan().any(), (
+        f"NaN en sortie (M={M} LT={local_tiles}, QSTAGE) : une tuile de "
+        "sortie n'a jamais été écrite")
+    assert torch.equal(out_clean, out_poisoned), (
+        f"M={M} LT={local_tiles} (QSTAGE) : sortie différente avec "
+        "workspaces empoisonnés — rangée q non écrite par le quant kernel "
+        "(grille de blocs trouée ?) ou tuile recouverte")
+
+
 def test_tree_bn2_bit_invariance():
     """FAIT MESURÉ (2026-10-30, vérification inline puis ce test) : BN2
     ne change AUCUN bit —
@@ -2162,6 +2238,7 @@ def test_tree_w2ck_reachability_codegen():
 
     sig = {"mid_ws_ptr": "*fp32", "w2_ptr": "*i8",
            "w2_scale_ptr": "*fp32", "topk_w_ptr": "*fp32",
+           "q_ws_ptr": "*i8", "srow_ptr": "*fp32",
            "ws_ptr": "*bf16", "sorted_token_ids_ptr": "*i32",
            "expert_ids_ptr": "*i32", "num_valid": "i32",
            "stride_w2e": "i64", "stride_w2k": "i64"}
@@ -2169,7 +2246,8 @@ def test_tree_w2ck_reachability_codegen():
     def shared_of(w2ck):
         const = {"top_k": 8, "K": 2048, "I": 256, "BM": MK_BM,
                  "BN2": 256, "LOCAL_TILES": 2, "NAIVE": False,
-                 "MID_BF16": False, "W2CK": w2ck, "W2PIPE": 0}
+                 "MID_BF16": False, "W2CK": w2ck, "W2PIPE": 0,
+                 "QSTAGE": False}
         src = ASTSource(fn=qwen3_moe_mk_tree_pass2_kernel,
                         signature=dict(sig), constexprs=const)
         c = triton_compile(src, target=GPUTarget("hip", "gfx90a", 64),
@@ -2183,6 +2261,148 @@ def test_tree_w2ck_reachability_codegen():
         f"le staging chunké ne change PAS le LDS (shared 64={shared_64} "
         f"vs plein-I={shared_full}) — le chemin chunké n'est pas atteint "
         "(W2CK ignoré ?) : la bit-invariance serait alors muette")
+
+
+# --- P1+P2+P3 (arm MK_TREE_QSTAGE, campagne tree_pass2 2026-11-02) -------
+
+@pytest.mark.parametrize("M", [8, 32, 128])
+def test_tree_qstage_bit_invariance(M):
+    """ARM STAGING PROPRE (P1+P2+P3) — SCHEDULING PUR : le quant
+    externalisé (qwen3_moe_mk_tree_quant_kernel, expressions VERBATIM) et
+    les tuiles w2 empaquetées i32 ne doivent changer AUCUN bit.  M=8 =
+    naive (LOCAL_TILES=1, le quant y était recalculé ×n_tiles), M=32/128 =
+    grouped.  Mutation falsifiable : un inv_row faux dans le quant kernel
+    (test_tree_qstage_quant_mutations) ou un dépaquetage désordonné rend
+    cette comparaison rouge.  Seule zone d'ombre NOMMÉE : payload NaN
+    d'amax en entrée NaN (ordre de réduction dépendant de num_warps) —
+    hors contrat, non testée ici (entrées finies)."""
+    _tree_set_gates()
+    top_k, E, I, K = 8, 256, 256, 2048
+    x, w1, w2, w1s, w2s, ids, wts, naive, sd, ed = _tree_grouped_ids(
+        M, top_k, E, I, K)
+    out_off = _tree_pipeline(x, w1, w2, w1s, w2s, ids, wts, naive, sd, ed,
+                             qstage=False)
+    out_on = _tree_pipeline(x, w1, w2, w1s, w2s, ids, wts, naive, sd, ed,
+                            qstage=True)
+    assert torch.equal(out_off, out_on), (
+        f"M={M} : QSTAGE modifie les bits — l'arm staging propre n'est pas "
+        "un changement de scheduling pur : vérifier le quant kernel "
+        "(expressions VERBATIM ?) et le dépaquetage i32 (ordre K) "
+        "— ou reclasser le changement en arithmétique (AIME25 exigée)")
+
+
+@triton.jit
+def _mut_quant_inv_row_x2(mid_ws_ptr, q_ws_ptr, srow_ptr,
+                          sorted_token_ids_ptr, expert_ids_ptr, num_valid,
+                          top_k: tl.constexpr, K: tl.constexpr,
+                          I: tl.constexpr, BM: tl.constexpr,
+                          NAIVE: tl.constexpr, MID_BF16: tl.constexpr):
+    """Mutant isolé du quant kernel : inv_row × 2 (q sous-quantifié)."""
+    pid = tl.program_id(0)
+    e = tl.load(expert_ids_ptr + pid)
+    if e < 0:
+        return
+    offs_pair = pid * BM + tl.arange(0, BM)
+    if NAIVE:
+        pairs = tl.where(offs_pair % BM == 0, offs_pair // BM, num_valid)
+    else:
+        pairs = tl.load(sorted_token_ids_ptr + offs_pair)
+    valid = pairs < num_valid
+    pairs_i64 = pairs.to(tl.int64)
+    offs_i_full = tl.arange(0, I)
+    mid = tl.load(mid_ws_ptr + pairs_i64[:, None] * I + offs_i_full[None, :],
+                  mask=valid[:, None], other=0.0)
+    if MID_BF16:
+        mid = mid.to(tl.float32)
+    amax = tl.maximum(tl.max(tl.abs(mid), axis=1), 1e-10)
+    s_row = amax / 127.0
+    inv_row = 127.0 / amax * 2.0          # MUTATION
+    q = tl.extra.hip.libdevice.round(mid * inv_row[:, None]).to(tl.int8)
+    tl.store(q_ws_ptr + pairs_i64[:, None] * I + offs_i_full[None, :], q,
+             mask=valid[:, None])
+    tl.store(srow_ptr + pairs_i64, s_row, mask=valid)
+
+
+@pytest.mark.parametrize("M", [32, 128])
+def test_tree_qstage_quant_mutations(M):
+    """Le quant kernel est CONSOMMÉ : un mutant inv_row × 2 doit dériver
+    (silent-pass fermé — si le mutant ne bouge pas, q n'est pas lu et le
+    bras P2/P6 est décoratif)."""
+    _tree_set_gates()
+    top_k, E, I, K = 8, 256, 256, 2048
+    x, w1, w2, w1s, w2s, ids, wts, naive, sd, ed = _tree_grouped_ids(
+        M, top_k, E, I, K)
+    healthy = _tree_pipeline(x, w1, w2, w1s, w2s, ids, wts, naive, sd, ed,
+                             qstage=True)
+    mutant = _tree_pipeline(x, w1, w2, w1s, w2s, ids, wts, naive, sd, ed,
+                            qstage=True, quant_fn=_mut_quant_inv_row_x2)
+    drift = _rel_err(mutant, healthy)
+    assert drift > 0.02, (
+        f"mutation quant inv_row×2 INVISIBLE (drift={drift:.5f}) — le "
+        "quant kernel n'est pas consommé : la gate est décorative")
+
+
+def test_tree_qstage_reachability_codegen():
+    """REACHABILITY du bras P1+P2+P3 au CODEGEN (le même piège que W2CK :
+    une bit-invariance passe aussi si QSTAGE est ignoré — les deux canaux
+    prendraient alors le même chemin).  Trois assertions falsifiables :
+    (1) pass2 QSTAGE=1 ne contient PLUS de division fp32 complète
+    (v_div_scale_f32 = 0) — la math non-GEMM est réellement sortie du
+    kernel chaud (P2/P6) ;
+    (2) le quant kernel CONTIENT cette division (la math n'est pas
+    supprimée, elle est déplacée) ;
+    (3) pass2 QSTAGE=1 charge en dword empaqueté (global_load_dword > 0 et
+    ds_write_b8 ≪ QSTAGE=0) — le chemin empaqueté P1 est réel.  Mutant : si
+    QSTAGE est ignoré, (1) et (3) sont fausses."""
+    from triton.backends.compiler import GPUTarget
+    from triton.compiler import ASTSource, compile as triton_compile
+
+    sig = {"mid_ws_ptr": "*fp32", "w2_ptr": "*i8",
+           "w2_scale_ptr": "*fp32", "topk_w_ptr": "*fp32",
+           "q_ws_ptr": "*i8", "srow_ptr": "*fp32",
+           "ws_ptr": "*bf16", "sorted_token_ids_ptr": "*i32",
+           "expert_ids_ptr": "*i32", "num_valid": "i32",
+           "stride_w2e": "i64", "stride_w2k": "i64"}
+
+    def asm_of(qstage):
+        const = {"top_k": 8, "K": 2048, "I": 256, "BM": MK_BM,
+                 "BN2": 256, "LOCAL_TILES": 2, "NAIVE": False,
+                 "MID_BF16": False, "W2CK": 256, "W2PIPE": 0,
+                 "QSTAGE": qstage}
+        src = ASTSource(fn=qwen3_moe_mk_tree_pass2_kernel,
+                        signature=dict(sig), constexprs=const)
+        c = triton_compile(src, target=GPUTarget("hip", "gfx90a", 64),
+                           options={"num_warps": 8, "num_stages": 2})
+        return c.asm.get("amdgcn", "")
+
+    a0, a1 = asm_of(False), asm_of(True)
+    div0 = a0.count("v_div_scale_f32")
+    div1 = a1.count("v_div_scale_f32")
+    assert div0 > 0, (
+        "pass2 QSTAGE=0 ne contient aucune division fp32 — le baseline ne "
+        "montre pas la math visée : l'assertion (1) serait muette")
+    assert div1 == 0, (
+        f"pass2 QSTAGE=1 contient encore {div1} v_div_scale_f32 — la math "
+        "non-GEMM n'est pas sortie du kernel chaud (P2/P6 non branché)")
+    b8_0, b8_1 = a0.count("ds_write_b8"), a1.count("ds_write_b8")
+    dw_1 = a1.count("global_load_dword")
+    assert dw_1 > 0 and b8_1 < b8_0, (
+        f"pass2 QSTAGE=1 ne montre pas le chargement empaqueté "
+        f"(dword={dw_1}, ds_write_b8 {b8_0}->{b8_1}) — P1 non branché")
+    # la math est DÉPLACÉE, pas supprimée : le quant kernel l'a.
+    qsig = {"mid_ws_ptr": "*fp32", "q_ws_ptr": "*i8", "srow_ptr": "*fp32",
+            "sorted_token_ids_ptr": "*i32", "expert_ids_ptr": "*i32",
+            "num_valid": "i32"}
+    qconst = {"top_k": 8, "K": 2048, "I": 256, "BM": MK_BM,
+              "NAIVE": False, "MID_BF16": False}
+    qsrc = ASTSource(fn=mkmod.qwen3_moe_mk_tree_quant_kernel,
+                     signature=dict(qsig), constexprs=qconst)
+    qc = triton_compile(qsrc, target=GPUTarget("hip", "gfx90a", 64),
+                        options={"num_warps": 2, "num_stages": 1})
+    qasm = qc.asm.get("amdgcn", "")
+    assert qasm.count("v_div_scale_f32") > 0, (
+        "le quant kernel ne contient aucune division fp32 — la math du "
+        "quant a disparu (bits en danger) au lieu d'être déplacée")
 
 
 @pytest.mark.parametrize("M", [32, 128])
@@ -2246,6 +2466,9 @@ def test_tree_launch_regime_log_canary(M, caplog, monkeypatch):
         # L1 : la normalisation W2CK (0 => I) est visible elle aussi —
         # le régime de staging est prouvé, pas supposé.
         f"W2CK={cfg.W2CK or I}", f"W2PIPE={cfg.W2PIPE}",
+        # P1+P2+P3 : le canal de staging (quant externalisé + w2 empaqueté)
+        # est visible — le régime du wall ne se devine pas.
+        f"QSTAGE={int(mkmod.MK_TREE_QSTAGE)}",
     ]
     for token in expect:
         assert token in ln, (
@@ -2320,51 +2543,56 @@ def test_tree_isa_no_atomics():
         ("tree-pass2", mk.qwen3_moe_mk_tree_pass2_kernel, {
             "mid_ws_ptr": "*fp32", "w2_ptr": "*i8",
             "w2_scale_ptr": "*fp32", "topk_w_ptr": "*fp32",
+            "q_ws_ptr": "*i8", "srow_ptr": "*fp32",
             "ws_ptr": "*bf16", "sorted_token_ids_ptr": "*i32",
             "expert_ids_ptr": "*i32", "num_valid": "i32",
             "stride_w2e": "i32", "stride_w2k": "i32",
         }, {"top_k": 8, "K": 2048, "I": 256, "BM": MK_BM,
             "BN2": 64, "LOCAL_TILES": 32, "NAIVE": True,
-            "W2CK": 256, "W2PIPE": 0}, 2, 1),
+            "W2CK": 256, "W2PIPE": 0, "QSTAGE": False}, 2, 1),
         ("tree-pass2-bn2", mk.qwen3_moe_mk_tree_pass2_kernel, {
             "mid_ws_ptr": "*fp32", "w2_ptr": "*i8",
             "w2_scale_ptr": "*fp32", "topk_w_ptr": "*fp32",
+            "q_ws_ptr": "*i8", "srow_ptr": "*fp32",
             "ws_ptr": "*bf16", "sorted_token_ids_ptr": "*i32",
             "expert_ids_ptr": "*i32", "num_valid": "i32",
             "stride_w2e": "i32", "stride_w2k": "i32",
         }, {"top_k": 8, "K": 2048, "I": 256, "BM": MK_BM,
             "BN2": 128, "LOCAL_TILES": 16, "NAIVE": True,
-            "W2CK": 256, "W2PIPE": 0}, 4, 3),
+            "W2CK": 256, "W2PIPE": 0, "QSTAGE": False}, 4, 3),
         # L1 (2026-10-31) : les 3 bras du staging chunké passent la gate
         # codegen AUCUN-ATOMIC eux aussi (sinon la gate ne couvre que le
         # chemin r10 et le chunk loop serait hors-gate).
         ("tree-w2ck-pipe0", mk.qwen3_moe_mk_tree_pass2_kernel, {
             "mid_ws_ptr": "*fp32", "w2_ptr": "*i8",
             "w2_scale_ptr": "*fp32", "topk_w_ptr": "*fp32",
+            "q_ws_ptr": "*i8", "srow_ptr": "*fp32",
             "ws_ptr": "*bf16", "sorted_token_ids_ptr": "*i32",
             "expert_ids_ptr": "*i32", "num_valid": "i32",
             "stride_w2e": "i32", "stride_w2k": "i32",
         }, {"top_k": 8, "K": 2048, "I": 256, "BM": MK_BM,
             "BN2": 256, "LOCAL_TILES": 2, "NAIVE": False,
-            "MID_BF16": False, "W2CK": 64, "W2PIPE": 0}, 8, 2),
+            "MID_BF16": False, "W2CK": 64, "W2PIPE": 0, "QSTAGE": False}, 8, 2),
         ("tree-w2ck-pipe1", mk.qwen3_moe_mk_tree_pass2_kernel, {
             "mid_ws_ptr": "*fp32", "w2_ptr": "*i8",
             "w2_scale_ptr": "*fp32", "topk_w_ptr": "*fp32",
+            "q_ws_ptr": "*i8", "srow_ptr": "*fp32",
             "ws_ptr": "*bf16", "sorted_token_ids_ptr": "*i32",
             "expert_ids_ptr": "*i32", "num_valid": "i32",
             "stride_w2e": "i32", "stride_w2k": "i32",
         }, {"top_k": 8, "K": 2048, "I": 256, "BM": MK_BM,
             "BN2": 256, "LOCAL_TILES": 2, "NAIVE": False,
-            "MID_BF16": False, "W2CK": 64, "W2PIPE": 1}, 8, 2),
+            "MID_BF16": False, "W2CK": 64, "W2PIPE": 1, "QSTAGE": False}, 8, 2),
         ("tree-w2ck-pipe2", mk.qwen3_moe_mk_tree_pass2_kernel, {
             "mid_ws_ptr": "*fp32", "w2_ptr": "*i8",
             "w2_scale_ptr": "*fp32", "topk_w_ptr": "*fp32",
+            "q_ws_ptr": "*i8", "srow_ptr": "*fp32",
             "ws_ptr": "*bf16", "sorted_token_ids_ptr": "*i32",
             "expert_ids_ptr": "*i32", "num_valid": "i32",
             "stride_w2e": "i32", "stride_w2k": "i32",
         }, {"top_k": 8, "K": 2048, "I": 256, "BM": MK_BM,
             "BN2": 256, "LOCAL_TILES": 2, "NAIVE": False,
-            "MID_BF16": False, "W2CK": 64, "W2PIPE": 2}, 8, 2),
+            "MID_BF16": False, "W2CK": 64, "W2PIPE": 2, "QSTAGE": False}, 8, 2),
         ("tree-reduce", mk.moe_megakernel_reduce_kernel, {
             "ws_ptr": "*bf16", "out_ptr": "*bf16",
         }, {"top_k": 8, "K": 2048, "BLOCK": 64, "OUT_FP32": False},
