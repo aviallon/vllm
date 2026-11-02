@@ -130,6 +130,7 @@ __all__ = [
     "qwen3_moe_megakernel",
     "qwen3_moe_mk_tree_pass1_kernel",
     "qwen3_moe_mk_tree_pass2_kernel",
+    "qwen3_moe_mk_tree_quant_kernel",
     "moe_megakernel_reduce_kernel",
     "moe_megakernel_finalize",
     "fused_moe_megakernel",
@@ -229,6 +230,124 @@ def _rint_clamp_i8(v):
     return tl.minimum(tl.maximum(q, -128.0), 127.0).to(tl.int8)
 
 
+# ---------------------------------------------------------------------------
+# P1 (campagne P1-P6, 2026-11-02) — dépaquetage i32 -> i8 des tuiles w2.
+# PIÈGE VÉCU (sonde p1_unpack_diag) : le nouvel axe de `tl.join` va en
+# DERNIER — l'empilement join(join(b0,b1),join(b2,b3)) donne l'ordre
+# (b0,b2,b1,b3) dans le reshape (…,4) (la rangée 0 sort juste, les
+# autres sont croisées — exactement le symptôme observé).  Il faut
+# join(join(b0,b2),join(b1,b3)) pour l'ordre K ascendant.
+# ---------------------------------------------------------------------------
+@triton.jit
+def _i8x4_unpack_k0(w32):
+    """[A, B] i32 -> [4A, B] i8 — les 4 octets d'un dword sont 4 éléments
+    K consécutifs (ordre croissant sur l'axe 0).  Chemin des tuiles w2
+    (w2[e, o, i] : i contigu = K du dot)."""
+    b0 = (w32 & 0xFF).to(tl.int8)
+    b1 = ((w32 >> 8) & 0xFF).to(tl.int8)
+    b2 = ((w32 >> 16) & 0xFF).to(tl.int8)
+    b3 = ((w32 >> 24) & 0xFF).to(tl.int8)
+    j = tl.reshape(tl.join(tl.join(b0, b2), tl.join(b1, b3)),
+                   (w32.shape[0], w32.shape[1], 4))   # K croissant
+    return tl.reshape(tl.trans(j, (0, 2, 1)), (w32.shape[0] * 4, w32.shape[1]))
+
+
+@triton.jit
+def _i8x4_unpack_k1(w32):
+    """[A, B] i32 -> [A, 4B] i8 — K sur l'axe 1 (chemin des rangées q)."""
+    b0 = (w32 & 0xFF).to(tl.int8)
+    b1 = ((w32 >> 8) & 0xFF).to(tl.int8)
+    b2 = ((w32 >> 16) & 0xFF).to(tl.int8)
+    b3 = ((w32 >> 24) & 0xFF).to(tl.int8)
+    j = tl.join(tl.join(b0, b2), tl.join(b1, b3))   # [A, B, 2, 2]
+    return tl.reshape(j, (w32.shape[0], w32.shape[1] * 4))  # K croissant
+
+
+@triton.jit
+def _q_ws_load_k1(q_ws_ptr, pairs_i64, i4, I, mask):
+    """P1 (arm staging propre) — charge q [BM, 4·len(i4)] int8 depuis le
+    workspace quantisé, en i32 empaqueté (4 octets K = 1 dword) puis
+    dépaquetage entier.  `i4` = indices dword K (alignés : W2CK % 4 == 0,
+    I % 4 == 0 validés table/lancement) ; `mask` = masque de chargement
+    (forme [BM, NK4] ou broadcast).  PIÈGE VÉCU (2026-11-02, sonde V7) :
+    ne PAS diviser l'ADRESSE par 4 — l'arithmétique pointeur int32 scale
+    déjà par 4 (`base + i` = addr + 4·i) ; `q_ws_ptr // 4` donne addr/4 =
+    accès hors allocation (fault GPU mesuré)."""
+    base_i64 = (q_ws_ptr.to(tl.int64) + pairs_i64 * I)[:, None]
+    q32 = tl.load(base_i64.to(tl.pointer_type(tl.int32)) + i4[None, :],
+                  mask=mask, other=0)
+    return _i8x4_unpack_k1(q32)
+
+
+@triton.jit
+def _w2_load_k0(w2_ptr, e64, o, stride_w2e, stride_w2k, i4, mask):
+    """P1 (arm staging propre) — tuile w2 [4·len(i4), BN2] int8 chargée en
+    i32 empaqueté puis dépaquetée (K sur l'axe 0).  `i4` = indices dword K
+    de la tuile ; `mask` = masque de colonne (ou None — P3 : quand
+    K % BN2 == 0, m_o est identiquement vrai, bits inchangés)."""
+    base = (w2_ptr.to(tl.int64) + e64 * stride_w2e
+            + o.to(tl.int64) * stride_w2k).to(tl.pointer_type(tl.int32))
+    if mask is None:
+        w32 = tl.load(base + i4[:, None])
+    else:
+        w32 = tl.load(base + i4[:, None], mask=mask, other=0)
+    return _i8x4_unpack_k0(w32)
+
+
+@triton.jit
+def qwen3_moe_mk_tree_quant_kernel(
+    mid_ws_ptr,       # ENTREE [num_pairs, I] post-silu (fp32, ou bf16)
+    q_ws_ptr,         # SORTIE [num_pairs, I] int8 (quant per-token)
+    srow_ptr,         # SORTIE [num_pairs] fp32 (s_row = amax / 127)
+    sorted_token_ids_ptr,
+    expert_ids_ptr,
+    num_valid,
+    top_k: tl.constexpr,
+    K: tl.constexpr,
+    I: tl.constexpr,
+    BM: tl.constexpr,
+    NAIVE: tl.constexpr,
+    MID_BF16: tl.constexpr,
+):
+    """P2/P6 (arm MK_TREE_QSTAGE) — quant per-token UNE fois par bloc.
+    1 CTA = 1 bloc de paires ; expressions VERBATIM du prologue de pass2
+    (`amax = maximum(max(abs(mid)), 1e-10)`, `s_row = amax / 127.0`,
+    `inv_row = 127.0 / amax`, `q = _round_i8(mid * inv_row)`) — donc bits
+    identiques pour toute entrée finie (contrat
+    `test_tree_qstage_bit_invariance`).  pass2 ne recharge ensuite que
+    q (int8) et s_row : plus aucune math non-GEMM dans le kernel chaud
+    (P6), et le quant n'est plus recalculé par CTA de tuile (P2 — ×16 en
+    naive LOCAL_TILES=1, mesuré dans le codegen : divisions fp32 complètes
+    `v_div_scale_f32` + réduction amax DPP dans la boucle de staging)."""
+    pid = tl.program_id(0)
+    # blocs de padding grouped (expert_ids = -1) : sortie avant chargement
+    # (C1 pass1/pass2, revues deepseek/mimo).
+    e = tl.load(expert_ids_ptr + pid)
+    if e < 0:
+        return
+
+    offs_pair = pid * BM + tl.arange(0, BM)
+    if NAIVE:
+        pairs = tl.where(offs_pair % BM == 0, offs_pair // BM, num_valid)
+    else:
+        pairs = tl.load(sorted_token_ids_ptr + offs_pair)
+    valid = pairs < num_valid
+    pairs_i64 = pairs.to(tl.int64)
+
+    offs_i_full = tl.arange(0, I)
+    mid = tl.load(mid_ws_ptr + pairs_i64[:, None] * I + offs_i_full[None, :],
+                  mask=valid[:, None], other=0.0)
+    if MID_BF16:
+        mid = mid.to(tl.float32)
+    amax = tl.maximum(tl.max(tl.abs(mid), axis=1), 1e-10)
+    s_row = amax / 127.0
+    inv_row = 127.0 / amax
+    q = _round_i8(mid * inv_row[:, None])
+    tl.store(q_ws_ptr + pairs_i64[:, None] * I + offs_i_full[None, :], q,
+             mask=valid[:, None])
+    tl.store(srow_ptr + pairs_i64, s_row, mask=valid)
+
+
 # Éléments int32 entre deux flags de la table AR : 256 B de padding par
 # (rangée, chunk) — la spec tour 2 (§6.2) exige l'absence de ligne de cache
 # partagée entre slots, sinon les CTAs d'une même rangée se corrompent la
@@ -260,6 +379,34 @@ MK_TREE_CI = 64
 # MESURÉ NEUTRE en vitesse (tilepass sweep F) et légèrement lossy —
 # resté OFF ; le knob est testé (deux canaux) pour toute reprise.
 MK_TREE_MID_BF16 = False
+# ARM « staging propre » (P1+P2+P3, campagne tree_pass2 P1-P6, 2026-11-02)
+# — knob de bras, DÉFAUT OFF = chemin r10 verbatim (le wall A/B valide
+# avant toute bascule ; non-régression c1/c8/c32 exigée).  Quand il est
+# actif :
+#   P2/P6 : le quant per-token (amax + divisions fp32 + _round_i8) sort de
+#           pass2 dans `qwen3_moe_mk_tree_quant_kernel` — UNE fois par bloc
+#           au lieu d'UNE fois par CTA de tuile (×LOCAL_TILES en naive) —
+#           et pass2 devient pur GEMM + accumulateur (plus aucun v_max_f32
+#           / v_div_scale_f32 / v_cvt_i32_f32 dans le kernel chaud) ;
+#   P1    : les tuiles w2 sont chargées en i32 empaqueté (4 octets K =
+#           1 dword) puis dépaquetées en i8 par VALU entier — le lowering
+#           Triton des opérandes int8 de tl.dot charge OCTET PAR OCTET
+#           (vérifié le jour même sur le kernel LIVRÉ gemm2 : 80
+#           global_load_ubyte + 80 ds_write_b8 — la pathologie est celle du
+#           lowering, pas de tree) ; la probe p1_load_probe2 mesure le
+#           chemin empaqueté BIT-IDENTIQUE au baseline avec 136→8
+#           ds_write_b8 et 256→64 v_mad_u64_u32 ;
+#   P3    : masques de tuile retirés quand K % BN2 == 0 (constexpr — le
+#           m_o = o < K est alors identiquement vrai, prouvé : la grille
+#           couvre exactement n_tiles tuiles).
+# BITS : CHANGEMENT DE SCHEDULING PUR — `test_tree_qstage_bit_invariance`
+# exige la bit-identité QSTAGE=1 vs QSTAGE=0 sur les shapes réelles.
+# Seule zone d'ombre NOMMÉE : en entrée NaN, le payload NaN d'amax dépend
+# de l'ordre de réduction tl.max (le quant kernel tourne avec un
+# num_warps différent de la prologue de pass2) — hors contrat (garbage
+# in = garbage out), les tests de couverture utilisent le NaN pour la
+# couverture, pas pour les valeurs.
+MK_TREE_QSTAGE = False
 # Seuil de régime pass2 groupé (passe de tuiles 2026-10-29) :
 # PLAFONDS-TUILES.md §2/§4 — au-delà, BN2=128 + warps 4 + stages 3
 # (mesuré : M=128 424->383 µs, M=48 331->312 ; sous le seuil la config
@@ -1482,6 +1629,9 @@ def qwen3_moe_mk_tree_pass2_kernel(
     w2_ptr,           # [E, K, I] int8, I contiguous
     w2_scale_ptr,     # [E, K] fp32 per-channel (contigu)
     topk_w_ptr,       # [M, top_k] fp32 (poids routés — épilogue)
+    q_ws_ptr,         # P2/P6 (QSTAGE) : [num_pairs, I] int8 quantisé
+    srow_ptr,         # P2/P6 (QSTAGE) : [num_pairs] fp32 s_row (amax/127)
+                      # — les DEUX sont ignorés quand QSTAGE=0 (dummies).
     ws_ptr,           # SORTIE [num_pairs, K] bf16 (rangées de paires)
     sorted_token_ids_ptr,
     expert_ids_ptr,
@@ -1517,6 +1667,10 @@ def qwen3_moe_mk_tree_pass2_kernel(
     # (64 Ko → 1 WG/CU à BN2=256) à W2CK·BN2 (16 Ko à W2CK=64 → 4 WG/CU).
     W2CK: tl.constexpr,
     W2PIPE: tl.constexpr,
+    # P1+P2+P3 (arm MK_TREE_QSTAGE, 2026-11-02) : quant externalisé
+    # (q/s_row chargés depuis le kernel de quant) + tuiles w2 empaquetées
+    # i32 (P1) + masques de tuile supprimés si K % BN2 == 0 (P3).
+    QSTAGE: tl.constexpr,
 ):
     """1 CTA = 1 bloc de paires ; `LOCAL_TILES` tuiles de sortie traitées par
     CTA (régime mesuré : LOCAL_TILES=1 + grille (blocs, tuiles) gagne aux
@@ -1553,25 +1707,37 @@ def qwen3_moe_mk_tree_pass2_kernel(
 
     # --- quant per-token (contrat `_per_token_quant_int8`, amax sur I) ---
     offs_i_full = tl.arange(0, I)
-    mid = tl.load(mid_ws_ptr + pairs_i64[:, None] * I + offs_i_full[None, :],
-                  mask=valid[:, None], other=0.0)
-    if MID_BF16:
-        # le stockage est bf16 (arrondi post-silu, classe du cache1 livré) ;
-        # l'arithmétique du quant reste fp32 (comme silu_q livré).
-        mid = mid.to(tl.float32)
-    amax = tl.maximum(tl.max(tl.abs(mid), axis=1), 1e-10)
-    s_row = amax / 127.0
-    # MÊME expression que le chemin r10 (`127.0 / amax`) — bits identiques :
-    # le facteur per-row est formé une fois, partagé par tous les chunks.
-    inv_row = 127.0 / amax
-    # q est formé INCONDITIONNELLEMENT : le chemin chunké ne le consomme pas
-    # (éliminé par DCE) — et surtout, une variable assignée dans une branche
-    # `if` devient un TENSEUR dans le traceur triton 3.8 (mesuré : int32[]),
-    # ce qui rendrait les conditions ultérieures dynamiques (scf.if) et
-    # écraserait la portée de q (NameError mesuré 2026-10-31).  Les
-    # CONDITIONS portent donc toujours des constexpr NUS (W2CK/I), comme
-    # `if NAIVE:` le fait déjà dans ce kernel.
-    q = _round_i8(mid * inv_row[:, None])
+    if QSTAGE:
+        # P2/P6 (arm staging propre) : quant externalisé dans
+        # `qwen3_moe_mk_tree_quant_kernel` (expressions VERBATIM — bits
+        # identiques) ; pass2 ne recharge que q (int8) et s_row (fp32),
+        # et P1 recharge q en i32 empaqueté (4 octets K = 1 dword).
+        s_row = tl.load(srow_ptr + pairs_i64, mask=valid, other=0.0)
+        q = tl.load(q_ws_ptr + pairs_i64[:, None] * I
+                    + offs_i_full[None, :],
+                    mask=valid[:, None], other=0)
+        inv_row = 0.0  # non consommé sous QSTAGE (le quant est fait)
+    else:
+        mid = tl.load(mid_ws_ptr + pairs_i64[:, None] * I
+                      + offs_i_full[None, :],
+                      mask=valid[:, None], other=0.0)
+        if MID_BF16:
+            # le stockage est bf16 (arrondi post-silu, classe du cache1 livré) ;
+            # l'arithmétique du quant reste fp32 (comme silu_q livré).
+            mid = mid.to(tl.float32)
+        amax = tl.maximum(tl.max(tl.abs(mid), axis=1), 1e-10)
+        s_row = amax / 127.0
+        # MÊME expression que le chemin r10 (`127.0 / amax`) — bits identiques :
+        # le facteur per-row est formé une fois, partagé par tous les chunks.
+        inv_row = 127.0 / amax
+        # q est formé INCONDITIONNELLEMENT : le chemin chunké ne le consomme pas
+        # (éliminé par DCE) — et surtout, une variable assignée dans une branche
+        # `if` devient un TENSEUR dans le traceur triton 3.8 (mesuré : int32[]),
+        # ce qui rendrait les conditions ultérieures dynamiques (scf.if) et
+        # écraserait la portée de q (NameError mesuré 2026-10-31).  Les
+        # CONDITIONS portent donc toujours des constexpr NUS (W2CK/I), comme
+        # `if NAIVE:` le fait déjà dans ce kernel.
+        q = _round_i8(mid * inv_row[:, None])
 
     offs_t = tl.arange(0, BN2)
     for tt in range(0, LOCAL_TILES):
@@ -1580,10 +1746,19 @@ def qwen3_moe_mk_tree_pass2_kernel(
         s2 = tl.load(w2_scale_ptr + e64 * K + o, mask=m_o, other=0.0)
         if W2CK >= I:
             # mimo S3 : masque sur la tuile de sortie (K non multiple de BN2)
-            w2t = tl.load(w2_ptr + e64 * stride_w2e
-                          + offs_i_full[:, None]
-                          + o[None, :] * stride_w2k,
-                          mask=m_o[None, :], other=0)
+            if QSTAGE:
+                # P1 : chargement empaqueté i32 (4 octets K = 1 dword) puis
+                # dépaquetage VALU entier.  P3 : quand K % BN2 == 0 le masque
+                # m_o est identiquement vrai (la grille couvre exactement
+                # n_tiles tuiles) — retiré (constexpr), bits inchangés.
+                w2t = _w2_load_k0(w2_ptr, e64, o, stride_w2e, stride_w2k,
+                                  tl.arange(0, I // 4),
+                                  None if K % BN2 == 0 else m_o[None, :])
+            else:
+                w2t = tl.load(w2_ptr + e64 * stride_w2e
+                              + offs_i_full[:, None]
+                              + o[None, :] * stride_w2k,
+                              mask=m_o[None, :], other=0)
             acc2 = tl.zeros((BM, BN2), dtype=tl.float32) + tl.dot(q, w2t)
         else:
             # ---- L1 : staging CHUNKÉ en contraction (W2CK < I) ----------
@@ -1599,16 +1774,29 @@ def qwen3_moe_mk_tree_pass2_kernel(
                 # émis au chunk qui le consomme (aucun préchargement).
                 for c in range(0, I // W2CK):
                     i_c = c * W2CK + offs_ic
-                    mid_c = tl.load(mid_ws_ptr + pairs_i64[:, None] * I
-                                    + i_c[None, :],
-                                    mask=valid[:, None], other=0.0)
-                    if MID_BF16:
-                        mid_c = mid_c.to(tl.float32)
-                    q_c = _round_i8(mid_c * inv_row[:, None])
-                    w2c = tl.load(w2_ptr + e64 * stride_w2e
-                                  + i_c[:, None]
-                                  + o[None, :] * stride_w2k,
-                                  mask=m_o[None, :], other=0)
+                    if QSTAGE:
+                        # P2/P6 : q_c vient du workspace quantisé (pas de
+                        # re-quant par chunk) ; P1 : empaqueté.
+                        q_c = tl.load(q_ws_ptr + pairs_i64[:, None] * I
+                                      + (c * W2CK + offs_ic)[None, :],
+                                      mask=valid[:, None], other=0)
+                    else:
+                        mid_c = tl.load(mid_ws_ptr + pairs_i64[:, None] * I
+                                        + i_c[None, :],
+                                        mask=valid[:, None], other=0.0)
+                        if MID_BF16:
+                            mid_c = mid_c.to(tl.float32)
+                        q_c = _round_i8(mid_c * inv_row[:, None])
+                    if QSTAGE:
+                        w2c = _w2_load_k0(
+                            w2_ptr, e64, o, stride_w2e, stride_w2k,
+                            tl.arange(0, W2CK // 4) + c * (W2CK // 4),
+                            None if K % BN2 == 0 else m_o[None, :])
+                    else:
+                        w2c = tl.load(w2_ptr + e64 * stride_w2e
+                                      + i_c[:, None]
+                                      + o[None, :] * stride_w2k,
+                                      mask=m_o[None, :], other=0)
                     acc2 += tl.dot(q_c, w2c)
             elif W2PIPE == 1:
                 # BRAS B — staging + double-buffer AUTOMATIQUE : la boucle
@@ -1617,16 +1805,27 @@ def qwen3_moe_mk_tree_pass2_kernel(
                 # (modèle asynchrone gfx90a : issue + s_waitcnt vmcnt).
                 for c in tl.range(0, I // W2CK, num_stages=2):
                     i_c = c * W2CK + offs_ic
-                    mid_c = tl.load(mid_ws_ptr + pairs_i64[:, None] * I
-                                    + i_c[None, :],
-                                    mask=valid[:, None], other=0.0)
-                    if MID_BF16:
-                        mid_c = mid_c.to(tl.float32)
-                    q_c = _round_i8(mid_c * inv_row[:, None])
-                    w2c = tl.load(w2_ptr + e64 * stride_w2e
-                                  + i_c[:, None]
-                                  + o[None, :] * stride_w2k,
-                                  mask=m_o[None, :], other=0)
+                    if QSTAGE:
+                        q_c = tl.load(q_ws_ptr + pairs_i64[:, None] * I
+                                      + (c * W2CK + offs_ic)[None, :],
+                                      mask=valid[:, None], other=0)
+                    else:
+                        mid_c = tl.load(mid_ws_ptr + pairs_i64[:, None] * I
+                                        + i_c[None, :],
+                                        mask=valid[:, None], other=0.0)
+                        if MID_BF16:
+                            mid_c = mid_c.to(tl.float32)
+                        q_c = _round_i8(mid_c * inv_row[:, None])
+                    if QSTAGE:
+                        w2c = _w2_load_k0(
+                            w2_ptr, e64, o, stride_w2e, stride_w2k,
+                            tl.arange(0, W2CK // 4) + c * (W2CK // 4),
+                            None if K % BN2 == 0 else m_o[None, :])
+                    else:
+                        w2c = tl.load(w2_ptr + e64 * stride_w2e
+                                      + i_c[:, None]
+                                      + o[None, :] * stride_w2k,
+                                      mask=m_o[None, :], other=0)
                     acc2 += tl.dot(q_c, w2c)
             else:
                 # BRAS C — double-buffer MANUEL + interleave explicite : le
@@ -1640,30 +1839,58 @@ def qwen3_moe_mk_tree_pass2_kernel(
                 # (`tl.inline_asm` arrive APRÈS scheduling) — nommé, pas
                 # prétendu équivalent.
                 i_c = tl.arange(0, W2CK)
-                mid_c = tl.load(mid_ws_ptr + pairs_i64[:, None] * I
-                                + i_c[None, :],
-                                mask=valid[:, None], other=0.0)
-                if MID_BF16:
-                    mid_c = mid_c.to(tl.float32)
-                q_c = _round_i8(mid_c * inv_row[:, None])
-                w2c = tl.load(w2_ptr + e64 * stride_w2e
-                              + i_c[:, None]
-                              + o[None, :] * stride_w2k,
-                              mask=m_o[None, :], other=0)
+                if QSTAGE:
+                    # P2/P6 : q_c/w2c initiaux depuis les workspaces — le
+                    # préchargement du bras C est conservé tel quel (même
+                    # structure, bits identiques).
+                    i4_0 = tl.arange(0, W2CK // 4)
+                    q_c = tl.load(q_ws_ptr + pairs_i64[:, None] * I
+                                  + i_c[None, :],
+                                  mask=valid[:, None], other=0)
+                    w2c = _w2_load_k0(w2_ptr, e64, o, stride_w2e, stride_w2k,
+                                      i4_0,
+                                      None if K % BN2 == 0 else m_o[None, :])
+                else:
+                    mid_c = tl.load(mid_ws_ptr + pairs_i64[:, None] * I
+                                    + i_c[None, :],
+                                    mask=valid[:, None], other=0.0)
+                    if MID_BF16:
+                        mid_c = mid_c.to(tl.float32)
+                    q_c = _round_i8(mid_c * inv_row[:, None])
+                    w2c = tl.load(w2_ptr + e64 * stride_w2e
+                                  + i_c[:, None]
+                                  + o[None, :] * stride_w2k,
+                                  mask=m_o[None, :], other=0)
                 for c in range(0, I // W2CK):
                     i_n = (c + 1) * W2CK + offs_ic
                     m_i = i_n < I
-                    mid_n = tl.load(mid_ws_ptr + pairs_i64[:, None] * I
-                                    + i_n[None, :],
-                                    mask=valid[:, None] & m_i[None, :],
-                                    other=0.0)
-                    if MID_BF16:
-                        mid_n = mid_n.to(tl.float32)
-                    q_n = _round_i8(mid_n * inv_row[:, None])
-                    w2n = tl.load(w2_ptr + e64 * stride_w2e
-                                  + i_n[:, None]
-                                  + o[None, :] * stride_w2k,
-                                  mask=m_i[:, None] & m_o[None, :], other=0)
+                    if QSTAGE:
+                        # m_i devient m_i4 (granularité dword) — chunk
+                        # entièrement hors bornes ou entièrement dédans
+                        # (W2CK | I validé).
+                        i4_n = (c + 1) * (W2CK // 4) + tl.arange(0, W2CK // 4)
+                        m_i4 = i4_n < I // 4
+                        q_n = tl.load(
+                            q_ws_ptr + pairs_i64[:, None] * I
+                            + i_n[None, :],
+                            mask=valid[:, None] & m_i[None, :], other=0)
+                        w2n = _w2_load_k0(
+                            w2_ptr, e64, o, stride_w2e, stride_w2k, i4_n,
+                            (m_i4[:, None] if K % BN2 == 0
+                             else m_i4[:, None] & m_o[None, :]))
+                    else:
+                        mid_n = tl.load(mid_ws_ptr + pairs_i64[:, None] * I
+                                        + i_n[None, :],
+                                        mask=valid[:, None] & m_i[None, :],
+                                        other=0.0)
+                        if MID_BF16:
+                            mid_n = mid_n.to(tl.float32)
+                        q_n = _round_i8(mid_n * inv_row[:, None])
+                        w2n = tl.load(w2_ptr + e64 * stride_w2e
+                                      + i_n[:, None]
+                                      + o[None, :] * stride_w2k,
+                                      mask=m_i[:, None] & m_o[None, :],
+                                      other=0)
                     acc2 += tl.dot(q_c, w2c)
                     q_c = q_n
                     w2c = w2n
@@ -2345,7 +2572,6 @@ def fused_moe_megakernel(
                          dtype=torch.bfloat16)
         s1 = sorted_token_ids if sorted_token_ids is not None else topk_ids
         e1 = expert_ids if expert_ids is not None else topk_ids
-        # align↔grille : le BM du tri grouped DOIT être celui de la sélection
         # (le site appelle moe_megakernel_align_block_m — même fonction
         # PURE).  L'égalité expert_ids.numel() == n_blocks est SHARP : le tri
         # alloue cdiv(sorted.size(0), align_bm) blocs ; toute désync entre
@@ -2363,6 +2589,26 @@ def fused_moe_megakernel(
             NAIVE=naive, MID_BF16=MK_TREE_MID_BF16,
             num_warps=tcfg.nw1, num_stages=tcfg.ns1,
         )
+        if MK_TREE_QSTAGE:
+            # P2/P6 (arm staging propre) : quant per-token externalisé —
+            # UNE fois par bloc, au lieu d'UNE fois par CTA de tuile dans
+            # pass2 (×LOCAL_TILES en naive LOCAL_TILES=1).  Expressions
+            # VERBATIM du prologue pass2 => bits identiques
+            # (test_tree_qstage_bit_invariance).
+            q_ws = torch.empty((num_pairs, I), device=output.device,
+                               dtype=torch.int8)
+            srow = torch.empty((num_pairs,), device=output.device)
+            qwen3_moe_mk_tree_quant_kernel[(grid_blocks,)](
+                mid_ws, q_ws, srow, s1, e1, num_valid,
+                top_k=top_k, K=K, I=I, BM=tcfg.BM,
+                NAIVE=naive, MID_BF16=MK_TREE_MID_BF16,
+                num_warps=2, num_stages=1,
+            )
+        else:
+            # dummies — non lus sous QSTAGE=0 (aucun risque OOB : rien
+            # n'est écrit dedans non plus).
+            q_ws = mid_ws
+            srow = topk_weights
         n_tiles = triton.cdiv(K, tcfg.BN2)
         # régime de lancement = table indexée par M (repli r10 =
         # tree_pass2_config) : le champ LOCAL_TILES est CONSOMMÉ dans les
@@ -2390,20 +2636,22 @@ def fused_moe_megakernel(
         _log_once(
             f"mk-tree-regime-{M}-{int(naive)}-{tcfg.BM}-{CI}-{tcfg.BKO}-"
             f"{tcfg.BN2}-{local_tiles}-{tcfg.nw1}-{tcfg.ns1}-{tcfg.nw2}-"
-            f"{tcfg.ns2}-{w2ck}-{tcfg.W2PIPE}-{tcfg.source}",
+            f"{tcfg.ns2}-{w2ck}-{tcfg.W2PIPE}-{int(MK_TREE_QSTAGE)}-"
+            f"{tcfg.source}",
             "[moe-megakernel] tree regime M=%d naive=%s BM=%d CI=%d BN2=%d "
             "LOCAL_TILES=%s nw1/ns1=%d/%d nw2/ns2=%d/%d W2CK=%d W2PIPE=%d "
-            "src=%s",
+            "QSTAGE=%d src=%s",
             M, naive, tcfg.BM, CI, tcfg.BN2, local_tiles,
             tcfg.nw1, tcfg.ns1, tcfg.nw2, tcfg.ns2, w2ck, tcfg.W2PIPE,
-            tcfg.source,
+            int(MK_TREE_QSTAGE), tcfg.source,
         )
         qwen3_moe_mk_tree_pass2_kernel[grid2](
-            mid_ws, w2, w2_scale, topk_weights, ws, s1, e1, num_valid,
+            mid_ws, w2, w2_scale, topk_weights, q_ws, srow, ws,
+            s1, e1, num_valid,
             w2.stride(0), w2.stride(1),
             top_k=top_k, K=K, I=I, BM=tcfg.BM, BN2=tcfg.BN2,
             LOCAL_TILES=local_tiles, NAIVE=naive, MID_BF16=MK_TREE_MID_BF16,
-            W2CK=w2ck, W2PIPE=tcfg.W2PIPE,
+            W2CK=w2ck, W2PIPE=tcfg.W2PIPE, QSTAGE=MK_TREE_QSTAGE,
             num_warps=tcfg.nw2, num_stages=tcfg.ns2,
         )
         if moe_megakernel_int8_out_enabled():
