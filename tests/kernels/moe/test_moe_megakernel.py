@@ -1471,6 +1471,7 @@ def test_asm_mfma_no_vdot4():
 from vllm.model_executor.layers.fused_moe.moe_megakernel import (
     MK_TREE_BKO,
     MK_TREE_CI,
+    _w2_load_k0,
     moe_megakernel_call_stats,
     moe_megakernel_record_call,
     moe_megakernel_reset_call_stats,
@@ -1547,7 +1548,7 @@ def _tree_pipeline(x, w1, w2, w1s, w2s, ids, wts, naive, sorted_ids,
                    expert_ids, *, pass1_fn=None, pass2_fn=None,
                    reduce_fn=None, mid_bf16=False, local_tiles=None,
                    pass2_cfg=None, cfg=None, w2ck=None, w2pipe=None,
-                   qstage=None, quant_fn=None):
+                   qstage=None, quant_fn=None, prefetch=None):
     """Les 3 passes `tree` avec kernels remplaçables (harnais de mutation).
     Reproduit EXACTEMENT le launcher — `test_tree_pipeline_matches_launcher`
     le prouve bit-exact ; sans cette preuve les mutants ne diraient rien.
@@ -1559,7 +1560,12 @@ def _tree_pipeline(x, w1, w2, w1s, w2s, ids, wts, naive, sorted_ids,
     le poison NaN.  `qstage` (None = la constante module MK_TREE_QSTAGE,
     comme le launcher) pilote l'arm staging propre (P1+P2+P3) :
     quant externalisé + tuiles w2 empaquetées ; `quant_fn` = kernel de
-    quant remplaçable (harnais de mutation).
+    quant remplaçable (harnais de mutation).  `prefetch` (None = la
+    constante module MK_TREE_PREFETCH, comme le launcher) pilote l'arm
+    préchargement inter-tuile (double-buffer ping-pong des dalles w2) —
+    même résolution que le launcher : (BN2, nw2) effectifs via
+    `tree_prefetch_config` (budget 2 dalles <= 32 Ko + 2 WG/CU), bras
+    inerte si LOCAL_TILES=1, refus fail loud si W2CK<I (exclusif).
     """
     from vllm.model_executor.layers.quantization.utils.int8_utils import (
         per_token_quant_int8,
@@ -1608,6 +1614,18 @@ def _tree_pipeline(x, w1, w2, w1s, w2s, ids, wts, naive, sorted_ids,
     bn2, _lt_cfg, nw2, ns2 = (pass2_cfg
                               or (tcfg.BN2, tcfg.LOCAL_TILES,
                                   tcfg.nw2, tcfg.ns2))
+    w2ck_eff = (tcfg.W2CK if w2ck is None else w2ck) or I
+    pf = mkmod.MK_TREE_PREFETCH if prefetch is None else prefetch
+    # même garde que le launcher (exclusif chunking/préchargement)
+    assert not (pf and w2ck_eff < I), (
+        f"harnais: PREFETCH avec W2CK={w2ck_eff} < I={I} — exclusif "
+        "(miroir de la garde fail loud du launcher)")
+    # arm PREFETCH : (BN2, nw2) effectifs (budget 2 dalles <= 32 Ko +
+    # 2 WG/CU) — même fonction ET même prédicat que le launcher (bras
+    # inerte LT=1).
+    lt_req = local_tiles if local_tiles is not None else _lt_cfg
+    if pf and w2ck_eff == I and (lt_req is None or lt_req >= 2):
+        bn2, nw2 = mkmod.tree_prefetch_config(bn2, nw2, I)
     n_tiles = triton.cdiv(K, bn2)
     # LOCAL_TILES consommé dans les DEUX régimes (None = n_tiles entier,
     # grille 1-D ; 1 = grille 2-D ; sinon groupes) — même résolution que le
@@ -1628,9 +1646,9 @@ def _tree_pipeline(x, w1, w2, w1s, w2s, ids, wts, naive, sorted_ids,
         top_k=top_k, K=K, I=I, BM=BM, BN2=bn2,
         LOCAL_TILES=lt, NAIVE=naive, MID_BF16=mid_bf16,
         # L1 : même normalisation que le launcher (W2CK 0 => I = r10).
-        W2CK=(tcfg.W2CK if w2ck is None else w2ck) or I,
+        W2CK=w2ck_eff,
         W2PIPE=tcfg.W2PIPE if w2pipe is None else w2pipe,
-        QSTAGE=qstage,
+        QSTAGE=qstage, PREFETCH=pf,
         num_warps=nw2, num_stages=ns2)
     rd = reduce_fn or moe_megakernel_reduce_kernel
     out = torch.zeros(M, K, device=x.device, dtype=torch.bfloat16)
@@ -1712,6 +1730,7 @@ def _mut_pass2_drop_half_i(
     # le mutant ne mute que le chemin r10 plein-I (W2CK=I), ces args sont
     # donc inertes par construction.
     W2CK: tl.constexpr, W2PIPE: tl.constexpr, QSTAGE: tl.constexpr,
+    PREFETCH: tl.constexpr,
 ):
     """MUTANT : la moitié haute de l'intermédiaire (I/2:I) est annulée avant
     le quant — si la sortie ne bouge pas, le dot ne consomme pas tout I."""
@@ -1761,6 +1780,7 @@ def _mut_pass2_scale_squared(
     BM: tl.constexpr, BN2: tl.constexpr, LOCAL_TILES: tl.constexpr,
     NAIVE: tl.constexpr, MID_BF16: tl.constexpr,
     W2CK: tl.constexpr, W2PIPE: tl.constexpr, QSTAGE: tl.constexpr,
+    PREFETCH: tl.constexpr,
 ):
     """MUTANT : l'échelle per-token est MULTIPLIÉE PAR UN FACTEUR CONSTANT
     (2·s_row) — drift ≈ 1 par construction (revue deepseek W3 : le mutant
@@ -2247,7 +2267,7 @@ def test_tree_w2ck_reachability_codegen():
         const = {"top_k": 8, "K": 2048, "I": 256, "BM": MK_BM,
                  "BN2": 256, "LOCAL_TILES": 2, "NAIVE": False,
                  "MID_BF16": False, "W2CK": w2ck, "W2PIPE": 0,
-                 "QSTAGE": False}
+                 "QSTAGE": False, "PREFETCH": False}
         src = ASTSource(fn=qwen3_moe_mk_tree_pass2_kernel,
                         signature=dict(sig), constexprs=const)
         c = triton_compile(src, target=GPUTarget("hip", "gfx90a", 64),
@@ -2512,7 +2532,7 @@ def test_tree_qstage_reachability_codegen():
         const = {"top_k": 8, "K": 2048, "I": 256, "BM": MK_BM,
                  "BN2": 256, "LOCAL_TILES": 2, "NAIVE": False,
                  "MID_BF16": False, "W2CK": 256, "W2PIPE": 0,
-                 "QSTAGE": qstage}
+                 "QSTAGE": qstage, "PREFETCH": False}
         src = ASTSource(fn=qwen3_moe_mk_tree_pass2_kernel,
                         signature=dict(sig), constexprs=const)
         c = triton_compile(src, target=GPUTarget("hip", "gfx90a", 64),
@@ -2554,6 +2574,444 @@ def test_tree_qstage_reachability_codegen():
     assert qasm.count("v_div_scale_f32") > 0, (
         "le quant kernel ne contient aucune division fp32 — la math du "
         "quant a disparu (bits en danger) au lieu d'être déplacée")
+
+
+# --- arm PREFETCH (préchargement inter-tuile w2, treepass2-prefetch 2026-11-03)
+
+def test_tree_prefetch_env_knob_consumed():
+    """Knob murier : `MK_TREE_PREFETCH` est initialisé depuis l'env
+    `VLLM_MOE_MEGAKERNEL_TREE_PREFETCH` (canal opérateur — le wall A/B
+    mono-image ne bascule QUE cette variable entre bras).  Constante lue
+    à l'IMPORT : sous-processus avec env unset / "1" / "0".  Mutant : si
+    le canal env est ignoré (gate muette — leçon des 3 gates muettes), le
+    sous-processus imprime 0 dans les trois cas et ce test est ROUGE.
+    Défaut OFF = r14 verbatim (leçon QSTAGE : toujours gated)."""
+    import subprocess
+    code = (
+        "import vllm.model_executor.layers.fused_moe.moe_megakernel as m;"
+        "print('PREFETCH_FLAG', int(m.MK_TREE_PREFETCH))"
+    )
+
+    def run(val):
+        env = dict(os.environ)
+        env.pop("VLLM_MOE_MEGAKERNEL_TREE_PREFETCH", None)
+        if val is not None:
+            env["VLLM_MOE_MEGAKERNEL_TREE_PREFETCH"] = val
+        r = subprocess.run([sys.executable, "-c", code], env=env,
+                           capture_output=True, text=True, timeout=600)
+        assert r.returncode == 0, r.stderr[-2000:]
+        line = [ln for ln in r.stdout.splitlines()
+                if ln.startswith("PREFETCH_FLAG")][-1]
+        return line.split()[-1]
+
+    assert run(None) == "0", "défaut = OFF (chemin r14 verbatim)"
+    assert run("1") == "1", "env=1 doit armer PREFETCH (canal opérateur)"
+    assert run("0") == "0", "env=0 doit rester OFF"
+
+
+def test_tree_prefetch_budget_and_config():
+    """BUDGET + OCCUPATION de l'arm (combo préchargement + occupation) :
+    deux dalles [I,BN2] int8 <= 32 Ko au TOTAL, et nw2 <= 4 — parce que la
+    dalle préchargée est stageée par VGPRs et non par un 2ᵉ tampon LDS
+    (MESURÉ 2026-11-03, pf-occ-matrix.log : metadata.shared = une dalle
+    quel que soit num_stages, +85-90 VGPR/onde pour la dalle en vol ;
+    2 WG/CU à nw2=8 demanderait <= 128 VGPR/onde).  `tree_prefetch_config`
+    est la fonction UNIQUE launcher/harnais ; assertions falsifiables sur
+    la forme réelle (I=256 => (64, 4)) et fail loud si le budget est
+    impossible pour la forme (I > 1024)."""
+    assert mkmod.tree_prefetch_config(128, 8, 256) == (64, 4)
+    assert mkmod.tree_prefetch_config(64, 8, 256) == (64, 4)
+    assert mkmod.tree_prefetch_config(128, 2, 256) == (64, 2)   # nw2 < 4
+    assert mkmod.tree_prefetch_config(256, 4, 256) == (64, 4)
+    assert mkmod.tree_prefetch_config(128, 8, 512) == (32, 4)
+    assert mkmod.tree_prefetch_config(128, 8, 128) == (128, 4)  # cap non
+    for bn2, nw2, i in [(128, 8, 256), (64, 2, 256), (256, 8, 512),
+                        (16, 8, 1024)]:
+        eff_b, eff_w = mkmod.tree_prefetch_config(bn2, nw2, i)
+        assert eff_b & (eff_b - 1) == 0 and eff_b <= bn2
+        assert 2 * i * eff_b <= 32768, (
+            f"budget violé: 2·{i}·{eff_b} > 32768 (bn2={bn2})")
+        assert eff_w <= 4 and eff_w <= nw2
+    with pytest.raises(ValueError, match="budget"):
+        mkmod.tree_prefetch_config(16, 8, 2048)
+
+
+def test_tree_prefetch_reachability_codegen():
+    """REACHABILITY + BUDGET/OCCUPATION + TRAFIC au codegen (le piège
+    W2CK/QSTAGE : une bit-invariance passe aussi si l'arm est ignoré — les
+    deux bras prendraient le même chemin).  Assertions falsifiables :
+    (1) BUDGET LDS : metadata.shared de l'arm <= 32768 (contrat « deux
+        tampons <= 32 Ko » — mesuré : le compilateur n'en garde qu'UN en
+        LDS, la dalle en vol attend dans les VGPRs) ;
+    (2) OCCUPATION : le staging VGPR de la dalle en vol est CHIFFRÉ —
+        vgpr/onde(arm, nw2=8) > 128 (LE PIÈGE : 1 WG/CU, c'est pourquoi
+        la config effective plafonne nw2 à 4) et vgpr/onde(arm, nw2=4)
+        <= 256 (= 2 WG/CU : 2 ondes/SIMD × VGPR <= 512).  Mutant : un
+        staging qui grossirait rend la 2ᵉ assertion rouge — la claim
+        « 2 WG/CU » est un NOMBRE, pas une intention ;
+    (3) TRAFIC : la dalle w2 est chargée par SITE d'instructions ; l'arm en
+        a exactement 2 (prologue + boucle) vs 1 pour le verbatim — les
+        sites s'exécutant LOCAL_TILES / LOCAL_TILES-1 fois, le trafic
+        DYNAMIQUE est identique (chaque dalle lue EXACTEMENT une fois — la
+        structure que le mutant de fenêtre falsifie au runtime).  Mutant
+        « rechargement » (dalle relue au dot) : 3 sites ; arm morte (dalle
+        éliminée par DCE) : 1 site (== verbatim).
+    (4) NON-VACUITÉ : les deux bras montrent des loads w2 (sinon (3)
+        comparerait deux zéros).
+    ⚠ NOMMÉ : l'entrelaçage EFFECTIF load(i+1)/dot(i) n'est PAS asserté ici
+    — le compilateur a le droit de réordonner (c'est le but même de l'arm)
+    et les compteurs PMC sont morts sur cette pile ; il est jugé par le
+    mutant de fenêtre + le wall (phase de mesure), pas par le codegen."""
+    import re as _re
+
+    from triton.backends.compiler import GPUTarget
+    from triton.compiler import ASTSource, compile as triton_compile
+
+    sig = {"mid_ws_ptr": "*fp32", "w2_ptr": "*i8",
+           "w2_scale_ptr": "*fp32", "topk_w_ptr": "*fp32",
+           "q_ws_ptr": "*i8", "srow_ptr": "*fp32",
+           "ws_ptr": "*bf16", "sorted_token_ids_ptr": "*i32",
+           "expert_ids_ptr": "*i32", "num_valid": "i32",
+           "stride_w2e": "i64", "stride_w2k": "i64"}
+
+    def compile_of(prefetch, bn2, nw):
+        const = {"top_k": 8, "K": 2048, "I": 256, "BM": MK_BM,
+                 "BN2": bn2, "LOCAL_TILES": 8, "NAIVE": False,
+                 "MID_BF16": False, "W2CK": 256, "W2PIPE": 0,
+                 "QSTAGE": False, "PREFETCH": prefetch}
+        src = ASTSource(fn=qwen3_moe_mk_tree_pass2_kernel,
+                        signature=dict(sig), constexprs=const)
+        return triton_compile(src, target=GPUTarget("hip", "gfx90a", 64),
+                              options={"num_warps": nw, "num_stages": 1})
+
+    def vgpr_of(c):
+        m = _re.search(r"\.amdhsa_next_free_vgpr\s+(\d+)",
+                       c.asm.get("amdgcn", ""))
+        return int(m.group(1)) if m else -1
+
+    c_on = compile_of(True, 64, 4)      # config EFFECTIVE de l'arm
+    shared_on = getattr(c_on.metadata, "shared", None)
+    assert shared_on is not None, "metadata.shared absent du compile arm"
+    assert shared_on <= 32768, (
+        f"budget LDS arm violé: shared={shared_on} > 32768 — les 2 "
+        "tampons ne tiennent pas (contrat 32 Ko / 2 WG/CU faux)")
+    v_on4 = vgpr_of(c_on)
+    assert 0 < v_on4 <= 256, (
+        f"occupation arm: vgpr/onde={v_on4} à nw2=4 — 2 WG/CU exige "
+        "<= 256 (2 ondes/SIMD × VGPR <= 512) : la claim occupation est "
+        "fausse (staging VGPR de la dalle en vol trop gros ?)")
+    v_on8 = vgpr_of(compile_of(True, 64, 8))
+    assert v_on8 > 128, (
+        f"le piège nw2=8 a disparu (vgpr/onde={v_on8} <= 128) — le "
+        "plafond _PREFETCH_MAX_NW2=4 n'est plus justifié : re-mesurer la "
+        "matrice d'occupation et relâcher la contrainte (canari)")
+    asm_on = c_on.asm.get("amdgcn", "")
+    c_off = compile_of(False, 64, 4)
+    asm_off = c_off.asm.get("amdgcn", "")
+    ub_on, ub_off = (asm_on.count("global_load_ubyte"),
+                     asm_off.count("global_load_ubyte"))
+    assert ub_off > 0, (
+        "aucun global_load_ubyte dans le verbatim — le comptage de trafic "
+        "comparerait deux zéros (codegen changé ? re-vérifier le constat)")
+    assert ub_on == 2 * ub_off, (
+        f"sites de chargement w2 inattendus: arm={ub_on} vs verbatim="
+        f"{ub_off} (attendu 2x — prologue + boucle vs boucle seule) — "
+        "3x = la dalle est RECHARGÉE au dot (le préchargement est "
+        "décoratif) ; 1x = la dalle en vol est morte (DCE) : re-vérifier "
+        "la structure du double-buffer")
+    print(f"asm prefetch: shared_on={shared_on} vgpr on4={v_on4} "
+          f"on8={v_on8} sites-w2 on/off={ub_on}/{ub_off} mfma on/off="
+          f"{asm_on.count('v_mfma')}/{asm_off.count('v_mfma')}")
+
+
+@pytest.mark.parametrize("M", [8, 32, 128])
+@pytest.mark.parametrize("qstage", [False, True])
+@pytest.mark.parametrize("mid_bf16", [False, True])
+def test_tree_prefetch_bit_invariance(M, qstage, mid_bf16):
+    """ARM PREFETCH = SCHEDULING PUR : bit-identique OFF/ON.  La paire
+    comparée est la paire EXACTE du wall : OFF = config sélectionnée
+    (BN2=128 au grouped 9-32, r14 verbatim) vs ON = BN2 effectif 64 +
+    double-buffer (budget 2 dalles <= 32 Ko) — ce test couvre donc AUSSI
+    l'invariance BN2 de la paire réellement déployée.  M=8 = naive
+    LOCAL_TILES=1 : bras INERTE (bit-identique vérifié ici, pas supposé).
+    Si les bits bougent : le changement est de l'ARITHMÉTIQUE, AIME25
+    exigée avant toute bascule (jamais fait en silence)."""
+    _tree_set_gates()
+    top_k, E, I, K = 8, 256, 256, 2048
+    x, w1, w2, w1s, w2s, ids, wts, naive, sd, ed = _tree_grouped_ids(
+        M, top_k, E, I, K)
+    out_off = _tree_pipeline(x, w1, w2, w1s, w2s, ids, wts, naive, sd, ed,
+                             qstage=qstage, mid_bf16=mid_bf16,
+                             prefetch=False)
+    out_on = _tree_pipeline(x, w1, w2, w1s, w2s, ids, wts, naive, sd, ed,
+                            qstage=qstage, mid_bf16=mid_bf16,
+                            prefetch=True)
+    assert torch.equal(out_off, out_on), (
+        f"M={M} QSTAGE={qstage} MID_BF16={mid_bf16} : PREFETCH modifie les "
+        "bits — ce n'est pas un changement de scheduling pur : vérifier "
+        "l'ordre d'accumulation du dot (pleine-I ?) et les expressions "
+        "d'épilogue — ou reclasser en arithmétique (AIME25 exigée)")
+
+
+def test_tree_prefetch_masked_tail_bits():
+    """Branche MASQUÉE de l'arm (K non multiple de BN2 effectif) : la
+    dernière tuile est un reste masqué — la dalle préchargée masquée doit
+    être bit-identique.  Config FORCÉE (128,…) pour que la paire comparée
+    soit la paire du wall : OFF=BN2 128 vs ON=BN2 effectif 64.  K=1952 :
+    1952%128=64 ET 1952%64=32 (reste aux DEUX BN2 — les deux bras
+    exercent leur masque)."""
+    _tree_set_gates()
+    top_k, E, I, K = 8, 256, 256, 1952
+    x, w1, w2, w1s, w2s, ids, wts, naive, sd, ed = _tree_grouped_ids(
+        32, top_k, E, I, K)
+    assert not naive
+    cfg = (128, None, 8, 1)
+    out_off = _tree_pipeline(x, w1, w2, w1s, w2s, ids, wts, naive, sd, ed,
+                             prefetch=False, pass2_cfg=cfg)
+    out_on = _tree_pipeline(x, w1, w2, w1s, w2s, ids, wts, naive, sd, ed,
+                            prefetch=True, pass2_cfg=cfg)
+    assert torch.equal(out_off, out_on), (
+        "K % BN2 != 0 : PREFETCH modifie les bits — la dalle préchargée "
+        "masquée (reste de tuile) n'est pas bit-identique")
+
+
+@pytest.mark.parametrize("local_tiles", [None, 16, 8, 4, 2, 1])
+def test_tree_prefetch_coverage_poison(local_tiles):
+    """Leçon `tile0` (2026-10-29 : les GAINS FANTÔMES viennent des tuiles
+    jamais écrites) : avec l'arm PREFETCH armé, pour CHAQUE régime de
+    groupement de tuiles, workspaces empoisonnés en NaN => sortie
+    bit-identique à la run propre.  Le ping-pong bascule les tampons à
+    chaque tuile : un décalage de fenêtre, un trou de couverture ou une
+    tuile recouverte s'y verrait (NaN ou divergence).  LOCAL_TILES=1 :
+    bras inerte (couvert aussi — le code de l'arm n'est pas atteint)."""
+    _tree_set_gates()
+    M, top_k, E, I, K = 32, 8, 256, 256, 2048
+    x, w1, w2, w1s, w2s, ids, wts, naive, sd, ed = _tree_grouped_ids(
+        M, top_k, E, I, K)
+    assert not naive
+
+    def run():
+        return _tree_pipeline(x, w1, w2, w1s, w2s, ids, wts, naive, sd, ed,
+                              prefetch=True, local_tiles=local_tiles)
+
+    out_clean = run()
+    assert out_clean.abs().max() > 0
+
+    num_pairs = M * top_k
+    real_empty = torch.empty
+    seen: dict[int, bool] = {}
+
+    def poisoned_empty(*args, **kwargs):
+        t = real_empty(*args, **kwargs)
+        if (t.dim() == 2 and t.size(0) == num_pairs
+                and t.size(1) in (I, K)):
+            t.fill_(float("nan"))
+            seen[t.size(1)] = True
+        return t
+
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(mkmod.torch, "empty", poisoned_empty)
+        out_poisoned = run()
+
+    assert seen.get(I) and seen.get(K), (
+        f"le poison n'a jamais frappé les workspaces (vu={seen}) — "
+        "le test ne prouve rien")
+    assert not out_poisoned.isnan().any(), (
+        f"NaN en sortie (PREFETCH, LOCAL_TILES={local_tiles}) : une tuile "
+        "de sortie n'a jamais été écrite (trou de couverture — leçon tile0)")
+    assert torch.equal(out_clean, out_poisoned), (
+        f"PREFETCH LOCAL_TILES={local_tiles} : sortie différente avec "
+        "workspaces empoisonnés — garbage non écrit ou tuile recouverte")
+
+
+@triton.jit
+def _mut_pass2_prefetch_shift(
+    mid_ws_ptr, w2_ptr, w2_scale_ptr, topk_w_ptr, q_ws_ptr, srow_ptr,
+    ws_ptr,
+    sorted_token_ids_ptr, expert_ids_ptr, num_valid,
+    stride_w2e, stride_w2k,
+    top_k: tl.constexpr, K: tl.constexpr, I: tl.constexpr,
+    BM: tl.constexpr, BN2: tl.constexpr, LOCAL_TILES: tl.constexpr,
+    NAIVE: tl.constexpr, MID_BF16: tl.constexpr,
+    W2CK: tl.constexpr, W2PIPE: tl.constexpr, QSTAGE: tl.constexpr,
+    PREFETCH: tl.constexpr,
+):
+    """MUTANT PREFETCH : fenêtre de préchargement DÉCALÉE d'une tuile — la
+    dalle consommée par le dot de la tuile t est celle de la tuile t+1
+    (les échelles/stores restent sur la tuile t : le drift vient donc
+    UNIQUEMENT de la dalle).  Si la sortie ne dérive pas, la dalle
+    préchargée n'est pas celle qui est consommée : l'arm est décoratif et
+    le test de bit-invariance serait muet (il l'annonce ici).  Structure
+    ping-pong conservée (la chaîne de tampons est la chose testée) ; la
+    dalle préchargée au-delà du groupe est masquée (0) — pas de lecture
+    hors bornes, y compris en chemin empaqueté (masque explicite)."""
+    pid = tl.program_id(0)
+    tile0 = tl.program_id(1) * LOCAL_TILES
+    e = tl.load(expert_ids_ptr + pid)
+    if e < 0:
+        return
+    e64 = e.to(tl.int64)
+    offs_pair = pid * BM + tl.arange(0, BM)
+    if NAIVE:
+        pairs = tl.where(offs_pair % BM == 0, offs_pair // BM, num_valid)
+    else:
+        pairs = tl.load(sorted_token_ids_ptr + offs_pair)
+    valid = pairs < num_valid
+    pairs_i64 = pairs.to(tl.int64)
+    wt = tl.load(topk_w_ptr + pairs_i64, mask=valid, other=0.0)
+    offs_i_full = tl.arange(0, I)
+    if QSTAGE:
+        s_row = tl.load(srow_ptr + pairs_i64, mask=valid, other=0.0)
+        q = tl.load(q_ws_ptr + pairs_i64[:, None] * I
+                    + offs_i_full[None, :], mask=valid[:, None], other=0)
+    else:
+        mid = tl.load(mid_ws_ptr + pairs_i64[:, None] * I
+                      + offs_i_full[None, :], mask=valid[:, None], other=0.0)
+        if MID_BF16:
+            mid = mid.to(tl.float32)
+        amax = tl.maximum(tl.max(tl.abs(mid), axis=1), 1e-10)
+        s_row = amax / 127.0
+        inv_row = 127.0 / amax
+        q = _round_i8(mid * inv_row[:, None])
+    offs_t = tl.arange(0, BN2)
+    o_t = tile0 * BN2 + offs_t
+    m_t = o_t < K
+    s2_c = tl.load(w2_scale_ptr + e64 * K + o_t, mask=m_t, other=0.0)
+    # MUTATION : la dalle initiale vient de la tuile 1 (fenêtre +1)
+    o_w = (tile0 + 1) * BN2 + offs_t
+    m_w = o_w < K
+    if QSTAGE:
+        w2_c = _w2_load_k0(w2_ptr, e64, o_w, stride_w2e, stride_w2k,
+                           tl.arange(0, I // 4), m_w[None, :])
+    else:
+        w2_c = tl.load(w2_ptr + e64 * stride_w2e + offs_i_full[:, None]
+                       + o_w[None, :] * stride_w2k,
+                       mask=m_w[None, :], other=0)
+    for tt in range(0, LOCAL_TILES - 1):
+        # MUTATION : fenêtre i+2 (la dalle de la tuile tt+2 est émise)
+        o_nw = (tile0 + tt + 2) * BN2 + offs_t
+        m_nw = o_nw < K
+        if QSTAGE:
+            w2_n = _w2_load_k0(w2_ptr, e64, o_nw, stride_w2e, stride_w2k,
+                               tl.arange(0, I // 4), m_nw[None, :])
+        else:
+            w2_n = tl.load(w2_ptr + e64 * stride_w2e
+                           + offs_i_full[:, None]
+                           + o_nw[None, :] * stride_w2k,
+                           mask=m_nw[None, :], other=0)
+        acc2 = tl.zeros((BM, BN2), dtype=tl.float32) + tl.dot(q, w2_c)
+        contrib = acc2 * (s_row * wt)[:, None] * s2_c[None, :]
+        tl.store(ws_ptr + pairs_i64[:, None] * K + o_t[None, :], contrib,
+                 mask=valid[:, None] & m_t[None, :])
+        w2_c = w2_n
+        o_t = (tile0 + tt + 1) * BN2 + offs_t
+        m_t = o_t < K
+        s2_c = tl.load(w2_scale_ptr + e64 * K + o_t, mask=m_t, other=0.0)
+    acc2 = tl.zeros((BM, BN2), dtype=tl.float32) + tl.dot(q, w2_c)
+    contrib = acc2 * (s_row * wt)[:, None] * s2_c[None, :]
+    tl.store(ws_ptr + pairs_i64[:, None] * K + o_t[None, :], contrib,
+             mask=valid[:, None] & m_t[None, :])
+
+
+@pytest.mark.parametrize("M,qstage", [(32, False), (32, True), (128, False)])
+def test_tree_prefetch_consumption_mutant(M, qstage):
+    """MUTATION FALSIFIABLE de l'arm : la dalle préchargée est-elle celle
+    qui est CONSOMMÉE ?  Le mutant décale la fenêtre (dalle t+1 consommée
+    pour la tuile t) — si la sortie ne dérive pas, le préchargement est
+    décoratif (le dot recharge lui-même sa dalle) et toute la campagne de
+    mesure mesurerait du vent.  Les échelles/stores ne bougent pas : le
+    drift vient UNIQUEMENT de la dalle consommée."""
+    _tree_set_gates()
+    top_k, E, I, K = 8, 256, 256, 2048
+    x, w1, w2, w1s, w2s, ids, wts, naive, sd, ed = _tree_grouped_ids(
+        M, top_k, E, I, K)
+    healthy = _tree_pipeline(x, w1, w2, w1s, w2s, ids, wts, naive, sd, ed,
+                             qstage=qstage, prefetch=True)
+    mutant = _tree_pipeline(x, w1, w2, w1s, w2s, ids, wts, naive, sd, ed,
+                            qstage=qstage, prefetch=True,
+                            pass2_fn=_mut_pass2_prefetch_shift)
+    drift = _rel_err(mutant, healthy)
+    assert drift > 0.02, (
+        f"mutation fenêtre prefetch INVISIBLE (drift={drift:.5f}) — la "
+        "dalle préchargée n'est pas consommée : l'arm est décoratif, "
+        "les tests de bits et la mesure seraient muets")
+
+
+@pytest.mark.parametrize("M", [8, 32])
+def test_tree_prefetch_pipeline_matches_launcher(M, monkeypatch):
+    """Le harnais de mutation reproduit le launcher AU BIT près AUSSI dans
+    l'arm PREFETCH (BN2 effectif via `tree_prefetch_bn2`, prédicat d'arm,
+    bras inerte naive) — sinon les mutants prefetch ne prouveraient rien
+    (garde anti-harnais-faux, même contrat que
+    `test_tree_pipeline_matches_launcher`).  Le launcher est basculé via la
+    constante module : s'il l'ignore, ce test casse."""
+    monkeypatch.setattr(mkmod, "MK_TREE_PREFETCH", True)
+    _tree_set_gates()
+    monkeypatch.setenv("VLLM_MOE_MEGAKERNEL_TREE_TABLE", "0")
+    top_k, E, I, K = 8, 256, 256, 2048
+    x, w1, w2, w1s, w2s, ids, wts, naive, sd, ed = _tree_grouped_ids(
+        M, top_k, E, I, K)
+    out_launch = torch.zeros(M, K, device=x.device, dtype=torch.bfloat16)
+    fused_moe_megakernel(
+        out_launch, x, w1, w2, wts, ids, None, w1s, w2s,
+        naive=naive, sorted_token_ids=sd, expert_ids=ed)
+    torch.cuda.synchronize()
+    out_pipe = _tree_pipeline(x, w1, w2, w1s, w2s, ids, wts, naive, sd, ed,
+                              prefetch=True)
+    assert torch.equal(out_launch, out_pipe), (
+        "le harnais PREFETCH diverge du launcher — les mutants sont hors "
+        "jeu tant que ce n'est pas égal au bit près")
+
+
+def test_tree_prefetch_w2ck_conflict_fails_loud(monkeypatch):
+    """PREFETCH et le chunking intra-tuile (W2CK<I) sont EXCLUSIFS
+    (granularité dalle) — la combinaison laisserait l'arm ignoré : gate
+    MUETTE (leçon des 3 gates muettes).  Refus FAIL LOUD au launcher ET au
+    harnais (miroir)."""
+    _tree_set_gates()
+    monkeypatch.setenv("VLLM_MOE_MEGAKERNEL_TREE_TABLE", "0")
+    monkeypatch.setattr(mkmod, "MK_TREE_PREFETCH", True)
+    top_k, E, I, K = 8, 256, 256, 2048
+    x, w1, w2, w1s, w2s, ids, wts, naive, sd, ed = _tree_grouped_ids(
+        32, top_k, E, I, K)
+    assert not naive
+    cfg = mkmod.TreeTileConfig(
+        BM=16, BKO=256, CI=64, nw1=2, ns1=1, BN2=128, LOCAL_TILES=None,
+        nw2=8, ns2=1, source="test:w2ck-pf", chain="tree",
+        W2CK=64, W2PIPE=0)
+    monkeypatch.setattr(mkmod, "tree_select_config", lambda *a, **k: cfg)
+    out = torch.zeros(32, K, device=x.device, dtype=torch.bfloat16)
+    with pytest.raises(AssertionError, match="PREFETCH"):
+        fused_moe_megakernel(
+            out, x, w1, w2, wts, ids, None, w1s, w2s,
+            naive=naive, sorted_token_ids=sd, expert_ids=ed)
+    with pytest.raises(AssertionError, match="PREFETCH"):
+        _tree_pipeline(x, w1, w2, w1s, w2s, ids, wts, naive, sd, ed,
+                       cfg=cfg, prefetch=True)
+
+
+def test_tree_prefetch_call_counter_tag(monkeypatch):
+    """Le compteur d'appels porte le tag de bras `-pf` — la preuve de
+    branchement du wall (« quel bras tourne ») lit cette clé : un tag
+    absent = bras indiscernable (leçon des gates muettes)."""
+    monkeypatch.setattr(mkmod, "MK_TREE_PREFETCH", True)
+    _tree_set_gates()
+    monkeypatch.setenv("VLLM_MOE_MEGAKERNEL_TREE_TABLE", "0")
+    moe_megakernel_reset_call_stats()
+    top_k, E, I, K = 8, 256, 256, 2048
+    x, w1, w2, w1s, w2s, ids, wts, naive, sd, ed = _tree_grouped_ids(
+        32, top_k, E, I, K)
+    out = torch.zeros(32, K, device=x.device, dtype=torch.bfloat16)
+    fused_moe_megakernel(
+        out, x, w1, w2, wts, ids, None, w1s, w2s,
+        naive=naive, sorted_token_ids=sd, expert_ids=ed)
+    torch.cuda.synchronize()
+    stats = moe_megakernel_call_stats()
+    tagged = [k[0] for k in stats
+              if k[0].startswith("bras:tree@") and k[0].endswith("-pf")]
+    assert tagged, (
+        f"aucun compteur tagué -pf ({sorted(stats)}) — le bras PREFETCH "
+        "est indiscernable au wall")
 
 
 @pytest.mark.parametrize("M", [32, 128])
@@ -2620,6 +3078,9 @@ def test_tree_launch_regime_log_canary(M, caplog, monkeypatch):
         # P1+P2+P3 : le canal de staging (quant externalisé + w2 empaqueté)
         # est visible — le régime du wall ne se devine pas.
         f"QSTAGE={int(mkmod.MK_TREE_QSTAGE)}",
+        # arm PREFETCH : le bras du wall se lit dans la ligne (canal de
+        # bras mono-image) — jamais deviné.
+        f"PREFETCH={int(mkmod.MK_TREE_PREFETCH)}",
     ]
     for token in expect:
         assert token in ln, (
@@ -2700,7 +3161,8 @@ def test_tree_isa_no_atomics():
             "stride_w2e": "i32", "stride_w2k": "i32",
         }, {"top_k": 8, "K": 2048, "I": 256, "BM": MK_BM,
             "BN2": 64, "LOCAL_TILES": 32, "NAIVE": True,
-            "W2CK": 256, "W2PIPE": 0, "QSTAGE": False}, 2, 1),
+            "W2CK": 256, "W2PIPE": 0, "QSTAGE": False,
+            "PREFETCH": False}, 2, 1),
         ("tree-pass2-bn2", mk.qwen3_moe_mk_tree_pass2_kernel, {
             "mid_ws_ptr": "*fp32", "w2_ptr": "*i8",
             "w2_scale_ptr": "*fp32", "topk_w_ptr": "*fp32",
@@ -2710,7 +3172,23 @@ def test_tree_isa_no_atomics():
             "stride_w2e": "i32", "stride_w2k": "i32",
         }, {"top_k": 8, "K": 2048, "I": 256, "BM": MK_BM,
             "BN2": 128, "LOCAL_TILES": 16, "NAIVE": True,
-            "W2CK": 256, "W2PIPE": 0, "QSTAGE": False}, 4, 3),
+            "W2CK": 256, "W2PIPE": 0, "QSTAGE": False,
+            "PREFETCH": False}, 4, 3),
+        # arm PREFETCH (treepass2-prefetch 2026-11-03) : le chemin du
+        # double-buffer passe lui aussi la gate AUCUN-ATOMIC (sinon la gate
+        # ne couvre que le verbatim et l'arm serait hors-gate).  Nom préfixé
+        # tree-pass2 : les variants MID_BF16/NAIVE de la boucle s'appliquent.
+        ("tree-pass2-prefetch", mk.qwen3_moe_mk_tree_pass2_kernel, {
+            "mid_ws_ptr": "*fp32", "w2_ptr": "*i8",
+            "w2_scale_ptr": "*fp32", "topk_w_ptr": "*fp32",
+            "q_ws_ptr": "*i8", "srow_ptr": "*fp32",
+            "ws_ptr": "*bf16", "sorted_token_ids_ptr": "*i32",
+            "expert_ids_ptr": "*i32", "num_valid": "i32",
+            "stride_w2e": "i32", "stride_w2k": "i32",
+        }, {"top_k": 8, "K": 2048, "I": 256, "BM": MK_BM,
+            "BN2": 64, "LOCAL_TILES": 8, "NAIVE": False,
+            "MID_BF16": False, "W2CK": 256, "W2PIPE": 0, "QSTAGE": False,
+            "PREFETCH": True}, 8, 1),
         # L1 (2026-10-31) : les 3 bras du staging chunké passent la gate
         # codegen AUCUN-ATOMIC eux aussi (sinon la gate ne couvre que le
         # chemin r10 et le chunk loop serait hors-gate).
@@ -2723,7 +3201,8 @@ def test_tree_isa_no_atomics():
             "stride_w2e": "i32", "stride_w2k": "i32",
         }, {"top_k": 8, "K": 2048, "I": 256, "BM": MK_BM,
             "BN2": 256, "LOCAL_TILES": 2, "NAIVE": False,
-            "MID_BF16": False, "W2CK": 64, "W2PIPE": 0, "QSTAGE": False}, 8, 2),
+            "MID_BF16": False, "W2CK": 64, "W2PIPE": 0, "QSTAGE": False,
+            "PREFETCH": False}, 8, 2),
         ("tree-w2ck-pipe1", mk.qwen3_moe_mk_tree_pass2_kernel, {
             "mid_ws_ptr": "*fp32", "w2_ptr": "*i8",
             "w2_scale_ptr": "*fp32", "topk_w_ptr": "*fp32",
@@ -2733,7 +3212,8 @@ def test_tree_isa_no_atomics():
             "stride_w2e": "i32", "stride_w2k": "i32",
         }, {"top_k": 8, "K": 2048, "I": 256, "BM": MK_BM,
             "BN2": 256, "LOCAL_TILES": 2, "NAIVE": False,
-            "MID_BF16": False, "W2CK": 64, "W2PIPE": 1, "QSTAGE": False}, 8, 2),
+            "MID_BF16": False, "W2CK": 64, "W2PIPE": 1, "QSTAGE": False,
+            "PREFETCH": False}, 8, 2),
         ("tree-w2ck-pipe2", mk.qwen3_moe_mk_tree_pass2_kernel, {
             "mid_ws_ptr": "*fp32", "w2_ptr": "*i8",
             "w2_scale_ptr": "*fp32", "topk_w_ptr": "*fp32",
@@ -2743,7 +3223,8 @@ def test_tree_isa_no_atomics():
             "stride_w2e": "i32", "stride_w2k": "i32",
         }, {"top_k": 8, "K": 2048, "I": 256, "BM": MK_BM,
             "BN2": 256, "LOCAL_TILES": 2, "NAIVE": False,
-            "MID_BF16": False, "W2CK": 64, "W2PIPE": 2, "QSTAGE": False}, 8, 2),
+            "MID_BF16": False, "W2CK": 64, "W2PIPE": 2, "QSTAGE": False,
+            "PREFETCH": False}, 8, 2),
         ("tree-reduce", mk.moe_megakernel_reduce_kernel, {
             "ws_ptr": "*bf16", "out_ptr": "*bf16",
         }, {"top_k": 8, "K": 2048, "BLOCK": 64, "OUT_FP32": False},
