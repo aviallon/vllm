@@ -1128,7 +1128,7 @@ class SparseAttnIndexer(CustomOp):
         assert isinstance(q_quant, torch.Tensor), (
             "AMD sparse_attn_indexer expects a single FP8 q_quant tensor"
         )
-        from vllm.platforms.rocm import on_gfx11, on_gfx950
+        from vllm.platforms.rocm import on_gfx11, on_gfx90a, on_gfx950
 
         if (
             rocm_aiter_ops.is_enabled()
@@ -1138,6 +1138,11 @@ class SparseAttnIndexer(CustomOp):
             # its cache insert, MQA logits, and top-k fallbacks are implemented
             # by local Triton/C++ kernels and do not require the aiter package.
             or on_gfx950()
+            # CDNA2 has the same native path: the cache insert, the query
+            # quantisation and the paged MQA logits are in-tree Triton, and the
+            # top-k is the generic HIP kernel. The 16x16-tiled indexer K layout
+            # that DeepSeek V4.1 writes is handled by the logits kernel.
+            or on_gfx90a()
         ):
             return torch.ops.vllm.rocm_aiter_sparse_attn_indexer(
                 hidden_states,

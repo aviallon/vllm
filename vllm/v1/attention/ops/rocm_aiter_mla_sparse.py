@@ -23,9 +23,13 @@ from vllm.v1.worker.workspace import current_workspace_manager
 
 if current_platform.is_rocm():
     from vllm.platforms.rocm import _ON_GFX942, _ON_GFX950
+    from vllm.platforms.rocm import on_gfx90a as _on_gfx90a
+
+    _ON_GFX90A = bool(_on_gfx90a())
 else:
     _ON_GFX942 = False
     _ON_GFX950 = False
+    _ON_GFX90A = False
 
 logger = init_logger(__name__)
 
@@ -565,9 +569,18 @@ def _fp8_paged_mqa_logits_decode_kernel(
     N_SPLITS: tl.constexpr,  # KV-tile parallelism factor (grid dim 1)
     NEXT_N: tl.constexpr,  # query positions per batch (1 = decode; >1 = MTP verify)
     CTX_PER_ROW: tl.constexpr,  # ctx_lens is already per-(b, n)
+    TILED: tl.constexpr = False,  # values stored in the ROCm 16x16 tile layout
+    DOT_F16: tl.constexpr = False,  # no fp8 MFMA on this arch: upcast before the dot
 ):
     # scale_region_off = block_size*D//4 needs D % 4 == 0 (D=128).
     tl.static_assert(HEAD_SIZE % 4 == 0)
+    if TILED:
+        # The tiled reader reshapes a whole page in one go, so one program tile is
+        # exactly one page. Making this a compile-time requirement is what keeps the
+        # tiled branch from straddling two pages.
+        tl.static_assert(BLOCK_KV == BLOCK_SIZE)
+        tl.static_assert(BLOCK_SIZE % 16 == 0)
+        tl.static_assert(HEAD_SIZE % 16 == 0)
     # Grid (B*NEXT_N, N_SPLITS): disjoint KV tiles per program, no host sync.
     row = tl.program_id(0)
     split = tl.program_id(1)
@@ -585,6 +598,11 @@ def _fp8_paged_mqa_logits_decode_kernel(
     q = tl.load(
         q_ptr + b * stride_q_b + n * stride_q_n + h[:, None] * stride_q_h + d[None, :]
     )
+    if DOT_F16:
+        # CDNA2 (gfx90a) has no fp8 MFMA. fp8 e4m3 -> bf16 is exact (8 >= 3 mantissa
+        # bits), so upcasting costs a convert and changes no product; it buys the
+        # v_mfma_f32_16x16x16bf16 the card does have.
+        q = q.to(tl.bfloat16)
     w = tl.load(weights_ptr + row * stride_w_row + h).to(tl.float32)  # [H]
 
     kv_col = tl.arange(0, BLOCK_KV)
@@ -599,17 +617,49 @@ def _fp8_paged_mqa_logits_decode_kernel(
         ).to(tl.int64)
         pos_in_blk = pos - logical_blk * BLOCK_SIZE  # [BLOCK_KV] == pos % BLOCK_SIZE
 
-        # block-flat layout: values region, then scales region.
-        val_off = page * stride_kvblk_fp8 + pos_in_blk[:, None] * HEAD_SIZE + d[None, :]
-        kv = tl.load(
-            kv_val_ptr + val_off, mask=mask_pos[:, None], other=0.0
-        )  # [BLOCK_KV, D] fp8
+        if TILED:
+            # ROCm stores the indexer K values 16-positions x 16-dims tiled inside a
+            # page (writer: indexer_k_store.py; existing reader:
+            # _cp_gather_indexer_quant_cache_kernel):
+            #   off(pos, d) = (pos//16)*16*D + (pos%16)*16 + (d//16)*256 + (d%16)
+            # Over a WHOLE page that is a permutation of the page's contiguous value
+            # region, so read it as one flat coalesced load and un-permute in
+            # registers: [NT, 16, ND, 16] (pt, pi, dt, di) -> (pt, dt, pi, di).
+            # BLOCK_KV == BLOCK_SIZE is asserted above, which is what makes a tile
+            # exactly one page and the offset expression exact.
+            pt = tl.arange(0, BLOCK_KV // 16)
+            pi = tl.arange(0, 16)
+            dt = tl.arange(0, HEAD_SIZE // 16)
+            di = tl.arange(0, 16)
+            tiled_off = (
+                pt[:, None, None, None] * (16 * HEAD_SIZE)
+                + dt[None, None, :, None] * 256
+                + pi[None, :, None, None] * 16
+                + di[None, None, None, :]
+            )
+            # Mask in the tile's own 4-D shape so `other=0` lands on the real layout.
+            tile_mask = tl.reshape(mask_pos, (BLOCK_KV // 16, 16))
+            kv4 = tl.load(
+                kv_val_ptr + page * stride_kvblk_fp8 + tiled_off,
+                mask=tile_mask[:, None, :, None] & blk_ok,
+                other=0,
+            )
+            kv = tl.reshape(tl.trans(kv4, (0, 2, 1, 3)), (BLOCK_KV, HEAD_SIZE))
+        else:
+            val_off = (
+                page * stride_kvblk_fp8 + pos_in_blk[:, None] * HEAD_SIZE + d[None, :]
+            )
+            kv = tl.load(
+                kv_val_ptr + val_off, mask=mask_pos[:, None], other=0.0
+            )  # [BLOCK_KV, D] fp8
         sc = tl.load(
             kv_scale_ptr + page * stride_kvblk_f32 + scale_region_off + pos_in_blk,
             mask=mask_pos,
             other=0.0,
         )  # [BLOCK_KV]
 
+        if DOT_F16:
+            kv = kv.to(tl.bfloat16)
         # fp8 upcasts exactly; bit-identical on gfx942, ~1e-5 rel on gfx950
         # (accum order), top-k unchanged.
         s = tl.dot(kv, tl.trans(q))  # [BLOCK_KV, H]
@@ -627,12 +677,19 @@ def rocm_fp8_paged_mqa_logits_triton(
     context_lens: torch.Tensor,
     block_tables: torch.Tensor,
     max_model_len: int,
+    *,
+    tiled: bool = False,
 ) -> torch.Tensor:
     """Triton paged MQA-logits for decode and MTP; matches the torch ref but
-    has no host sync, so it is safe to capture under a full CUDA graph."""
+    has no host sync, so it is safe to capture under a full CUDA graph.
+
+    ``tiled=True`` selects the ROCm 16x16 SHUFFLE value layout, which is what DeepSeek
+    V4.1 writes for ``compress_ratio`` 1 and 2 (see ``indexer_k_store.py``). With it the
+    kernel reads one whole page per program tile, so it needs ``block_size <= 256``.
+    """
     batch_size, next_n, num_heads, head_size = q_fp8.shape
     block_size = kv_cache_fp8.shape[1]
-    BLOCK_KV = 64
+    BLOCK_KV = block_size if tiled else 64
     assert block_size % BLOCK_KV == 0
 
     fp8_dtype = current_platform.fp8_dtype()
@@ -684,10 +741,22 @@ def rocm_fp8_paged_mqa_logits_triton(
         N_SPLITS=N_SPLITS,
         NEXT_N=next_n,
         CTX_PER_ROW=ctx_per_row,
+        TILED=tiled,
+        DOT_F16=tiled and not (_ON_GFX942 or _ON_GFX950),
         num_warps=4,
         num_stages=2,
     )
     return out_logits
+
+
+def _indexer_k_uses_rocmaiter_tile(compress_ratio: int, block_size: int) -> bool:
+    """Whether the indexer K values are in the ROCm 16x16 SHUFFLE layout.
+
+    DeepSeek V4.1 (``compress_ratio`` 1 and 2) always writes it on ROCm
+    (``indexer_k_store.py``: ``shuffle = is_rocm() and block_size > 1``); V4.0's C4A is
+    block-flat instead.
+    """
+    return block_size > 1 and compress_ratio in (1, 2)
 
 
 @functools.lru_cache
@@ -753,15 +822,29 @@ def rocm_fp8_paged_mqa_logits(
     batch_size, next_n = q_fp8.shape[:2]
     block_size = kv_cache_fp8.shape[1]
 
-    # C4A only: Flash/DSv3.2 also skip insert but still write SHUFFLE.
+    # C4A (ratio 4) is block-flat. V4.1's ratio 1 and 2 are 16x16 SHUFFLE and take the
+    # same Triton kernel with `tiled=True` -- which is what makes this path exist at all
+    # on architectures AITER does not cover (gfx90a / CDNA2).
+    c4a_block_flat = _indexer_k_is_c4a_block_flat(compress_ratio)
+    v41_tiled = _indexer_k_uses_rocmaiter_tile(compress_ratio, block_size)
     if (
-        (_ON_GFX950 or _ON_GFX942)
-        and _indexer_k_is_c4a_block_flat(compress_ratio)
+        (_ON_GFX950 or _ON_GFX942 or _ON_GFX90A)
+        and (c4a_block_flat or v41_tiled)
         and block_size > 1
     ):
-        if block_size % 64 == 0:
+        if c4a_block_flat and block_size % 64 == 0:
             return rocm_fp8_paged_mqa_logits_triton(
                 q_fp8, kv_cache_fp8, weights, context_lens, block_tables, max_model_len
+            )
+        if v41_tiled and block_size % 16 == 0 and block_size <= 256:
+            return rocm_fp8_paged_mqa_logits_triton(
+                q_fp8,
+                kv_cache_fp8,
+                weights,
+                context_lens,
+                block_tables,
+                max_model_len,
+                tiled=True,
             )
         # Non 64-aligned page size (not used in prod): eager torch ref.
         return fp8_paged_mqa_logits_torch(
@@ -1151,7 +1234,7 @@ def rocm_aiter_sparse_attn_indexer(
 
         # Decode logits buffer, used by rocm_fp8_paged_mqa_logits.
         decode_rows = _max_decode_logits_rows(hidden_states.shape[0])
-        if _ON_GFX942 or _ON_GFX950:
+        if _ON_GFX942 or _ON_GFX950 or _ON_GFX90A:
             workspace_manager.get_simultaneous(
                 ((decode_rows, max_model_len), torch.float32),
             )
