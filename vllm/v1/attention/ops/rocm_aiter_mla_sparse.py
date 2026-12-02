@@ -622,9 +622,11 @@ def _fp8_paged_mqa_logits_decode_kernel(
             # page (writer: indexer_k_store.py; existing reader:
             # _cp_gather_indexer_quant_cache_kernel):
             #   off(pos, d) = (pos//16)*16*D + (pos%16)*16 + (d//16)*256 + (d%16)
-            # Over a WHOLE page that is a permutation of the page's contiguous value
-            # region, so read it as one flat coalesced load and un-permute in
-            # registers: [NT, 16, ND, 16] (pt, pi, dt, di) -> (pt, dt, pi, di).
+            # The offset expression below is written in exactly the writer's axis order
+            # -- (pt, pi, dt, di), i.e. already (position, dim) -- so the tile needs NO
+            # transposition after the load: a plain reshape to [BLOCK_KV, HEAD_SIZE]
+            # puts the bytes where the arithmetic expects them. Permuting here as well
+            # double-permutes while still compiling, which is how it cost a GPU session.
             # BLOCK_KV == BLOCK_SIZE is asserted above, which is what makes a tile
             # exactly one page and the offset expression exact.
             pt = tl.arange(0, BLOCK_KV // 16)
@@ -647,7 +649,7 @@ def _fp8_paged_mqa_logits_decode_kernel(
                 mask=tile_mask[:, :, None, None] & blk_ok,
                 other=0.0,
             )
-            kv = tl.reshape(tl.trans(kv4, (0, 2, 1, 3)), (BLOCK_KV, HEAD_SIZE))
+            kv = tl.reshape(kv4, (BLOCK_KV, HEAD_SIZE))
         else:
             val_off = (
                 page * stride_kvblk_fp8 + pos_in_blk[:, None] * HEAD_SIZE + d[None, :]

@@ -73,16 +73,66 @@ def kernel_reader_offsets(block_size: int) -> torch.Tensor:
     return off.reshape(block_size // BLOCK_TILE, HEAD_TILE, -1, HEAD_TILE)
 
 
-def kernel_unpermute(flat_page: torch.Tensor, block_size: int) -> torch.Tensor:
-    """What the kernel does after loading: [NT, 16, ND, 16] -> (0,2,1,3) -> [bs, 128].
+def kernel_read(page: torch.Tensor, block_size: int, permute=None) -> torch.Tensor:
+    """What the kernel actually does: gather the page with its own 4-D offsets, then
+    reshape to [block_size, HEAD_SIZE].
 
-    `flat_page` is the page's whole value region as one flat vector, in *storage*
-    order, which is exactly what the kernel's offset tensor addresses.
+    This is the point where an emulation can quietly diverge from the kernel and stop
+    testing it. The kernel does NOT start from a flat page and permute it -- it does the
+    opposite: the offset expression is already in the writer's axis order `(pt, pi, dt,
+    di)` = (position, dim), so the load returns the logical tile directly and the only
+    remaining step is a reshape. Emulating "flat page + permute" is a different kernel,
+    and it validated a double-permutation that cost a GPU session (kernel rel 1.07-1.45
+    against the fork's oracle, while the de-permuted mutant measured 6e-8).
+
+    `permute` exists only so a test can show that inserting one is wrong.
     """
     nt = block_size // BLOCK_TILE
-    nd = HEAD_DIM // HEAD_TILE
-    x = flat_page.reshape(nt, nd, BLOCK_TILE, HEAD_TILE)
-    return x.permute(0, 2, 1, 3).reshape(block_size, HEAD_DIM)
+    off = page[kernel_reader_offsets(block_size)]  # (pt, pi, dt, di)
+    if permute is not None:
+        off = off.permute(*permute)
+    return off.reshape(block_size, HEAD_DIM)
+
+
+def tiled_branch_source() -> str:
+    """The text of the kernel's `if TILED:` branch, from the fork's real file."""
+    import pathlib
+
+    path = (
+        pathlib.Path(__file__).resolve().parents[2]
+        / "vllm/v1/attention/ops/rocm_aiter_mla_sparse.py"
+    )
+    text = path.read_text()
+    start = text.index("        if TILED:")
+    end = text.index("        else:", start)
+    return text[start:end]
+
+
+def kernel_permutation(branch: str | None = None):
+    """The permutation the kernel applies to the loaded tile, read FROM ITS SOURCE.
+
+    Hard-coding "no permutation" here would make these tests an emulation of what the
+    author believes the kernel does -- they would keep passing after someone inserted a
+    `tl.trans`, which is precisely how a double-permutation shipped: the arithmetic was
+    checked against a hand-written model of the kernel, not against the kernel's own
+    axis order. Reading it back means the model cannot drift: a `tl.trans` in the branch
+    becomes a permutation here, the gathered tile stops matching the writer's bytes, and
+    the test fails numerically.
+
+    Returns None for a plain `reshape`, the tuple for a `trans`, and raises when neither
+    is found -- so the harness reports its own blindness instead of silently passing.
+    """
+    import re
+
+    branch = tiled_branch_source() if branch is None else branch
+    m = re.search(r"tl\.trans\(\s*kv4\s*,\s*\(([^)]*)\)\s*\)", branch)
+    if m:
+        return tuple(int(x) for x in m.group(1).replace(" ", "").split(",") if x)
+    assert re.search(r"tl\.reshape\(\s*kv4\s*,", branch), (
+        "kv4 is neither transposed nor plainly reshaped in the tiled branch: this "
+        "harness can no longer see the kernel, fix it before trusting a result"
+    )
+    return None
 
 
 def load_torch_reference():
@@ -140,14 +190,53 @@ def test_three_formulas_agree():
         ), f"not a permutation at bs={block_size}"
 
 
-def test_kernel_unpermute_inverts_the_writer():
+def test_kernel_read_inverts_the_writer():
+    """Numerical end-to-end of the tile addressing, with the kernel's OWN permutation.
+
+    Starts from a *tiled page*, never from a flat one: gathering that page with the
+    kernel's offsets must give the writer's bytes back, and applying whatever the kernel
+    applies afterwards must not disturb them. On the shipped-double-permutation version
+    this fails with a mismatched tile -- which is the failure the CPU suite lacked.
+    """
+    permute = kernel_permutation()
     for block_size in (16, 64, 128):
         logical = torch.randint(0, 256, (block_size, HEAD_DIM), dtype=torch.uint8)
-        # writer stores each logical byte somewhere in the page's flat region
         page = torch.zeros(block_size * HEAD_DIM, dtype=torch.uint8)
         page[writer_offsets(block_size)] = logical
-        got = kernel_unpermute(page, block_size)
-        assert torch.equal(got, logical), f"un-permute wrong at bs={block_size}"
+        got = kernel_read(page, block_size, permute=permute)
+        assert torch.equal(got, logical), (
+            f"bs={block_size} permute={permute}: {int((got != logical).sum())} of "
+            f"{logical.numel()} bytes wrong"
+        )
+
+
+def test_permuting_after_the_load_double_permutes():
+    """The defect the GPU bench found, pinned.
+
+    The load already returns (position, dim) order, so ANY further permutation of the
+    tile is a second one. This test states that as an assertion instead of a comment: it
+    fails the moment someone decides the tile "looks transposed" and adds one -- and if
+    that day comes with reason, this test is where the argument has to be made.
+    """
+    block_size = 64
+    logical = torch.randint(0, 256, (block_size, HEAD_DIM), dtype=torch.uint8)
+    page = torch.zeros(block_size * HEAD_DIM, dtype=torch.uint8)
+    page[writer_offsets(block_size)] = logical
+    assert not torch.equal(kernel_read(page, block_size, permute=(0, 2, 1, 3)), logical)
+
+
+def test_tiled_branch_does_not_permute_after_the_load():
+    """Source-level guard, because the arithmetic tests above emulate the kernel rather
+    than running it: a mutation that inserts a `tl.trans` there compiles fine and is
+    invisible to them. The branch is read from the fork's file, so a reintroduction
+    fails here instead of on the card."""
+    branch = tiled_branch_source()
+    assert "tiled_off" in branch, "the branch was not found; this guard went blind"
+    assert "tl.trans" not in branch, (
+        "the tiled load's offsets are already in (pt, pi, dt, di) = (position, dim) "
+        "order, so a transposition here double-permutes the tile. See "
+        "test_permuting_after_the_load_double_permutes."
+    )
 
 
 def test_tiled_and_blockflat_logits_agree():
@@ -175,9 +264,13 @@ def test_tiled_and_blockflat_logits_agree():
                 flat[pg, : block_size * HEAD_DIM][writer_offsets(block_size).flatten()] = (
                     logical.flatten()
                 )
-                # and, to mirror the kernel, read it back through the un-permutation
+                # mirror the kernel exactly: gather with its offsets, then whatever
+                # permutation the kernel's source says it applies
                 assert torch.equal(
-                    kernel_unpermute(flat[pg, : block_size * HEAD_DIM], block_size),
+                    kernel_read(
+                        flat[pg, : block_size * HEAD_DIM], block_size,
+                        permute=kernel_permutation(),
+                    ),
                     k_fp8[sl].view(torch.uint8),
                 )
             else:
@@ -199,14 +292,15 @@ def test_tiled_and_blockflat_logits_agree():
     got = ref(
         q, make_cache(True), w, seq_lens, block_tables, max_model_len
     )
-    # reading the tiled buffer WITHOUT un-permuting must differ -- otherwise this test
-    # would pass for a kernel that ignores the layout entirely
+    # reading the tiled buffer as if it were block-flat must differ -- otherwise this
+    # test would pass for a kernel that ignores the layout entirely
     assert not torch.equal(got, want)
     tiled_cache = make_cache(True)
     flat = tiled_cache.view(num_pages, -1)
+    permute = kernel_permutation()
     for pg in range(num_pages):
-        flat[pg, : block_size * HEAD_DIM] = kernel_unpermute(
-            flat[pg, : block_size * HEAD_DIM], block_size
+        flat[pg, : block_size * HEAD_DIM] = kernel_read(
+            flat[pg, : block_size * HEAD_DIM], block_size, permute=permute
         ).flatten()
     fixed = ref(
         q, tiled_cache, w, seq_lens, block_tables, max_model_len
