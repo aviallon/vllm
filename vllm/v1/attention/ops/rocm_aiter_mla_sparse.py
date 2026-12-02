@@ -637,12 +637,15 @@ def _fp8_paged_mqa_logits_decode_kernel(
                 + pi[None, :, None, None] * 16
                 + di[None, None, None, :]
             )
-            # Mask in the tile's own 4-D shape so `other=0` lands on the real layout.
+            # Mask in the tile's own 4-D shape: tiled_off is (pt, pi, dt, di), so the
+            # position axis of the [BLOCK_KV] mask is (pt, pi) -- axes 0 and 1 here, not
+            # 0 and 2. The element type is fp8, whose only representable filler is a
+            # float literal, so `other` is 0.0 and not 0.
             tile_mask = tl.reshape(mask_pos, (BLOCK_KV // 16, 16))
             kv4 = tl.load(
                 kv_val_ptr + page * stride_kvblk_fp8 + tiled_off,
-                mask=tile_mask[:, None, :, None] & blk_ok,
-                other=0,
+                mask=tile_mask[:, :, None, None] & blk_ok,
+                other=0.0,
             )
             kv = tl.reshape(tl.trans(kv4, (0, 2, 1, 3)), (BLOCK_KV, HEAD_SIZE))
         else:
