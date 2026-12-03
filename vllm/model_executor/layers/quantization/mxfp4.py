@@ -546,6 +546,7 @@ class Mxfp4MoEMethod(FusedMoEMethodBase):
         self.weight_dtype = "mxfp4"
         self.is_k3_situ_aiter = _use_k3_situ_aiter(moe)
         self.is_k3_situ_int4_gfx942 = _use_k3_situ_int4_gfx942(moe)
+        self._reject_unhonored_int4_requant()
         self.experts_cls: type[mk.FusedMoEExperts] | None
         if self.is_k3_situ_aiter or self.is_k3_situ_int4_gfx942:
             self.mxfp4_backend = Mxfp4MoeBackend.AITER_MXFP4_BF16
@@ -617,6 +618,27 @@ class Mxfp4MoEMethod(FusedMoEMethodBase):
             intermediate_size_per_partition,
             activation=self.moe.activation,
         )
+
+    def _reject_unhonored_int4_requant(self) -> None:
+        """Fail loud when int4 was requested but this method cannot deliver it.
+
+        Only the DeepSeek-V4 config (``Mxfp4ToInt4W4A16MoEMethod``) and the
+        Kimi-K3 gfx942 path honor those names. Any other MXFP4 checkpoint would
+        silently keep serving MXFP4 while the config claims int4 — exactly the
+        silent no-op this check exists to remove.
+        """
+        from vllm.model_executor.layers.quantization.mxfp4_int4_requant import (
+            requested_int4_requant_group,
+        )
+
+        requested = requested_int4_requant_group()
+        if requested is not None and not self.is_k3_situ_int4_gfx942:
+            raise ValueError(
+                f"quantization_config.moe.weight int4_per_group_{requested} is "
+                "not supported by this checkpoint: only DeepSeek-V4 MXFP4 "
+                "experts (load-time requantization) and Kimi-K3 SiTU MXFP4 "
+                "experts on gfx942 can honor it."
+            )
 
     @staticmethod
     def _encode_mxfp4_weight_scale(loaded_weight: torch.Tensor) -> torch.Tensor:

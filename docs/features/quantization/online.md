@@ -112,6 +112,7 @@ Currently supported combinations are:
 | Checkpoint layer | Online target | Requirements |
 | ---------------- | ------------- | ------------ |
 | Serialized ModelOpt MXFP8 linear | any | Target-specific hardware requirements |
+| MXFP4 routed experts | `int4_per_group_32` / `_64` / `_128` | Loaded by the checkpoint's own MoE method (see below) |
 
 For example, serialized ModelOpt MXFP8 linears can be converted to
 per-channel-weight/per-token-activation FP8 at load time:
@@ -122,9 +123,30 @@ vllm serve MiniMaxAI/MiniMax-M3-MXFP8 \
   --quantization-config.linear fp8_per_channel
 ```
 
+MoE requantization is not driven by the generic online path above (it refuses
+requantized MoE layers); the MXFP4 routed experts case is owned by the
+checkpoint's MoE method, which reads the packed weights and rewrites them in
+place. The group size is the experiment knob:
+
+```bash
+# INT4 W4A16 experts, one scale per 64 elements along the contraction axis
+vllm serve <mxfp4-expert-checkpoint> --quantization-config.moe.weight int4_per_group_64
+```
+
+Nothing is written to disk: the requantized experts live for the lifetime of the
+process, so a checkpoint that is expensive to download can be swept over group
+sizes without being re-exported. Two restrictions, both loud: the group size must
+divide both the hidden size and the per-partition intermediate size (so `128`
+with TP>=4 and an intermediate size of 576 is refused rather than silently
+reduced), and the selection is read from `quantization_config.moe.weight` only —
+spelling it in `quantization_config.targets` is not honored. Pre-processed
+weight caches are refused too (`supports_pre_processed_weights=False`), since the
+stored bytes are rewritten.
+
 !!! info
 
-    This is only available for linear layers at the moment.
+    This is only available for linear layers at the moment, except for the
+    checkpoint-owned MXFP4 -> INT4 expert requantization described above.
     
     Checkpoint-exclusion policy is not enforced by online quantization/re-quantization. Only exclusion through `--quantization-config.targets`/`--quantization-config.ignore` is enforced. 
 

@@ -283,6 +283,15 @@ kInt8Static = QuantKey(INT8_DTYPE, scale=kInt8StaticGroupScale, symmetric=True)
 kInt4Static32GroupScale = ScaleDesc(torch.float16, True, GroupShape(1, 32))
 kInt4Static32 = QuantKey(INT4_DTYPE, scale=kInt4Static32GroupScale, symmetric=True)
 
+# Group sizes 64/128 exist as keys of their own so a user can name the weight
+# format precisely on the command line (`int4_per_group_64`), which the free
+# `kInt4Static` (group = -1) cannot express. The kernels take the group size as
+# a runtime argument and accept any of these keys interchangeably.
+kInt4Static64GroupScale = ScaleDesc(torch.float16, True, GroupShape(1, 64))
+kInt4Static64 = QuantKey(INT4_DTYPE, scale=kInt4Static64GroupScale, symmetric=True)
+kInt4Static128GroupScale = ScaleDesc(torch.float16, True, GroupShape(1, 128))
+kInt4Static128 = QuantKey(INT4_DTYPE, scale=kInt4Static128GroupScale, symmetric=True)
+
 kInt4StaticAsym = QuantKey(
     scalar_types.uint4, scale=kInt4StaticGroupScale, symmetric=False
 )
