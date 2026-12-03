@@ -155,6 +155,7 @@ if TYPE_CHECKING:
     VLLM_ROCM_USE_AITER_MOE: bool = True
     VLLM_ROCM_AITER_MOE_DISPATCH_POLICY: int = 0
     VLLM_ROCM_USE_AITER_MOE_A4W4_DSV4: bool | None = None
+    VLLM_ROCM_INDEXER_PREFILL_TOPK: bool = True
     VLLM_ROCM_USE_AITER_MOE_SITUV2: Literal["auto", "a4w4", "a8w4", "a16w4"] = "auto"
     VLLM_ROCM_USE_AITER_NATIVE_MOE: bool = False
     VLLM_ROCM_USE_AITER_RMSNORM: bool = True
@@ -1419,6 +1420,14 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # models.
     "VLLM_ROCM_USE_AITER_MOE_A4W4_DSV4": lambda: maybe_convert_bool(
         os.getenv("VLLM_ROCM_USE_AITER_MOE_A4W4_DSV4")
+    ),
+    # Select the prefill indexer's top-k while scoring, instead of scoring into
+    # a dense [H, M, N] fp32 tensor first. The dense tensor is 2 GiB at
+    # H=32/M=512/N=32768 and is what OOMs a long prefill; the streaming form
+    # computes the same selection with a peak that does not grow with N.
+    # Set to 0 to A/B against the dense path.
+    "VLLM_ROCM_INDEXER_PREFILL_TOPK": lambda: (
+        os.getenv("VLLM_ROCM_INDEXER_PREFILL_TOPK", "True").lower() in ("true", "1")
     ),
     # MoE sorting dispatch policy for AITER fused MoE kernels.
     #   0 = auto (default): single-pass for small batches, multi-pass

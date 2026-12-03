@@ -1026,6 +1026,20 @@ def rocm_fp8_mqa_logits(
         return fp8_mqa_logits_torch(q, kv, weights, cu_seqlen_ks, cu_seqlen_ke)
 
 
+def rocm_indexer_prefill_topk_streaming() -> bool:
+    """Whether the prefill indexer should select its top-k while scoring.
+
+    `fp8_mqa_logits_torch` materialises ``[H, M, N]`` fp32 -- 2 GiB at H=32,
+    M=512, N=32768 -- before anything is selected, and that single allocation is
+    what kills a long prefill (and, being pure traffic, what makes the fallback
+    slow). The streaming selector computes the same top-k with a peak that does
+    not grow with the context. gfx90a only: everywhere else AITER or DeepGEMM
+    already provides a kernel whose memory is bounded, so replacing it would
+    trade a working path for an unmeasured one.
+    """
+    return _ON_GFX90A and envs.VLLM_ROCM_INDEXER_PREFILL_TOPK
+
+
 # Programs along the column axis of the decode mask grid. The shared kernel in
 # model_executor/kernels/attention/dsa/candidate_blocks.py launches one program
 # per 1024-column tile, which is 1024 of them per row at max_model_len 1048576

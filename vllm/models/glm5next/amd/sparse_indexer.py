@@ -370,17 +370,11 @@ def sparse_attn_indexer_kpool(
                 k_scale_cast = k_scale.view(torch.float32).squeeze(-1)
             from vllm.v1.attention.ops.rocm_aiter_mla_sparse import (
                 rocm_fp8_mqa_logits,
+                rocm_indexer_prefill_topk_streaming,
             )
 
             assert q_scale_slice is None
-            logits = rocm_fp8_mqa_logits(
-                q_slice_cast,
-                (k_quant_cast, k_scale_cast),
-                weights[chunk.token_start : chunk.token_end],
-                chunk.cu_seqlen_ks,
-                chunk.cu_seqlen_ke,
-            )
-            num_rows = logits.shape[0]
+            num_rows = q_slice_cast.shape[0]
 
             # kpool: logits are pool-granular (compress_ratio == index_kpool),
             # so topk selects pools. We pick topk_tokens // kpool pools then
@@ -388,7 +382,9 @@ def sparse_attn_indexer_kpool(
             select_k = topk_tokens // index_kpool if index_kpool > 1 else topk_tokens
             if index_kpool > 1:
                 pool_topk = torch.empty(
-                    (num_rows, select_k), dtype=torch.int32, device=logits.device
+                    (num_rows, select_k),
+                    dtype=torch.int32,
+                    device=q_slice_cast.device,
                 )
                 topk_dst = pool_topk
             else:
@@ -396,16 +392,42 @@ def sparse_attn_indexer_kpool(
                     chunk.token_start : chunk.token_end, :topk_tokens
                 ]
 
-            torch.ops._C.top_k_per_row_prefill(
-                logits,
-                chunk.cu_seqlen_ks,
-                chunk.cu_seqlen_ke,
-                topk_dst,
-                num_rows,
-                logits.stride(0),
-                logits.stride(1),
-                select_k,
-            )
+            if rocm_indexer_prefill_topk_streaming() and not use_fp4_cache:
+                # Same selection, without the dense [H, M, N] score tensor.
+                from vllm.v1.attention.ops.indexer_prefill_topk import (
+                    streaming_logits_topk,
+                )
+
+                topk_dst.copy_(
+                    streaming_logits_topk(
+                        q_slice_cast,
+                        k_quant_cast,
+                        k_scale_cast,
+                        weights[chunk.token_start : chunk.token_end],
+                        chunk.cu_seqlen_ks,
+                        chunk.cu_seqlen_ke,
+                        select_k,
+                    )
+                )
+            else:
+                logits = rocm_fp8_mqa_logits(
+                    q_slice_cast,
+                    (k_quant_cast, k_scale_cast),
+                    weights[chunk.token_start : chunk.token_end],
+                    chunk.cu_seqlen_ks,
+                    chunk.cu_seqlen_ke,
+                )
+
+                torch.ops._C.top_k_per_row_prefill(
+                    logits,
+                    chunk.cu_seqlen_ks,
+                    chunk.cu_seqlen_ke,
+                    topk_dst,
+                    num_rows,
+                    logits.stride(0),
+                    logits.stride(1),
+                    select_k,
+                )
 
             if index_kpool > 1:
                 pool_ids = pool_topk.to(torch.int64)
