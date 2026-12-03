@@ -19,6 +19,10 @@ from vllm.model_executor.layers.linear import LinearBase, UnquantizedLinearMetho
 from vllm.model_executor.layers.quantization import QuantizationMethods
 from vllm.model_executor.layers.quantization.fp8 import Fp8Config
 from vllm.model_executor.layers.quantization.mxfp4 import Mxfp4MoEMethod
+from vllm.model_executor.layers.quantization.mxfp4_int4_requant import (
+    build_mxfp4_int4_requant_moe_method,
+    requested_int4_requant_group,
+)
 from vllm.model_executor.layers.quantization.utils.quant_utils import (
     is_layer_skipped,
     kMxfp8Dynamic,
@@ -250,6 +254,14 @@ class DeepseekV4FP8Config(Fp8Config):
                 return UnquantizedFusedMoEMethod(layer.moe_config)
             if self.expert_dtype == "fp4":
                 if self._is_nvfp4_expert_layer(prefix):
+                    if requested_int4_requant_group() is not None:
+                        raise ValueError(
+                            "quantization_config.moe.weight int4_per_group_* "
+                            "requantizes MXFP4 experts, but this layer is a "
+                            "ModelOpt NVFP4 export; it would be served "
+                            "unrequantized. Unset the override or use "
+                            f"quant_method 'modelopt_fp4' for {prefix}."
+                        )
                     from vllm.model_executor.layers.quantization.modelopt import (
                         ModelOptNvFp4FusedMoE,
                     )
@@ -258,7 +270,19 @@ class DeepseekV4FP8Config(Fp8Config):
                         quant_config=self._get_nvfp4_config(),
                         moe_config=layer.moe_config,
                     )
+                # ``--quantization-config.moe.weight int4_per_group_<g>``
+                # requantizes the packed MXFP4 experts to INT4 W4A16 while they
+                # are already on the device, so an experiment on the int4
+                # scheme needs no re-exported checkpoint.
+                requant = build_mxfp4_int4_requant_moe_method(layer.moe_config)
+                if requant is not None:
+                    return requant
                 return Mxfp4MoEMethod(layer.moe_config)
+            if requested_int4_requant_group() is not None:
+                raise ValueError(
+                    "int4_per_group_* requantizes MXFP4 experts, but this "
+                    f"checkpoint has expert_dtype={self.expert_dtype!r}."
+                )
             # expert_dtype == "fp8": fall through to Fp8Config which
             # returns Fp8MoEMethod with block-wise float32 scales.
         return super().get_quant_method(layer, prefix)

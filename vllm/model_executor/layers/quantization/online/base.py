@@ -33,6 +33,9 @@ from vllm.model_executor.layers.quantization.base_config import (
 from vllm.model_executor.layers.quantization.compressed_tensors.utils import (
     should_ignore_layer,
 )
+from vllm.model_executor.layers.quantization.mxfp4_int4_requant import (
+    MXFP4_INT4_REQUANT_GROUPS,
+)
 from vllm.model_executor.layers.quantization.online.fp8 import (
     Fp8PerBlockOnlineLinearMethod,
     Fp8PerBlockOnlineMoEMethod,
@@ -66,7 +69,6 @@ from vllm.model_executor.layers.quantization.utils.quant_utils import (
     kFp8Static128BlockSym,
     kFp8StaticChannelSym,
     kFp8StaticTensorSym,
-    kInt4Static32,
     kInt8StaticChannelSym,
     kMxfp4Static,
     kMxfp8Dynamic,
@@ -243,8 +245,11 @@ class OnlineQuantizationConfig(QuantizationConfig):
         """
         if spec is None or spec.weight is None:
             return None
-        # Load-time gfx942 requant, not online conversion. Mxfp4MoEMethod owns it.
-        if spec.weight == kInt4Static32:
+        # Load-time MXFP4 -> int4 requant, not an online conversion: the
+        # checkpoint's own MoE method owns it (it must read the packed MXFP4
+        # weights, so the meta-device path here does not apply). The group size
+        # is part of the name, so every group resolves to None.
+        if spec.weight in MXFP4_INT4_REQUANT_GROUPS:
             return None
         cls = table.get(spec.weight)
         if cls is None:

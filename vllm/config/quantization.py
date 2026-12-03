@@ -23,6 +23,8 @@ from vllm.model_executor.layers.quantization.utils.quant_utils import (
     kFp8StaticChannelSym,
     kFp8StaticTensorSym,
     kInt4Static32,
+    kInt4Static64,
+    kInt4Static128,
     kInt8StaticChannelSym,
     kMxfp4Dynamic,
     kMxfp4Static,
@@ -45,6 +47,10 @@ QUANT_KEY_NAMES: dict[str, QuantKey] = {
     "int8_per_channel_static": kInt8StaticChannelSym,
     # Load-time MXFP4-to-int4 for Kimi-K3 on gfx942.
     "int4_per_group_32": kInt4Static32,
+    # Load-time MXFP4-to-int4 W4A16 requantization of routed experts; the group
+    # size is the experiment knob (see quantization/mxfp4_int4_requant.py).
+    "int4_per_group_64": kInt4Static64,
+    "int4_per_group_128": kInt4Static128,
 }
 
 
