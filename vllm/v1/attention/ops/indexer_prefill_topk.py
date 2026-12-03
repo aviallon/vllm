@@ -61,6 +61,25 @@ def dense_peak_bytes(num_heads: int, num_rows: int, num_kv: int) -> int:
     return 2 * num_heads * num_rows * num_kv * 4
 
 
+def _capturing(device: torch.device) -> bool:
+    """Whether the current stream is being captured into a graph."""
+    if device.type != "cuda":
+        return False
+    try:
+        return torch.cuda.is_current_stream_capturing()
+    except Exception:  # noqa: BLE001 - unknown backend: assume the safe answer
+        return True
+
+
+def _live_kv_extent(
+    cu_seqlen_ks: torch.Tensor, cu_seqlen_ke: torch.Tensor, num_kv: int
+) -> tuple[int, int]:
+    """The columns any row can reach: a chunk's rows never look outside their
+    own [ks, ke) window, and for a causal prefill that window ends at the chunk's
+    last position, so scanning past it is pure waste."""
+    return int(cu_seqlen_ks.min()), int(cu_seqlen_ke.max())
+
+
 def _row_valid(cols: torch.Tensor, ks: torch.Tensor, ke: torch.Tensor) -> torch.Tensor:
     """``ks[:, None] <= cols[None, :] < ke[:, None]``, as the dense path masks."""
     return (cols[None, :] >= ks[:, None]) & (cols[None, :] < ke[:, None])
@@ -75,22 +94,27 @@ def topk_from_dense_logits(
     """Torch port of ``top_k_per_row_prefill`` (csrc/libtorch_stable/sampler.cu).
 
     Same contract as the CUDA kernel, which is the only consumer of `logits`:
-    indices are **row-local** (relative to ``cu_seqlen_ks``), ``-1`` where
-    nothing was reachable, and the rest are ordered by descending score. The
-    kernel's tie-break is its own scan order, so ties are not reproduced -- they
-    cannot be, and nothing downstream reads the order (the result is a set of
-    positions to gather).
+    indices are **row-local** (relative to ``cu_seqlen_ks``, which is the row's
+    segment start in the gathered K buffer -- `sampler.cu` emits
+    ``pos - rowStart`` and `_localize_aiter_prefill_topk` exists precisely to
+    bring AITER's absolute indices to the same convention), ``-1`` where nothing
+    was reachable, and the rest are ordered by descending score. The kernel's
+    tie-break is its own scan order, so ties are not reproduced -- they cannot
+    be, and nothing downstream reads the order (the result is a set of positions
+    to gather).
     """
     num_rows, num_kv = logits.shape
     rows = torch.arange(num_rows, device=logits.device)
     cols = torch.arange(num_kv, device=logits.device)
-    valid = _row_valid(cols, cu_seqlen_ks[rows], cu_seqlen_ke[rows])
+    ks = cu_seqlen_ks[rows]
+    valid = _row_valid(cols, ks, cu_seqlen_ke[rows])
     masked = logits.masked_fill(~valid, float("-inf"))
 
     k = min(topk, num_kv)
     picked = torch.topk(masked, k, dim=-1, sorted=True)
     idx = picked.indices.to(torch.int32)
     idx = torch.where(picked.values == float("-inf"), -1, idx)
+    idx = torch.where(idx >= 0, idx - ks[:, None], idx)
     if k < topk:
         pad = torch.full(
             (num_rows, topk - k), -1, dtype=torch.int32, device=logits.device
@@ -131,11 +155,14 @@ def streaming_logits_topk(
             both.
         n_range: optional ``(lo, hi)`` narrowing of the scanned columns when
             the caller already knows the live KV extent. Defaults to
-            ``(min(ks), max(ke))``, which costs one device sync; pass it
-            explicitly to stay sync-free.
+            ``(min(ks), max(ke))``, which costs one device sync -- skipped
+            entirely while the stream is being captured, where a sync would
+            abort the capture.
 
     Returns:
-        ``[M, topk]`` int32, row-local indices, ``-1`` for empty slots.
+        ``[M, topk]`` int32, indices **relative to each row's `cu_seqlen_ks`**
+        (the convention `top_k_per_row_prefill` emits and the attention gather
+        consumes), ``-1`` for empty slots.
 
     """
     num_rows, num_heads, head_dim = q.shape
@@ -143,13 +170,18 @@ def streaming_logits_topk(
     assert k_fp8.shape[1] == head_dim, (k_fp8.shape, head_dim)
     assert weights.shape == (num_rows, num_heads), (weights.shape, q.shape)
     device = q.device
+    if num_rows == 0:
+        return torch.empty((0, topk), dtype=torch.int32, device=device)
 
     if n_range is None:
-        # One sync for the whole call: a chunk's rows never look outside their
-        # own [ks, ke) window, and for a causal prefill that window ends at the
-        # chunk's last position, so scanning past it is pure waste.
-        n_lo = int(cu_seqlen_ks.min())
-        n_hi = int(cu_seqlen_ke.max())
+        # Narrowing needs one device sync, and a sync inside a captured graph is
+        # a hard error: skip it there rather than make the path capture-unsafe.
+        # Scanning the full range is only slower, never wrong.
+        n_lo, n_hi = (
+            (0, num_kv)
+            if _capturing(device)
+            else _live_kv_extent(cu_seqlen_ks, cu_seqlen_ke, num_kv)
+        )
     else:
         n_lo, n_hi = n_range
     n_lo = max(0, min(n_lo, num_kv))
@@ -218,6 +250,11 @@ def streaming_logits_topk(
         run_val = run_val.gather(1, order)
         run_idx = run_idx.gather(1, order)
         run_idx = torch.where(run_val == float("-inf"), -1, run_idx)
-        out[m0:m1] = run_idx
+        # `cu_seqlen_ks` is the row's segment start in the gathered K buffer, and
+        # the buffer is what `top_k_per_row_prefill` emits: indices relative to
+        # it. `_localize_aiter_prefill_topk` subtracts the same thing from
+        # AITER's absolute output, so this is the stored convention, not a
+        # choice.
+        out[m0:m1] = torch.where(run_idx >= 0, run_idx - ks[:, None], run_idx)
 
     return out

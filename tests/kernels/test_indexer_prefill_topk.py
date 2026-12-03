@@ -122,10 +122,16 @@ def assert_valid_topk(got, logits, ks, ke, topk, label):
         )
         if n_expect == 0:
             continue
-        idx = filled.to(torch.int64)
-        assert (idx >= lo).all() and (idx < hi).all(), (
-            f"{label}: row {r} returned indices outside [{lo},{hi})"
+        # The returned index is relative to the row's `ks`, so the absolute
+        # column it names is `ks + idx`. Reading it as absolute (which is what
+        # this does if the selector forgot the subtraction) points at the wrong
+        # scores and the comparisons below fail -- which is how the convention
+        # gets tested rather than assumed.
+        assert int(filled.max()) < hi - lo, (
+            f"{label}: row {r} returned index {int(filled.max())} for a window of "
+            f"{hi - lo} positions: the indices are not relative to ks={lo}"
         )
+        idx = filled.to(torch.int64) + lo
         picked = logits[r].gather(0, idx)
         kth = row.topk(n_expect).values[-1]
         assert picked.min() >= kth, (
@@ -140,12 +146,17 @@ def assert_valid_topk(got, logits, ks, ke, topk, label):
         )
 
 
-def assert_same_selection(got, want, logits, topk, label):
-    """Same selection as the oracle, allowing only an exactly-tied swap."""
+def assert_same_selection(got, want, logits, topk, label, ks):
+    """Same selection as the oracle, allowing only an exactly-tied swap.
+
+    Both sides are row-relative, so scores are read at `ks + idx`; passing `ks`
+    keeps this honest even though `got` and `want` implement the same convention.
+    """
     num_rows = got.shape[0]
     for r in range(num_rows):
-        a = set(int(x) for x in got[r].tolist() if x >= 0)
-        b = set(int(x) for x in want[r].tolist() if x >= 0)
+        lo = int(ks[r])
+        a = set(int(x) + lo for x in got[r].tolist() if x >= 0)
+        b = set(int(x) + lo for x in want[r].tolist() if x >= 0)
         if a == b:
             continue
         only_a, only_b = a - b, b - a
@@ -201,7 +212,22 @@ def test_equivalence_across_shapes():
         )
         assert got.shape == (m, TOPK), (got.shape, m, TOPK)
         assert_valid_topk(got, logits, ks, ke, TOPK, f"m={m} n={n}")
-        assert_same_selection(got, want, logits, TOPK, f"m={m} n={n}")
+        assert_same_selection(got, want, logits, TOPK, f"m={m} n={n}", ks)
+
+
+def test_equivalence_with_nonzero_row_starts():
+    """Packed multi-sequence prefill: `cu_seqlen_ks` is each request's segment
+    start in the gathered K buffer, and the emitted indices must be relative to
+    it. This is the case a single-sequence prefill (ks=0) cannot see."""
+    for m, n in ((32, 4096), (128, 8192), (256, 16384)):
+        q, k, scale, w, ks, ke = make_inputs(m, n, seed=n, causal=False)
+        assert int(ks.max()) > 0, "this test is vacuous without a nonzero ks"
+        logits, want = oracle_topk(q, k, scale, w, ks, ke, TOPK)
+        got = topk_mod.streaming_logits_topk(
+            q, k, scale, w, ks, ke, TOPK, row_block=32, n_block=1024
+        )
+        assert_valid_topk(got, logits, ks, ke, TOPK, f"ks>0 m={m} n={n}")
+        assert_same_selection(got, want, logits, TOPK, f"ks>0 m={m} n={n}", ks)
 
 
 def test_blocking_is_transparent():
@@ -212,7 +238,9 @@ def test_blocking_is_transparent():
         q, k, scale, w, ks, ke, TOPK, row_block=96, n_block=8192
     )
     base_scores = (
-        logits.gather(1, base.clamp(min=0).to(torch.int64)).sort(dim=-1).values
+        logits.gather(1, (base.clamp(min=0) + ks[:, None]).to(torch.int64))
+        .sort(dim=-1)
+        .values
     )
     for rb, nb in ((1, 1), (3, 7), (32, 333), (96, 4096), (200, 128)):
         other = topk_mod.streaming_logits_topk(
@@ -220,7 +248,9 @@ def test_blocking_is_transparent():
         )
         assert_valid_topk(other, logits, ks, ke, TOPK, f"rb={rb} nb={nb}")
         scores = (
-            logits.gather(1, other.clamp(min=0).to(torch.int64)).sort(dim=-1).values
+            logits.gather(1, (other.clamp(min=0) + ks[:, None]).to(torch.int64))
+            .sort(dim=-1)
+            .values
         )
         assert torch.equal(scores, base_scores), (
             f"rb={rb} nb={nb}: the selected score multiset moved"
@@ -242,7 +272,7 @@ def test_empty_and_short_rows():
     assert (got[0] == -1).all(), "an empty window must yield no index"
     assert (got[1, :5] >= 0).all() and (got[1, 5:] == -1).all()
     assert_valid_topk(got, logits, ks, ke, TOPK, "degenerate")
-    assert_same_selection(got, want, logits, TOPK, "degenerate")
+    assert_same_selection(got, want, logits, TOPK, "degenerate", ks)
 
 
 def test_n_range_narrowing_matches_the_default():
@@ -282,6 +312,13 @@ _MUTANTS = {
     "no_merge": ("vbuf[:, :topk] = run_val", "pass"),
     # Drop the per-token scale: the scores are no longer the oracle's.
     "no_scale": ("part *= scale_flat[c0 - n_lo : c1 - n_lo]", "pass"),
+    # Emit absolute columns instead of the row-relative ones the stored
+    # convention uses. Only visible when some row starts past 0, which is why
+    # `test_equivalence_with_nonzero_row_starts` exists.
+    "absolute_indices": (
+        "out[m0:m1] = torch.where(run_idx >= 0, run_idx - ks[:, None], run_idx)",
+        "out[m0:m1] = run_idx",
+    ),
 }
 
 
@@ -307,9 +344,14 @@ def load_mutant(name: str):
 
 
 def test_mutations_are_caught():
-    """Each mutation must break the equivalence test, or the test is decoration."""
+    """Each mutation must break the equivalence test, or the test is decoration.
+
+    `causal=False` so some rows start past 0: the `absolute_indices` mutant is
+    invisible at ks=0, and a mutation suite that cannot see it would bless the
+    exact bug it was written for.
+    """
     m, n = 64, 4096
-    q, k, scale, w, ks, ke = make_inputs(m, n, seed=5)
+    q, k, scale, w, ks, ke = make_inputs(m, n, seed=5, causal=False)
     logits, want = oracle_topk(q, k, scale, w, ks, ke, TOPK)
     for name in _MUTANTS:
         mod = load_mutant(name)
@@ -318,7 +360,7 @@ def test_mutations_are_caught():
         )
         try:
             assert_valid_topk(got, logits, ks, ke, TOPK, name)
-            assert_same_selection(got, want, logits, TOPK, name)
+            assert_same_selection(got, want, logits, TOPK, name, ks)
         except AssertionError:
             continue
         raise AssertionError(f"mutation {name!r} survived the equivalence test")
