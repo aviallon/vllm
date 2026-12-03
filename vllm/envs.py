@@ -1644,6 +1644,14 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # In some system, find_loaded_library() may not work. So we allow users to
     # specify the path through environment variable VLLM_CUDART_SO_PATH.
     "VLLM_CUDART_SO_PATH": lambda: os.getenv("VLLM_CUDART_SO_PATH", None),
+    # Pin the custom all-reduce kernel: 1stage/oneshot or 2stage/twoshot. The
+    # C++ dispatch reads the variable directly (csrc/custom_all_reduce.cuh:433)
+    # and this accessor is what lets the Python gates agree with it, so that a
+    # two-shot all-reduce across PCIe-only GPUs is not refused before dispatch.
+    # Unset keeps every existing default unchanged.
+    "VLLM_CUSTOM_ALLREDUCE_ALGO": lambda: os.getenv(
+        "VLLM_CUSTOM_ALLREDUCE_ALGO", ""
+    ),
     # Rank of the process in the data parallel setting
     "VLLM_DP_RANK": lambda: int(os.getenv("VLLM_DP_RANK", "0")),
     # Rank of the process in the data parallel setting.
