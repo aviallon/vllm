@@ -42,7 +42,7 @@ from vllm.distributed import (
     tensor_model_parallel_all_reduce,
 )
 from vllm.kernels.triton import ar_norm_quant as _ar_norm_quant  # noqa: F401 - registers the custom ops
-from vllm.kernels.triton.ar_norm_quant import MAX_ROWS
+from vllm.kernels.triton.ar_norm_quant import MAX_ROWS, PEERS_MAX
 from vllm.logger import init_logger
 
 from ..vllm_inductor_pass import (
@@ -635,17 +635,19 @@ class ArNormQuantFusionPass(VllmFusionPatternMatcherPass):
         pass_config = config.compilation_config.pass_config
         want_ar = bool(pass_config.fuse_ar_norm_quant)
         want_norm = bool(pass_config.fuse_norm_quant_triton)
-        # The 3-way needs TP=2 (the kernel's scope): at other world sizes
-        # ``tensor_model_parallel_all_reduce`` traces to no op at all
-        # (world_size == 1) or to a shape the kernel does not cover, so its
-        # patterns are simply not registered there (its flag then matches
+        # The 3-way talks to the TP PEERS (the rank-local slots of the TP
+        # group), so it is sized by the TP world size, not the global one:
+        # TP=2 -> one peer, TP=4 -> three peers (one hive, intra-XGMI). At
+        # other TP sizes the kernel declines in its own readiness probe -- here
+        # the patterns are simply not registered (its flag then matches
         # nothing -- documented, predictable).
-        tp2 = get_tensor_model_parallel_world_size() == 2
+        tp_world = get_tensor_model_parallel_world_size()
+        tp_fused = 2 <= tp_world <= PEERS_MAX + 1
         for epsilon in (1e-5, 1e-6):
             # 3-way FIRST: within one PatternMatcherPass, patterns keyed at
             # the same output nodes are tried in registration order.
             classes: list[type] = []
-            if want_ar and tp2:
+            if want_ar and tp_fused:
                 classes += [
                     # fused-GEMM motif FIRST: today's graphs carry the quant
                     # inside the GEMM node (ETAPE-B1), and within one
