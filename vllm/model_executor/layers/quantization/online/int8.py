@@ -11,6 +11,7 @@ if TYPE_CHECKING:
         FusedMoEQuantConfig,
     )
 
+from vllm.model_executor.kernels.linear import init_int8_linear_kernel
 from vllm.model_executor.layers.fused_moe import RoutedExperts
 from vllm.model_executor.layers.fused_moe.config import FusedMoEConfig
 from vllm.model_executor.layers.fused_moe.oracle.int8 import (
@@ -19,16 +20,123 @@ from vllm.model_executor.layers.fused_moe.oracle.int8 import (
     make_int8_moe_quant_config,
     select_int8_moe_backend,
 )
+from vllm.model_executor.layers.fusion.quant_activation import (
+    expose_input_quant_key,
+)
+from vllm.model_executor.layers.quantization.online.fp8 import (
+    OnlineLinearBase,
+    _is_tp_sharded,
+)
 from vllm.model_executor.layers.quantization.online.moe_base import (
     OnlineMoEMethodBase,
 )
 from vllm.model_executor.layers.quantization.utils.quant_utils import (
     amax_for_moe_weight_quant,
+    amax_for_tp_weight_quant,
     kInt8DynamicTokenSym,
     kInt8StaticChannelSym,
     weight_amax,
 )
 from vllm.model_executor.utils import replace_parameter
+
+INT8_MAX = 127
+
+
+def _int8_channel_scale(amax: torch.Tensor) -> torch.Tensor:
+    amax = amax.to(torch.float32)
+    return torch.where(
+        amax > 0, amax / INT8_MAX, torch.ones_like(amax)
+    )
+
+
+def _int8_quant_per_channel(
+    weight: torch.Tensor, scale: torch.Tensor
+) -> torch.Tensor:
+    out = torch.empty_like(weight, dtype=torch.int8)
+    chunk_rows = max(1, (16 * 1024 * 1024) // weight.shape[-1])
+    for start in range(0, weight.shape[0], chunk_rows):
+        rows = slice(start, start + chunk_rows)
+        out[rows] = (
+            (weight[rows].to(torch.float32) / scale[rows])
+            .round_()
+            .clamp_(-INT8_MAX, INT8_MAX)
+            .to(torch.int8)
+        )
+    return out
+
+
+class Int8PtpcOnlineLinearMethod(OnlineLinearBase):
+    """Online per-channel INT8 weight + dynamic per-token INT8 activation.
+
+    Same layout as llmcompressor's INT8 PTPC recipe, so a pre-quantized
+    checkpoint can be requantized in place at load time (`set_requantization_source`
+    supplies the checkpoint method, whose weights are dequantized before this
+    method quantizes them). On gfx90a the checkpoint ships these layers in FP8
+    E4M3 with one e8m0 scale per 32x32 block; CDNA2 has no FP8 unit, so every
+    forward pays an fp8 -> bf16 dequant. INT8 operands are consumed by
+    `v_mfma_i32_16x16x16i8` as they are, which is the whole point.
+    """
+
+    weight_quant_key = kInt8StaticChannelSym
+    activation_quant_key = kInt8DynamicTokenSym
+
+    def create_weights(
+        self,
+        layer: torch.nn.Module,
+        input_size_per_partition: int,
+        output_partition_sizes: list[int],
+        input_size: int,
+        output_size: int,
+        params_dtype: torch.dtype,
+        **extra_weight_attrs,
+    ):
+        super().create_weights(
+            layer,
+            input_size_per_partition,
+            output_partition_sizes,
+            input_size,
+            output_size,
+            params_dtype,
+            **extra_weight_attrs,
+        )
+
+        self.int8_linear = init_int8_linear_kernel(
+            is_channelwise=True,
+            is_static_input_scheme=False,
+            input_symmetric=True,
+            module_name=self.__class__.__name__,
+        )
+
+    def process_weights_after_loading(self, layer: Module) -> None:
+        if getattr(layer, "_already_called_process_weights_after_loading", False):
+            return
+
+        layer.input_scale = None
+        weight = self.get_weight_for_quantization(layer)
+        amax = weight_amax(weight, dim=-1, keepdim=True)
+        amax = amax_for_tp_weight_quant(
+            amax, _is_tp_sharded(layer, reduces_output_dim=False)
+        )
+        weight_scale = _int8_channel_scale(amax)
+        qweight = _int8_quant_per_channel(weight, weight_scale)
+
+        replace_parameter(layer, "weight", qweight)
+        replace_parameter(layer, "weight_scale", weight_scale)
+
+        # The kernel reads the int8 layout, not the checkpoint one, from here on.
+        self.int8_linear.process_weights_after_loading(layer)
+        expose_input_quant_key(layer, self.int8_linear)
+        self.release_requantization_source_weights(layer)
+
+        layer._already_called_process_weights_after_loading = True
+
+    def apply(
+        self,
+        layer: torch.nn.Module,
+        x: torch.Tensor,
+        bias: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        return self.int8_linear.apply_weights(layer=layer, x=x, bias=bias)
 
 
 class Int8OnlineMoEMethod(OnlineMoEMethodBase):
