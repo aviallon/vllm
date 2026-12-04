@@ -985,6 +985,12 @@ class DeepseekV32IndexerMetadataBuilder(AttentionMetadataBuilder):
     # so this is None; its own split uses self.decode_threshold.
     reorder_batch_threshold: int | None = None
     requires_block_table_width = True
+    # Rows of logits the prefill scorer holds per query token, i.e. the factor
+    # the chunking budget must charge alongside M * N. 1 means the scorer
+    # reduces over the indexer heads inside its kernel; `index_n_heads` means it
+    # materialises the `[H, M, N]` reference instead. Resolved in __init__, where
+    # the platform and the model are both known.
+    indexer_logits_row_width: int = 1
 
     @classmethod
     def get_cudagraph_support(
@@ -1024,6 +1030,15 @@ class DeepseekV32IndexerMetadataBuilder(AttentionMetadataBuilder):
             else 0
         )
         self.indexer_uses_fp4 = dsa_indexer_uses_fp4(self.vllm_config)
+        if current_platform.is_rocm():
+            # Imported here because `rocm_aiter_mla_sparse` imports this module.
+            from vllm.v1.attention.ops.rocm_aiter_mla_sparse import (
+                prefill_logits_row_width,
+            )
+
+            self.indexer_logits_row_width = prefill_logits_row_width(
+                self.vllm_config
+            )
 
         next_n = self.num_speculative_tokens + 1
         self.decode_threshold = next_n
@@ -1336,6 +1351,7 @@ class DeepseekV32IndexerMetadataBuilder(AttentionMetadataBuilder):
             torch.from_numpy(query_lens.astype(np.int32)),
             self.max_prefill_buffer_size,
             max_logits_bytes,
+            logits_row_width=self.indexer_logits_row_width,
         )
         return [
             (
@@ -1360,11 +1376,12 @@ class DeepseekV32IndexerMetadataBuilder(AttentionMetadataBuilder):
         workspace_size: int,
         max_logits_bytes: int,
         request_offset: int = 0,
+        logits_row_width: int = 1,
     ) -> list[tuple[slice, slice]]:
         """Split this step's prefill requests into chunks, respecting:
         - N constraint: total_seq_lens <= workspace_size (existing O(N)
           workspace)
-        - Logits constraint: M * N * 4 <= max_logits_bytes
+        - Logits constraint: logits_row_width * M * N * 4 <= max_logits_bytes
 
         When a single request-level chunk still exceeds the logits budget,
         sub-chunks on the query dimension (M) to bound peak memory.
@@ -1373,7 +1390,8 @@ class DeepseekV32IndexerMetadataBuilder(AttentionMetadataBuilder):
         """
         chunks: list[tuple[slice, slice]] = []
         n = len(compressed_seq_lens_cpu)
-        max_logits_elems = max_logits_bytes // 4
+        assert logits_row_width >= 1
+        max_logits_elems = max_logits_bytes // (4 * logits_row_width)
         end = 0
 
         while end < n:
@@ -1539,6 +1557,7 @@ class DeepseekV32IndexerMetadataBuilder(AttentionMetadataBuilder):
                     self.max_prefill_buffer_size,
                     max_logits_bytes,
                     request_offset=num_decodes,
+                    logits_row_width=self.indexer_logits_row_width,
                 )
 
             chunks = []

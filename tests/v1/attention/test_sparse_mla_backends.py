@@ -1740,6 +1740,42 @@ def test_split_indexer_prefill_chunks_single_request_overflow():
     assert out == expected
 
 
+def test_split_indexer_prefill_chunks_charges_the_logits_row_width():
+    """A scorer that holds H rows per query token must budget H * M * N."""
+    num_heads, seq_len, budget = 32, 23_024, 512 * 1024 * 1024
+    seq_lens = torch.tensor([seq_len], dtype=torch.int32)
+    query_lens = torch.tensor([1024], dtype=torch.int32)
+
+    narrow = DeepseekV32IndexerMetadataBuilder._split_indexer_prefill_chunks(
+        seq_lens, query_lens, 10**9, budget, logits_row_width=num_heads
+    )
+    assert len(narrow) > 1
+    for _req, q_slice in narrow:
+        rows = q_slice.stop - q_slice.start
+        assert num_heads * rows * seq_len * 4 <= budget
+
+    # Negative control: without the factor a single chunk is over budget, so
+    # the assertion above is not satisfied by construction.
+    wide = DeepseekV32IndexerMetadataBuilder._split_indexer_prefill_chunks(
+        seq_lens, query_lens, 10**9, budget
+    )
+    assert wide == [(slice(0, 1), slice(0, 1024))]
+    assert num_heads * 1024 * seq_len * 4 > budget
+
+
+def test_split_indexer_prefill_chunks_is_unchanged_below_the_threshold():
+    """With M*N*H inside the budget the chunk list must be identical."""
+    budget, num_heads = 512 * 1024 * 1024, 32
+    for seq_len in (1024, 2048, 4096):
+        seq_lens = torch.tensor([seq_len], dtype=torch.int32)
+        query_lens = torch.tensor([1024], dtype=torch.int32)
+        assert DeepseekV32IndexerMetadataBuilder._split_indexer_prefill_chunks(
+            seq_lens, query_lens, 10**9, budget, logits_row_width=num_heads
+        ) == DeepseekV32IndexerMetadataBuilder._split_indexer_prefill_chunks(
+            seq_lens, query_lens, 10**9, budget
+        )
+
+
 # Power-of-two, GLM's padded tile, and atomic fallback, with reused buffers.
 @pytest.mark.parametrize(
     "num_topk_tokens,reuse_buffers",

@@ -335,6 +335,9 @@ class RocmMxfp4IndexerMetadataBuilder(DeepseekV32IndexerMetadataBuilder):
         hf_config = vllm_config.model_config.hf_text_config
         num_heads, head_dim = hf_config.index_n_heads, hf_config.index_head_dim
         self.num_heads, self.head_dim = num_heads, head_dim
+        # This builder's prefill scorer (`_dense_prefill`) holds one logits row
+        # per query token, so the base's indexer-head factor does not apply.
+        self.indexer_logits_row_width = 1
         self.page_entries = kv_cache_spec.block_size // self.compress_ratio
         self.cache_layout = rocm_paged_mxfp4_cache_layout(
             num_heads, head_dim, self.page_entries
@@ -378,6 +381,7 @@ class RocmMxfp4IndexerMetadataBuilder(DeepseekV32IndexerMetadataBuilder):
         workspace_size: int,
         max_logits_bytes: int,
         request_offset: int = 0,
+        logits_row_width: int = 1,
     ) -> list[tuple[slice, slice]]:
         return split_prefill_chunks(
             compressed_seq_lens_cpu,
