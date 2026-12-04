@@ -3894,6 +3894,31 @@ _SPARSE_DECODE_BF16_BLOCK_H = 16
 _SPARSE_DECODE_BF16_BLOCK_K = 32
 
 
+_DECODE_SPLIT_LOGGED: set[tuple[int, int]] = set()
+
+
+def _log_decode_split_once(base: int, heads_blocks: int, num_splits: int) -> None:
+    """Log each (base, splits) the split-K path really launches, once.
+
+    The split count is a heuristic whose input ``base = num_queries *
+    heads_blocks`` is otherwise invisible in a trace, so a run proves nothing
+    about whether split-K was engaged: ``s=1`` and a dead gate look identical.
+    Logging once per distinct (base, splits) keeps the line out of the hot loop
+    (graph capture replays the same shapes) while still naming the decision.
+    """
+    key = (base, num_splits)
+    if key in _DECODE_SPLIT_LOGGED:
+        return
+    _DECODE_SPLIT_LOGGED.add(key)
+    logger.info(
+        "rocm sparse MLA decode split-K: base=%d heads_blocks=%d num_splits=%d "
+        "-> partial+reduce path",
+        base,
+        heads_blocks,
+        num_splits,
+    )
+
+
 def rocm_sparse_decode_bf16_num_splits(
     num_queries: int, num_heads: int, sparse_len: int
 ) -> int:
@@ -4188,7 +4213,8 @@ def _rocm_sparse_attn_decode_ragged_triton(
     comb_dim = nope_head_dim + rope_head_dim
     is_fnuz = current_platform.is_fp8_fnuz()
 
-    if not (_ON_GFX942 or _ON_GFX950):  # Fallback path for un-tuned architectures.
+    if not (_ON_GFX90A or _ON_GFX942 or _ON_GFX950):
+        # Fallback path for un-tuned architectures.
         block_k = 16 if head_dim >= 256 else 32
         _sparse_attn_decode_ragged_kernel[(num_queries, heads_blocks)](
             q,
@@ -4395,6 +4421,7 @@ def _rocm_sparse_attn_decode_ragged_triton(
         QUANT_OUT=out_scale is not None,
         num_warps=4,
     )
+    _log_decode_split_once(base_workgroups, heads_blocks, num_splits)
     return out
 
 
