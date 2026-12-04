@@ -1036,9 +1036,7 @@ class DeepseekV32IndexerMetadataBuilder(AttentionMetadataBuilder):
                 prefill_logits_row_width,
             )
 
-            self.indexer_logits_row_width = prefill_logits_row_width(
-                self.vllm_config
-            )
+            self.indexer_logits_row_width = prefill_logits_row_width(self.vllm_config)
 
         next_n = self.num_speculative_tokens + 1
         self.decode_threshold = next_n
@@ -1381,50 +1379,71 @@ class DeepseekV32IndexerMetadataBuilder(AttentionMetadataBuilder):
         """Split this step's prefill requests into chunks, respecting:
         - N constraint: total_seq_lens <= workspace_size (existing O(N)
           workspace)
-        - Logits constraint: logits_row_width * M * N * 4 <= max_logits_bytes
+        - Logits constraint: M * N * 4 <= max_logits_bytes, and
+          logits_row_width * M * N * 4 <= max_logits_bytes where the scorer
+          holds one logits row per indexer head
 
         When a single request-level chunk still exceeds the logits budget,
         sub-chunks on the query dimension (M) to bound peak memory.
 
+        The row width is a ceiling, not a flat multiplier: it is charged only
+        when a chunk of the plan that ignores it would not fit the scorer's
+        budget. A plan whose chunks all fit already is returned untouched, so
+        the split is the one a scorer holding a single row per query token
+        gets -- the whole `H` factor buys nothing there but extra chunks.
+
         Returns list of (req_slice, query_slice) tuples.
         """
-        chunks: list[tuple[slice, slice]] = []
-        n = len(compressed_seq_lens_cpu)
         assert logits_row_width >= 1
-        max_logits_elems = max_logits_bytes // (4 * logits_row_width)
-        end = 0
+        query_lens = prefill_query_lens_cpu.tolist()
+        seq_lens = compressed_seq_lens_cpu.tolist()
 
-        while end < n:
-            start, chunk_m, chunk_n = end, 0, 0
+        def plan(max_logits_elems: int) -> list[tuple[slice, slice]]:
+            chunks: list[tuple[slice, slice]] = []
+            n = len(seq_lens)
+            end = 0
 
             while end < n:
-                q, s = (
-                    prefill_query_lens_cpu[end].item(),
-                    compressed_seq_lens_cpu[end].item(),
-                )
-                new_m, new_n = chunk_m + q, chunk_n + s
-                if new_n <= workspace_size and new_m * new_n <= max_logits_elems:
-                    chunk_m, chunk_n = new_m, new_n
+                start, chunk_m, chunk_n = end, 0, 0
+
+                while end < n:
+                    q, s = query_lens[end], seq_lens[end]
+                    new_m, new_n = chunk_m + q, chunk_n + s
+                    if new_n <= workspace_size and new_m * new_n <= max_logits_elems:
+                        chunk_m, chunk_n = new_m, new_n
+                        end += 1
+                    else:
+                        break
+
+                # A single request can exceed the budget, requiring sub-chunking
+                # on the query dimension.
+                if end == start:
+                    chunk_m, chunk_n = query_lens[end], seq_lens[end]
                     end += 1
-                else:
-                    break
 
-            # A single request can exceed the budget, requiring sub-chunking
-            # on the query dimension.
-            if end == start:
-                chunk_m, chunk_n = (
-                    prefill_query_lens_cpu[end].item(),
-                    compressed_seq_lens_cpu[end].item(),
+                req_slice = slice(start + request_offset, end + request_offset)
+                max_q = (
+                    max(1, max_logits_elems // chunk_n)
+                    if chunk_n > 0
+                    else max(1, chunk_m)
                 )
-                end += 1
+                for q_off in range(0, chunk_m, max_q):
+                    sub_m = min(max_q, chunk_m - q_off)
+                    chunks.append((req_slice, slice(q_off, q_off + sub_m)))
 
-            req_slice = slice(start + request_offset, end + request_offset)
-            max_q = (
-                max(1, max_logits_elems // chunk_n) if chunk_n > 0 else max(1, chunk_m)
-            )
-            for q_off in range(0, chunk_m, max_q):
-                sub_m = min(max_q, chunk_m - q_off)
-                chunks.append((req_slice, slice(q_off, q_off + sub_m)))
+            return chunks
+
+        chunks = plan(max_logits_bytes // 4)
+        if logits_row_width > 1:
+            for req_slice, query_slice in chunks:
+                # The scorer materialises `[H, chunk_m, chunk_n]` for the whole
+                # chunk, so the aggregate context of the requests it spans is
+                # what `H` multiplies -- not each request on its own.
+                start = req_slice.start - request_offset
+                chunk_n = sum(seq_lens[start : req_slice.stop - request_offset])
+                rows = query_slice.stop - query_slice.start
+                if logits_row_width * rows * chunk_n * 4 > max_logits_bytes:
+                    return plan(max_logits_bytes // (4 * logits_row_width))
 
         return chunks
 

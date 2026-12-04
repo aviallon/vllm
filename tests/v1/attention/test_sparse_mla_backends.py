@@ -1763,17 +1763,142 @@ def test_split_indexer_prefill_chunks_charges_the_logits_row_width():
     assert num_heads * 1024 * seq_len * 4 > budget
 
 
-def test_split_indexer_prefill_chunks_is_unchanged_below_the_threshold():
-    """With M*N*H inside the budget the chunk list must be identical."""
-    budget, num_heads = 512 * 1024 * 1024, 32
-    for seq_len in (1024, 2048, 4096):
-        seq_lens = torch.tensor([seq_len], dtype=torch.int32)
-        query_lens = torch.tensor([1024], dtype=torch.int32)
-        assert DeepseekV32IndexerMetadataBuilder._split_indexer_prefill_chunks(
-            seq_lens, query_lens, 10**9, budget, logits_row_width=num_heads
-        ) == DeepseekV32IndexerMetadataBuilder._split_indexer_prefill_chunks(
-            seq_lens, query_lens, 10**9, budget
-        )
+def _chunks_before_the_row_width(
+    compressed_seq_lens, prefill_query_lens, workspace_size, max_logits_bytes
+):
+    """The chunker exactly as it was before the row width existed.
+
+    Copied rather than delegated to `logits_row_width=1` on purpose: an oracle
+    that runs the code under test proves that the code agrees with itself, not
+    that the split is the one the old rule produced.
+    """
+    chunks = []
+    n = len(compressed_seq_lens)
+    max_logits_elems = max_logits_bytes // 4
+    end = 0
+    while end < n:
+        start, chunk_m, chunk_n = end, 0, 0
+        while end < n:
+            q = prefill_query_lens[end].item()
+            s = compressed_seq_lens[end].item()
+            new_m, new_n = chunk_m + q, chunk_n + s
+            if new_n <= workspace_size and new_m * new_n <= max_logits_elems:
+                chunk_m, chunk_n = new_m, new_n
+                end += 1
+            else:
+                break
+        if end == start:
+            chunk_m = prefill_query_lens[end].item()
+            chunk_n = compressed_seq_lens[end].item()
+            end += 1
+        req_slice = slice(start, end)
+        max_q = max(1, max_logits_elems // chunk_n) if chunk_n > 0 else max(1, chunk_m)
+        for q_off in range(0, chunk_m, max_q):
+            sub_m = min(max_q, chunk_m - q_off)
+            chunks.append((req_slice, slice(q_off, q_off + sub_m)))
+    return chunks
+
+
+_NUM_INDEXER_HEADS, _LOGITS_BUDGET = 32, 512 * 1024 * 1024
+# 23024 is the real DSV4.1 context this chunker was fixed for; the powers of
+# two bracket it so the matrix crosses the threshold from both sides.
+_ROW_WIDTH_MATRIX = [
+    (seq_len, query_len)
+    for seq_len in (512, 1024, 2048, 4096, 8192, 16384, 23024, 32768)
+    for query_len in (1, 64, 256, 512, 1024)
+]
+
+
+@pytest.mark.parametrize("seq_len,query_len", _ROW_WIDTH_MATRIX)
+def test_row_width_only_bites_when_the_dense_reference_does_not_fit(seq_len, query_len):
+    """Below `H*M*N*4 <= budget` the split must be the pre-fix one, verbatim."""
+    seq_lens = torch.tensor([seq_len], dtype=torch.int32)
+    query_lens = torch.tensor([query_len], dtype=torch.int32)
+    out = DeepseekV32IndexerMetadataBuilder._split_indexer_prefill_chunks(
+        seq_lens,
+        query_lens,
+        10**9,
+        _LOGITS_BUDGET,
+        logits_row_width=_NUM_INDEXER_HEADS,
+    )
+    old = _chunks_before_the_row_width(seq_lens, query_lens, 10**9, _LOGITS_BUDGET)
+    fits = _NUM_INDEXER_HEADS * query_len * seq_len * 4 <= _LOGITS_BUDGET
+    if fits:
+        assert out == old
+    # Whatever the plan, no chunk may hold more than the scorer allocates.
+    for _req, q_slice in out:
+        rows = q_slice.stop - q_slice.start
+        assert _NUM_INDEXER_HEADS * rows * seq_len * 4 <= _LOGITS_BUDGET
+
+
+def test_row_width_matrix_covers_both_outcomes():
+    """The matrix above is vacuous unless both sides of the threshold occur."""
+    fits = [
+        (s, q)
+        for s, q in _ROW_WIDTH_MATRIX
+        if _NUM_INDEXER_HEADS * q * s * 4 <= _LOGITS_BUDGET
+    ]
+    over = [
+        (s, q)
+        for s, q in _ROW_WIDTH_MATRIX
+        if _NUM_INDEXER_HEADS * q * s * 4 > _LOGITS_BUDGET
+    ]
+    assert len(fits) >= 5 and len(over) >= 5
+    # The over-budget side must really split more, not merely be listed.
+    seq_lens = torch.tensor([32768], dtype=torch.int32)
+    query_lens = torch.tensor([1024], dtype=torch.int32)
+    out = DeepseekV32IndexerMetadataBuilder._split_indexer_prefill_chunks(
+        seq_lens,
+        query_lens,
+        10**9,
+        _LOGITS_BUDGET,
+        logits_row_width=_NUM_INDEXER_HEADS,
+    )
+    old = _chunks_before_the_row_width(seq_lens, query_lens, 10**9, _LOGITS_BUDGET)
+    assert out != old, "negative control: H*M*N*4 over budget must change the plan"
+    assert len(out) > len(old)
+    for _req, q_slice in old:
+        rows = q_slice.stop - q_slice.start
+        assert _NUM_INDEXER_HEADS * rows * 32768 * 4 > _LOGITS_BUDGET
+
+
+def test_row_width_budgets_the_chunk_aggregate_not_each_request():
+    """Two requests that each fit, but whose chunk does not, must split.
+
+    The dense reference is one `[H, M, N]` tensor per chunk, so a per-request
+    threshold inside the loop would let this pair through over budget.
+    """
+    seq_lens = torch.tensor([8192, 8192], dtype=torch.int32)
+    query_lens = torch.tensor([512, 512], dtype=torch.int32)
+    per_request = _NUM_INDEXER_HEADS * 512 * 8192 * 4
+    assert per_request <= _LOGITS_BUDGET
+    assert _NUM_INDEXER_HEADS * 1024 * 16384 * 4 > _LOGITS_BUDGET
+
+    out = DeepseekV32IndexerMetadataBuilder._split_indexer_prefill_chunks(
+        seq_lens,
+        query_lens,
+        10**9,
+        _LOGITS_BUDGET,
+        logits_row_width=_NUM_INDEXER_HEADS,
+    )
+    old = _chunks_before_the_row_width(seq_lens, query_lens, 10**9, _LOGITS_BUDGET)
+    assert old == [(slice(0, 2), slice(0, 1024))]
+    assert out == [(slice(0, 1), slice(0, 512)), (slice(1, 2), slice(0, 512))]
+
+    # Unequal contexts: the chunk's N is their SUM (the gathered KV spans both
+    # requests), so a check on the widest single request would keep the pair.
+    seq_lens = torch.tensor([2000, 3000], dtype=torch.int32)
+    query_lens = torch.tensor([512, 512], dtype=torch.int32)
+    assert _NUM_INDEXER_HEADS * 1024 * 3000 * 4 <= _LOGITS_BUDGET
+    assert _NUM_INDEXER_HEADS * 1024 * 5000 * 4 > _LOGITS_BUDGET
+    out = DeepseekV32IndexerMetadataBuilder._split_indexer_prefill_chunks(
+        seq_lens,
+        query_lens,
+        10**9,
+        _LOGITS_BUDGET,
+        logits_row_width=_NUM_INDEXER_HEADS,
+    )
+    assert out == [(slice(0, 1), slice(0, 512)), (slice(1, 2), slice(0, 512))]
 
 
 # Power-of-two, GLM's padded tile, and atomic fallback, with reused buffers.

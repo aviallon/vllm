@@ -1007,8 +1007,10 @@ _DENSE_REFERENCE_MODEL_TYPES = frozenset({"deepseek_v4", "deepseek_v41"})
 def prefill_logits_row_width(vllm_config: VllmConfig) -> int:
     """Logits rows the indexer's prefill scorer holds per query token.
 
-    The prefill chunker budgets ``row_width * M * N * 4`` bytes; this is the
-    factor the layout charges on top of ``M * N``.
+    This is the ceiling the prefill chunker may charge on top of ``M * N``, not
+    a flat multiplier: `_split_indexer_prefill_chunks` charges it only to a
+    chunk that would otherwise blow the budget, since a shorter context splits
+    identically either way and paying the factor there only costs chunks.
     """
     if not current_platform.is_rocm() or _aiter_prefill_logits_available():
         return 1
