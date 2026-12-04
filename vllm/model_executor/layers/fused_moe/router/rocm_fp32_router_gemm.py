@@ -1,11 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-"""Low-token FP32 router GEMM for gfx950."""
+"""Low-token FP32 router GEMM for gfx950 and gfx90a."""
 
 import torch
 
 from vllm.platforms import current_platform
-from vllm.platforms.rocm import on_gfx950
 from vllm.triton_utils import tl, triton
 
 _MAX_TOKENS = 32
@@ -14,6 +13,7 @@ ROCM_FP32_ROUTER_GEMM_SUPPORTED_SHAPES = frozenset(
         (3072, 256),
         (4096, 8),
         (4096, 192),
+        (5120, 384),
         (6144, 128),
         (6144, 256),
     }
@@ -61,8 +61,33 @@ def _launch_config(
     num_experts: int,
     num_tokens: int,
 ) -> tuple[int, int, int]:
+    block_m, block_k, num_warps = _pick_launch_config(
+        hidden_size, num_experts, num_tokens
+    )
+    # The kernel's weight load is unmasked, so a BLOCK_K that does not divide K
+    # reads past the row. 5120 is not a multiple of 2048, which is exactly the
+    # case that made this check necessary.
+    if hidden_size % block_k:
+        raise ValueError(
+            f"BLOCK_K={block_k} does not tile K={hidden_size} exactly "
+            f"for shape ({hidden_size}, {num_experts})"
+        )
+    return block_m, block_k, num_warps
+
+
+def _pick_launch_config(
+    hidden_size: int,
+    num_experts: int,
+    num_tokens: int,
+) -> tuple[int, int, int]:
     if (hidden_size, num_experts) == (4096, 8):
         return 1, 1024, 4
+
+    if (hidden_size, num_experts) == (5120, 384):
+        # One m-block covers a whole decode step, so each program reads its
+        # weight row once: the traffic stays flat from M=1 to M=8 instead of
+        # paying cdiv(M, BLOCK_M) passes over the weight.
+        return 8, 1024, 8
 
     if num_tokens <= 4:
         return 1, 1024, 8
@@ -74,11 +99,26 @@ def _launch_config(
     return 4, 2048, 8
 
 
+def platform_supported() -> bool:
+    """Whether this kernel has a launch config for the running GPU.
+
+    gfx90a is CDNA2 like gfx950 and the kernel is a plain fp32 FMA loop over
+    K with no tensor-core or CDNA4 primitive in it, so the same
+    program-per-expert shape applies. gfx942 is left out: its fp32 pipe is not
+    the same and nothing measured this shape there.
+    """
+    if not current_platform.is_rocm():
+        return False
+    from vllm.platforms.rocm import on_gfx90a, on_gfx950
+
+    return on_gfx90a() or on_gfx950()
+
+
 def can_use_rocm_fp32_router_gemm(
     hidden_states: torch.Tensor,
     router_weight: torch.Tensor,
 ) -> bool:
-    """Return whether the tensors match the tuned gfx950 fast path."""
+    """Return whether the tensors match the tuned gfx90a/gfx950 fast path."""
     try:
         _validate_inputs(hidden_states, router_weight)
     except (RuntimeError, ValueError):
@@ -90,8 +130,8 @@ def _validate_inputs(
     hidden_states: torch.Tensor,
     router_weight: torch.Tensor,
 ) -> None:
-    if not current_platform.is_rocm() or not on_gfx950():
-        raise RuntimeError("rocm_fp32_router_gemm requires ROCm gfx950")
+    if not platform_supported():
+        raise RuntimeError("rocm_fp32_router_gemm requires ROCm gfx90a or gfx950")
     if hidden_states.dim() != 2 or router_weight.dim() != 2:
         raise ValueError("hidden_states and router_weight must be 2D tensors")
     if hidden_states.dtype not in (torch.bfloat16, torch.float32):
@@ -111,8 +151,12 @@ def _validate_inputs(
     ):
         raise ValueError(
             "supported (hidden_size, num_experts) shape pairs are "
-            "(3072, 256), (4096, 8), (4096, 192), (6144, 128), "
-            "and (6144, 256)"
+            + ", ".join(
+                f"({hidden_size}, {num_experts})"
+                for hidden_size, num_experts in sorted(
+                    ROCM_FP32_ROUTER_GEMM_SUPPORTED_SHAPES
+                )
+            )
         )
     if not 0 <= hidden_states.shape[0] <= _MAX_TOKENS:
         raise ValueError(f"num_tokens must be in [0, {_MAX_TOKENS}]")

@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-"""Correctness tests for the gfx950 low-M fp32 router GEMM."""
+"""Correctness tests for the gfx90a/gfx950 low-M fp32 router GEMM."""
+
+import importlib
 
 import pytest
 import torch
@@ -17,6 +19,7 @@ SHAPES = [
     (3072, 256),
     (4096, 8),
     (4096, 192),
+    (5120, 384),
     (6144, 128),
     (6144, 256),
 ]
@@ -25,19 +28,23 @@ ATOL = 5e-4
 RTOL = 0.0
 
 
-def _on_gfx950() -> bool:
+def _on_router_gemm_platform() -> bool:
     if not current_platform.is_rocm():
         return False
     try:
-        from vllm.platforms.rocm import on_gfx950
-
-        return on_gfx950()
+        # The module, not the package attribute: a future re-export of the
+        # kernel under the same name must not turn this file into a silent skip.
+        kernel = importlib.import_module(
+            "vllm.model_executor.layers.fused_moe.router.rocm_fp32_router_gemm"
+        )
+        return kernel.platform_supported()
     except Exception:
         return False
 
 
 pytestmark = pytest.mark.skipif(
-    not _on_gfx950(), reason="rocm_fp32_router_gemm requires ROCm gfx950"
+    not _on_router_gemm_platform(),
+    reason="rocm_fp32_router_gemm requires ROCm gfx90a or gfx950",
 )
 
 
@@ -115,6 +122,13 @@ def test_rocm_fp32_router_gemm_rejects_invalid_inputs() -> None:
 
     with pytest.raises(ValueError, match="shape"):
         rocm_fp32_router_gemm(x[:, :2048].contiguous(), weight[:, :2048].contiguous())
+
+    # One column short of a supported shape must not be rounded in.
+    with pytest.raises(ValueError, match="shape"):
+        rocm_fp32_router_gemm(
+            torch.randn(4, 5120, dtype=torch.bfloat16, device=device),
+            torch.randn(383, 5120, dtype=torch.float32, device=device),
+        )
 
     with pytest.raises(ValueError, match="contiguous"):
         wide_x = torch.randn(4, hidden_size * 2, dtype=torch.bfloat16, device=device)
