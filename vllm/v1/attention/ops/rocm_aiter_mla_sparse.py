@@ -909,6 +909,63 @@ def rocm_fp8_paged_mqa_logits(
         )
 
 
+# One score element is live twice while `.float()` runs: as the bf16 contraction
+# output and as the fp32 tile it is cast to. Everything after the cast is in
+# place, so this is the whole per-element transient of a block.
+_LOGITS_BLOCK_BYTES_PER_ELEM = 6
+# Column granularity of a block. Rounding down to it keeps the matmul's N tile
+# from degenerating on the last few columns the budget happens to allow, and it
+# is also the floor: a budget narrower than one alignment unit is clamped
+# instead of honoured, so the knob cannot turn the loop into thousands of
+# one-column launches.
+_LOGITS_BLOCK_COL_ALIGN = 64
+
+
+def prefill_logits_block_budget_bytes() -> int:
+    """Bytes one block of the prefill indexer scorer may hold.
+
+    `VLLM_SPARSE_INDEXER_MAX_LOGITS_MB` bounds the ``[M, N]`` logits the caller
+    gets back; it says nothing about the ``[H, M, N]`` score tensor the torch
+    scorer materialises on the way there, which is `H` times larger. This knob
+    is that second budget, on the same policy: a named MB ceiling, converted to
+    an element count by the dtype that is actually live.
+    """
+    return envs.VLLM_ROCM_INDEXER_PREFILL_LOGITS_MB * 1024 * 1024
+
+
+def prefill_logits_block_peak_bytes(num_heads: int, num_rows: int, n_block: int) -> int:
+    """Peak of one block: the bf16 contraction output and its fp32 cast."""
+    return num_heads * num_rows * n_block * _LOGITS_BLOCK_BYTES_PER_ELEM
+
+
+def prefill_logits_block_cols(
+    num_heads: int,
+    num_rows: int,
+    num_kv: int,
+    budget_bytes: int | None = None,
+) -> int:
+    """KV columns to score per block, so one block's peak fits `budget_bytes`.
+
+    The peak of the scorer is `H * M * N` score elements, independent of how the
+    caller chunked its query rows: `M` is fixed by the prefill chunk plan and
+    `N` is the whole gathered context, so only the column axis can be cut
+    without re-planning the caller's chunks (and re-gathering their KV).
+
+    Returns `num_kv` -- i.e. one block, exactly today's monolithic shape --
+    whenever a single block already fits, so a short context is untouched and a
+    budget set above the monolithic peak splits nothing.
+    """
+    if num_kv <= 0 or num_rows <= 0 or num_heads <= 0:
+        return max(num_kv, 1)
+    if budget_bytes is None:
+        budget_bytes = prefill_logits_block_budget_bytes()
+    per_col = num_heads * num_rows * _LOGITS_BLOCK_BYTES_PER_ELEM
+    cols = max(_LOGITS_BLOCK_COL_ALIGN, budget_bytes // per_col)
+    if cols >= num_kv:
+        return num_kv
+    return (cols // _LOGITS_BLOCK_COL_ALIGN) * _LOGITS_BLOCK_COL_ALIGN
+
+
 # Take from https://github.com/deepseek-ai/DeepGEMM/blob/main/tests/test_attention.py#L84
 def fp8_mqa_logits_torch(
     q: torch.Tensor,
@@ -935,29 +992,64 @@ def fp8_mqa_logits_torch(
         Logits tensor of shape [M, N], dtype `torch.float32`.
 
     """
+    # The score tensor is `[H, M, N]`, and scoring it whole is what OOMs a long
+    # prefill: at `H=32, M=512, N=24576` the fp32 tile alone is 1.50 GiB, of
+    # which the prefill has none free. So the columns are scored in blocks sized
+    # by `prefill_logits_block_cols`, each block reducing over the heads before
+    # the next one starts. Same arithmetic, same output -- the block boundary
+    # only changes which tensors are live at once.
     k_fp8, scale = kv
     seq_len_kv = k_fp8.shape[0]
     k = k_fp8.to(torch.bfloat16)
     q = q.to(torch.bfloat16)
     device = q.device
 
-    mask_lo = (
-        torch.arange(0, seq_len_kv, device=device)[None, :] >= cu_seqlen_ks[:, None]
-    )
-    mask_hi = (
-        torch.arange(0, seq_len_kv, device=device)[None, :] < cu_seqlen_ke[:, None]
-    )
-    mask = mask_lo & mask_hi
+    num_rows, num_heads = q.shape[0], q.shape[1]
+    # ``weights.unsqueeze(-1).transpose(0, 1)`` is [H, M, 1], broadcast over the
+    # score tensor's last dim. Built once, outside the block loop.
+    weights_hm = weights.unsqueeze(-1).transpose(0, 1)
+    cols = torch.arange(0, seq_len_kv, device=device)
+    scale_flat = scale.reshape(-1)
 
-    # ``score`` is [H, M, N]; ``scale`` is the per-KV-token scale, which
-    # vLLM callers hand us as ``[N, 1]`` (a ``[N, 4]`` uint8 buffer cast
-    # to fp32). PyTorch right-aligns dimensions for broadcasting, so a
-    # naked ``score * scale`` would align ``scale``'s leading dim with
-    # ``score``'s M dim and raise a shape mismatch. Flatten to ``[N]`` so
-    # broadcasting lines up with the last dim of ``score``.
-    score = torch.einsum("mhd,nd->hmn", q, k).float() * scale.reshape(-1)
-    logits = (score.relu() * weights.unsqueeze(-1).transpose(0, 1)).sum(dim=0)
-    logits = logits.masked_fill(~mask, float("-inf"))
+    n_block = prefill_logits_block_cols(num_heads, num_rows, seq_len_kv)
+    if n_block < seq_len_kv:
+        logger.info_once(
+            "prefill indexer logits: scoring %d columns per block (%.0f MiB "
+            "peak, %d blocks at N=%d, H=%d, M=%d) to stay under "
+            "VLLM_ROCM_INDEXER_PREFILL_LOGITS_MB=%d",
+            n_block,
+            prefill_logits_block_peak_bytes(num_heads, num_rows, n_block) / 1024**2,
+            -(-seq_len_kv // n_block),
+            seq_len_kv,
+            num_heads,
+            num_rows,
+            envs.VLLM_ROCM_INDEXER_PREFILL_LOGITS_MB,
+        )
+
+    logits = torch.empty((num_rows, seq_len_kv), dtype=torch.float32, device=device)
+    for c0 in range(0, seq_len_kv, n_block):
+        c1 = min(c0 + n_block, seq_len_kv)
+        block_cols = cols[c0:c1]
+
+        # ``score`` is [H, M, block]; ``scale`` is the per-KV-token scale, which
+        # vLLM callers hand us as ``[N, 1]`` (a ``[N, 4]`` uint8 buffer cast
+        # to fp32). PyTorch right-aligns dimensions for broadcasting, so a
+        # naked ``score * scale`` would align ``scale``'s leading dim with
+        # ``score``'s M dim and raise a shape mismatch. Flatten to ``[N]`` so
+        # broadcasting lines up with the last dim of ``score``.
+        score = torch.einsum("mhd,nd->hmn", q, k[c0:c1]).float()
+        # In place: the monolithic form kept a second and a third fp32 copy of
+        # the block alive here. Same bytes moved, but three score tensors
+        # resident instead of one.
+        score *= scale_flat[c0:c1]
+        score.relu_()
+        score *= weights_hm
+        block = score.sum(dim=0)
+
+        mask_lo = block_cols[None, :] >= cu_seqlen_ks[:, None]
+        mask_hi = block_cols[None, :] < cu_seqlen_ke[:, None]
+        block.masked_fill_(~(mask_lo & mask_hi), float("-inf"))
+        logits[:, c0:c1] = block
 
     return logits
 

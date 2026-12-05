@@ -156,6 +156,7 @@ if TYPE_CHECKING:
     VLLM_ROCM_AITER_MOE_DISPATCH_POLICY: int = 0
     VLLM_ROCM_USE_AITER_MOE_A4W4_DSV4: bool | None = None
     VLLM_ROCM_INDEXER_PREFILL_TOPK: bool = True
+    VLLM_ROCM_INDEXER_PREFILL_LOGITS_MB: int = 256
     VLLM_ROCM_USE_AITER_MOE_SITUV2: Literal["auto", "a4w4", "a8w4", "a16w4"] = "auto"
     VLLM_ROCM_USE_AITER_NATIVE_MOE: bool = False
     VLLM_ROCM_USE_AITER_RMSNORM: bool = True
@@ -1428,6 +1429,16 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # Set to 0 to A/B against the dense path.
     "VLLM_ROCM_INDEXER_PREFILL_TOPK": lambda: (
         os.getenv("VLLM_ROCM_INDEXER_PREFILL_TOPK", "True").lower() in ("true", "1")
+    ),
+    # Peak memory (in MB) of one block of the DSV4.1 prefill indexer's torch
+    # scorer. That scorer materialises `[H, M, N]` score tiles, so at
+    # H=32, M=512, N=24576 it holds 1.50 GiB of fp32 and OOMs a long prefill;
+    # the columns are scored in blocks sized to stay under this ceiling. This is
+    # a different budget from VLLM_SPARSE_INDEXER_MAX_LOGITS_MB, which bounds the
+    # `[M, N]` logits returned to the caller. Raise it above the monolithic peak
+    # and the blocking disappears. Default: 256 MB
+    "VLLM_ROCM_INDEXER_PREFILL_LOGITS_MB": lambda: int(
+        os.getenv("VLLM_ROCM_INDEXER_PREFILL_LOGITS_MB", "256")
     ),
     # MoE sorting dispatch policy for AITER fused MoE kernels.
     #   0 = auto (default): single-pass for small batches, multi-pass

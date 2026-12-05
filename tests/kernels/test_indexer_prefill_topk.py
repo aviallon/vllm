@@ -33,6 +33,7 @@ import resource
 import subprocess
 import sys
 import tempfile
+import types
 
 import torch
 
@@ -43,6 +44,17 @@ _MODULE = _OPS / "indexer_prefill_topk.py"
 HEAD_DIM = 128
 NUM_HEADS = 32
 TOPK = 512
+
+# The dense reference and the module globals it reads: it scores in column
+# blocks now, so extracting only the function would leave those names undefined.
+_DENSE_DEP = "fp8_mqa_logits_torch"
+_DENSE_HELPERS = (
+    "_LOGITS_BLOCK_BYTES_PER_ELEM",
+    "_LOGITS_BLOCK_COL_ALIGN",
+    "prefill_logits_block_budget_bytes",
+    "prefill_logits_block_cols",
+    "prefill_logits_block_peak_bytes",
+)
 
 
 def load_module(path: pathlib.Path, name: str = "indexer_prefill_topk"):
@@ -61,17 +73,41 @@ def load_dense_logits():
 
     Copying it into the test would test a copy. Extracting it means the thing
     being compared against is the code that OOMs in production, and that a fix
-    to it cannot silently diverge from what the test believes.
+    to it cannot silently diverge from what the test believes. Its column-
+    blocking helpers and the `envs`/`logger` handles they read come along, since
+    the function resolves them as module globals.
+
+    The budget is stubbed absurdly high on purpose: the competitor this suite
+    measures against must be the *monolithic* scorer, since that is the tensor
+    its memory control (`test_negative_control_dense_dies_streaming_survives`)
+    proves dies under a cap. The blocked scorer has its own suite in
+    `test_indexer_prefill_logits_blocks.py`.
     """
-    tree = ast.parse((_OPS / "rocm_aiter_mla_sparse.py").read_text())
-    fn = next(
+    wanted = {_DENSE_DEP, *_DENSE_HELPERS}
+
+    def defname(node: ast.stmt) -> str | None:
+        if isinstance(node, ast.FunctionDef):
+            return node.name
+        if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
+            return node.targets[0].id
+        return None
+
+    nodes = [
         n
-        for n in tree.body
-        if isinstance(n, ast.FunctionDef) and n.name == "fp8_mqa_logits_torch"
-    )
-    ns: dict = {"torch": torch}
-    exec(compile(ast.Module(body=[fn], type_ignores=[]), "<oracle>", "exec"), ns)
-    return ns["fp8_mqa_logits_torch"]
+        for n in ast.parse((_OPS / "rocm_aiter_mla_sparse.py").read_text()).body
+        if defname(n) in wanted
+    ]
+    assert {defname(n) for n in nodes} == wanted
+    ns: dict = {
+        "torch": torch,
+        # A budget no shape can fit in: `prefill_logits_block_cols` then returns
+        # the whole context and the scorer is the monolithic one this suite
+        # measures against.
+        "envs": types.SimpleNamespace(VLLM_ROCM_INDEXER_PREFILL_LOGITS_MB=10**9),
+        "logger": types.SimpleNamespace(info_once=lambda *a, **k: None),
+    }
+    exec(compile(ast.Module(body=nodes, type_ignores=[]), "<oracle>", "exec"), ns)
+    return ns[_DENSE_DEP]
 
 
 dense_logits = load_dense_logits()
