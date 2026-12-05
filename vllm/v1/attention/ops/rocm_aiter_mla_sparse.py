@@ -19,6 +19,10 @@ from vllm.triton_utils import tl, triton
 from vllm.utils.torch_utils import LayerNameType, direct_register_custom_op
 from vllm.v1.attention.backends.mla.indexer import DeepseekV32IndexerMetadata
 from vllm.v1.attention.ops.common import pack_seq_triton, unpack_seq_triton
+from vllm.v1.attention.ops.dsv41_int8_wo_a_bmm import (
+    int8_wo_a_bmm,
+    wo_a_int8_row_major,
+)
 from vllm.v1.worker.workspace import current_workspace_manager
 
 if current_platform.is_rocm():
@@ -1863,6 +1867,21 @@ def _get_cached_wo_a_bf16(
     cached = getattr(wo_a, "_dsv4_wo_a_bf16", None)
     if cached is not None:
         return cached
+    if wo_a.weight.dtype is torch.int8:
+        # Online INT8 requant. This must be tested before the block-scale
+        # branch below: that one keys on `element_size() == 1`, which int8
+        # satisfies, and would expand a per-channel scale as if it were a
+        # 32x32 block scale -- a wrong result with no error.
+        weight2d, weight_scale1d = wo_a_int8_row_major(
+            wo_a.weight, wo_a.weight_scale, n_local_groups, o_lora_rank, hidden_dim
+        )
+        weight3d = weight2d.view(n_local_groups, o_lora_rank, hidden_dim)
+        weight_scale2d = weight_scale1d.view(n_local_groups, o_lora_rank)
+        cached = (weight3d.to(torch.float32) * weight_scale2d[..., None]).to(
+            torch.bfloat16
+        )
+        wo_a._dsv4_wo_a_bf16 = cached
+        return cached
     from vllm.model_executor.layers.quantization.utils.fp8_utils import (
         get_fp8_block_weight_scale,
     )
@@ -2100,6 +2119,68 @@ def rocm_mxfp8_wo_a_bmm(
     """
     return torch.ops.vllm.rocm_dsv41_mxfp8_wo_a_bmm(
         a, a_scale, wo_a.weight, wo_a.weight_scale, n_groups, o_lora_rank
+    )
+
+
+def _rocm_int8_wo_a_bmm_impl(
+    a: torch.Tensor,
+    a_scale: torch.Tensor,
+    weight: torch.Tensor,
+    weight_scale: torch.Tensor,
+    n_groups: int,
+    o_lora_rank: int,
+) -> torch.Tensor:
+    return int8_wo_a_bmm(a, a_scale, weight, weight_scale, n_groups, o_lora_rank)
+
+
+def _rocm_int8_wo_a_bmm_fake(
+    a: torch.Tensor,
+    a_scale: torch.Tensor,
+    weight: torch.Tensor,
+    weight_scale: torch.Tensor,
+    n_groups: int,
+    o_lora_rank: int,
+) -> torch.Tensor:
+    return a.new_empty((a.shape[0], n_groups * o_lora_rank), dtype=torch.bfloat16)
+
+
+# Opaque for the same reason as the MXFP8 variant: the tile choice branches on
+# the token count, which the compiled o_proj must not freeze at trace time.
+direct_register_custom_op(
+    op_name="rocm_dsv41_int8_wo_a_bmm",
+    op_func=_rocm_int8_wo_a_bmm_impl,
+    fake_impl=_rocm_int8_wo_a_bmm_fake,
+)
+
+
+def rocm_int8_wo_a_bmm(
+    a: torch.Tensor,
+    wo_a: torch.nn.Module,
+    n_groups: int,
+    o_lora_rank: int,
+) -> torch.Tensor:
+    """Grouped INT8 wo_a: ``out[t, g, :] = a[t, g, :] @ W[g].T``, bf16 out.
+
+    ``a`` is the [T, H, D] bf16 attention output; it is reshaped to [T, G * K]
+    and quantized per (token, group) row, which is the same symmetric dynamic
+    activation quantization the int8 scaled_mm layers use. The weight is the
+    layer's int8 parameter in the scaled_mm layout, read as [G * R, K] without
+    a copy (see `wo_a_int8_row_major`). Returns [T, G * R].
+    """
+    from vllm import _custom_ops as ops
+
+    num_tokens = a.shape[0]
+    group_dim = (a.shape[1] * a.shape[2]) // n_groups
+    a_q, a_s = ops.scaled_int8_quant(
+        a.reshape(num_tokens * n_groups, group_dim), None, None, symmetric=True
+    )
+    return torch.ops.vllm.rocm_dsv41_int8_wo_a_bmm(
+        a_q.view(num_tokens, n_groups * group_dim),
+        a_s.reshape(num_tokens, n_groups),
+        wo_a.weight,
+        wo_a.weight_scale,
+        n_groups,
+        o_lora_rank,
     )
 
 

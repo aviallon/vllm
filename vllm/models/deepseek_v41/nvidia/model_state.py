@@ -457,6 +457,13 @@ class DeepseekV41ModelState(DefaultModelState):
             cudagraph_mode == CUDAGraphMode.PIECEWISE
             and layers.graph_uses_replay_batch(input_batch.num_tokens_after_padding)
         )
+        if cudagraph_mode == CUDAGraphMode.PIECEWISE and capture_desc is None:
+            # `graph_uses_replay_batch` reads this rank's own padded token count,
+            # and the early return below sits in front of the DP all-reduce that
+            # realises "every rank replays if any does". A rank that returned
+            # here would leave its peers waiting in `_agree_across_dp` for the
+            # 1800 s gloo timeout, so the decision has to be taken by the group.
+            force_replay_batch = self._agree_replay_batch_needed(force_replay_batch)
         if cudagraph_mode != CUDAGraphMode.NONE and not force_replay_batch:
             return
 
@@ -638,6 +645,22 @@ class DeepseekV41ModelState(DefaultModelState):
             fast_prefill=None,
         )
         return kept_batch, kept_slot_mappings
+
+    def _agree_replay_batch_needed(self, force_replay_batch: bool) -> bool:
+        """Whether *any* DP rank needs a replay batch here.
+
+        Called before the early return of `_prepare_replay_batch`, on the one
+        cudagraph mode whose forcing condition is rank-local. Every rank must
+        join it: the caller's early return is what a peer would be left waiting
+        on.
+        """
+        parallel_config = self.vllm_config.parallel_config
+        if parallel_config.data_parallel_size == 1 or should_skip_dp_coordination():
+            return force_replay_batch
+        agreed = torch.zeros(1, dtype=torch.int32)
+        agreed[0] = int(force_replay_batch)
+        dist.all_reduce(agreed, group=get_dp_group().cpu_group)
+        return bool(agreed[0].item())
 
     def _agree_across_dp(
         self, needs_replay_batch: bool, num_tokens: int

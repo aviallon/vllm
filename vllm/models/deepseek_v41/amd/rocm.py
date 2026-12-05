@@ -51,6 +51,7 @@ from vllm.v1.attention.backends.mla.sparse_swa import (
 from vllm.v1.attention.ops.rocm_aiter_mla_sparse import (
     build_prefill_topk_ragged_indices,
     build_ragged_indices_from_dense,
+    rocm_int8_wo_a_bmm,
     rocm_inv_rope_einsum,
     rocm_inverse_rope_mxfp8_rows,
     rocm_inverse_rope_rows_,
@@ -914,6 +915,12 @@ class DeepseekV41ROCMAiterMLAAttention(DeepseekV4Attention):
             )
             return self._wo_b_after_wo_a(z)
         o = attn_out[:, : self.n_local_heads, :]
+        if self.wo_a.weight.dtype is torch.int8:
+            # INT8 online requant: same grouped projection as the bf16 einsum
+            # below, over int8 operands -- half the bytes per step, which is
+            # what this GEMM is bound by at decode batch.
+            z = rocm_int8_wo_a_bmm(o, self.wo_a, self.n_local_groups, self.o_lora_rank)
+            return self._wo_b_after_wo_a(z.flatten(1))
         # ROCm BF16 reference wo_a path (inverse RoPE + einsum) + wo_b.
         z = rocm_inv_rope_einsum(
             self.rotary_emb,

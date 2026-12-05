@@ -5,12 +5,15 @@
 from __future__ import annotations
 
 import fnmatch
+import functools
 from typing import TYPE_CHECKING, cast
 
 import regex as re
 
+import vllm.envs as envs
 from vllm.config import get_current_vllm_config
 from vllm.config.quantization import QuantSpec
+from vllm.logger import init_logger
 from vllm.model_executor.layers.fused_moe import (
     RoutedExperts,
     UnquantizedFusedMoEMethod,
@@ -36,6 +39,70 @@ if TYPE_CHECKING:
     from vllm.model_executor.layers.quantization.modelopt import (
         ModelOptNvFp4Config,
     )
+
+# The dense linears the decode profile puts in the hot loop, with the pattern
+# that selects each one. Every one of them is served from FP8/MXFP8 checkpoint
+# weights that gfx90a has no unit for; INT8 it does
+# (`v_mfma_i32_16x16x16i8`), and the GEMM is bound by the bytes it reads.
+#
+# The patterns are anchored on `self_attn.` on purpose: the indexer owns its own
+# `wq_b` (`<...>.self_attn.indexer.wq_b`), and it is not part of this selection.
+_DENSE_INT8_PATTERNS: dict[str, str] = {
+    "wo_a": r"(?:^|\.)self_attn\.wo_a$",
+    "wo_b": r"(?:^|\.)self_attn\.wo_b$",
+    "wq_b": r"(?:^|\.)self_attn\.wq_b$",
+    "shared_up": r"(?:^|\.)shared_experts\.gate_up_proj$",
+    "shared_down": r"(?:^|\.)shared_experts\.down_proj$",
+}
+_DENSE_INT8_OFF = frozenset(("0", "off", "none", "false"))
+_DENSE_INT8_ALL = frozenset(("1", "on", "true", "all"))
+
+logger = init_logger(__name__)
+
+
+def dense_int8_kind(prefix: str) -> str | None:
+    """The requantized dense linear this layer name is, or None."""
+    for kind, pattern in _DENSE_INT8_PATTERNS.items():
+        if re.search(pattern, prefix):
+            return kind
+    return None
+
+
+def dense_int8_selected(prefix: str) -> bool:
+    """Whether the operator's switch selects this layer for the INT8 requant."""
+    kind = dense_int8_kind(prefix)
+    return kind is not None and kind in requested_dense_int8_kinds()
+
+
+@functools.cache
+def requested_dense_int8_kinds() -> frozenset[str]:
+    """Which dense linears `VLLM_DSV41_INT8_DENSE` selects.
+
+    This is the A/B switch, and it deliberately lives in the environment rather
+    than in the flags: the two arms then run the same image and differ by this
+    variable alone. Unknown values raise, because a typo that silently serves
+    the checkpoint path would read as "the requant changed nothing".
+    """
+    raw = envs.VLLM_DSV41_INT8_DENSE
+    tokens = {token.strip().lower() for token in raw.split(",") if token.strip()}
+    if not tokens or tokens <= _DENSE_INT8_OFF:
+        return frozenset()
+    if tokens & _DENSE_INT8_ALL:
+        if len(tokens) > 1:
+            raise ValueError(
+                f"VLLM_DSV41_INT8_DENSE={raw!r} mixes an 'all' token with "
+                f"specific ones; write either 'all' or a subset of "
+                f"{sorted(_DENSE_INT8_PATTERNS)}"
+            )
+        return frozenset(_DENSE_INT8_PATTERNS)
+    unknown = tokens - set(_DENSE_INT8_PATTERNS)
+    if unknown:
+        raise ValueError(
+            f"VLLM_DSV41_INT8_DENSE={raw!r}: unknown {sorted(unknown)}; expected "
+            f"'all', 'none', or a comma-separated subset of "
+            f"{sorted(_DENSE_INT8_PATTERNS)}"
+        )
+    return frozenset(tokens)
 
 
 class DeepseekV4FP8Config(Fp8Config):
@@ -241,10 +308,36 @@ class DeepseekV4FP8Config(Fp8Config):
             )
 
             rows, cols = self.weight_block_size
-            return ModelOptLinearMethod(
+            checkpoint_method = ModelOptLinearMethod(
                 QuantSpec(weight=kMxfp8Static, activation=kMxfp8Dynamic),
                 CkptCtx(scale_block_size=(rows, cols)),
             )
+            if dense_int8_selected(prefix):
+                # Requantize the checkpoint FP8 weight to per-channel INT8 once,
+                # at load: the online method dequantizes the checkpoint method's
+                # weight before quantizing it, and the int8 scaled_mm kernels
+                # then consume int8 operands as they are.
+                from vllm.model_executor.layers.quantization.online.int8 import (
+                    Int8PtpcOnlineLinearMethod,
+                )
+
+                online = self.online_quantization_config
+                if online is not None and online.args.linear is not None:
+                    raise ValueError(
+                        "VLLM_DSV41_INT8_DENSE selects a per-layer INT8 requant "
+                        "for the dense linears, but quantization_config.linear "
+                        "already applies an online method to every linear; the "
+                        "two would nest. Unset one of them."
+                    )
+                logger.info_once(
+                    "DeepSeek-V4.1 dense INT8 requant enabled for %s",
+                    tuple(sorted(requested_dense_int8_kinds())),
+                )
+                logger.debug("%s: dense INT8 requant", prefix)
+                int8_method = Int8PtpcOnlineLinearMethod()
+                int8_method.set_requantization_source(checkpoint_method)
+                return int8_method
+            return checkpoint_method
         if isinstance(layer, RoutedExperts):
             if is_layer_skipped(
                 prefix=prefix,
