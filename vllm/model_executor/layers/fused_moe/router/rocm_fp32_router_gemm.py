@@ -1,6 +1,19 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-"""Low-token FP32 router GEMM for gfx950 and gfx90a."""
+"""Low-token FP32 router GEMM for gfx950 and gfx90a.
+
+The FP32 in the name is the ACCUMULATION AND OUTPUT domain, not the weight's: the
+weight may be bf16 or fp32, and a bf16 weight is widened to fp32 in the kernel, on
+the tile it loads (``tl.load(...).to(tl.float32)``). Widening per tile rather than
+once at load time is what keeps the router weight from being duplicated: an fp32
+copy of the (5120, 384) gate costs 7.5 MiB per layer per rank, 300 MiB per rank over
+40 layers, which is activation headroom the prefill cannot spare.
+
+bf16 is exact in fp32 (same exponent field), so widening changes no logit bit; a
+bf16 weight and its fp32 copy give bit-identical products here. fp16 would not: its
+denormal floor (~6e-8) and its 65 504 ceiling would round logits that separate
+experts at 1e-4.
+"""
 
 import torch
 
@@ -45,7 +58,11 @@ def _rocm_fp32_router_gemm_kernel(
             mask=offsets_m[:, None] < M,
             other=0.0,
         ).to(tl.float32)
-        router_weight = tl.load(router_weight_ptr + pid_n * K + offsets_k_block)
+        # Widened here, per tile, so the layer never has to hold an fp32 copy of
+        # the weight. A no-op when the weight already is fp32.
+        router_weight = tl.load(
+            router_weight_ptr + pid_n * K + offsets_k_block
+        ).to(tl.float32)
         partials += hidden_states * router_weight[None, :]
 
     accumulator = tl.sum(partials, axis=1)
@@ -136,8 +153,11 @@ def _validate_inputs(
         raise ValueError("hidden_states and router_weight must be 2D tensors")
     if hidden_states.dtype not in (torch.bfloat16, torch.float32):
         raise ValueError("hidden_states must have dtype bfloat16 or float32")
-    if router_weight.dtype != torch.float32:
-        raise ValueError("router_weight must have dtype float32")
+    # bf16 is the checkpoint dtype of this router; fp32 is what gfx950's tier 2 and
+    # the bf16x3 path hand over. Both are accepted because the kernel widens the
+    # tile it loads either way.
+    if router_weight.dtype not in (torch.bfloat16, torch.float32):
+        raise ValueError("router_weight must have dtype bfloat16 or float32")
     if hidden_states.device.type != "cuda" or router_weight.device.type != "cuda":
         raise ValueError("hidden_states and router_weight must be GPU tensors")
     if hidden_states.device != router_weight.device:
@@ -166,7 +186,11 @@ def rocm_fp32_router_gemm(
     hidden_states: torch.Tensor,
     router_weight: torch.Tensor,
 ) -> torch.Tensor:
-    """Compute ``hidden_states @ router_weight.T`` with FP32 accumulation."""
+    """Compute ``hidden_states @ router_weight.T`` with FP32 accumulation.
+
+    ``router_weight`` may be bf16 (used as-is, widened to fp32 in the kernel) or
+    fp32. The output is always fp32, whatever the input dtypes.
+    """
     _validate_inputs(hidden_states, router_weight)
     num_tokens = hidden_states.shape[0]
     hidden_size = hidden_states.shape[1]

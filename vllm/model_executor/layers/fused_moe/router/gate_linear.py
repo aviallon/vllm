@@ -28,8 +28,8 @@ class GateLinear(ReplicatedLinear):
     3. bf16x3 CuteDSL kernel (SM100, bf16 in, fp32 weight)
     4. ROCm bf16x3 router GEMM (gfx950, bf16 in, fp32 weight, fp32 out,
        M>=2048)
-    4b. ROCm low-M fp32 router GEMV (gfx90a/gfx950, bf16 in, fp32 weight copy
-       built at load time, fp32 out, M<=8, tuned shapes)
+    4b. ROCm low-M fp32 router GEMV (gfx90a/gfx950, bf16 in, bf16 weight widened
+       in-kernel, fp32 out, M<=8, tuned shapes)
     5. cuBLAS bf16×bf16→fp32 (SM90+ + bf16 weight + fp32 out_dtype)
     6. F.linear via ReplicatedLinear (ultimate fallback)
 
@@ -168,8 +168,6 @@ class GateLinear(ReplicatedLinear):
         self.allow_rocm_fp32_gemv_router_gemm = (
             self._rocm_fp32_gemv_weight_eligible and self.out_dtype == torch.float32
         )
-        # Built by process_weights_after_loading, not lazily in forward().
-        self.register_buffer("_rocm_fp32_gemm_weight", None, persistent=False)
         if self._rocm_fp32_gemv_weight_eligible:
             logger.info_once("Enabled ROCm FP32 router GEMV for bf16 router weights.")
 
@@ -191,7 +189,7 @@ class GateLinear(ReplicatedLinear):
         # Filled in by process_weights_after_loading. Not persistent: it is
         # derived from `weight` rather than loaded from a checkpoint.
         self.register_buffer("_bf16x3_weight", None, persistent=False)
-        if self._rocm_bf16x3_weight_eligible or self._rocm_fp32_gemv_weight_eligible:
+        if self._rocm_bf16x3_weight_eligible:
             # Safe to swap after create_weights() because
             # UnquantizedLinearMethod holds no per-layer state. Asserted
             # because the swap would silently drop quantization if a
@@ -314,19 +312,11 @@ class GateLinear(ReplicatedLinear):
         # Tier 4b: ROCm low-M fp32 router GEMV. Ahead of tier 5 because tier 5
         # returns unconditionally, and its hipBLASLt GEMM is what a decode step
         # pays for. The runtime num_tokens branch lives in a custom op so
-        # torch.compile cannot freeze it.
+        # torch.compile cannot freeze it. The kernel widens the bf16 weight on
+        # the tile it loads, so the checkpoint weight is handed over as-is.
         if self.allow_rocm_fp32_gemv_router_gemm and x.dtype == torch.bfloat16:
-            if self._rocm_fp32_gemm_weight is None:
-                logger.warning_once(
-                    "ROCm FP32 router GEMV is enabled for %s but its fp32 "
-                    "weight copy is missing; falling back to the fused mm.",
-                    self.prefix,
-                )
-            else:
-                output = torch.ops.vllm.rocm_fp32_gemv_router_dispatch(
-                    x, self.weight, self._rocm_fp32_gemm_weight
-                )
-                return self._return(output)
+            output = torch.ops.vllm.rocm_fp32_gemv_router_dispatch(x, self.weight)
+            return self._return(output)
 
         # Tier 5: cuBLAS bf16→fp32
         if self.allow_cublas_router_gemm and x.dtype == torch.bfloat16:
@@ -385,15 +375,9 @@ class _GateLinearMethod(UnquantizedLinearMethod):
                     layer.prefix,
                     exc,
                 )
-
-        # Tier 4b's kernel accumulates in fp32 and its weight load converts
-        # nothing, so the bf16 router weight is upcast here, once, instead of
-        # per step. bf16 -> fp32 is exact, so no value changes. Cost: twice the
-        # router weight per layer, replicated on every rank.
-        if layer.allow_rocm_fp32_gemv_router_gemm:
-            layer._rocm_fp32_gemm_weight = (
-                layer.weight.detach().to(torch.float32).contiguous()
-            )
+        # Tier 4b needs nothing here on purpose: it reads the checkpoint weight and
+        # widens each tile in the kernel, so there is no derived tensor to build, no
+        # buffer to register and no copy to keep in sync with a reloaded weight.
 
 
 _FP32_ROUTER_GEMM_MAX_TOKENS = GateLinear.FP32_MAX_TOKENS
@@ -410,14 +394,14 @@ def _bf16_mm_fp32(x: torch.Tensor, weight: torch.Tensor) -> torch.Tensor:
 def rocm_fp32_gemv_router_dispatch_impl(
     x: torch.Tensor,
     weight: torch.Tensor,
-    gemm_weight: torch.Tensor,
 ) -> torch.Tensor:
     """Run the low-M fp32 router GEMV, or hand back to the fused mm.
 
-    ``gemm_weight`` is the fp32 copy of ``weight`` built at load time. This has
-    to be a custom op because our torch.compile integration drops all Dynamo
-    guards, so a plain Python branch on num_tokens would be frozen at first
-    trace and a grown batch would keep the kernel past its 32-token cap.
+    ``weight`` is the checkpoint tensor, bf16; the kernel widens each tile it loads,
+    so nothing is duplicated per rank. This has to be a custom op because our
+    torch.compile integration drops all Dynamo guards, so a plain Python branch on
+    num_tokens would be frozen at first trace and a grown batch would keep the kernel
+    past its 32-token cap.
     """
     from vllm.model_executor.layers.fused_moe.router.rocm_fp32_router_gemm import (  # noqa: E501
         can_use_rocm_fp32_router_gemm,
@@ -426,16 +410,15 @@ def rocm_fp32_gemv_router_dispatch_impl(
 
     x = x.contiguous()
     if x.shape[0] <= GateLinear.ROCM_FP32_GEMV_MAX_TOKENS and (
-        can_use_rocm_fp32_router_gemm(x, gemm_weight)
+        can_use_rocm_fp32_router_gemm(x, weight)
     ):
-        return rocm_fp32_router_gemm(x, gemm_weight)
+        return rocm_fp32_router_gemm(x, weight)
     return _bf16_mm_fp32(x, weight)
 
 
 def rocm_fp32_gemv_router_dispatch_fake(
     x: torch.Tensor,
     weight: torch.Tensor,
-    gemm_weight: torch.Tensor,
 ) -> torch.Tensor:
     return x.new_empty((x.shape[0], weight.shape[0]), dtype=torch.float32)
 

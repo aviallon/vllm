@@ -26,6 +26,14 @@ SHAPES = [
 MAX_TOKENS = 32
 ATOL = 5e-4
 RTOL = 0.0
+# The bf16-weight cases get half the fp32-weight tolerance, and can afford it: a
+# bf16 weight widened to fp32 is exact and a bf16 x bf16 product is exact in fp32
+# (8-bit mantissas, 16-bit product), so the ONLY difference from the reference is the
+# order of 5120 fp32 additions. Measured under the Triton interpreter on the real
+# shape (4 seeds x M in {1, 8}, |logit| <= 266): max abs error 1.45e-4, i.e. ~4.7 fp32
+# ulp at that magnitude. 2.5e-4 is 8 ulp -- ~1.7x the measurement -- and still
+# tighter than the 5e-4 the fp32-weight cases need, where every product rounds.
+BF16_WEIGHT_ATOL = 2.5e-4
 
 
 def _on_router_gemm_platform() -> bool:
@@ -74,6 +82,38 @@ def test_rocm_fp32_router_gemm_matches_reference(
     assert output.dtype == torch.float32
     assert output.device == x.device
     torch.testing.assert_close(output, expected, atol=ATOL, rtol=RTOL)
+
+
+@pytest.mark.parametrize("num_tokens", [1, 8])
+@pytest.mark.parametrize(("hidden_size", "num_experts"), SHAPES)
+@torch.inference_mode()
+def test_bf16_weight_matches_the_fused_mm(
+    num_tokens: int, hidden_size: int, num_experts: int
+) -> None:
+    """The shipped path: the kernel reads the checkpoint's bf16 weight as-is.
+
+    No fp32 copy exists any more, so this is the comparison that decides the tier: the
+    same bf16 weight, one GEMM (tier 5, ``torch.mm(x, W.T, out_dtype=fp32)``) versus
+    the kernel widening each tile it loads. Expert selection is asserted too, because
+    logits that moved by more than the tolerance would change which experts run.
+    """
+    torch.manual_seed(41 + num_tokens + hidden_size + num_experts)
+    device = torch.device("cuda")
+    x = torch.randn(num_tokens, hidden_size, dtype=torch.bfloat16, device=device)
+    weight = torch.randn(num_experts, hidden_size, dtype=torch.bfloat16, device=device)
+
+    output = rocm_fp32_router_gemm(x, weight)
+    expected = torch.mm(x, weight.T, out_dtype=torch.float32)
+
+    assert output.shape == (num_tokens, num_experts)
+    assert output.dtype == torch.float32
+    torch.testing.assert_close(
+        output, expected, atol=BF16_WEIGHT_ATOL, rtol=RTOL
+    )
+    top_k = 2 if (hidden_size, num_experts) == (4096, 8) else 8
+    assert torch.equal(
+        output.topk(top_k, dim=-1).indices, expected.topk(top_k, dim=-1).indices
+    )
 
 
 @pytest.mark.parametrize("num_tokens", [1, 4, 16, 24, 32])
@@ -134,8 +174,8 @@ def test_rocm_fp32_router_gemm_rejects_invalid_inputs() -> None:
         wide_x = torch.randn(4, hidden_size * 2, dtype=torch.bfloat16, device=device)
         rocm_fp32_router_gemm(wide_x[:, ::2], weight)
 
-    with pytest.raises(ValueError, match="float32"):
-        rocm_fp32_router_gemm(x, weight.to(torch.bfloat16))
+    with pytest.raises(ValueError, match="bfloat16 or float32"):
+        rocm_fp32_router_gemm(x, weight.to(torch.float16))
 
     with pytest.raises(ValueError, match="bfloat16 or float32"):
         rocm_fp32_router_gemm(x.to(torch.float16), weight)

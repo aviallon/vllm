@@ -7,9 +7,9 @@ experts, bf16 weight, fp32 logits, M in 1..8. Nothing claimed that shape on
 gfx90a, so every decode step paid the hipBLASLt GEMM of tier 5 for it.
 
 What a CPU-less box can still decide, and what these tests decide: the
-shape/dtype/arch eligibility, that the fp32 weight copy is built once at load
-time and is the tensor the kernel receives, that every bypass hands back to the
-fused mm, and that the launch config tiles K exactly.
+shape/dtype/arch eligibility, that NO fp32 copy of the router weight exists (the kernel
+widens each tile it loads, and the tensor it receives is the checkpoint weight), that
+every bypass hands back to the fused mm, and that the launch config tiles K exactly.
 
 What they do NOT decide: the kernel's arithmetic. It is substituted below, so
 `tests/kernels/test_rocm_fp32_router_gemm.py` (on device) and
@@ -28,6 +28,7 @@ from vllm.model_executor.layers.fused_moe.router import (
 )
 from vllm.model_executor.layers.fused_moe.router.gate_linear import (
     GateLinear,
+    _GateLinearMethod,
     rocm_fp32_gemv_router_dispatch_impl,
 )
 
@@ -207,30 +208,77 @@ def test_tier_4b_is_checked_before_tier_5(monkeypatch) -> None:
 
 
 # ---------------------------------------------------------------------------
-# The fp32 weight copy: built at load time, exact, reused
+# No fp32 copy of the router weight: it is the checkpoint tensor, widened per tile
 # ---------------------------------------------------------------------------
-def test_weight_copy_is_built_by_the_load_hook(monkeypatch) -> None:
-    gate = _make_gate(monkeypatch)
-    # Registered up front but still None, so named_buffers() skips it.
-    assert gate._rocm_fp32_gemm_weight is None
-    assert "_rocm_fp32_gemm_weight" in gate._buffers
+@pytest.mark.parametrize("out_dtype", [torch.float32, torch.bfloat16])
+def test_the_layer_holds_no_fp32_tensor_derived_from_the_weight(
+    monkeypatch, out_dtype
+) -> None:
+    """The 297 MiB per rank the fp32 copy cost is gone, on and off the tier.
 
+    The copy was activation headroom: it is what the prefill OOMed on. A regression
+    here is not a style issue, so this asserts the absence of ANY floating-point
+    fp32 buffer or parameter on the layer, not just the name that used to carry it.
+    """
+    gate = _make_gate(monkeypatch, out_dtype=out_dtype)
     _load_weights(gate)
+    # The hook is run again, unbound: on this arm the layer keeps the base
+    # quant_method (tier 4b needs no load-time work), so the method that used to
+    # build the copy would otherwise be dead code here and the check vacuous.
+    _GateLinearMethod().process_weights_after_loading(gate)
 
-    assert gate._rocm_fp32_gemm_weight is not None
-    assert gate._rocm_fp32_gemm_weight.dtype == torch.float32
-    # The checkpoint weight keeps its dtype: the copy is what the kernel reads,
-    # and every other tier still sees bf16.
     assert gate.weight.dtype == torch.bfloat16
-    # bf16 -> fp32 is exact, so the upcast changes no logit value.
-    assert torch.equal(gate._rocm_fp32_gemm_weight, gate.weight.data.float())
+    assert not hasattr(gate, "_rocm_fp32_gemm_weight")
+    assert "_rocm_fp32_gemm_weight" not in gate._buffers
+    fp32_tensors = [
+        name
+        for name, tensor in list(vars(gate).items())
+        + list(gate.named_buffers())
+        + list(gate.named_parameters())
+        if isinstance(tensor, torch.Tensor)
+        and tensor.is_floating_point()
+        and tensor.dtype == torch.float32
+    ]
+    # Plain attributes too, not only registered tensors: the copy was one, and a
+    # register_buffer() would be the tempting way to bring it back.
+    assert not fp32_tensors, f"fp32 tensor(s) kept on the gate: {fp32_tensors}"
 
 
-def test_no_weight_copy_when_the_tier_is_off(monkeypatch) -> None:
-    """An ineligible tier must not allocate a copy nobody reads."""
-    gate = _make_gate(monkeypatch, out_dtype=torch.bfloat16)
-    _load_weights(gate)
-    assert gate._rocm_fp32_gemm_weight is None
+def test_the_kernel_widens_the_weight_tile_it_loads() -> None:
+    """The conversion lives in the kernel, on the tile, not in a load-time copy.
+
+    This is a CONTRACT check, not a value check, and the honest reason is worth
+    writing down: Triton promotes ``bf16 * fp32`` to fp32, so removing this cast
+    changes no result here (measured under the interpreter: identical errors with and
+    without it) while the activation tile is already widened. It is asserted anyway
+    because the clause the tier is built on is "the weight is widened where it is
+    read" -- and the day the activation cast moves, this is the cast that keeps the
+    multiply out of bf16.
+    """
+    source = inspect.getsource(kernel_mod._rocm_fp32_router_gemm_kernel)
+    anchor = source.rfind("router_weight_ptr")
+    assert anchor != -1, "the kernel no longer loads router_weight_ptr under that name"
+    window = source[anchor : anchor + 200]
+    assert ".to(tl.float32)" in window, (
+        "the weight tile is loaded without .to(tl.float32): the tier's contract is "
+        "that the bf16 weight is widened in the kernel, on the tile"
+    )
+
+
+def test_gate_linear_never_builds_an_fp32_weight_copy() -> None:
+    """Source-level gate: the duplicate cannot come back without failing here.
+
+    The behavioural test above would still pass if the copy were built and then
+    dropped; this one refuses the code that would build it.
+    """
+    source = inspect.getsource(gate_linear_mod)
+    assert "_rocm_fp32_gemm_weight" not in source
+    method = inspect.getsource(_GateLinearMethod.process_weights_after_loading)
+    for cast in (".float()", ".to(torch.float32)"):
+        assert cast not in method, (
+            f"the load hook casts a weight with {cast}; tier 4b widens its tiles in the "
+            "kernel, and a load-time copy is the 297 MiB/rank the prefill cannot spare"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -242,7 +290,7 @@ def _install_kernel_stub(monkeypatch, *, can_use: bool = True):
 
     def _stub(x: torch.Tensor, weight: torch.Tensor) -> torch.Tensor:
         calls.append({"m": x.shape[0], "weight": weight})
-        return F.linear(x.float(), weight)
+        return F.linear(x.float(), weight.float())
 
     monkeypatch.setattr(kernel_mod, "rocm_fp32_router_gemm", _stub)
     monkeypatch.setattr(
@@ -278,15 +326,16 @@ def test_forward_takes_the_gemv_at_the_real_shapes(monkeypatch, num_tokens) -> N
     assert output.dtype == torch.float32
     assert not fallback, "tier 5 must not be reached for a covered shape"
     assert len(calls) == 1
-    # The tensor the kernel receives is the load-time copy, not a fresh cast.
-    assert calls[0]["weight"] is gate._rocm_fp32_gemm_weight
+    # The tensor the kernel receives is the checkpoint weight itself, not a copy.
+    assert calls[0]["weight"] is gate.weight
     torch.testing.assert_close(output, _reference(x, gate.weight), atol=0.0, rtol=0.0)
 
 
-def test_forward_reuses_one_copy_for_every_step(monkeypatch) -> None:
-    """No per-step conversion: the same buffer object reaches the kernel."""
+def test_forward_passes_the_same_weight_object_for_every_step(monkeypatch) -> None:
+    """No per-step conversion and no renamed copy: one tensor, used three times."""
     gate = _make_gate(monkeypatch)
     calls = _install_kernel_stub(monkeypatch)
+    _install_fallback(monkeypatch)
     _load_weights(gate)
 
     seen = []
@@ -294,7 +343,7 @@ def test_forward_reuses_one_copy_for_every_step(monkeypatch) -> None:
         gate(torch.randn(4, DSV41_HIDDEN, dtype=torch.bfloat16))
         seen.append(id(calls[-1]["weight"]))
     assert len(set(seen)) == 1
-    assert seen[0] == id(gate._rocm_fp32_gemm_weight)
+    assert seen[0] == id(gate.weight)
 
 
 def test_forward_falls_back_for_an_uncovered_shape(monkeypatch) -> None:
@@ -321,7 +370,7 @@ def test_dispatch_falls_back_past_the_token_cap(monkeypatch) -> None:
 
     x = torch.randn(9, DSV41_HIDDEN, dtype=torch.bfloat16)
     w = torch.randn(DSV41_EXPERTS, DSV41_HIDDEN, dtype=torch.bfloat16)
-    out = rocm_fp32_gemv_router_dispatch_impl(x, w, w.float())
+    out = rocm_fp32_gemv_router_dispatch_impl(x, w)
 
     assert fallback == [9]
     assert not calls
@@ -341,7 +390,7 @@ def test_dispatch_falls_back_when_the_kernel_rejects(monkeypatch) -> None:
 
     x = torch.randn(1, DSV41_HIDDEN, dtype=torch.bfloat16)
     w = torch.randn(DSV41_EXPERTS, DSV41_HIDDEN, dtype=torch.bfloat16)
-    out = rocm_fp32_gemv_router_dispatch_impl(x, w, w.float())
+    out = rocm_fp32_gemv_router_dispatch_impl(x, w)
 
     assert fallback == [1]
     assert not kernel_calls
@@ -353,6 +402,6 @@ def test_dispatch_op_is_registered() -> None:
     assert hasattr(torch.ops.vllm, "rocm_fp32_gemv_router_dispatch")
     x = torch.zeros(4, DSV41_HIDDEN, dtype=torch.bfloat16, device="meta")
     w = torch.zeros(DSV41_EXPERTS, DSV41_HIDDEN, dtype=torch.bfloat16, device="meta")
-    out = torch.ops.vllm.rocm_fp32_gemv_router_dispatch(x, w, w.float())
+    out = torch.ops.vllm.rocm_fp32_gemv_router_dispatch(x, w)
     assert out.shape == (4, DSV41_EXPERTS)
     assert out.dtype == torch.float32

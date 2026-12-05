@@ -48,40 +48,44 @@ _SCRIPT = textwrap.dedent(
     spec.loader.exec_module(module)
 
     def reference(x, weight):
-        return torch.nn.functional.linear(x.float(), weight)
+        # fp32 math on both operands: exact for a bf16 weight (bf16 is a subset of
+        # fp32) and exact products for bf16 x bf16, so what is left is the order of
+        # the accumulation -- the only thing the kernel can differ by.
+        return torch.nn.functional.linear(x.float(), weight.float())
 
     worst = 0.0
     assert hasattr(  # noqa: S101
         module._rocm_fp32_router_gemm_kernel, "__getitem__"
     ), "the kernel is not a Triton jit function: vLLM fell back to its placeholder"
-    for num_tokens in (1, 2, 5, 8):
-        torch.manual_seed(1012 + num_tokens)
-        x = torch.randn(num_tokens, {hidden}, dtype=torch.bfloat16)
-        weight = torch.randn({experts}, {hidden}, dtype=torch.float32)
-        out = torch.empty(num_tokens, {experts}, dtype=torch.float32)
+    # (weight dtype, tolerance): 5e-4 for fp32 weights, where every product rounds;
+    # 2.5e-4 for the shipped bf16 weight, where they are exact in fp32.
+    for weight_dtype, tolerance in ((torch.float32, 5e-4), (torch.bfloat16, 2.5e-4)):
+        for num_tokens in (1, 2, 5, 8):
+            torch.manual_seed(1012 + num_tokens)
+            x = torch.randn(num_tokens, {hidden}, dtype=torch.bfloat16)
+            weight = torch.randn({experts}, {hidden}, dtype=weight_dtype)
+            out = torch.empty(num_tokens, {experts}, dtype=torch.float32)
 
-        block_m, block_k, num_warps = module._launch_config(
-            {hidden}, {experts}, num_tokens
-        )
-        grid = (triton.cdiv(num_tokens, block_m) * {experts},)
-        module._rocm_fp32_router_gemm_kernel[grid](            x,
-            weight,
-            out,
-            M=num_tokens,
-            K={hidden},
-            N={experts},
-            BLOCK_M=block_m,
-            BLOCK_K=block_k,
-            num_warps=num_warps,
-            num_stages=1,
-        )
-        expected = reference(x, weight)
-        assert out.shape == expected.shape, (out.shape, expected.shape)
-        error = (out - expected).abs().max().item()
-        # fp32 accumulation order differs from the reference's; 5e-4 is the
-        # tolerance the on-device test uses for the same reason.
-        assert error < 5e-4, (num_tokens, error)
-        worst = max(worst, error)
+            block_m, block_k, num_warps = module._launch_config(
+                {hidden}, {experts}, num_tokens
+            )
+            grid = (triton.cdiv(num_tokens, block_m) * {experts},)
+            module._rocm_fp32_router_gemm_kernel[grid](            x,
+                weight,
+                out,
+                M=num_tokens,
+                K={hidden},
+                N={experts},
+                BLOCK_M=block_m,
+                BLOCK_K=block_k,
+                num_warps=num_warps,
+                num_stages=1,
+            )
+            expected = reference(x, weight)
+            assert out.shape == expected.shape, (out.shape, expected.shape)
+            error = (out - expected).abs().max().item()
+            assert error < tolerance, (weight_dtype, num_tokens, error, tolerance)
+            worst = max(worst, error)
     print(f"interpreter max abs error {{worst:.3e}}")
     """
 )
