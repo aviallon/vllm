@@ -237,6 +237,18 @@ _QUANT_CONFIG = (
     Path(__file__).resolve().parents[2] / "vllm/models/deepseek_v41/quant_config.py"
 )
 
+# Every entry of the shipped table, spelled out: a kind silently dropped from it
+# would take its layer back to the emulation with nothing to notice.
+_ALL_KINDS = {
+    "wo_a",
+    "wo_b",
+    "wq_b",
+    "fused_wqa_wkv",
+    "indexer_wq_b",
+    "shared_up",
+    "shared_down",
+}
+
 
 def _dense_int8_patterns() -> dict[str, str]:
     """The selection table, read from the source as a literal.
@@ -267,37 +279,38 @@ def _dense_int8_patterns() -> dict[str, str]:
         ("model.layers.0.self_attn.wo_a", "wo_a"),
         ("model.layers.0.self_attn.wo_b", "wo_b"),
         ("model.layers.0.self_attn.wq_b", "wq_b"),
+        # The fused q-lora/KV projection and the indexer's own `wq_b`: the last
+        # two MXFP8 compute sites, both 2-D `LinearBase` weights consumed by
+        # `LinearBase.apply`, so both are plain table entries.
+        ("model.layers.0.self_attn.fused_wqa_wkv", "fused_wqa_wkv"),
+        ("model.layers.0.self_attn.indexer.wq_b", "indexer_wq_b"),
         ("model.layers.7.ffn.shared_experts.gate_up_proj", "shared_up"),
         ("model.layers.7.ffn.shared_experts.down_proj", "shared_down"),
-        # Out of scope, and the reason the patterns are anchored on `self_attn.`:
-        # the indexer owns its own `wq_b`.
-        ("model.layers.0.self_attn.indexer.wq_b", None),
+        # Out of scope: the Engram keeps the checkpoint path by decision, and its
+        # activation is MXFP8 too, so it would need the gather changed rather
+        # than a pattern. This case is the guard-rail that keeps it out.
+        ("model.layers.1.engram.wkv", None),
+        ("model.layers.1.engram.embed", None),
         ("model.layers.0.self_attn.indexer.weights_proj", None),
-        ("model.layers.0.self_attn.fused_wqa_wkv", None),
         ("model.layers.0.self_attn.q_norm", None),
         ("model.layers.0.ffn.experts", None),
         ("model.layers.0.ffn.gate", None),
         ("model.layers.0.self_attn.wo_a_kv_only", None),
     ],
 )
-def test_the_selection_covers_exactly_the_five_dense_linears(
+def test_the_selection_covers_exactly_the_dense_linears(
     prefix: str, expected: str | None
 ) -> None:
-    """The A/B switch must pick the five GEMMs and nothing else."""
+    """The table must pick the MXFP8 GEMMs and nothing else."""
     patterns = _dense_int8_patterns()
     hits = [kind for kind, pattern in patterns.items() if re.search(pattern, prefix)]
     assert (hits[0] if hits else None) == expected, f"{prefix} -> {hits}"
     assert len(hits) <= 1, f"{prefix} matched several targets: {hits}"
 
 
-def test_the_selection_table_names_the_five_profile_gemms() -> None:
-    assert sorted(_dense_int8_patterns()) == [
-        "shared_down",
-        "shared_up",
-        "wo_a",
-        "wo_b",
-        "wq_b",
-    ]
+def test_the_selection_table_names_every_profile_gemm() -> None:
+    """Seven entries: the five denses, plus the last two MXFP8 compute sites."""
+    assert sorted(_dense_int8_patterns()) == sorted(_ALL_KINDS)
 
 
 def _shipped_selection_functions():
@@ -367,21 +380,73 @@ def _shipped_selection_functions():
 @pytest.mark.parametrize(
     ("env_value", "expected"),
     [
-        ("", set()),
+        # Empty is the compiled default: the service runs INT8 with no variable
+        # set. `none` is the opt-out, and the only way back to the emulation.
+        ("", _ALL_KINDS),
+        ("all", _ALL_KINDS),
+        ("1", _ALL_KINDS),
         ("0", set()),
         ("off", set()),
         ("none", set()),
         ("false", set()),
-        ("all", {"wo_a", "wo_b", "wq_b", "shared_up", "shared_down"}),
-        ("1", {"wo_a", "wo_b", "wq_b", "shared_up", "shared_down"}),
         ("wo_a", {"wo_a"}),
         ("wo_a,shared_up", {"wo_a", "shared_up"}),
+        ("fused_wqa_wkv,indexer_wq_b", {"fused_wqa_wkv", "indexer_wq_b"}),
         (" WO_B , shared_down ", {"wo_b", "shared_down"}),
     ],
 )
 def test_the_switch_parses(env_value: str, expected: set[str]) -> None:
     module = _shipped_selection_functions()(env_value)
     assert module["requested_dense_int8_kinds"]() == frozenset(expected)
+
+
+def test_int8_is_selected_with_no_variable_set_at_all() -> None:
+    """The default must be compiled, not injected by the environment reader.
+
+    Two halves, and both are load-bearing. First, the environment layer must
+    keep handing over an *empty* string when the variable is unset -- defaulting
+    it to `all` there would make the served path depend on a value the chart
+    happens to set, and an image that omits it would quietly run the emulation
+    again. Second, the empty string must select every pattern.
+    """
+    envs_source = (Path(__file__).resolve().parents[2] / "vllm/envs.py").read_text()
+    assert 'os.getenv("VLLM_DSV41_INT8_DENSE", "")' in envs_source, (
+        "the INT8 default moved into the environment reader: the served path is "
+        "no longer decided by the code"
+    )
+
+    module = _shipped_selection_functions()("")
+    assert module["requested_dense_int8_kinds"]() == frozenset(_ALL_KINDS)
+    for prefix, kind in [
+        ("model.layers.0.self_attn.wo_a", "wo_a"),
+        ("model.layers.0.self_attn.wo_b", "wo_b"),
+        ("model.layers.0.self_attn.wq_b", "wq_b"),
+        ("model.layers.0.self_attn.fused_wqa_wkv", "fused_wqa_wkv"),
+        ("model.layers.0.self_attn.indexer.wq_b", "indexer_wq_b"),
+        ("model.layers.7.ffn.shared_experts.gate_up_proj", "shared_up"),
+        ("model.layers.7.ffn.shared_experts.down_proj", "shared_down"),
+    ]:
+        assert module["dense_int8_selected"](prefix), (
+            f"{kind} is not requantized when no variable is set"
+        )
+    # The Engram is out of the ray by decision, default or not.
+    assert not module["dense_int8_selected"]("model.layers.1.engram.wkv")
+
+    # And `none` still turns every one of them off.
+    opted_out = _shipped_selection_functions()("none")
+    assert opted_out["requested_dense_int8_kinds"]() == frozenset()
+    assert not any(
+        opted_out["dense_int8_selected"](prefix)
+        for prefix in [
+            "model.layers.0.self_attn.wo_a",
+            "model.layers.0.self_attn.wo_b",
+            "model.layers.0.self_attn.wq_b",
+            "model.layers.0.self_attn.fused_wqa_wkv",
+            "model.layers.0.self_attn.indexer.wq_b",
+            "model.layers.7.ffn.shared_experts.gate_up_proj",
+            "model.layers.7.ffn.shared_experts.down_proj",
+        ]
+    )
 
 
 @pytest.mark.parametrize("env_value", ["wo_a,bogus", "all,wo_a", "1,wo_b", "wq"])
@@ -401,9 +466,9 @@ def test_the_dispatch_consults_the_switch() -> None:
     looks wired and does nothing.
     """
     for env_value, selected in [
-        ("", set()),
+        ("", _ALL_KINDS),
         ("none", set()),
-        ("all", {"wo_a", "wo_b", "wq_b", "shared_up", "shared_down"}),
+        ("all", _ALL_KINDS),
         ("wq_b", {"wq_b"}),
     ]:
         module = _shipped_selection_functions()(env_value)
@@ -413,6 +478,8 @@ def test_the_dispatch_consults_the_switch() -> None:
                 ("model.layers.0.self_attn.wo_a", "wo_a"),
                 ("model.layers.0.self_attn.wo_b", "wo_b"),
                 ("model.layers.0.self_attn.wq_b", "wq_b"),
+                ("model.layers.0.self_attn.fused_wqa_wkv", "fused_wqa_wkv"),
+                ("model.layers.0.self_attn.indexer.wq_b", "indexer_wq_b"),
                 ("model.layers.7.ffn.shared_experts.gate_up_proj", "shared_up"),
                 ("model.layers.7.ffn.shared_experts.down_proj", "shared_down"),
             ]
@@ -429,4 +496,45 @@ def test_the_quant_config_dispatches_through_the_switch() -> None:
     )
     assert "if dense_int8_kind(prefix) is not None:" not in source, (
         "the INT8 dispatch is keyed on the pattern alone: the switch is inert"
+    )
+
+
+def test_the_requant_log_line_passes_a_hashable_argument() -> None:
+    """`info_once` is lru_cache'd: a list there kills the engine at construction.
+
+    `_print_info_once` (`vllm/logger.py`) is `@lru_cache`, so every positional
+    argument is hashed. Printing the selected kinds with `sorted(...)` hands it a
+    list and raises `TypeError: unhashable type: 'list'` -- on the FIRST call,
+    which happens while the model is being built, so no weight is ever loaded.
+    This shipped once (`justai105`) and cost a window; the `tuple(...)` form is
+    the fix.
+    """
+    unhashable = (ast.List, ast.Dict, ast.Set, ast.ListComp, ast.DictComp, ast.SetComp)
+    returns_unhashable = {"sorted", "list", "set", "dict", "map", "filter"}
+
+    def is_unhashable(node: ast.expr) -> bool:
+        if isinstance(node, unhashable):
+            return True
+        return (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id in returns_unhashable
+        )
+
+    offenders = []
+    for node in ast.walk(ast.parse(_QUANT_CONFIG.read_text())):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        name = func.attr if isinstance(func, ast.Attribute) else None
+        if name not in ("info_once", "warning_once", "debug_once"):
+            continue
+        offenders += [
+            f"line {node.lineno}: {name}({ast.unparse(arg)})"
+            for arg in node.args
+            if is_unhashable(arg)
+        ]
+    assert not offenders, (
+        "an unhashable argument reaches an lru_cache'd *_once logger: "
+        + "; ".join(offenders)
     )

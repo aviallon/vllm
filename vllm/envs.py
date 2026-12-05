@@ -1442,11 +1442,15 @@ environment_variables: dict[str, Callable[[], Any]] = {
         os.getenv("VLLM_ROCM_INDEXER_PREFILL_LOGITS_MB", "256")
     ),
     # Which DeepSeek-V4.1 dense linears are requantized from the checkpoint's
-    # FP8/MXFP8 to INT8 at load time. `all` (or `1`) selects the five the decode
-    # profile puts in the hot loop; a comma-separated subset of
-    # wo_a,wo_b,wq_b,shared_up,shared_down selects those. Empty means disabled,
-    # i.e. the checkpoint's own path. This is the A/B switch: no image changes,
-    # so the two arms differ by this variable and nothing else. Default: empty
+    # FP8/MXFP8 to INT8 at load time. Empty (the default) selects all of them,
+    # because the requant is the compiled default -- the empty string means "no
+    # preference", not "disabled", and the mapping lives in the model's
+    # quant_config, not here. `none` (or `0`/`off`/`false`) is the explicit
+    # opt-out, i.e. the checkpoint's own path; `all` (or `1`) says the same thing
+    # as empty; a comma-separated subset of
+    # wo_a,wo_b,wq_b,fused_wqa_wkv,indexer_wq_b,shared_up,shared_down selects
+    # those. This is the A/B switch: no image changes, so the two arms differ by
+    # this variable and nothing else. Default: empty
     "VLLM_DSV41_INT8_DENSE": lambda: os.getenv("VLLM_DSV41_INT8_DENSE", ""),
     # MoE sorting dispatch policy for AITER fused MoE kernels.
     #   0 = auto (default): single-pass for small batches, multi-pass

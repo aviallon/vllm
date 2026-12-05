@@ -45,12 +45,28 @@ if TYPE_CHECKING:
 # weights that gfx90a has no unit for; INT8 it does
 # (`v_mfma_i32_16x16x16i8`), and the GEMM is bound by the bytes it reads.
 #
-# The patterns are anchored on `self_attn.` on purpose: the indexer owns its own
-# `wq_b` (`<...>.self_attn.indexer.wq_b`), and it is not part of this selection.
+# This table is the whole of the MXFP8 compute path on gfx90a: a layer left out
+# of it keeps the checkpoint method (`ModelOptLinearMethod` ->
+# `EmulationMxfp8LinearKernel`), which dequantizes its weight to bf16 at load, so
+# the step reads twice the checkpoint's bytes for a GEMM with no fp8 unit to run
+# on. The requant buys back that emulation, not a smaller format: per-channel
+# INT8 with a bf16 scale is 8.125 bits/param against the checkpoint's 8.00.
+#
+# The patterns stay anchored on `self_attn.` (and on `shared_experts.`) so that
+# each names exactly one layer: the indexer owns its own `wq_b`
+# (`<...>.self_attn.indexer.wq_b`), which is a separate entry below rather than a
+# looser `wq_b` pattern.
+#
+# Deliberately absent: `engram.wkv`. It is the one remaining MXFP8 GEMM whose
+# *activation* is also MXFP8 (built by the gather, `EngramBatch.wkv_input`), so
+# taking it would mean changing the gather's output format, not adding a pattern.
+# It is excluded by decision, not by impossibility.
 _DENSE_INT8_PATTERNS: dict[str, str] = {
     "wo_a": r"(?:^|\.)self_attn\.wo_a$",
     "wo_b": r"(?:^|\.)self_attn\.wo_b$",
     "wq_b": r"(?:^|\.)self_attn\.wq_b$",
+    "fused_wqa_wkv": r"(?:^|\.)self_attn\.fused_wqa_wkv$",
+    "indexer_wq_b": r"(?:^|\.)self_attn\.indexer\.wq_b$",
     "shared_up": r"(?:^|\.)shared_experts\.gate_up_proj$",
     "shared_down": r"(?:^|\.)shared_experts\.down_proj$",
 }
@@ -78,14 +94,24 @@ def dense_int8_selected(prefix: str) -> bool:
 def requested_dense_int8_kinds() -> frozenset[str]:
     """Which dense linears `VLLM_DSV41_INT8_DENSE` selects.
 
-    This is the A/B switch, and it deliberately lives in the environment rather
-    than in the flags: the two arms then run the same image and differ by this
-    variable alone. Unknown values raise, because a typo that silently serves
-    the checkpoint path would read as "the requant changed nothing".
+    **INT8 is the compiled default: nothing requested selects every pattern.**
+    Defaulting the environment variable to `all` instead would leave the served
+    path dependent on a value someone else sets, so an image whose chart omits
+    it would silently run the emulation again. The empty string therefore means
+    "no preference" here, and `none` (or `0`/`off`/`false`) is the explicit
+    opt-out.
+
+    What the variable is for is the A/B: it deliberately lives in the
+    environment rather than in the flags, so the two arms run the same image and
+    differ by this variable alone. Unknown values raise, because a typo that
+    silently serves the checkpoint path would read as "the requant changed
+    nothing".
     """
     raw = envs.VLLM_DSV41_INT8_DENSE
     tokens = {token.strip().lower() for token in raw.split(",") if token.strip()}
-    if not tokens or tokens <= _DENSE_INT8_OFF:
+    if not tokens:
+        return frozenset(_DENSE_INT8_PATTERNS)
+    if tokens <= _DENSE_INT8_OFF:
         return frozenset()
     if tokens & _DENSE_INT8_ALL:
         if len(tokens) > 1:
@@ -331,7 +357,9 @@ class DeepseekV4FP8Config(Fp8Config):
                     )
                 logger.info_once(
                     "DeepSeek-V4.1 dense INT8 requant enabled for %s",
-                    sorted(requested_dense_int8_kinds()),
+                    # `info_once` is lru_cache'd, so this argument is hashed: a list
+                    # raises TypeError while the model is being constructed.
+                    tuple(sorted(requested_dense_int8_kinds())),
                 )
                 logger.debug("%s: dense INT8 requant", prefix)
                 int8_method = Int8PtpcOnlineLinearMethod()
