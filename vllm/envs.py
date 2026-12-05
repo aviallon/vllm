@@ -157,6 +157,7 @@ if TYPE_CHECKING:
     VLLM_ROCM_USE_AITER_MOE_A4W4_DSV4: bool | None = None
     VLLM_ROCM_INDEXER_PREFILL_TOPK: bool = True
     VLLM_ROCM_INDEXER_PREFILL_LOGITS_MB: int = 256
+    VLLM_DSV41_INT8_DENSE: str = ""
     VLLM_ROCM_USE_AITER_MOE_SITUV2: Literal["auto", "a4w4", "a8w4", "a16w4"] = "auto"
     VLLM_ROCM_USE_AITER_NATIVE_MOE: bool = False
     VLLM_ROCM_USE_AITER_RMSNORM: bool = True
@@ -1440,6 +1441,13 @@ environment_variables: dict[str, Callable[[], Any]] = {
     "VLLM_ROCM_INDEXER_PREFILL_LOGITS_MB": lambda: int(
         os.getenv("VLLM_ROCM_INDEXER_PREFILL_LOGITS_MB", "256")
     ),
+    # Which DeepSeek-V4.1 dense linears are requantized from the checkpoint's
+    # FP8/MXFP8 to INT8 at load time. `all` (or `1`) selects the five the decode
+    # profile puts in the hot loop; a comma-separated subset of
+    # wo_a,wo_b,wq_b,shared_up,shared_down selects those. Empty means disabled,
+    # i.e. the checkpoint's own path. This is the A/B switch: no image changes,
+    # so the two arms differ by this variable and nothing else. Default: empty
+    "VLLM_DSV41_INT8_DENSE": lambda: os.getenv("VLLM_DSV41_INT8_DENSE", ""),
     # MoE sorting dispatch policy for AITER fused MoE kernels.
     #   0 = auto (default): single-pass for small batches, multi-pass
     #       for large batches
