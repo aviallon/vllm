@@ -551,6 +551,20 @@ class ParallelConfig:
                 "numa_bind_nodes and numa_bind_cpus require numa_bind=True."
             )
 
+        if self.numa_bind and self.numa_bind_nodes is not None:
+            expected = self.numa_bind_entries_expected
+            if expected is not None and len(self.numa_bind_nodes) != expected:
+                raise ValueError(
+                    f"numa_bind_nodes has {len(self.numa_bind_nodes)} entries but "
+                    f"this launch has {expected} local rank(s) "
+                    f"(tp {self.tensor_parallel_size} x pp "
+                    f"{self.pipeline_parallel_size} x dp_local "
+                    f"{max(self.data_parallel_size_local, 1)}), which is what the "
+                    "list is indexed by. One entry per rank, e.g. "
+                    "`--numa-bind-nodes 0,0,0,0,1,1,1,1` for 8 ranks over two "
+                    "NUMA nodes."
+                )
+
         if self.enable_eplb:
             if not current_platform.is_cuda_alike() and not current_platform.is_xpu():
                 raise ValueError(
@@ -798,6 +812,29 @@ class ParallelConfig:
     @property
     def node_rank_within_dp(self) -> int:
         return self.node_rank % self.nnodes_within_dp
+
+    @property
+    def numa_bind_entries_expected(self) -> int | None:
+        """How many ``numa_bind_nodes`` entries this launch indexes, or None.
+
+        ``numa_utils._get_gpu_index`` addresses the list as
+        ``local_rank + dp_local_rank * tp * pp``, so the list is one entry per
+        LOCAL rank. Ray and external-launcher workers index it by their own
+        ``local_rank`` over a world size this config does not know, so those
+        shapes are left to the runtime check.
+        """
+        if (
+            self.distributed_executor_backend in ("ray", "external_launcher")
+            or self.data_parallel_backend == "ray"
+            or self.nnodes_within_dp != 1
+            or self.data_parallel_external_lb
+        ):
+            return None
+        return (
+            self.pipeline_parallel_size
+            * self.tensor_parallel_size
+            * max(self.data_parallel_size_local, 1)
+        )
 
     @property
     def nnodes_within_dp(self) -> int:

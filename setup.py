@@ -1599,6 +1599,10 @@ if _build_custom_ops():
 package_data = {
     "vllm": [
         "py.typed",
+        # `numa_utils._get_numactl_executable` returns this path and hands it to
+        # `multiprocessing.spawn.set_executable`, so a wheel that omits it makes every
+        # spawn die with ENOENT before the first worker exists.
+        "utils/numa_wrapper.sh",
         "libs/*.so*",
         "model_executor/layers/fused_moe/configs/*.json",
         "model_executor/layers/quantization/utils/configs/*.json",
