@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+import ast
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -1144,6 +1146,161 @@ def test_mhc_fused_post_pre(num_tokens, hidden_size, hc_mult):
     torch.testing.assert_close(x, layer_input_ref, atol=1e-2, rtol=1e-2)
 
 
+def _return_arity(path: Path, func_name: str) -> int:
+    """How many values ``func_name``'s returns carry, read from its source.
+
+    A return arity is a contract with a caller in another file, so neither the
+    annotation nor a test of the function alone keeps the two in step: the
+    annotation of ``mhc_fused_seam_triton`` said four while its body returned
+    five, for as long as it took an image to die in ``profile_run``.
+    """
+    tree = ast.parse(path.read_text())
+    defs = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef) and node.name == func_name
+    ]
+    assert len(defs) == 1, f"{func_name} defined {len(defs)} times in {path}"
+    arities = set()
+    for node in ast.walk(defs[0]):
+        if not isinstance(node, ast.Return) or node.value is None:
+            continue
+        if isinstance(node.value, ast.Tuple):
+            arities.add(len(node.value.elts))
+        else:
+            arities.add(1)
+    assert len(arities) == 1, (
+        f"{func_name} returns {sorted(arities)} values on different paths"
+    )
+    return arities.pop()
+
+
+def _consumer_arities(path: Path, attr: str) -> list[int]:
+    """How many names each ``<x>.<attr>(...)`` result is unpacked into."""
+    tree = ast.parse(path.read_text())
+    arities = []
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.Assign, ast.Return)):
+            continue
+        value = node.value
+        if not (
+            isinstance(value, ast.Call)
+            and isinstance(value.func, ast.Attribute)
+            and value.func.attr == attr
+        ):
+            continue
+        target = node.targets[0] if isinstance(node, ast.Assign) else value
+        arities.append(len(target.elts) if isinstance(target, ast.Tuple) else 0)
+    assert arities, f"no `.{attr}(...)` result is unpacked in {path}"
+    return arities
+
+
+def test_mhc_fused_seam_return_contract_matches_consumer(monkeypatch):
+    """`MHCPreDelayedOp.forward_hip` owes its caller the five values the caller
+    unpacks, whichever branch served the call.
+
+    The seam's op returns four -- its post block lands in ``residual_out``, the
+    way ``mhc_pre_delayed_aiter``'s does -- and the layer prefixes the residual,
+    so the layer owes ``residual, post_mix, comb_mix, layer_input, pre_mix``.
+    ``justai108`` returned six from the fused branch, and because nothing called
+    the layer before ``profile_run`` did, a model load died where a test should
+    have. The op's arity is read from the op's own source and the layer is
+    called for real: a hand-written stub arity would only assert a belief.
+    """
+    from vllm.model_executor.kernels.mhc import fused_seam
+
+    seam_arity = _return_arity(Path(fused_seam.__file__), "mhc_fused_seam_triton")
+    model_path = (
+        Path(mhc_layers.__file__).parents[2] / "models/deepseek_v41/amd/model.py"
+    )
+    consumer_arities = _consumer_arities(model_path, "mhc_pre_delayed")
+    assert set(consumer_arities) == {1 + seam_arity}, (
+        f"{model_path.name} unpacks mhc_pre_delayed into {consumer_arities} "
+        f"names while mhc_fused_seam_triton returns {seam_arity} values (the "
+        f"layer prefixes the residual, so the caller must see {1 + seam_arity})"
+    )
+
+    # A CPU-only run of a GPU tree is still worth doing for a contract test, so
+    # fall back to the host device when the platform's one is not usable.
+    try:
+        torch.zeros(1, device=DEVICE)
+        dev = DEVICE
+    except Exception:
+        dev = "cpu"
+
+    num_tokens, hc_mult, hidden_size = 4, 4, 256
+    # Same inputs as ``_rocm_mhc_inputs``, on the device this run can use.
+    residual = torch.randn(
+        (num_tokens, hc_mult, hidden_size), dtype=torch.bfloat16, device=dev
+    )
+    hc_mult3 = 2 * hc_mult + hc_mult * hc_mult
+    fn = (
+        torch.randn((hc_mult3, hc_mult * hidden_size), dtype=torch.float32, device=dev)
+        * 1e-4
+    )
+    hc_scale = torch.randn((3,), dtype=torch.float32, device=dev) * 0.1
+    hc_base = torch.randn((hc_mult3,), dtype=torch.float32, device=dev) * 0.1
+    norm_weight = torch.randn(hidden_size, dtype=torch.bfloat16, device=dev)
+    residual_before = residual.clone()
+    sublayer_out = torch.full_like(residual[:, 0], 3.0)
+
+    def seam_stub(*args):
+        # The layer passes the op's whole 16-argument signature, the residual
+        # buffer last; the op writes the folded post there and hands back only
+        # the four per-token tensors.
+        assert len(args) == 16, f"the seam call lost arguments: {len(args)} passed"
+        residual_out = args[-1]
+        assert residual_out is not None
+        built = fused_seam._mhc_fused_seam_triton_fake(*args)
+        assert len(built) == seam_arity, (
+            f"the fake implementation returns {len(built)} values, the real one "
+            f"{seam_arity}; a warmup or a graph capture would see another shape"
+        )
+        residual_out.fill_(7.0)
+        return built
+
+    monkeypatch.setattr(mhc_layers, "HAS_MHC_FUSED_SEAM_NORM", True)
+    monkeypatch.setattr(
+        mhc_layers.mhc_kernels, "mhc_fused_seam_supports", lambda *a, **k: True
+    )
+    monkeypatch.setattr(torch.ops.vllm, "mhc_fused_seam_triton", seam_stub)
+
+    op = object.__new__(MHCPreDelayedOp)
+    out = op.forward_hip(
+        residual,
+        fn,
+        hc_scale,
+        hc_base,
+        1e-6,
+        1e-6,
+        1e-6,
+        1.0,
+        20,
+        sublayer_out=sublayer_out,
+        post_layer_mix=torch.softmax(torch.randn(4, 4, 1, device=dev), dim=1),
+        comb_res_mix=torch.softmax(torch.randn(4, 4, 4, device=dev), dim=-1),
+        norm_weight=norm_weight,
+        norm_eps=1e-6,
+    )
+    assert len(out) == 1 + seam_arity, (
+        f"the fused branch returned {len(out)} values where the caller unpacks "
+        f"{1 + seam_arity}"
+    )
+    # This assignment is the contract, spelled out as the consumer spells it.
+    residual_out, post_mix, comb_mix, layer_input, next_pre_mix = out
+
+    # The post is absorbed into the residual buffer rather than handed back by
+    # the op: that keeps the four-kernel path's semantics, and the marker proves
+    # the buffer the op wrote is the one the caller reads.
+    assert residual_out is not residual
+    assert torch.all(residual_out == 7.0)
+    assert torch.equal(residual, residual_before)
+    assert post_mix.shape[-2:] == (4, 1)
+    assert comb_mix.shape[-2:] == (4, 4)
+    assert layer_input.shape[-1] == residual.shape[-1]
+    assert next_pre_mix.shape[-1] == 4
+
+
 def _rocm_mhc_inputs(num_tokens=2, hidden_size=256, hc_mult=4):
     residual = torch.randn(
         (num_tokens, hc_mult, hidden_size), dtype=torch.bfloat16, device=DEVICE
@@ -1543,8 +1700,11 @@ def test_mhc_pre_delayed_rocm_aiter_declines_unsupported(monkeypatch):
         torch.testing.assert_close(actual[i], expected[i], atol=1e-4, rtol=1e-3)
 
     # A fused norm must not reach the unfused AITER op; when the switch is on it
-    # routes to the fused seam instead.
-    op.forward_hip(*args, norm_weight=norm_weight, norm_eps=1e-6)
+    # routes to the fused seam instead. The result is unpacked as the model
+    # unpacks it: this call is the one that returned six values in `justai108`,
+    # and leaving it unread is what let that ship.
+    seam_residual, *_ = op.forward_hip(*args, norm_weight=norm_weight, norm_eps=1e-6)
+    assert seam_residual is residual
     assert not took_aiter, "a fused norm must not reach the unfused AITER op"
     assert took_fused == mhc_layers.HAS_MHC_FUSED_SEAM_NORM
 

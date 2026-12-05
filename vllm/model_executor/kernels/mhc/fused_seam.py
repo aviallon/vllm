@@ -385,7 +385,12 @@ def mhc_fused_seam_triton(
     """The delayed seam, post + pre + the collapse's RMSNorm, in two launches.
 
     ``layer_input`` comes back normalised with ``norm_weight`` / ``norm_eps``.
-    Returns (residual, post_mix, comb_mix, layer_input, next_pre_mix).
+
+    Returns (post_mix, comb_mix, layer_input, next_pre_mix), the four values
+    ``mhc_pre_delayed_aiter`` returns, and writes the post block's new residual
+    into ``residual_out`` rather than handing it back: the folded post leaves the
+    caller's own residual tensor as the stream the next seam reads, and an op
+    must not return one of its inputs.
     """
     assert residual.dim() == 3 and residual.dtype == torch.bfloat16
     assert residual.is_contiguous()
@@ -426,7 +431,7 @@ def mhc_fused_seam_triton(
     next_pre = torch.empty(T, 4, dtype=torch.float32, device=residual.device)
     layer_input = torch.empty(T, H, dtype=torch.bfloat16, device=residual.device)
     if T == 0:
-        return residual_out, post_out, comb_out, layer_input, next_pre
+        return post_out, comb_out, layer_input, next_pre
 
     config = _seam_config(T)
     partial = torch.empty(
@@ -475,7 +480,7 @@ def mhc_fused_seam_triton(
         BLOCK_C=config["BLOCK_C"],
         num_warps=config["reduce_num_warps"],
     )
-    return residual_out, post_out, comb_out, layer_input, next_pre
+    return post_out, comb_out, layer_input, next_pre
 
 
 def _mhc_fused_seam_triton_fake(
@@ -500,7 +505,6 @@ def _mhc_fused_seam_triton_fake(
     hidden_size = residual.shape[-1]
     outer_shape = residual.shape[:-2]
     return (
-        residual if residual_out is None else residual_out,
         torch.empty(
             *outer_shape, hc_mult, 1, dtype=torch.float32, device=residual.device
         ),
