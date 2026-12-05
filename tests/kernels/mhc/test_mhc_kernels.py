@@ -2010,7 +2010,7 @@ def test_mhc_pre_delayed_rocm_aiter_declines_unsupported(monkeypatch):
 
     monkeypatch.setattr(torch.ops.vllm, "mhc_pre_delayed_aiter", spy)
 
-    fused_op = torch.ops.vllm.mhc_fused_post_pre_delayed_rms_norm_aiter
+    fused_op = torch.ops.vllm.mhc_fused_seam_triton
     took_fused = False
 
     def fused_spy(*spy_args, **spy_kwargs):
@@ -2018,9 +2018,7 @@ def test_mhc_pre_delayed_rocm_aiter_declines_unsupported(monkeypatch):
         took_fused = True
         return fused_op(*spy_args, **spy_kwargs)
 
-    monkeypatch.setattr(
-        torch.ops.vllm, "mhc_fused_post_pre_delayed_rms_norm_aiter", fused_spy
-    )
+    monkeypatch.setattr(torch.ops.vllm, "mhc_fused_seam_triton", fused_spy)
 
     x = residual[:, 0].contiguous()
     broadcast_fn = fn.view(-1, hc_mult, hidden_size).sum(1)
@@ -2037,11 +2035,14 @@ def test_mhc_pre_delayed_rocm_aiter_declines_unsupported(monkeypatch):
     for i in range(4):
         torch.testing.assert_close(actual[i], expected[i], atol=1e-4, rtol=1e-3)
 
-    # A fused norm must not reach the unfused AITER op; where the fused seam
-    # kernel exists (gfx950) it routes there instead.
-    op.forward_hip(*args, norm_weight=norm_weight, norm_eps=1e-6)
+    # A fused norm must not reach the unfused AITER op; when the switch is on it
+    # routes to the fused seam instead. The result is unpacked as the model
+    # unpacks it: this call is the one that returned six values in `justai108`,
+    # and leaving it unread is what let that ship.
+    seam_residual, *_ = op.forward_hip(*args, norm_weight=norm_weight, norm_eps=1e-6)
+    assert seam_residual is residual
     assert not took_aiter, "a fused norm must not reach the unfused AITER op"
-    assert took_fused == mhc_layers.HAS_AITER_MHC_FUSED_POST_PRE_DELAYED_RMS_NORM
+    assert took_fused == mhc_layers.HAS_MHC_FUSED_SEAM_NORM
 
     # Positive control: the same inputs without a norm do take the AITER path,
     # so the two declines above are the gate discriminating rather than the
