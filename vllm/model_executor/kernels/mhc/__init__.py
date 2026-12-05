@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 from .aiter import *
 from .cpu import *
+from .fused_seam import *
 from .tilelang import *
 from .torch import *
 from .triton import *
@@ -14,6 +15,8 @@ __all__ = [
     "mhc_pre_aiter",
     "mhc_pre_delayed_aiter",
     "mhc_fused_post_pre_delayed_rms_norm_aiter",
+    "mhc_fused_seam_triton",
+    "mhc_fused_seam_supports",
     "mhc_post_aiter",
     "mhc_fused_post_pre_aiter",
     "hc_head_fused_aiter",

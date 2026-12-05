@@ -24,7 +24,7 @@ from vllm.model_executor.layers.fused_moe import (
 from vllm.model_executor.layers.layernorm import RMSNorm
 from vllm.model_executor.layers.logits_processor import LogitsProcessor
 from vllm.model_executor.layers.mhc import (
-    HAS_AITER_MHC_FUSED_POST_PRE_DELAYED_RMS_NORM,
+    HAS_MHC_FUSED_SEAM_NORM,
     MHCPostOp,
     MHCPreDelayedOp,
 )
@@ -253,10 +253,10 @@ class DeepseekV4DecoderLayer(nn.Module):
         )
         self.mhc_pre_delayed = MHCPreDelayedOp()
         self.mhc_post = MHCPostOp()
-        # Where aiter's fused seam kernel runs (gfx950), it folds the following
-        # attn_norm / ffn_norm into its collapse, so the separate norms are
-        # skipped for the seams it takes.
-        self.fuse_seam_norm = HAS_AITER_MHC_FUSED_POST_PRE_DELAYED_RMS_NORM
+        # Where the fused seam runs, it folds the following attn_norm /
+        # ffn_norm into its collapse, so the separate norms are skipped for the
+        # seams it takes.
+        self.fuse_seam_norm = HAS_MHC_FUSED_SEAM_NORM
         # Decode steps of an eligible layer may run as the mono decode layer.
         self.mono = MonoDecodeLayer.create(self, vllm_config)
         if self.mono is not None and self.mono.ffn_only:

@@ -27,8 +27,8 @@ from vllm.model_executor.layers.mhc import (
     HAS_AITER_MHC,
     HAS_AITER_MHC_FUSED,
     HAS_AITER_MHC_FUSED_NORM,
-    HAS_AITER_MHC_FUSED_POST_PRE_DELAYED_RMS_NORM,
     HAS_AITER_MHC_PRE_NORM,
+    HAS_MHC_FUSED_SEAM_NORM,
     HAS_TILELANG_MHC,
     MHCFusedPostPreOp,
     MHCPreDelayedOp,
@@ -1305,12 +1305,12 @@ def test_mhc_pre_delayed_rocm_aiter(num_tokens, carried):
 
 
 @pytest.mark.skipif(
-    not (current_platform.is_rocm() and HAS_AITER_MHC_FUSED_POST_PRE_DELAYED_RMS_NORM),
-    reason="AITER fused delayed-seam kernel required (gfx950)",
+    not (current_platform.is_rocm() and HAS_MHC_FUSED_SEAM_NORM),
+    reason="the fused seam needs ROCm and VLLM_MHC_FUSED_SEAM != '0'",
 )
 @pytest.mark.parametrize("num_tokens", [1, 2, 7, 128, 1024])
 @pytest.mark.parametrize("seam", ["post", "no_post", "identity_pre"])
-def test_mhc_pre_delayed_rocm_aiter_fused_rms_norm(num_tokens, seam):
+def test_mhc_pre_delayed_fused_seam(num_tokens, seam):
     """One fused kernel must match the whole reference seam: the post block
     (the previous seam's post/comb gates fold ``sublayer_out`` into the
     streams), the delayed pre block (projection + Sinkhorn producing the next
@@ -1392,6 +1392,97 @@ def test_mhc_pre_delayed_rocm_aiter_fused_rms_norm(num_tokens, seam):
     torch.testing.assert_close(actual[2], expected_layer_input, atol=2e-2, rtol=1e-2)
 
 
+def test_mhc_fused_seam_switch_and_shape_gate(monkeypatch):
+    """The seam gate is the switch alone, and a shape the kernel cannot tile
+    must decline -- the kernel's k-loop carries no column mask, so a hidden
+    size the config does not divide would silently read past the row."""
+    from vllm.model_executor.kernels.mhc.fused_seam import (
+        _seam_config,
+        mhc_fused_seam_supports,
+    )
+
+    monkeypatch.setenv("VLLM_MHC_FUSED_SEAM", "0")
+    assert not mhc_layers._has_mhc_fused_seam_norm()
+    monkeypatch.setenv("VLLM_MHC_FUSED_SEAM", "1")
+    assert mhc_layers._has_mhc_fused_seam_norm() == current_platform.is_rocm()
+    monkeypatch.setenv("VLLM_MHC_FUSED_SEAM", "")
+    assert mhc_layers._has_mhc_fused_seam_norm() == current_platform.is_rocm()
+
+    residual = torch.zeros(2, 4, 5120, dtype=torch.bfloat16, device=DEVICE)
+    assert mhc_fused_seam_supports(residual, torch.zeros(5120, device=DEVICE))
+    # hc_mult != 4 is what the kernels are specialised for
+    assert not mhc_fused_seam_supports(
+        torch.zeros(2, 3, 5120, dtype=torch.bfloat16, device=DEVICE),
+        torch.zeros(5120, device=DEVICE),
+    )
+    # no norm to fold: the seam must keep the four-kernel path
+    assert not mhc_fused_seam_supports(residual, None)
+    # a hidden size the T=1 config does not tile (NUM_KSPLIT * TILE_K = 5120)
+    short = torch.zeros(1, 4, 2560, dtype=torch.bfloat16, device=DEVICE)
+    assert not mhc_fused_seam_supports(short, torch.zeros(2560, device=DEVICE))
+    # and the config the predicate used is the one the launcher would pick
+    assert _seam_config(1)["NUM_KSPLIT"] * _seam_config(1)["TILE_K"] == 5120
+
+
+@pytest.mark.skipif(
+    not (current_platform.is_rocm() and HAS_MHC_FUSED_SEAM_NORM),
+    reason="the fused seam needs ROCm and VLLM_MHC_FUSED_SEAM != '0'",
+)
+@pytest.mark.parametrize("num_tokens", [1, 128, 1024])
+def test_mhc_fused_seam_launches_twice(num_tokens):
+    """The fused seam costs exactly two kernel launches, where the path it
+    replaces costs the four aiter kernels plus the separate RMSNorm."""
+    from vllm.model_executor.kernels.mhc import fused_seam
+
+    set_random_seed(0)
+    hc_mult, hidden_size = 4, 5120
+    residual, fn, hc_scale, hc_base, norm_weight = _rocm_mhc_inputs(
+        num_tokens=num_tokens, hidden_size=hidden_size, hc_mult=hc_mult
+    )
+    sublayer_out = torch.randn(
+        num_tokens, hidden_size, dtype=torch.bfloat16, device=DEVICE
+    )
+    launches = []
+    kernels = (
+        fused_seam._mhc_fused_post_pre_delayed_rmsnorm_main_kernel,
+        fused_seam._mhc_fused_post_pre_delayed_rmsnorm_reduce_kernel,
+    )
+    originals = tuple(k.run for k in kernels)
+    for kernel in kernels:
+        original = kernel.run
+
+        def counting(*args, _original=original, **kwargs):
+            launches.append(kernel.run)
+            return _original(*args, **kwargs)
+
+        kernel.run = counting
+    try:
+        object.__new__(MHCPreDelayedOp).forward_hip(
+            residual,
+            fn,
+            hc_scale,
+            hc_base,
+            1e-6,
+            1e-6,
+            1e-6,
+            1.0,
+            20,
+            torch.rand(num_tokens, hc_mult, device=DEVICE) + 0.5,
+            sublayer_out=sublayer_out,
+            post_layer_mix=2
+            * torch.rand(num_tokens, hc_mult, 1, device=DEVICE),
+            comb_res_mix=torch.softmax(
+                torch.randn(num_tokens, hc_mult, hc_mult, device=DEVICE), dim=-1
+            ),
+            norm_weight=norm_weight,
+            norm_eps=1e-6,
+        )
+    finally:
+        for kernel, original in zip(kernels, originals, strict=True):
+            kernel.run = original
+    assert len(launches) == 2, f"expected 2 launches, got {len(launches)}"
+
+
 @pytest.mark.skipif(
     not (current_platform.is_rocm() and HAS_AITER_MHC),
     reason="AITER mHC required",
@@ -1426,7 +1517,7 @@ def test_mhc_pre_delayed_rocm_aiter_declines_unsupported(monkeypatch):
 
     monkeypatch.setattr(torch.ops.vllm, "mhc_pre_delayed_aiter", spy)
 
-    fused_op = torch.ops.vllm.mhc_fused_post_pre_delayed_rms_norm_aiter
+    fused_op = torch.ops.vllm.mhc_fused_seam_triton
     took_fused = False
 
     def fused_spy(*spy_args, **spy_kwargs):
@@ -1434,9 +1525,7 @@ def test_mhc_pre_delayed_rocm_aiter_declines_unsupported(monkeypatch):
         took_fused = True
         return fused_op(*spy_args, **spy_kwargs)
 
-    monkeypatch.setattr(
-        torch.ops.vllm, "mhc_fused_post_pre_delayed_rms_norm_aiter", fused_spy
-    )
+    monkeypatch.setattr(torch.ops.vllm, "mhc_fused_seam_triton", fused_spy)
 
     x = residual[:, 0].contiguous()
     broadcast_fn = fn.view(-1, hc_mult, hidden_size).sum(1)
@@ -1453,11 +1542,11 @@ def test_mhc_pre_delayed_rocm_aiter_declines_unsupported(monkeypatch):
     for i in range(4):
         torch.testing.assert_close(actual[i], expected[i], atol=1e-4, rtol=1e-3)
 
-    # A fused norm must not reach the unfused AITER op; where the fused seam
-    # kernel exists (gfx950) it routes there instead.
+    # A fused norm must not reach the unfused AITER op; when the switch is on it
+    # routes to the fused seam instead.
     op.forward_hip(*args, norm_weight=norm_weight, norm_eps=1e-6)
     assert not took_aiter, "a fused norm must not reach the unfused AITER op"
-    assert took_fused == mhc_layers.HAS_AITER_MHC_FUSED_POST_PRE_DELAYED_RMS_NORM
+    assert took_fused == mhc_layers.HAS_MHC_FUSED_SEAM_NORM
 
     # Positive control: the same inputs without a norm do take the AITER path,
     # so the two declines above are the gate discriminating rather than the

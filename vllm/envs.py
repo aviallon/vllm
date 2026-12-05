@@ -158,6 +158,7 @@ if TYPE_CHECKING:
     VLLM_ROCM_INDEXER_PREFILL_TOPK: bool = True
     VLLM_ROCM_INDEXER_PREFILL_LOGITS_MB: int = 256
     VLLM_DSV41_INT8_DENSE: str = ""
+    VLLM_MHC_FUSED_SEAM: str = ""
     VLLM_ROCM_USE_AITER_MOE_SITUV2: Literal["auto", "a4w4", "a8w4", "a16w4"] = "auto"
     VLLM_ROCM_USE_AITER_NATIVE_MOE: bool = False
     VLLM_ROCM_USE_AITER_RMSNORM: bool = True
@@ -1452,6 +1453,13 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # those. This is the A/B switch: no image changes, so the two arms differ by
     # this variable and nothing else. Default: empty
     "VLLM_DSV41_INT8_DENSE": lambda: os.getenv("VLLM_DSV41_INT8_DENSE", ""),
+    # Fuse the delayed mHC seam (post + pre + the collapse's RMSNorm) into two
+    # Triton launches instead of the four aiter kernels plus a separate RMSNorm.
+    #    "" (default) = on for ROCm when the shape allows
+    #    "1"          = force on
+    #    "0"          = force off, i.e. the previous path: an A/B switch, so the
+    #                   two arms differ by this variable and nothing else
+    "VLLM_MHC_FUSED_SEAM": lambda: os.getenv("VLLM_MHC_FUSED_SEAM", ""),
     # MoE sorting dispatch policy for AITER fused MoE kernels.
     #   0 = auto (default): single-pass for small batches, multi-pass
     #       for large batches
