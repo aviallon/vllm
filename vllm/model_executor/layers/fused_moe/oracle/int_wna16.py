@@ -450,8 +450,8 @@ def make_wna16_moe_kernel(
 
     # Currently, we only support TrtLlmMxint4ExpertsMonolithic, MarlinExperts,
     # BatchedMarlinExperts, XPUExpertsWNA16, CPUExpertsInt4,
-    # ZentorchExpertsInt4, the Humming grouped/indexed experts, and
-    # Int4EmulationTritonExperts
+    # ZentorchExpertsInt4, the Humming grouped/indexed experts, the
+    # finalize_ar Triton experts, and Int4EmulationTritonExperts
     allowed_experts: tuple[type[mk.FusedMoEExperts], ...] = (
         MarlinExperts,
         BatchedMarlinExperts,
@@ -463,8 +463,12 @@ def make_wna16_moe_kernel(
         Int4EmulationTritonExperts,
         Rdna3WNA16Experts,
     )
-    if backend == WNA16MoEBackend.HUMMING:
-        allowed_experts += tuple(backend_to_kernel_cls(WNA16MoEBackend.HUMMING))
+    # A backend whose experts class is a subclass of one listed above is *not*
+    # in the tuple (membership compares the class objects), and the classes of
+    # these two backends are only reachable through `backend_to_kernel_cls`.
+    # Widen from that single source of truth instead of copying names here.
+    if backend in (WNA16MoEBackend.HUMMING, WNA16MoEBackend.FINALIZE_AR):
+        allowed_experts += tuple(backend_to_kernel_cls(backend))
     assert experts_cls in allowed_experts
 
     is_monolithic = experts_cls.is_monolithic()

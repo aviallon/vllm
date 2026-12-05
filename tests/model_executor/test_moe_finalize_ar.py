@@ -11,13 +11,18 @@ Shapes are the real ones for this model: 8 tokens per rank, hidden 5120, bf16,
 TP=4.
 
 Two things are deliberately *not* tested here, because they need a device: the
-peer IPC handshake and the Triton kernels' compile. Everything the kernels
-compute is mirrored by the reference arithmetic exercised below.
+peer IPC handshake (opening a peer's allocation through its handle) and running
+the kernels. What *is* tested without a device, and what the first GPU window
+had to find out the hard way, is that both kernels **compile** for gfx90a and
+that every pointer argument reaches them as a tensor.
 """
 
 from __future__ import annotations
 
+import ast
 import contextlib
+import inspect
+import textwrap
 from types import SimpleNamespace
 from unittest import mock
 
@@ -289,3 +294,292 @@ def test_workspace_refuses_to_start_with_legacy_ipc(finalize, monkeypatch):
             hidden=H,
             device=torch.device("cpu"),
         )
+
+
+# ---------------------------------------------------------------------------
+# 5. The WNA16 oracle accepts the FINALIZE_AR experts on the *requant* path
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def stubbed_build(monkeypatch, oracle):
+    """Let `make_wna16_moe_kernel` reach its allowlist check without a device.
+
+    The membership assertion is the first thing that touches `experts_cls`;
+    everything after it is stubbed, so what these tests exercise is the policy
+    and not the MoE stack. The MXFP4->int4 requant method reaches the same
+    function through `process_weights_after_loading`, which is where it died:
+    `TritonWNA16ExpertsFinalizeAR` is a *subclass* of `TritonWNA16Experts`, and
+    `in` compares class objects, so the subclass is not in the tuple.
+    """
+    import vllm.model_executor.layers.fused_moe.all2all_utils as all2all
+    import vllm.model_executor.layers.fused_moe.experts.triton_moe_finalize_ar as fused
+
+    prepare = SimpleNamespace(activation_format="naive", num_dispatchers=lambda: 1)
+    monkeypatch.setattr(all2all, "maybe_make_prepare_finalize", lambda **kw: prepare)
+    monkeypatch.setattr(oracle.mk, "FusedMoEKernel", lambda prepare, experts: experts)
+    monkeypatch.setattr(
+        fused.TritonWNA16ExpertsFinalizeAR, "__init__", lambda self, **kw: None
+    )
+    return None
+
+
+def test_finalize_ar_experts_pass_the_wna16_allowlist(oracle, stubbed_build):
+    from vllm.model_executor.layers.fused_moe.experts.triton_moe_finalize_ar import (
+        TritonWNA16ExpertsFinalizeAR,
+    )
+
+    kernel = oracle.make_wna16_moe_kernel(
+        moe_quant_config=mock.Mock(),
+        moe_config=mock.Mock(),
+        experts_cls=TritonWNA16ExpertsFinalizeAR,
+        backend=oracle.WNA16MoEBackend.FINALIZE_AR,
+    )
+    assert isinstance(kernel, TritonWNA16ExpertsFinalizeAR)
+
+
+def test_a_foreign_experts_class_still_trips_the_assert(oracle, stubbed_build):
+    """The negative control: widening the allowlist must not delete the check."""
+
+    class NotAnExperts:
+        pass
+
+    with pytest.raises(AssertionError):
+        oracle.make_wna16_moe_kernel(
+            moe_quant_config=mock.Mock(),
+            moe_config=mock.Mock(),
+            experts_cls=NotAnExperts,
+            backend=oracle.WNA16MoEBackend.FINALIZE_AR,
+        )
+
+
+# ---------------------------------------------------------------------------
+# 6. Both kernels compile for gfx90a — including the release/acquire atomics
+# ---------------------------------------------------------------------------
+
+
+class _LaunchRecorder:
+    """Stands in for a `JITFunction`: keeps the arguments of the launch."""
+
+    def __init__(self, original):
+        self.original = original
+        self.calls: list[tuple] = []
+
+    def __getitem__(self, grid):
+        def launch(*args, **kwargs):
+            self.calls.append((grid, args, kwargs))
+
+        return launch
+
+
+def _workspace_without_a_device(finalize, *, tp_size: int = TP):
+    """A `PeerAllReduceWorkspace` on a CPU buffer.
+
+    Built through `object.__new__` so `counter`/`own_flag`/`own_partial`/
+    `own_total` are the *production* properties over a real `_Layout`: what the
+    wrappers hand to Triton is exactly what they hand it on the node.
+    """
+    workspace = object.__new__(finalize.PeerAllReduceWorkspace)
+    workspace.tp_size = tp_size
+    workspace.max_tokens, workspace.hidden = M, H
+    workspace.layout = finalize._Layout.build(M, H)
+    workspace._own = torch.zeros(workspace.layout.size, dtype=torch.uint8)
+    base = workspace._own.data_ptr()
+    workspace._peers = [workspace._own] * tp_size
+    workspace._slot_ptrs = torch.tensor(
+        [base + workspace.layout.partial] * tp_size, dtype=torch.int64
+    )
+    workspace._flag_ptrs = torch.tensor(
+        [base + workspace.layout.flag] * tp_size, dtype=torch.int64
+    )
+    workspace.poison = torch.zeros(1, dtype=torch.int32)
+    return workspace
+
+
+def _assert_launch_compiles(monkeypatch, kernels, attr, wrapper, *args):
+    """Run `wrapper`, take the arguments it really launches with, compile them.
+
+    The signature is derived from those arguments with Triton's own
+    `mangle_type`, which is the point: a Python `int` mangles to `i32`/`i64`
+    and a tensor to `*i32`, so passing `counter.data_ptr()` fails the compile
+    here for the same reason it failed it on the node.
+    """
+    pytest.importorskip("triton")
+    import triton
+    from triton.backends.compiler import GPUTarget
+    from triton.compiler import ASTSource
+    from triton.runtime.jit import mangle_type
+
+    recorder = _LaunchRecorder(getattr(kernels, attr))
+    monkeypatch.setattr(kernels, attr, recorder)
+    wrapper(*args)
+    assert len(recorder.calls) == 1, f"{attr} was launched {len(recorder.calls)} times"
+
+    _grid, positional, kwargs = recorder.calls[0]
+    fn = recorder.original
+    signature, constexprs = {}, {}
+    for name, value in zip(fn.arg_names, positional, strict=False):
+        signature[name] = mangle_type(value)
+    for name in fn.arg_names[len(positional) :]:
+        constexprs[name] = kwargs[name]
+        signature[name] = "constexpr"
+
+    compiled = triton.compile(
+        ASTSource(fn=fn, signature=signature, constexprs=constexprs),
+        target=GPUTarget("hip", "gfx90a", 64),
+    )
+    assert compiled.metadata.num_warps == 4
+
+
+def test_store_partial_kernel_compiles_for_gfx90a(finalize, monkeypatch):
+    from vllm.model_executor.layers.fused_moe import moe_finalize_ar_kernels as kernels
+
+    workspace = _workspace_without_a_device(finalize)
+    _assert_launch_compiles(
+        monkeypatch,
+        kernels,
+        "_store_partial_kernel",
+        kernels.store_partial,
+        torch.randn(M, H),
+        workspace,
+        1,
+    )
+
+
+def test_reduce_and_normalize_kernel_compiles_for_gfx90a(finalize, monkeypatch):
+    from vllm.model_executor.layers.fused_moe import moe_finalize_ar_kernels as kernels
+
+    workspace = _workspace_without_a_device(finalize)
+    residual = torch.zeros(M, H, dtype=torch.bfloat16)
+    _assert_launch_compiles(
+        monkeypatch,
+        kernels,
+        "_reduce_and_normalize_kernel",
+        kernels.reduce_and_normalize,
+        workspace,
+        residual,
+        torch.zeros(H, dtype=torch.bfloat16),
+        EPS,
+        1,
+    )
+
+
+# ---------------------------------------------------------------------------
+# 7. The wait is bounded *and* the fallback is still there
+# ---------------------------------------------------------------------------
+
+
+def _python_source(jit_function) -> object:
+    """The Python function behind a `@triton.jit` wrapper."""
+    return getattr(jit_function, "fn", jit_function)
+
+
+def _returns_nested_in_a_loop(fn) -> list[int]:
+    """Line numbers of `return` statements inside a `while`/`for` body.
+
+    Triton refuses to lower those ("Cannot have `return` statements inside
+    `while` or `for` statements"), so this is the compiler's rule expressed as
+    a test that runs everywhere.
+    """
+
+    def walk(node, inside_loop: bool, out: list[int]):
+        for child in ast.iter_child_nodes(node):
+            nested = inside_loop or isinstance(child, (ast.While, ast.For))
+            if isinstance(child, ast.Return) and nested:
+                out.append(child.lineno)
+            walk(child, nested, out)
+
+    tree = ast.parse(textwrap.dedent(inspect.getsource(_python_source(fn))))
+    found: list[int] = []
+    walk(tree, False, found)
+    return found
+
+
+def test_the_wait_has_no_return_inside_its_loop():
+    from vllm.model_executor.layers.fused_moe import moe_finalize_ar_kernels as kernels
+
+    assert _returns_nested_in_a_loop(kernels._spin_for_epoch) == []
+    source = inspect.getsource(_python_source(kernels._spin_for_epoch))
+    # The bound must be in the loop condition, not only in a check: a spin that
+    # can only leave through `return` is a spin that never leaves.
+    while_statement = next(
+        node
+        for node in ast.walk(ast.parse(textwrap.dedent(source)))
+        if isinstance(node, ast.While)
+    )
+    assert "MAX_SPIN" in ast.unparse(while_statement.test)
+
+
+def test_a_missing_peer_still_poisons_and_zeroes():
+    """The timeout path must stay explicit: zeros + poison, never a silent sum."""
+    from vllm.model_executor.layers.fused_moe import moe_finalize_ar_kernels as kernels
+
+    source = inspect.getsource(_python_source(kernels._reduce_and_normalize_kernel))
+    tree = ast.parse(textwrap.dedent(source))
+
+    def calls(node, name):
+        return [
+            child
+            for child in ast.walk(node)
+            if isinstance(child, ast.Call)
+            and isinstance(child.func, ast.Attribute)
+            and child.func.attr == name
+        ]
+
+    fallbacks = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.If)
+        and any(
+            call.args
+            and isinstance(call.args[0], ast.Name)
+            and call.args[0].id == "poison_ptr"
+            for call in calls(node, "atomic_xchg")
+        )
+    ]
+    assert len(fallbacks) == 1, "exactly one branch must be the timeout fallback"
+    fallback_body = ast.Module(body=fallbacks[0].body, type_ignores=[])
+    zeroed = [
+        node
+        for node in calls(fallback_body, "zeros")
+        if ast.unparse(node.args[0]) == "(BLOCK_M, BLOCK_N)"
+    ]
+    assert len(zeroed) == 2, (
+        f"both outputs must be zeroed on a timeout, saw {len(zeroed)} zero store(s)"
+    )
+
+
+# ---------------------------------------------------------------------------
+# 8. Opening a peer's allocation follows the storage's device
+# ---------------------------------------------------------------------------
+
+
+def test_ipc_open_places_the_tensor_on_the_storages_device(finalize, monkeypatch):
+    """A peer's storage belongs to the *peer's* device.
+
+    Placing the tensor on the local device makes torch refuse the `set_`:
+    `Attempted to set the storage of a tensor on device "cuda:0" to a storage on
+    different device "cuda:1"`. The handle is stubbed with a CPU storage, so the
+    failure has to be caught by the device bookkeeping and not by a missing GPU.
+    """
+    storage = torch.zeros(16, dtype=torch.uint8).untyped_storage()
+    seen: dict = {}
+    real_empty = torch.empty
+
+    def recording_empty(*args, **kwargs):
+        seen.update(kwargs)
+        return real_empty(*args, **kwargs)
+
+    monkeypatch.setattr(torch, "empty", recording_empty)
+    monkeypatch.setattr(
+        torch.UntypedStorage, "_new_shared_cuda", lambda *handle: storage
+    )
+
+    opened = finalize._ipc_open((1, 2, 3), 16, torch.device("cpu").__class__("meta"))
+
+    assert seen["device"] == storage.device, (
+        f"the tensor was placed on {seen['device']} instead of the storage's "
+        f"{storage.device}"
+    )
+    assert opened.device == storage.device
+    assert opened.untyped_storage().data_ptr() == storage.data_ptr()

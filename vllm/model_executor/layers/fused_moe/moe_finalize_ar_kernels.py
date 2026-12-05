@@ -30,9 +30,9 @@ gfx90a constraints, all measured and load-bearing:
   wrong (zeros) instead of wedging the worker, because a kernel that waits
   forever never comes back.
 
-The ``sem``/``scope`` spellings compile on gfx90a — that compile is the first
-thing the GPU window must run, and it is the one thing this file cannot prove
-here.
+The ``sem``/``scope`` spellings compile on gfx90a (proved by the off-GPU
+compile test and re-proved in the GPU probe), and every pointer argument is a
+tensor: Triton types a Python ``int`` as a scalar and cannot dereference it.
 """
 
 from __future__ import annotations
@@ -50,6 +50,10 @@ MAX_SPIN_ITERS = 1 << 26
 def _store_partial_kernel(
     partial_ptr,
     slot_ptr,
+    # counter/flag arrive as 1-element int32 *tensors*, never as a
+    # `data_ptr()`: Triton types a Python int as an i64 scalar and then
+    # refuses to dereference it (`Pointer argument of store instruction is
+    # triton.language.int64`). Only a tensor argument becomes a pointer.
     counter_ptr,
     flag_ptr,
     epoch,
@@ -72,17 +76,21 @@ def _store_partial_kernel(
 
 
 @triton.jit
-def _wait_epoch(flag_ptrs, rank, epoch, MAX_SPIN: tl.constexpr):
-    """Spin until ``rank`` published ``epoch``. 1 on success, 0 on timeout."""
-    flag_ptr = tl.cast(tl.load(flag_ptrs + rank), tl.pointer_type(tl.int32))
+def _spin_for_epoch(flag_ptr, epoch, MAX_SPIN: tl.constexpr):
+    """Bounded spin on ``flag_ptr``; returns the last value read.
+
+    The bound lives in the loop condition, not in an early ``return``: Triton
+    cannot express a ``return`` inside a ``while``/``for`` (this function is
+    inlined into the rank loop below). The caller decides success by comparing
+    the returned value to ``epoch``, which is also the only place a timeout can
+    be turned into the explicit fallback.
+    """
     spin = 0
     value = tl.atomic_add(flag_ptr, 0, sem="acquire", scope="sys")
-    while value != epoch:
-        if spin >= MAX_SPIN:
-            return 0
+    while value != epoch and spin < MAX_SPIN:
         spin += 1
         value = tl.atomic_add(flag_ptr, 0, sem="acquire", scope="sys")
-    return 1
+    return value
 
 
 @triton.jit
@@ -108,61 +116,65 @@ def _reduce_and_normalize_kernel(
     rows = pid * BLOCK_M + tl.arange(0, BLOCK_M)
     row_mask = rows < M
     n_offsets = tl.arange(0, BLOCK_N)
-
-    for rank in range(TP):
-        if _wait_epoch(flag_ptrs, rank, epoch, MAX_SPIN) == 0:
-            # A peer is gone. Leave a trace and make the result visibly wrong
-            # rather than returning a plausible-looking partial sum.
-            tl.atomic_xchg(poison_ptr, 1, sem="relaxed", scope="sys")
-            for n0 in range(0, N, BLOCK_N):
-                cols = n0 + n_offsets
-                mask = row_mask[:, None] & (cols < N)[None, :]
-                offsets = rows[:, None] * N + cols[None, :]
-                tl.store(
-                    normed_ptr + offsets,
-                    tl.zeros((BLOCK_M, BLOCK_N), tl.float32),
-                    mask=mask,
-                )
-                tl.store(
-                    residual_out_ptr + offsets,
-                    tl.zeros((BLOCK_M, BLOCK_N), tl.float32),
-                    mask=mask,
-                )
-            return
-
-    # Pass 1: accumulate the peers, add the residual, accumulate squares. The
-    # value is materialized once in this rank's own total slot, so pass 2 never
-    # re-reads a peer.
-    square_sum = tl.zeros((BLOCK_M,), dtype=tl.float32)
-    for n0 in range(0, N, BLOCK_N):
-        cols = n0 + n_offsets
-        mask = row_mask[:, None] & (cols < N)[None, :]
-        offsets = rows[:, None] * N + cols[None, :]
-        acc = tl.zeros((BLOCK_M, BLOCK_N), dtype=tl.float32)
-        for rank in tl.static_range(TP):
-            peer = tl.cast(tl.load(slot_ptrs + rank), tl.pointer_type(tl.float32))
-            acc += tl.load(peer + offsets, mask=mask, other=0.0)
-        acc += tl.load(residual_ptr + offsets, mask=mask, other=0.0).to(tl.float32)
-        tl.store(own_total_ptr + offsets, acc, mask=mask)
-        square_sum += tl.sum(tl.where(mask, acc * acc, 0.0), axis=1)
-
-    inv_rms = 1.0 / tl.sqrt(square_sum / N + eps)
-
-    # Pass 2: scale and store, reading back from this rank's own slot.
     out_dtype = normed_ptr.dtype.element_ty
-    for n0 in range(0, N, BLOCK_N):
-        cols = n0 + n_offsets
-        col_mask = cols < N
-        mask = row_mask[:, None] & col_mask[None, :]
-        offsets = rows[:, None] * N + cols[None, :]
-        values = tl.load(own_total_ptr + offsets, mask=mask, other=0.0)
-        gain = tl.load(weight_ptr + cols, mask=col_mask, other=0.0).to(tl.float32)
-        tl.store(
-            normed_ptr + offsets,
-            (values * inv_rms[:, None] * gain[None, :]).to(out_dtype),
-            mask=mask,
-        )
-        tl.store(residual_out_ptr + offsets, values.to(out_dtype), mask=mask)
+
+    unpublished = 0
+    for rank in tl.static_range(TP):
+        flag_ptr = tl.cast(tl.load(flag_ptrs + rank), tl.pointer_type(tl.int32))
+        if _spin_for_epoch(flag_ptr, epoch, MAX_SPIN) != epoch:
+            unpublished = 1
+
+    if unpublished != 0:
+        # A peer is gone. Leave a trace and make the result visibly wrong
+        # rather than returning a plausible-looking partial sum.
+        tl.atomic_xchg(poison_ptr, 1, sem="relaxed", scope="sys")
+        for n0 in range(0, N, BLOCK_N):
+            cols = n0 + n_offsets
+            mask = row_mask[:, None] & (cols < N)[None, :]
+            offsets = rows[:, None] * N + cols[None, :]
+            tl.store(
+                normed_ptr + offsets,
+                tl.zeros((BLOCK_M, BLOCK_N), out_dtype),
+                mask=mask,
+            )
+            tl.store(
+                residual_out_ptr + offsets,
+                tl.zeros((BLOCK_M, BLOCK_N), out_dtype),
+                mask=mask,
+            )
+    else:
+        # Pass 1: accumulate the peers, add the residual, accumulate squares.
+        # The value is materialized once in this rank's own total slot, so pass
+        # 2 never re-reads a peer.
+        square_sum = tl.zeros((BLOCK_M,), dtype=tl.float32)
+        for n0 in range(0, N, BLOCK_N):
+            cols = n0 + n_offsets
+            mask = row_mask[:, None] & (cols < N)[None, :]
+            offsets = rows[:, None] * N + cols[None, :]
+            acc = tl.zeros((BLOCK_M, BLOCK_N), dtype=tl.float32)
+            for rank in tl.static_range(TP):
+                peer = tl.cast(tl.load(slot_ptrs + rank), tl.pointer_type(tl.float32))
+                acc += tl.load(peer + offsets, mask=mask, other=0.0)
+            acc += tl.load(residual_ptr + offsets, mask=mask, other=0.0).to(tl.float32)
+            tl.store(own_total_ptr + offsets, acc, mask=mask)
+            square_sum += tl.sum(tl.where(mask, acc * acc, 0.0), axis=1)
+
+        inv_rms = 1.0 / tl.sqrt(square_sum / N + eps)
+
+        # Pass 2: scale and store, reading back from this rank's own slot.
+        for n0 in range(0, N, BLOCK_N):
+            cols = n0 + n_offsets
+            col_mask = cols < N
+            mask = row_mask[:, None] & col_mask[None, :]
+            offsets = rows[:, None] * N + cols[None, :]
+            values = tl.load(own_total_ptr + offsets, mask=mask, other=0.0)
+            gain = tl.load(weight_ptr + cols, mask=col_mask, other=0.0).to(tl.float32)
+            tl.store(
+                normed_ptr + offsets,
+                (values * inv_rms[:, None] * gain[None, :]).to(out_dtype),
+                mask=mask,
+            )
+            tl.store(residual_out_ptr + offsets, values.to(out_dtype), mask=mask)
 
 
 def store_partial(partial: torch.Tensor, workspace, epoch: int) -> None:
@@ -174,8 +186,8 @@ def store_partial(partial: torch.Tensor, workspace, epoch: int) -> None:
     _store_partial_kernel[(grid,)](
         flat,
         workspace.own_partial.reshape(-1),
-        workspace.counter_ptr,
-        workspace.own_flag_ptr,
+        workspace.counter,
+        workspace.own_flag,
         epoch,
         n_elem,
         NUM_CTAS=grid,
@@ -202,7 +214,7 @@ def reduce_and_normalize(
     grid = (triton.cdiv(M, block_m),)
     _reduce_and_normalize_kernel[grid](
         workspace.slot_ptrs,
-        workspace.own_total.data_ptr(),
+        workspace.own_total,
         workspace.flag_ptrs,
         residual,
         weight,

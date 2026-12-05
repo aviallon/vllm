@@ -167,8 +167,18 @@ def _ipc_share(storage: torch.UntypedStorage):
 
 
 def _ipc_open(handle: tuple, nbytes: int, device: torch.device) -> torch.Tensor:
+    """Open a peer's allocation.
+
+    The tensor must be placed on **the storage's** device, not on ``device``:
+    torch attributes an opened IPC storage to the peer's device, and a bare
+    ``torch.empty(..., device=<local>)`` then fails with ``Attempted to set the
+    storage of a tensor on device "cuda:0" to a storage on different device
+    "cuda:1"``. Only ``data_ptr()`` is ever used, so the peer device is harmless.
+    """
     storage = torch.UntypedStorage._new_shared_cuda(*handle)
-    return torch.empty(0, dtype=torch.uint8, device=device).set_(storage, 0, (nbytes,))
+    return torch.empty(0, dtype=torch.uint8, device=storage.device).set_(
+        storage, 0, (nbytes,)
+    )
 
 
 class PeerAllReduceWorkspace:
@@ -244,12 +254,14 @@ class PeerAllReduceWorkspace:
         self.poison = torch.zeros(1, dtype=torch.int32, device=device)
 
     @property
-    def counter_ptr(self) -> int:
-        return self._own.data_ptr() + self.layout.counter
+    def counter(self) -> torch.Tensor:
+        """The arrive counter, as a tensor so Triton sees a pointer."""
+        return self._int32_at(self._own, self.layout.counter)
 
     @property
-    def own_flag_ptr(self) -> int:
-        return self._own.data_ptr() + self.layout.flag
+    def own_flag(self) -> torch.Tensor:
+        """This rank's epoch flag, as a tensor so Triton sees a pointer."""
+        return self._int32_at(self._own, self.layout.flag)
 
     @property
     def own_partial(self) -> torch.Tensor:
@@ -258,6 +270,9 @@ class PeerAllReduceWorkspace:
     @property
     def own_total(self) -> torch.Tensor:
         return self._view(self._own, self.layout.total, dtype=torch.float32)
+
+    def _int32_at(self, buf: torch.Tensor, offset: int) -> torch.Tensor:
+        return buf[offset : offset + 4].view(torch.int32)
 
     def _view(self, buf: torch.Tensor, offset: int, dtype: torch.dtype) -> torch.Tensor:
         flat = buf[offset : offset + self.max_tokens * self.hidden * 4]
