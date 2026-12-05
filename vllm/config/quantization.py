@@ -183,12 +183,26 @@ class QuantizationConfigArgs:
     def _validate_targets_exclusivity(self) -> "QuantizationConfigArgs":
         if self.targets is None:
             return self
-        if self.linear is not None or self.moe is not None:
+        if self.linear is not None:
             raise ValueError(
                 "quantization_config.targets is mutually exclusive with "
-                f"quantization_config.linear/moe, got "
-                f"targets={self.targets}, linear={self.linear}, "
-                f"moe={self.moe}."
+                f"quantization_config.linear, got targets={self.targets}, "
+                f"linear={self.linear}."
+            )
+        # `moe` composes with `targets` for the load-time MXFP4 -> INT4 requant
+        # only: that request is read by the checkpoint's own MoE method
+        # (`requested_int4_requant_group`) and never dispatches through the
+        # online table, so it cannot compete with a targets route.
+        needs_moe_default = self.moe is not None and (
+            self.moe.weight
+            not in (kInt4Static32, kInt4Static64, kInt4Static128)
+        )
+        if needs_moe_default:
+            raise ValueError(
+                "quantization_config.targets is mutually exclusive with "
+                f"quantization_config.moe, got targets={self.targets}, "
+                f"moe={self.moe} (only the int4_per_group_* requant composes "
+                "with targets)."
             )
         return self
 
@@ -209,6 +223,12 @@ _ONLINE_SHORTHANDS: dict[str, QuantizationConfigArgs] = {
     "fp8_per_channel": QuantizationConfigArgs(
         linear=QuantSpec(weight=kFp8StaticChannelSym),
         moe=QuantSpec(weight=kFp8StaticChannelSym),
+    ),
+    # Per-output-channel weight scale; the activation key is the method
+    # class's own (kInt8DynamicTokenSym) — online classes pick their activation
+    # format internally, so the shorthand must not override it.
+    "int8_per_channel_per_token": QuantizationConfigArgs(
+        linear=QuantSpec(weight=kInt8StaticChannelSym),
     ),
     "mxfp8": QuantizationConfigArgs(
         linear=QuantSpec(weight=kMxfp8Dynamic),
