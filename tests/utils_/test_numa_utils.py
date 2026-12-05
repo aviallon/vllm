@@ -431,6 +431,15 @@ def test_get_numactl_executable_points_to_fixed_wrapper(monkeypatch):
     assert "_VLLM_INTERNAL_NUMACTL_ARGS" in debug_str
 
 
+def test_get_numactl_executable_names_a_missing_wrapper(monkeypatch, tmp_path):
+    """A wheel that does not ship `utils/numa_wrapper.sh` must say so here, not
+    leave every spawn to die with ENOENT."""
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/numactl")
+    monkeypatch.setattr(numa_utils, "__file__", str(tmp_path / "numa_utils.py"))
+    with pytest.raises(RuntimeError, match="numa_wrapper.sh"):
+        numa_utils._get_numactl_executable()
+
+
 def test_set_numa_wrapper_env_restores_previous_values():
     os.environ[numa_utils._NUMACTL_ARGS_ENV] = "old-args"
     os.environ[numa_utils._NUMACTL_PYTHON_EXECUTABLE_ENV] = "old-python"
@@ -477,7 +486,24 @@ def _fake_numactl_run(rejected_args):
     return run
 
 
-def test_configure_subprocess_numa_fallback(monkeypatch):
+@pytest.fixture
+def _numactl_wrapper(monkeypatch):
+    """Make `_get_numactl_executable` succeed without the shipped wrapper.
+
+    The tests below are about the wrapper ENV and the start method, not about
+    packaging. Whether the wheel ships `utils/numa_wrapper.sh` is checked by
+    `test_get_numactl_executable_points_to_fixed_wrapper` and by the image probe
+    (verify_numa_bind.py), which is where a missing file must fail.
+    """
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/numactl")
+    monkeypatch.setattr(
+        numa_utils,
+        "_get_numactl_executable",
+        lambda: ("/usr/bin/numactl", "numactl (test)"),
+    )
+
+
+def test_configure_subprocess_numa_fallback(monkeypatch, _numactl_wrapper):
     import multiprocessing
 
     monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/numactl")
@@ -510,3 +536,140 @@ def test_configure_subprocess_numa_fallback(monkeypatch):
     with numa_utils.configure_subprocess(node_config, local_rank=0):
         assert multiprocessing.spawn.get_executable() == before
         assert numa_utils._NUMACTL_ARGS_ENV not in os.environ
+
+
+# --- the production layout: TP=4 x DP=2 on two NUMA hives ---------------------
+# Eight local ranks, DP replica 0 on NUMA node 0 and replica 1 on node 1. The
+# list is indexed by `local_rank + dp_local_rank * tp * pp`, so this is the
+# exact shape `--numa-bind-nodes 0,0,0,0,1,1,1,1` must produce.
+_TP4_DP2_NODES = [0, 0, 0, 0, 1, 1, 1, 1]
+
+
+@pytest.mark.parametrize(
+    "dp_local_rank,local_rank,expected_node",
+    [
+        (0, 0, 0),
+        (0, 3, 0),
+        (1, 0, 1),
+        (1, 3, 1),
+    ],
+)
+def test_get_numactl_args_binds_each_dp_replica_to_its_hive(
+    dp_local_rank, local_rank, expected_node
+):
+    vllm_config = _make_config(
+        numa_bind=True,
+        numa_bind_nodes=_TP4_DP2_NODES,
+        tensor_parallel_size=4,
+        data_parallel_size_local=2,
+        data_parallel_rank_local=dp_local_rank,
+    )
+    assert (
+        numa_utils._get_numactl_worker_args(
+            vllm_config.parallel_config, local_rank=local_rank
+        )
+        == f"--cpunodebind={expected_node} --membind={expected_node}"
+    )
+
+
+@pytest.mark.parametrize("dp_local_rank,expected_node", [(0, 0), (1, 1)])
+def test_get_numactl_args_enginecore_stays_in_its_own_hive(
+    dp_local_rank, expected_node
+):
+    vllm_config = _make_config(
+        numa_bind=True,
+        numa_bind_nodes=_TP4_DP2_NODES,
+        tensor_parallel_size=4,
+        data_parallel_size_local=2,
+        data_parallel_rank_local=dp_local_rank,
+    )
+    assert (
+        numa_utils._get_numactl_enginecore_args(
+            vllm_config.parallel_config, local_rank=0
+        )
+        == f"--cpunodebind={expected_node} --membind={expected_node}"
+    )
+
+
+def test_validate_requested_numa_nodes_accepts_present_nodes(monkeypatch):
+    monkeypatch.setattr(numa_utils, "get_available_numa_nodes", lambda: (0, 1))
+    numa_utils._validate_requested_numa_nodes(_TP4_DP2_NODES)
+
+
+def test_validate_requested_numa_nodes_rejects_absent_node(monkeypatch):
+    """A node this machine does not have makes numactl fail, and vLLM then
+    drops the whole wrapper -- the engine runs unbound. Refuse it instead."""
+    monkeypatch.setattr(numa_utils, "get_available_numa_nodes", lambda: (0,))
+    with pytest.raises(ValueError, match=r"\[1\]"):
+        numa_utils._validate_requested_numa_nodes([0, 1])
+
+
+def test_get_numactl_args_refuses_absent_node_before_binding(monkeypatch):
+    monkeypatch.setattr(numa_utils, "get_available_numa_nodes", lambda: (0,))
+    vllm_config = _make_config(numa_bind=True, numa_bind_nodes=[0, 1])
+    with pytest.raises(ValueError, match="does not have"):
+        numa_utils._get_numactl_worker_args(vllm_config.parallel_config, local_rank=1)
+
+
+def test_configure_subprocess_refuses_fork_start_method(monkeypatch, _numactl_wrapper):
+    """`fork` never executes the numactl wrapper, so binding is silently
+    ineffective. It must stop the launch, not log a warning."""
+    monkeypatch.setattr(numa_utils.envs, "VLLM_WORKER_MULTIPROC_METHOD", "fork")
+    monkeypatch.setattr(numa_utils.subprocess, "run", _fake_numactl_run([]))
+    vllm_config = _make_config(numa_bind=True, numa_bind_nodes=[0])
+    with (
+        pytest.raises(RuntimeError, match="VLLM_WORKER_MULTIPROC_METHOD=spawn"),
+        numa_utils.configure_subprocess(vllm_config, local_rank=0),
+    ):
+        pass
+
+
+def test_configure_subprocess_does_not_raise_on_spawn(monkeypatch, _numactl_wrapper):
+    """The control for the test above: the same call under `spawn` passes."""
+    monkeypatch.setattr(numa_utils.envs, "VLLM_WORKER_MULTIPROC_METHOD", "spawn")
+    monkeypatch.setattr(numa_utils.subprocess, "run", _fake_numactl_run([]))
+    vllm_config = _make_config(numa_bind=True, numa_bind_nodes=[0])
+    with numa_utils.configure_subprocess(vllm_config, local_rank=0):
+        assert os.environ[numa_utils._NUMACTL_ARGS_ENV] == "--cpunodebind=0 --membind=0"
+
+
+def _tp4_dp2_parallel_config(**overrides):
+    kwargs = dict(
+        numa_bind=True,
+        numa_bind_nodes=_TP4_DP2_NODES,
+        tensor_parallel_size=4,
+        data_parallel_size=2,
+        data_parallel_size_local=2,
+        distributed_executor_backend="mp",
+        data_parallel_backend="mp",
+    )
+    kwargs.update(overrides)
+    return ParallelConfig(**kwargs)
+
+
+def test_parallel_config_accepts_one_node_entry_per_local_rank():
+    config = _tp4_dp2_parallel_config()
+    assert config.numa_bind_entries_expected == 8
+    assert config.numa_bind_nodes == _TP4_DP2_NODES
+
+
+def test_parallel_config_rejects_short_numa_bind_nodes():
+    with pytest.raises(ValueError, match="4 entries but this launch has 8"):
+        _tp4_dp2_parallel_config(numa_bind_nodes=[0, 0, 1, 1])
+
+
+def test_parallel_config_rejects_long_numa_bind_nodes():
+    with pytest.raises(ValueError, match="16 entries but this launch has 8"):
+        _tp4_dp2_parallel_config(numa_bind_nodes=_TP4_DP2_NODES * 2)
+
+
+def test_parallel_config_leaves_external_launcher_shapes_to_the_runtime(monkeypatch):
+    """external_launcher (and Ray) index the list by their own local rank over a
+    world size this config does not know, so the length check must not fire."""
+    for name, value in (("RANK", "0"), ("LOCAL_RANK", "0"), ("WORLD_SIZE", "8")):
+        monkeypatch.setenv(name, value)
+    config = _tp4_dp2_parallel_config(
+        numa_bind_nodes=[0, 1],
+        distributed_executor_backend="external_launcher",
+    )
+    assert config.numa_bind_entries_expected is None

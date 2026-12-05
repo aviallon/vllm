@@ -246,6 +246,43 @@ def _get_gpu_index(
     return local_rank
 
 
+_NUMA_NODE_SYSFS = "/sys/devices/system/node"
+
+
+def get_available_numa_nodes() -> tuple[int, ...] | None:
+    """NUMA node indices this kernel exposes, or None if sysfs is unreadable."""
+    try:
+        entries = os.listdir(_NUMA_NODE_SYSFS)
+    except OSError:
+        return None
+    nodes = sorted(
+        int(entry[4:])
+        for entry in entries
+        if entry[4:].isdigit() and entry[:4] == "node"
+    )
+    return tuple(nodes) or None
+
+
+def _validate_requested_numa_nodes(numa_nodes: list[int]) -> None:
+    """Refuse a binding that names a NUMA node this machine does not have.
+
+    numactl answers such a request with a non-zero exit, and
+    ``_resolve_numactl_args`` then drops the wrapper entirely -- the engine keeps
+    running, unbound, with one warning. That is the same silent no-op as the
+    fork start method, so the request is refused while it can still be read.
+    """
+    available = get_available_numa_nodes()
+    if available is None:
+        return  # no sysfs to contradict the request; numactl stays the judge
+    missing = sorted({node for node in numa_nodes if node not in available})
+    if missing:
+        raise ValueError(
+            f"numa_bind_nodes requests NUMA node(s) {missing}, which this machine "
+            f"does not have (available: {list(available)}). numactl rejects them "
+            "and vLLM would then fall back to no binding at all."
+        )
+
+
 def _get_numa_node(parallel_config, gpu_index: int) -> int:
     numa_nodes = parallel_config.numa_bind_nodes
     if numa_nodes is None:
@@ -257,6 +294,8 @@ def _get_numa_node(parallel_config, gpu_index: int) -> int:
                 "explicitly or disable --numa-bind."
             )
         parallel_config.numa_bind_nodes = numa_nodes
+
+    _validate_requested_numa_nodes(numa_nodes)
 
     if gpu_index >= len(numa_nodes):
         raise ValueError(
@@ -555,6 +594,14 @@ def _get_numactl_executable() -> tuple[str, str]:
         )
 
     script_path = Path(__file__).with_name("numa_wrapper.sh")
+    if not script_path.is_file():
+        # A wheel that omits `utils/numa_wrapper.sh` (setup.py package_data) hands
+        # `set_executable` a path that does not exist, and every spawn then dies with
+        # ENOENT far from this line. Name the missing file here instead.
+        raise RuntimeError(
+            f"the numactl wrapper {script_path} is missing from the installed vllm "
+            "package; the wheel must ship utils/numa_wrapper.sh"
+        )
     return str(script_path), f"{script_path} via {_NUMACTL_ARGS_ENV}"
 
 
@@ -582,14 +629,15 @@ def _set_numa_wrapper_env(numactl_args: str, python_executable: str):
 def _mp_set_executable(executable: str, debug_str: str):
     start_method = envs.VLLM_WORKER_MULTIPROC_METHOD
     if start_method != "spawn":
-        logger.warning(
-            "NUMA binding requires spawn method but got '%s'. "
-            "NUMA binding will be ineffective. "
-            "Set VLLM_WORKER_MULTIPROC_METHOD=spawn to enable NUMA binding.",
-            start_method,
+        # A warning here is worse than useless: the engine starts, every worker
+        # runs unbound, and only a line nobody reads says so. The binding was
+        # asked for, so refuse to start rather than pretend.
+        raise RuntimeError(
+            "NUMA binding requires the 'spawn' multiprocessing start method, but "
+            f"VLLM_WORKER_MULTIPROC_METHOD is {start_method!r}. With 'fork' the "
+            "numactl wrapper is never executed and every worker silently runs "
+            "unbound. Set VLLM_WORKER_MULTIPROC_METHOD=spawn."
         )
-        yield
-        return
 
     old_executable = os.fsdecode(multiprocessing.spawn.get_executable())
     multiprocessing.spawn.set_executable(executable)
