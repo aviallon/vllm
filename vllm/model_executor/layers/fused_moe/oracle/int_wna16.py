@@ -60,6 +60,7 @@ class WNA16MoEBackend(Enum):
     ZEN_CPU = "ZEN_CPU"
     FLASHINFER_TRTLLM = "FLASHINFER_TRTLLM"
     TRITON = "TRITON"
+    FINALIZE_AR = "FINALIZE_AR"
     XPU = "XPU"
     EMULATION = "EMULATION"
     RDNA3 = "RDNA3"
@@ -89,6 +90,12 @@ def backend_to_kernel_cls(
         return [TrtLlmMxint4ExpertsMonolithic]
     elif backend == WNA16MoEBackend.TRITON:
         return [TritonWNA16Experts]
+    elif backend == WNA16MoEBackend.FINALIZE_AR:
+        from vllm.model_executor.layers.fused_moe.experts import (
+            triton_moe_finalize_ar,
+        )
+
+        return [triton_moe_finalize_ar.TritonWNA16ExpertsFinalizeAR]
     elif backend == WNA16MoEBackend.XPU:
         from vllm.model_executor.layers.fused_moe.experts.xpu_moe import (
             XPUExpertsWNA16,
@@ -191,7 +198,9 @@ def _backend_incompatibility_reason(
         if group_size % 4 != 0:
             return f"group size {group_size} is not a multiple of 4"
 
-    if backend == WNA16MoEBackend.TRITON:
+    # FINALIZE_AR runs the same expert kernels as TRITON, so it shares its
+    # incompatibilities exactly.
+    if backend in (WNA16MoEBackend.TRITON, WNA16MoEBackend.FINALIZE_AR):
         if may_have_bias:
             return "expert bias is not supported"
         if isinstance(quant_config, AutoAWQConfig):
@@ -239,6 +248,7 @@ def map_wna16_backend(runner_backend: MoEBackend) -> WNA16MoEBackend:
     """Map user's MoEBackend to WNA16MoEBackend."""
     mapping = {
         "triton": WNA16MoEBackend.TRITON,
+        "finalize_ar": WNA16MoEBackend.FINALIZE_AR,
         "marlin": WNA16MoEBackend.MARLIN,
         "humming": WNA16MoEBackend.HUMMING,
         "flashinfer_trtllm": WNA16MoEBackend.FLASHINFER_TRTLLM,

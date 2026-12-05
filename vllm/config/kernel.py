@@ -136,6 +136,7 @@ MoEBackend = Literal[
     "marlin",
     "humming",
     "triton_unfused",
+    "finalize_ar",
     "aiter",
     "aiter_mega_moe",
     "aiter_triton_mxfp4_bf16",
@@ -325,6 +326,9 @@ class KernelConfig:
       (moe_gemm_a16w4) MoE kernel (ROCm gfx942/gfx950/gfx1250)
     - "flydsl": Use AMD FlyDSL kernels (ROCm only)
     - "rdna3": Use the fused RDNA3 W4A16 HIP kernel (ROCm gfx1100 only)
+    - "finalize_ar": TRITON W4A16 experts whose finalize is one collective
+      (routed + shared partials reduced once, then residual and RMSNorm in the
+      same pass; peer XGMI transport, no NCCL)
     - "hpc": Use HPC kernels (FP8 and Hopper only)
     - "emulation": use BF16/FP16 GEMM, dequantizing weights and
                    running QDQ on activations.
