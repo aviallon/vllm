@@ -154,6 +154,7 @@ if TYPE_CHECKING:
     VLLM_FP8_MOE_REQUANT_ACT: Literal["a8w4", "a4w4", "a16w4"] = "a8w4"
     VLLM_ROCM_AITER_MOE_DISPATCH_POLICY: int = 0
     VLLM_ROCM_USE_AITER_MOE_A4W4_DSV4: bool | None = None
+    VLLM_MHC_FUSED_SEAM: str = ""
     VLLM_ROCM_USE_AITER_MOE_SITUV2: Literal["auto", "a4w4", "a8w4", "a16w4"] = "auto"
     VLLM_ROCM_USE_AITER_RMSNORM: bool = True
     VLLM_ROCM_USE_AITER_MLA: bool = True
@@ -1393,6 +1394,13 @@ environment_variables: dict[str, Callable[[], Any]] = {
     "VLLM_ROCM_USE_AITER_MOE_A4W4_DSV4": lambda: maybe_convert_bool(
         os.getenv("VLLM_ROCM_USE_AITER_MOE_A4W4_DSV4")
     ),
+    # Fuse the delayed mHC seam (post + pre + the collapse's RMSNorm) into two
+    # Triton launches instead of the four aiter kernels plus a separate RMSNorm.
+    #    "" (default) = on for ROCm when the shape allows
+    #    "1"          = force on
+    #    "0"          = force off, i.e. the previous path: an A/B switch, so the
+    #                   two arms differ by this variable and nothing else
+    "VLLM_MHC_FUSED_SEAM": lambda: os.getenv("VLLM_MHC_FUSED_SEAM", ""),
     # MoE sorting dispatch policy for AITER fused MoE kernels.
     #   0 = auto (default): single-pass for small batches, multi-pass
     #       for large batches

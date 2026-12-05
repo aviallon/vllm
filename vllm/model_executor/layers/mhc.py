@@ -62,18 +62,25 @@ def _aiter_mhc_op_accepts_norm(op_name: str) -> bool:
     return False
 
 
-def _has_aiter_mhc_fused_post_pre_delayed_rms_norm() -> bool:
-    if not HAS_AITER_MHC:
-        return False
-    from vllm.platforms.rocm import on_gfx950
+def _has_mhc_fused_seam_norm() -> bool:
+    """Whether the delayed seam may fold its collapse's RMSNorm in.
 
-    # The fused delayed seam kernel is only validated on gfx950.
-    return on_gfx950()
+    The Triton kernels carry no arch-specific primitive, so nothing about the
+    hardware blocks this on CDNA2: the gate is ``VLLM_MHC_FUSED_SEAM`` alone.
+    Empty (the default) enables it on ROCm, ``0`` keeps the previous path -- the
+    four aiter kernels plus a separate RMSNorm -- and that is the A/B switch.
+    """
+    from vllm import envs
+
+    if envs.VLLM_MHC_FUSED_SEAM == "0":
+        return False
+    return current_platform.is_rocm()
 
 
 HAS_AITER_MHC_FUSED_POST_PRE_DELAYED_RMS_NORM = (
     _has_aiter_mhc_fused_post_pre_delayed_rms_norm()
 )
+HAS_MHC_FUSED_SEAM_NORM = _has_mhc_fused_seam_norm()
 
 
 def _aiter_mhc_supported(
@@ -408,33 +415,20 @@ class MHCPreDelayedOp(CustomOp):
         comb_res_mix: torch.Tensor | None = None,
         fn_packed: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-        # aiter's fused delayed seam: post-mix, gate projection, and the
-        # collapse with the carried pre-mix and its RMSNorm. It always applies
-        # the norm and projects `residual` itself.
+        # The fused delayed seam: post-mix, gate projection, and the collapse
+        # with the carried pre-mix and its RMSNorm, in two Triton launches. It
+        # always applies the norm and projects `residual` itself.
         if (
-            HAS_AITER_MHC_FUSED_POST_PRE_DELAYED_RMS_NORM
+            HAS_MHC_FUSED_SEAM_NORM
             and x is None
-            and norm_weight is not None
-            and _aiter_mhc_supported(residual, norm_weight, supports_norm=True)
+            and mhc_kernels.mhc_fused_seam_supports(residual, norm_weight)
         ):
             residual_out = (
                 torch.empty_like(residual) if sublayer_out is not None else None
             )
-            if fn_packed is not None and norm_weight.dtype == torch.bfloat16:
-                from vllm._aiter_ops import rocm_aiter_ops
-
-                seam, weight = (
-                    rocm_aiter_ops.mhc_mega_post_pre_delayed_rms_norm,
-                    fn_packed,
-                )
-            else:
-                seam, weight = (
-                    torch.ops.vllm.mhc_fused_post_pre_delayed_rms_norm_aiter,
-                    fn,
-                )
-            rest = seam(
+            rest = torch.ops.vllm.mhc_fused_seam_triton(
                 residual,
-                weight,
+                fn,
                 hc_scale,
                 hc_base,
                 rms_eps,
