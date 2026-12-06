@@ -381,17 +381,19 @@ def _workspace_without_a_device(finalize, *, tp_size: int = TP):
     """
     workspace = object.__new__(finalize.PeerAllReduceWorkspace)
     workspace.tp_size = tp_size
+    workspace.tp_rank = 0
     workspace.max_tokens, workspace.hidden = M, H
-    workspace.layout = finalize._Layout.build(M, H)
+    workspace.layout = finalize._Layout.build(M, H, tp_size)
     workspace._own = torch.zeros(workspace.layout.size, dtype=torch.uint8)
     base = workspace._own.data_ptr()
     workspace._peers = [workspace._own] * tp_size
     workspace._slot_ptrs = torch.tensor(
         [base + workspace.layout.partial] * tp_size, dtype=torch.int64
     )
-    workspace._flag_ptrs = torch.tensor(
-        [base + workspace.layout.flag] * tp_size, dtype=torch.int64
+    workspace._inbox_ptrs = torch.tensor(
+        [base + workspace.layout.inbox] * tp_size, dtype=torch.int64
     )
+    workspace._epoch = 0
     workspace.poison = torch.zeros(1, dtype=torch.int32)
     return workspace
 
@@ -495,11 +497,11 @@ def _returns_nested_in_a_loop(fn) -> list[int]:
     return found
 
 
-def test_the_wait_has_no_return_inside_its_loop():
+def test_the_wait_has_no_return_and_is_bounded():
     from vllm.model_executor.layers.fused_moe import moe_finalize_ar_kernels as kernels
 
-    assert _returns_nested_in_a_loop(kernels._spin_for_epoch) == []
-    source = inspect.getsource(_python_source(kernels._spin_for_epoch))
+    source = inspect.getsource(_python_source(kernels._reduce_and_normalize_kernel))
+    assert _returns_nested_in_a_loop(kernels._reduce_and_normalize_kernel) == []
     # The bound must be in the loop condition, not only in a check: a spin that
     # can only leave through `return` is a spin that never leaves.
     while_statement = next(
@@ -508,6 +510,32 @@ def test_the_wait_has_no_return_inside_its_loop():
         if isinstance(node, ast.While)
     )
     assert "MAX_SPIN" in ast.unparse(while_statement.test)
+
+
+def test_the_poll_reads_a_line_this_rank_owns():
+    """`glc` only rereads L2 (MI200 ISA §9.1.10), so the polled line must be ours.
+
+    Polling a peer's flag is what the first version did, and it gave up one call
+    in three on a flag that already held the right epoch. What makes the local
+    poll sufficient is that the *peer* pushes into our mailbox over XGMI, so the
+    home of the line we spin on is our own L2.
+    """
+    from vllm.model_executor.layers.fused_moe import moe_finalize_ar_kernels as kernels
+
+    reduce_src = inspect.getsource(_python_source(kernels._reduce_and_normalize_kernel))
+    # every poll in the reduce kernel bypasses the L1
+    assert reduce_src.count('cache_modifier=".cv"') == 2, reduce_src
+    # and it is *our own* inbox that is polled, by rank, never a peer's mailbox
+    assert "own_inbox_ptr + rank" in reduce_src
+    assert "inbox_ptrs" not in reduce_src, (
+        "the reduce kernel must not hold peer mailboxes: it can only poll its own"
+    )
+
+    store_src = inspect.getsource(_python_source(kernels._store_partial_kernel))
+    # the arrival is an *atomic* into the peers' inboxes (a plain remote store
+    # is write-allocated locally and never arrives), from the last CTA only
+    assert "atomic_xchg(box + RANK" in store_src
+    assert "if arrived == NUM_CTAS - 1" in store_src
 
 
 def test_a_missing_peer_still_poisons_and_zeroes():

@@ -138,23 +138,40 @@ def residual_rms_norm(
 
 @dataclass(frozen=True)
 class _Layout:
-    """Byte offsets inside one rank's IPC allocation."""
+    """Byte offsets inside one rank's IPC allocation.
 
+    ``inbox[r]`` is *this* rank's arrival mailbox for rank ``r``: rank ``r``
+    writes it, this rank polls it. Polling a line we own is the whole point — a
+    GLC=1 load "intentionally misses the GPU L1 and reads from L2" (MI200 ISA
+    §9.1.10), and L2 is the home of our own line, so a peer's remote store over
+    XGMI is in it. Polling a *peer's* line, which is what the first version did,
+    rereads *our* L2 for a line whose home is the peer's — which the ISA
+    guarantees nowhere, and which measured as one call in three giving up on a
+    flag that already held the right epoch.
+
+    ``partial[2]`` is the double buffer: call ``e`` uses ``e & 1``, so a peer's
+    call ``e+1`` cannot be overwriting the slot we are reading.
+    """
+
+    inbox: int
+    counter: int
     partial: int
     total: int
-    flag: int
-    counter: int
     size: int
 
     @classmethod
-    def build(cls, max_tokens: int, hidden: int) -> _Layout:
+    def build(cls, max_tokens: int, hidden: int, tp_size: int) -> _Layout:
         slot = max_tokens * hidden * 4  # fp32
-        partial = 0
-        total = slot
-        flag = 2 * slot
-        counter = flag + 4
+        inbox = 0
+        counter = tp_size * 4
+        partial = 16 * ((counter + 4 + 15) // 16)  # 16 B aligned for the fp32 view
+        total = partial + 2 * slot
         return cls(
-            partial=partial, total=total, flag=flag, counter=counter, size=counter + 4
+            inbox=inbox,
+            counter=counter,
+            partial=partial,
+            total=total,
+            size=total + slot,
         )
 
 
@@ -192,6 +209,14 @@ class PeerAllReduceWorkspace:
     ``epoch`` is the call counter: it is bumped on the host before every launch
     and compared with ``==`` inside the kernel. Starting from 1 and skipping 0
     keeps a freshly zeroed buffer from ever matching.
+
+    The handshake is a **push**, not a poll: when rank ``r`` has finished writing
+    its slot it writes ``epoch`` into *every* peer's ``inbox[r]``, so each rank
+    waits on a line it owns. The double buffer alternates on the epoch's parity,
+    and the wait is on ``==``, which together bound the drift to one call: a
+    peer's call ``e+2`` would rewrite the parity ``e`` buffer, but it can only
+    get there after passing its own wait at ``e+1``, which needs our publish at
+    ``e+1`` — which happens after we have read slot ``e``.
     """
 
     def __init__(
@@ -212,7 +237,7 @@ class PeerAllReduceWorkspace:
         self.max_tokens = max_tokens
         self.hidden = hidden
         self.device = device
-        self.layout = _Layout.build(max_tokens, hidden)
+        self.layout = _Layout.build(max_tokens, hidden, tp_size)
         self._epoch = 0
 
         storage = torch.zeros(
@@ -239,13 +264,15 @@ class PeerAllReduceWorkspace:
             self._peers.append(_ipc_open(handle, self.layout.size, device))
 
         # Device-side arrays of raw pointers, so a kernel can index them by rank.
+        # `slot_ptrs[r]` is rank r's double buffer (the kernel adds the parity);
+        # `inbox_ptrs[r]` is rank r's mailbox, which *this* rank polls.
         self._slot_ptrs = torch.tensor(
             [t.data_ptr() + self.layout.partial for t in self._peers],
             dtype=torch.int64,
             device=device,
         )
-        self._flag_ptrs = torch.tensor(
-            [t.data_ptr() + self.layout.flag for t in self._peers],
+        self._inbox_ptrs = torch.tensor(
+            [t.data_ptr() + self.layout.inbox for t in self._peers],
             dtype=torch.int64,
             device=device,
         )
@@ -259,9 +286,15 @@ class PeerAllReduceWorkspace:
         return self._int32_at(self._own, self.layout.counter)
 
     @property
-    def own_flag(self) -> torch.Tensor:
-        """This rank's epoch flag, as a tensor so Triton sees a pointer."""
-        return self._int32_at(self._own, self.layout.flag)
+    def own_inbox(self) -> torch.Tensor:
+        """This rank's mailboxes — one int32 per rank, `inbox[r]` written by r.
+
+        A tensor, and int32, so Triton sees `*i32`: the reader polls **this**
+        buffer, never a peer's.
+        """
+        return self._own[self.layout.inbox : self.layout.inbox + 4 * self.tp_size].view(
+            torch.int32
+        )
 
     @property
     def own_partial(self) -> torch.Tensor:
@@ -270,6 +303,12 @@ class PeerAllReduceWorkspace:
     @property
     def own_total(self) -> torch.Tensor:
         return self._view(self._own, self.layout.total, dtype=torch.float32)
+
+    def slot_for(self, epoch: int) -> torch.Tensor:
+        """This rank's double buffer for `epoch` — parity, so a peer's next call
+        cannot be overwriting the slot we are reading."""
+        offset = self.layout.partial + (epoch & 1) * self.max_tokens * self.hidden * 4
+        return self._view(self._own, offset, dtype=torch.float32)
 
     def _int32_at(self, buf: torch.Tensor, offset: int) -> torch.Tensor:
         return buf[offset : offset + 4].view(torch.int32)
@@ -283,8 +322,8 @@ class PeerAllReduceWorkspace:
         return self._slot_ptrs
 
     @property
-    def flag_ptrs(self) -> torch.Tensor:
-        return self._flag_ptrs
+    def inbox_ptrs(self) -> torch.Tensor:
+        return self._inbox_ptrs
 
     def bump_epoch(self) -> int:
         self._epoch = self._epoch + 1 if self._epoch < (1 << 30) else 1

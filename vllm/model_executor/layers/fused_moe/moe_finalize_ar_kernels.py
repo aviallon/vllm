@@ -5,11 +5,12 @@
 Two launches, no grid barrier, no persistent grid:
 
 1. :func:`store_partial` — one contiguous copy of the local partial into the
-   rank's symmetric slot, then the *last* CTA publishes the epoch flag. That
-   trick turns "every CTA of this rank is done" into a single release store, so
-   the flag write is ordered after all of this rank's data stores.
-2. :func:`reduce_and_normalize` — every CTA waits until all peers published the
-   current epoch, then does accumulate + residual + RMSNorm in one pass.
+   rank's symmetric slot, then the *last* CTA writes the epoch into every peer's
+   mailbox. That trick turns "every CTA of this rank is done" into a single
+   step, and the arrival is a **push into the peer's memory**, never a poll of it.
+2. :func:`reduce_and_normalize` — every CTA waits until all ranks pushed the
+   current epoch into *this* rank's mailbox, then does accumulate + residual +
+   RMSNorm in one pass.
 
 Why two kernels and not a persistent grid: a CTA spinning in kernel 2 can only
 wait on *another GPU* (kernel 1 of a peer rank), so it never competes for a CU
@@ -17,22 +18,25 @@ with the producer it is waiting for. That removes the residency requirement
 entirely — the property triton-distributed has to buy with a cooperative launch
 and a fixed 32-CTA comm grid.
 
-gfx90a constraints, all measured and load-bearing:
+gfx90a constraints, all measured or read in the ISA, all load-bearing:
 
-* flags are **int32** in coarse-grained memory: fp32 atomics on fine-grained
-  memory are a silent no-op on MI200, so such a flag is simply never seen;
-* the peer wait is ``tl.atomic_add(ptr, 0, sem="acquire", scope="sys")``, not a
-  plain load: a relaxed load of a peer-written flag carries no acquire, so the
-  data can be read before the store is visible. The AMD port of
-  triton-distributed hit exactly this (its ``signal_wait_until`` is a relaxed
-  system wait) and had to add a system fence afterwards;
+* **A rank may only poll memory it owns.** The MI200 ISA (§9.1.10) gives a
+  ``GLC=1`` load exactly one extra guarantee: it "intentionally misses the GPU
+  L1 and reads from L2. If there was a line in the GPU L1 that matched, it is
+  invalidated; L2 is reread." That is sufficient for a *local* line, whose home
+  is this GPU's L2 — so a peer's remote store over XGMI is in it. It is *not*
+  sufficient for a peer's line: rereading our own L2 cache for a line whose home
+  is the other GPU is guaranteed nowhere, and it measured as one call in three
+  giving up on a flag that already held the right epoch (the first version polled
+  the peer's flag). Hence the mailbox push, and ``cache_modifier=".cv"`` on the
+  poll. There is no ``SC0``/``SC1`` modifier to reach for on this target: the
+  MI200 ISA has none, and ``tl``'s ``sem``/``scope`` do not survive the AMD
+  backend (they compile to the same instruction as ``scope="gpu"``).
+* flags are **int32** in coarse-grained device memory: fp32 atomics on
+  fine-grained memory are a silent no-op on MI200.
 * the spin is bounded. A peer that never arrives makes its own rows visibly
-  wrong (zeros) instead of wedging the worker, because a kernel that waits
-  forever never comes back.
-
-The ``sem``/``scope`` spellings compile on gfx90a (proved by the off-GPU
-compile test and re-proved in the GPU probe), and every pointer argument is a
-tensor: Triton types a Python ``int`` as a scalar and cannot dereference it.
+  wrong (zeros + a poison flag) instead of wedging the worker, because a kernel
+  that waits forever never comes back.
 """
 
 from __future__ import annotations
@@ -41,63 +45,62 @@ import torch
 import triton
 import triton.language as tl
 
-# Long enough for a straggler of a few ms, short enough that a dead peer fails
-# the step instead of hanging the worker.
-MAX_SPIN_ITERS = 1 << 26
+# Measured on this card, an iteration of the poll costs **315 ns** (a launch that
+# spins 2^20 times takes 330 ms), so the bound is chosen in *time*, not in
+# iterations: 1 << 16 is **20.6 ms**.
+#
+# Both sides of that choice are measured. Below it, a peer whose host is merely
+# late must not be declared dead — ranks are separate processes and a launch skew
+# of milliseconds is ordinary. Above it, a dead peer costs a stall; the previous
+# 1 << 26 was 21 s, and the window before this one watched a 30-call loop exceed
+# 600 s because of it. 20 ms is the point where a real straggler still fits and a
+# corpse does not.
+MAX_SPIN_ITERS = 1 << 16
 
 
 @triton.jit
 def _store_partial_kernel(
     partial_ptr,
     slot_ptr,
-    # counter/flag arrive as 1-element int32 *tensors*, never as a
-    # `data_ptr()`: Triton types a Python int as an i64 scalar and then
-    # refuses to dereference it (`Pointer argument of store instruction is
-    # triton.language.int64`). Only a tensor argument becomes a pointer.
+    # counter/inbox arrive as tensors, never as a `data_ptr()`: Triton types a
+    # Python int as an i64 scalar and then refuses to dereference it
+    # (`Pointer argument of store instruction is triton.language.int64`). Only a
+    # tensor argument becomes a pointer.
     counter_ptr,
-    flag_ptr,
+    inbox_ptrs,
     epoch,
     n_elem,
+    RANK,
     NUM_CTAS: tl.constexpr,
     BLOCK: tl.constexpr,
+    TP: tl.constexpr,
 ):
     pid = tl.program_id(axis=0)
     offs = pid * BLOCK + tl.arange(0, BLOCK)
     mask = offs < n_elem
     tl.store(slot_ptr + offs, tl.load(partial_ptr + offs, mask=mask), mask=mask)
 
-    # release + system scope: this CTA's stores are visible to peers before the
-    # counter bump.
     arrived = tl.atomic_add(counter_ptr, 1, sem="release", scope="sys")
     if arrived == NUM_CTAS - 1:
-        # Last CTA: reset for the next call, then publish the epoch.
+        # Last CTA: reset for the next call, then tell every rank (this one
+        # included) that our slot for `epoch` is ready. Writing into each peer's
+        # mailbox is a remote store over XGMI; the reader's poll then hits a line
+        # it owns.
         tl.atomic_xchg(counter_ptr, 0, sem="relaxed", scope="sys")
-        tl.atomic_xchg(flag_ptr, epoch, sem="release", scope="sys")
-
-
-@triton.jit
-def _spin_for_epoch(flag_ptr, epoch, MAX_SPIN: tl.constexpr):
-    """Bounded spin on ``flag_ptr``; returns the last value read.
-
-    The bound lives in the loop condition, not in an early ``return``: Triton
-    cannot express a ``return`` inside a ``while``/``for`` (this function is
-    inlined into the rank loop below). The caller decides success by comparing
-    the returned value to ``epoch``, which is also the only place a timeout can
-    be turned into the explicit fallback.
-    """
-    spin = 0
-    value = tl.atomic_add(flag_ptr, 0, sem="acquire", scope="sys")
-    while value != epoch and spin < MAX_SPIN:
-        spin += 1
-        value = tl.atomic_add(flag_ptr, 0, sem="acquire", scope="sys")
-    return value
+        for rank in tl.static_range(TP):
+            box = tl.cast(tl.load(inbox_ptrs + rank), tl.pointer_type(tl.int32))
+            # An **atomic**, not a plain store: an RMW is performed in the home
+            # L2 of the address (the peer's), which is the line the peer's poll
+            # reads. A plain remote store is write-allocated in *our* L2 and the
+            # peer never sees it — measured: both ranks abandoned 198 of 200.
+            tl.atomic_xchg(box + RANK, epoch, sem="release", scope="sys")
 
 
 @triton.jit
 def _reduce_and_normalize_kernel(
+    own_inbox_ptr,
     slot_ptrs,
     own_total_ptr,
-    flag_ptrs,
     residual_ptr,
     weight_ptr,
     normed_ptr,
@@ -117,16 +120,25 @@ def _reduce_and_normalize_kernel(
     row_mask = rows < M
     n_offsets = tl.arange(0, BLOCK_N)
     out_dtype = normed_ptr.dtype.element_ty
+    parity = epoch & 1
 
     unpublished = 0
     for rank in tl.static_range(TP):
-        flag_ptr = tl.cast(tl.load(flag_ptrs + rank), tl.pointer_type(tl.int32))
-        if _spin_for_epoch(flag_ptr, epoch, MAX_SPIN) != epoch:
+        # **Our own** mailbox, entry `rank`. `.cv` is `glc`, which invalidates the
+        # L1 line and rereads our L2 — the home of this address, so the peer's
+        # push into it is there. Polling a peer's mailbox instead is what turned
+        # one call in three into an abandon: `glc` only rereads *our* L2.
+        value = tl.load(own_inbox_ptr + rank, cache_modifier=".cv")
+        spin = 0
+        while value != epoch and spin < MAX_SPIN:
+            spin += 1
+            value = tl.load(own_inbox_ptr + rank, cache_modifier=".cv")
+        if value != epoch:
             unpublished = 1
 
     if unpublished != 0:
-        # A peer is gone. Leave a trace and make the result visibly wrong
-        # rather than returning a plausible-looking partial sum.
+        # A peer is gone. Leave a trace and make the result visibly wrong rather
+        # than returning a plausible-looking partial sum.
         tl.atomic_xchg(poison_ptr, 1, sem="relaxed", scope="sys")
         for n0 in range(0, N, BLOCK_N):
             cols = n0 + n_offsets
@@ -153,8 +165,8 @@ def _reduce_and_normalize_kernel(
             offsets = rows[:, None] * N + cols[None, :]
             acc = tl.zeros((BLOCK_M, BLOCK_N), dtype=tl.float32)
             for rank in tl.static_range(TP):
-                peer = tl.cast(tl.load(slot_ptrs + rank), tl.pointer_type(tl.float32))
-                acc += tl.load(peer + offsets, mask=mask, other=0.0)
+                base = tl.cast(tl.load(slot_ptrs + rank), tl.pointer_type(tl.float32))
+                acc += tl.load(base + parity * M * N + offsets, mask=mask, other=0.0)
             acc += tl.load(residual_ptr + offsets, mask=mask, other=0.0).to(tl.float32)
             tl.store(own_total_ptr + offsets, acc, mask=mask)
             square_sum += tl.sum(tl.where(mask, acc * acc, 0.0), axis=1)
@@ -178,20 +190,22 @@ def _reduce_and_normalize_kernel(
 
 
 def store_partial(partial: torch.Tensor, workspace, epoch: int) -> None:
-    """Publish ``partial`` into this rank's slot and set the epoch flag."""
+    """Publish ``partial`` into this rank's slot and push the epoch to everyone."""
     flat = partial.reshape(-1)
     n_elem = flat.numel()
     block = 1024
     grid = triton.cdiv(n_elem, block)
     _store_partial_kernel[(grid,)](
         flat,
-        workspace.own_partial.reshape(-1),
+        workspace.slot_for(epoch).reshape(-1),
         workspace.counter,
-        workspace.own_flag,
+        workspace.inbox_ptrs,
         epoch,
         n_elem,
+        workspace.tp_rank,
         NUM_CTAS=grid,
         BLOCK=block,
+        TP=workspace.tp_size,
         num_warps=4,
     )
 
@@ -202,6 +216,7 @@ def reduce_and_normalize(
     weight: torch.Tensor,
     eps: float,
     epoch: int,
+    max_spin: int = MAX_SPIN_ITERS,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """All-reduce the peers' partials, add the residual, RMSNorm — one pass."""
     M, N = residual.shape
@@ -213,9 +228,9 @@ def reduce_and_normalize(
     block_n = min(2048, triton.next_power_of_2(N))
     grid = (triton.cdiv(M, block_m),)
     _reduce_and_normalize_kernel[grid](
+        workspace.own_inbox,
         workspace.slot_ptrs,
         workspace.own_total,
-        workspace.flag_ptrs,
         residual,
         weight,
         normed,
@@ -228,7 +243,7 @@ def reduce_and_normalize(
         TP=workspace.tp_size,
         BLOCK_M=block_m,
         BLOCK_N=block_n,
-        MAX_SPIN=MAX_SPIN_ITERS,
+        MAX_SPIN=max_spin,
         num_warps=4,
     )
     # Not checked here on purpose: an .item() per step would cost more than the
