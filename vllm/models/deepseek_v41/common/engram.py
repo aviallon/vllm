@@ -769,6 +769,58 @@ def gather_engram_hashes(
     return dp_group.all_gather(hash_ids, dim=0)
 
 
+_GIB = 1 << 30
+_SHM_PREFIX = "vllm_engram_"
+
+
+def _cuda_error_text(status: object) -> str:
+    """Name a `cudart` return code by number.
+
+    `str()` on torch's `cudaError` / `hipError_t` wrapper drops the code, so an
+    incompatible IPC mode and a `/dev/shm` that cannot commit its pages both
+    read `cudaError.???`. The integer is the only thing that separates them.
+    """
+    return f"{status!r} (value={getattr(status, 'value', '?')})"
+
+
+def _shm_state(path: str = SHM_PATH) -> str:
+    """Free space on the tmpfs backing the shared Engram mapping."""
+    try:
+        stats = os.statvfs(path)
+    except OSError as exc:
+        return f"{path}: statvfs failed ({exc})"
+    total = stats.f_blocks * stats.f_frsize
+    available = stats.f_bavail * stats.f_frsize
+    return f"{path}: {available / _GIB:.2f} GiB available of {total / _GIB:.2f} GiB"
+
+
+def _engram_shm_leftovers(path: str = SHM_PATH) -> str:
+    """Report `vllm_engram_*` files a killed container left on the tmpfs.
+
+    `NamedTemporaryFile` unlinks on a clean exit only, and the emptyDir holding
+    `/dev/shm` survives container restarts, so a failed registration can shrink
+    the space the next attempt needs.
+    """
+    try:
+        entries = [
+            entry for entry in os.scandir(path) if entry.name.startswith(_SHM_PREFIX)
+        ]
+    except OSError as exc:
+        return f"{path}: leftover scan failed ({exc})"
+    if not entries:
+        return f"no leftover {_SHM_PREFIX}* file in {path}"
+    held = 0
+    for entry in entries:
+        try:
+            held += entry.stat().st_blocks * 512
+        except OSError:
+            continue
+    return (
+        f"{len(entries)} leftover {_SHM_PREFIX}* file(s) in {path} holding "
+        f"{held / _GIB:.2f} GiB"
+    )
+
+
 class DPSharedEngramStorage:
     """Registered host weights shared by a node-local DP group with one writer."""
 
@@ -788,13 +840,25 @@ class DPSharedEngramStorage:
         with ExitStack() as stack:
             path = error = None
             if group.rank_in_group == 0:
+                logger.info(
+                    "Engram shared table: %.2f GiB to register; %s; %s",
+                    num_bytes / _GIB,
+                    _shm_state(),
+                    _engram_shm_leftovers(),
+                )
                 try:
                     check_shm_free_space(num_bytes)
                     backing_file = stack.enter_context(
-                        tempfile.NamedTemporaryFile(prefix="vllm_engram_", dir=SHM_PATH)
+                        tempfile.NamedTemporaryFile(prefix=_SHM_PREFIX, dir=SHM_PATH)
                     )
                     backing_file.truncate(num_bytes)
                     path = backing_file.name
+                    logger.info(
+                        "Engram shared table backing file %s sized %.2f GiB; %s",
+                        path,
+                        num_bytes / _GIB,
+                        _shm_state(),
+                    )
                 except Exception as exc:
                     error = f"{type(exc).__name__}: {exc}"
             path, error = group.broadcast_object((path, error))
@@ -812,13 +876,19 @@ class DPSharedEngramStorage:
                 tensor = torch.from_numpy(owner)
                 result = torch.cuda.cudart().cudaHostRegister(pointer, num_bytes, 0)
                 if result.value != 0:
-                    raise RuntimeError(f"cudaHostRegister failed: {result}")
+                    raise RuntimeError(
+                        f"cudaHostRegister failed: {_cuda_error_text(result)}"
+                    )
                 finalizer = weakref.finalize(owner, self._unregister, mapping, pointer)
                 finalizer.atexit = False  # type: ignore[misc]
                 # The UVA helper otherwise allocates a private pinned copy.
                 if not tensor.is_pinned():
                     raise RuntimeError(
                         "cudaHostRegister did not pin the shared Engram mapping"
+                    )
+                if group.rank_in_group == 0:
+                    logger.info(
+                        "Engram shared table %s registered; %s", path, _shm_state()
                     )
             except Exception as exc:
                 error = f"{type(exc).__name__}: {exc}"
@@ -835,7 +905,8 @@ class DPSharedEngramStorage:
                 # Dropping the owner runs the finalizer; the mapping then unmaps.
                 del tensor, owner, mapping
                 raise RuntimeError(
-                    "Engram shared-memory initialization failed: " + failures
+                    "Engram shared-memory initialization failed: "
+                    f"{failures}; {_shm_state()}"
                 )
             assert tensor is not None
             return tensor
@@ -846,7 +917,9 @@ class DPSharedEngramStorage:
         # Keep its mmap alive until CUDA has released the registration.
         result = torch.cuda.cudart().cudaHostUnregister(pointer)
         if result.value != 0:
-            logger.warning("Engram cudaHostUnregister failed: %s", result)
+            logger.warning(
+                "Engram cudaHostUnregister failed: %s", _cuda_error_text(result)
+            )
 
     def load_weight(
         self, param: torch.nn.Parameter, loaded_weight: torch.Tensor
@@ -923,7 +996,8 @@ def _allocate_huge_page_storage(num_bytes: int) -> torch.Tensor | None:
     result = torch.cuda.cudart().cudaHostRegister(pointer, num_bytes, 0)
     if result.value != 0:
         logger.warning(
-            "Engram cudaHostRegister failed (%s); using pinned memory.", result
+            "Engram cudaHostRegister failed (%s); using pinned memory.",
+            _cuda_error_text(result),
         )
         return None
     # Tensor views retain owner; its finalizer retains mapping until unregister.
