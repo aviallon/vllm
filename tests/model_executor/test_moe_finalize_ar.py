@@ -22,6 +22,7 @@ from __future__ import annotations
 import ast
 import contextlib
 import inspect
+import re
 import textwrap
 from types import SimpleNamespace
 from unittest import mock
@@ -446,6 +447,7 @@ def _assert_launch_compiles(monkeypatch, kernels, attr, wrapper, *args):
         target=GPUTarget("hip", "gfx90a", 64),
     )
     assert compiled.metadata.num_warps == 4
+    return compiled
 
 
 def test_store_partial_kernel_compiles_for_gfx90a(finalize, monkeypatch):
@@ -477,6 +479,74 @@ def test_reduce_and_normalize_kernel_compiles_for_gfx90a(finalize, monkeypatch):
         torch.zeros(H, dtype=torch.bfloat16),
         EPS,
     )
+
+
+def test_the_reduce_invalidates_l2_before_it_reads_a_peer_slot(finalize, monkeypatch):
+    """The payload load needs a *system* acquire, and only `buffer_invl2` proves it.
+
+    `cache_modifier=".cv"` is `glc`, which the MI200 ISA (§9.1.10) defines as an L1
+    miss plus an L1 invalidate: the load rereads *our* L2. The slot is reused every
+    other call (epoch parity) and fits in L2, so a line kept from two calls ago is
+    served stale unless something invalidates L2 itself. `buffer_wbinvl1_vol` does
+    not; only a `scope="sys"` acquire emits `buffer_invl2`, and an `agent` one
+    stops at the L1.
+
+    Asserting the *instruction* is the point: the source already carried an
+    `atomic_xchg` on `poison_ptr`, so a test that only looked for an atomic passing
+    through the kernel would stay green with the acquire removed.
+    """
+    from vllm.model_executor.layers.fused_moe import moe_finalize_ar_kernels as kernels
+
+    workspace = _workspace_without_a_device(finalize)
+    residual = torch.zeros(M, H, dtype=torch.bfloat16)
+    compiled = _assert_launch_compiles(
+        monkeypatch,
+        kernels,
+        "_reduce_and_normalize_kernel",
+        kernels.reduce_and_normalize,
+        workspace,
+        residual,
+        torch.zeros(H, dtype=torch.bfloat16),
+        EPS,
+    )
+    asm = compiled.asm["amdgcn"]
+    # GPR loads only: `s_load_dword` reads the kernel's own scalars and is not one
+    # of them, so it must not be taken for the artefact's first read.
+    loads = [
+        m.start()
+        for m in re.finditer(r"^\s*(?:global|flat|buffer)_load\w*", asm, re.MULTILINE)
+    ]
+    assert loads, "no load at all in the reduce body: this is not the right artefact"
+    assert "buffer_invl2" in asm, (
+        "the reduce does not invalidate L2 before reading the peers' slots: the "
+        "payload load is a plain global_load behind a glc poll, and glc only drops "
+        "the L1 (MI200 ISA 9.1.10)"
+    )
+    # `atomicrmw or 0` folds into an atomic load, whose acquire fence trails it, so
+    # at most one load may sit before the invalidate: the acquire's own. Every other
+    # load — the epoch, the poll, the peers' slots — must come after it.
+    assert asm.index("buffer_invl2") < loads[1], (
+        "the L2 invalidate must come before the payload loads, or it protects nothing"
+    )
+
+
+def test_the_sum_only_launch_invalidates_l2_too(finalize, monkeypatch):
+    """Same kernel, the branch the MoE runner actually launches.
+
+    `HAS_RESIDUAL=False` is a different artefact (BLOCK_M=4, no RMSNorm pass), so the
+    acquire at the head of the source is not proof that this one carries it.
+    """
+    from vllm.model_executor.layers.fused_moe import moe_finalize_ar_kernels as kernels
+
+    workspace = _workspace_without_a_device(finalize)
+    workspace.device = torch.device("cpu")
+    compiled = _assert_launch_compiles(
+        monkeypatch,
+        kernels,
+        "_reduce_and_normalize_kernel",
+        lambda: kernels.reduce_partials(workspace, M, H, torch.bfloat16),
+    )
+    assert "buffer_invl2" in compiled.asm["amdgcn"]
 
 
 # ---------------------------------------------------------------------------

@@ -29,9 +29,12 @@ gfx90a constraints, all measured or read in the ISA, all load-bearing:
   is the other GPU is guaranteed nowhere, and it measured as one call in three
   giving up on a flag that already held the right epoch (the first version polled
   the peer's flag). Hence the mailbox push, and ``cache_modifier=".cv"`` on the
-  poll. There is no ``SC0``/``SC1`` modifier to reach for on this target: the
-  MI200 ISA has none, and ``tl``'s ``sem``/``scope`` do not survive the AMD
-  backend (they compile to the same instruction as ``scope="gpu"``).
+  poll. There is no ``SC0``/``SC1`` modifier to reach for on this target, but
+  ``tl``'s ``sem``/``scope`` **do** survive the AMD backend: the encoding has no
+  scope field, so the *instruction* is the same either way and the scope is
+  carried by the L2 control instructions around it (``buffer_wbl2`` for release,
+  ``buffer_invl2`` for acquire, and only at ``scope="sys"`` — an ``agent``
+  acquire invalidates the L1 alone). Read the sequence, never the atomic alone.
 * flags are **int32** in coarse-grained device memory: fp32 atomics on
   fine-grained memory are a silent no-op on MI200.
 * the spin is bounded. A peer that never arrives makes its own rows visibly
@@ -129,6 +132,12 @@ def _reduce_and_normalize_kernel(
     HAS_RESIDUAL: tl.constexpr,
 ):
     pid = tl.program_id(axis=0)
+    # The peer writes its slot with a plain store, so the arrival does not carry
+    # the payload in: `glc` on our load drops the L1 only, and the slot's lines are
+    # reused every other call (epoch parity) so a stale copy survives in L2. This
+    # value-neutral RMW on a line we own is the acquire that emits `buffer_invl2`,
+    # the one instruction which invalidates L2 (scope="agent" stops at the L1).
+    tl.atomic_add(poison_ptr, 0, sem="acquire", scope="sys")
     # Advanced by this call's store kernel, which is ordered before us on the
     # stream, so the value is this call's and not a captured constant.
     epoch = tl.load(epoch_ptr)
