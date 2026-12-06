@@ -205,6 +205,21 @@ def test_fake_impl_contract(finalize):
     assert normed.dtype == residual_out.dtype == torch.bfloat16
 
 
+def test_registering_twice_is_idempotent(finalize):
+    """The experts class registers from ``__init__``, once per MoE layer.
+
+    PyTorch raises on a second ``def()`` of the same schema, so the model could
+    not load at all: measured 2026-12-06 on 8 real ranks, the SECOND layer
+    aborted the engine with "Tried to register an operator
+    (vllm::moe_finalize_ar ...) with the same name and overload name multiple
+    times". Calling it twice here is the whole regression.
+    """
+    finalize.register_moe_finalize_ar()
+    first = str(torch.ops.vllm.moe_finalize_ar.default._schema)
+    finalize.register_moe_finalize_ar()  # must not raise
+    assert str(torch.ops.vllm.moe_finalize_ar.default._schema) == first
+
+
 def test_registered_op_schema(finalize):
     finalize.register_moe_finalize_ar()
     schema = str(torch.ops.vllm.moe_finalize_ar.default._schema)

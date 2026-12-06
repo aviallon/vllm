@@ -486,7 +486,24 @@ def moe_finalize_ar(
     return torch.ops.vllm.moe_finalize_ar.default(routed, shared, residual, weight, eps)
 
 
+_REGISTERED = False
+
+
 def register_moe_finalize_ar() -> None:
+    """Register the op once per process.
+
+    The experts class calls this from ``__init__``, and there is one experts
+    instance per MoE layer, so the call happens ~40 times in a worker. PyTorch
+    refuses a second ``def()`` of the same schema, and the second layer would
+    therefore kill the engine at load:
+    ``RuntimeError: Tried to register an operator (vllm::moe_finalize_ar …) with
+    the same name and overload name multiple times`` (measured 2026-12-06, 8
+    ranks, ``--moe-backend finalize_ar``).
+    """
+    global _REGISTERED
+    if _REGISTERED:
+        return
+
     from vllm.utils.torch_utils import direct_register_custom_op
 
     direct_register_custom_op(
@@ -495,3 +512,4 @@ def register_moe_finalize_ar() -> None:
         mutates_args=(),
         fake_impl=_moe_finalize_ar_fake,
     )
+    _REGISTERED = True
