@@ -61,32 +61,44 @@ MAX_SPIN_ITERS = 1 << 16
 @triton.jit
 def _store_partial_kernel(
     partial_ptr,
-    slot_ptr,
+    slot_base_ptr,
     # counter/inbox arrive as tensors, never as a `data_ptr()`: Triton types a
     # Python int as an i64 scalar and then refuses to dereference it
     # (`Pointer argument of store instruction is triton.language.int64`). Only a
     # tensor argument becomes a pointer.
     counter_ptr,
     inbox_ptrs,
-    epoch,
+    epoch_ptr,
     n_elem,
+    SLOT_ELEMS,
     RANK,
     NUM_CTAS: tl.constexpr,
     BLOCK: tl.constexpr,
     TP: tl.constexpr,
 ):
     pid = tl.program_id(axis=0)
+
+    # The call's epoch is read here and advanced by the last CTA below, entirely
+    # on the device. A host-side counter would be baked into a captured decode
+    # graph and every replay would reuse it: the peers' mailboxes would already
+    # hold it, the poll would succeed before the peer had written, and the
+    # reduce would read a previous call's slot. Every CTA of this launch sees the
+    # same value because only *our own* last CTA ever bumps it, at the end.
+    parity = (tl.load(epoch_ptr) + 1) & 1
+    slot_ptr = slot_base_ptr + parity * SLOT_ELEMS
+
     offs = pid * BLOCK + tl.arange(0, BLOCK)
     mask = offs < n_elem
     tl.store(slot_ptr + offs, tl.load(partial_ptr + offs, mask=mask), mask=mask)
 
     arrived = tl.atomic_add(counter_ptr, 1, sem="release", scope="sys")
     if arrived == NUM_CTAS - 1:
-        # Last CTA: reset for the next call, then tell every rank (this one
-        # included) that our slot for `epoch` is ready. Writing into each peer's
-        # mailbox is a remote store over XGMI; the reader's poll then hits a line
-        # it owns.
+        # Last CTA: reset for the next call, advance the epoch, then tell every
+        # rank (this one included) that our slot is ready. Writing into each
+        # peer's mailbox is a remote store over XGMI; the reader's poll then
+        # hits a line it owns.
         tl.atomic_xchg(counter_ptr, 0, sem="relaxed", scope="sys")
+        epoch = tl.atomic_add(epoch_ptr, 1, sem="acq_rel", scope="sys") + 1
         for rank in tl.static_range(TP):
             box = tl.cast(tl.load(inbox_ptrs + rank), tl.pointer_type(tl.int32))
             # An **atomic**, not a plain store: an RMW is performed in the home
@@ -106,7 +118,7 @@ def _reduce_and_normalize_kernel(
     normed_ptr,
     residual_out_ptr,
     poison_ptr,
-    epoch,
+    epoch_ptr,
     M,
     N,
     eps,
@@ -114,8 +126,12 @@ def _reduce_and_normalize_kernel(
     BLOCK_M: tl.constexpr,
     BLOCK_N: tl.constexpr,
     MAX_SPIN: tl.constexpr,
+    HAS_RESIDUAL: tl.constexpr,
 ):
     pid = tl.program_id(axis=0)
+    # Advanced by this call's store kernel, which is ordered before us on the
+    # stream, so the value is this call's and not a captured constant.
+    epoch = tl.load(epoch_ptr)
     rows = pid * BLOCK_M + tl.arange(0, BLOCK_M)
     row_mask = rows < M
     n_offsets = tl.arange(0, BLOCK_N)
@@ -149,11 +165,25 @@ def _reduce_and_normalize_kernel(
                 tl.zeros((BLOCK_M, BLOCK_N), out_dtype),
                 mask=mask,
             )
-            tl.store(
-                residual_out_ptr + offsets,
-                tl.zeros((BLOCK_M, BLOCK_N), out_dtype),
-                mask=mask,
-            )
+            if HAS_RESIDUAL:
+                tl.store(
+                    residual_out_ptr + offsets,
+                    tl.zeros((BLOCK_M, BLOCK_N), out_dtype),
+                    mask=mask,
+                )
+    elif not HAS_RESIDUAL:
+        # The node used as its collective alone: sum the peers into `normed`.
+        # No residual to add and nothing to normalize, so the two-pass staging
+        # through `own_total` would be paid for a value nobody reads.
+        for n0 in range(0, N, BLOCK_N):
+            cols = n0 + n_offsets
+            mask = row_mask[:, None] & (cols < N)[None, :]
+            offsets = rows[:, None] * N + cols[None, :]
+            acc = tl.zeros((BLOCK_M, BLOCK_N), dtype=tl.float32)
+            for rank in tl.static_range(TP):
+                base = tl.cast(tl.load(slot_ptrs + rank), tl.pointer_type(tl.float32))
+                acc += tl.load(base + parity * M * N + offsets, mask=mask, other=0.0)
+            tl.store(normed_ptr + offsets, acc.to(out_dtype), mask=mask)
     else:
         # Pass 1: accumulate the peers, add the residual, accumulate squares.
         # The value is materialized once in this rank's own total slot, so pass
@@ -189,23 +219,67 @@ def _reduce_and_normalize_kernel(
             tl.store(residual_out_ptr + offsets, values.to(out_dtype), mask=mask)
 
 
-def store_partial(partial: torch.Tensor, workspace, epoch: int) -> None:
-    """Publish ``partial`` into this rank's slot and push the epoch to everyone."""
+def store_partial(partial: torch.Tensor, workspace) -> None:
+    """Publish ``partial`` into this rank's slot and push the epoch to everyone.
+
+    Which of the two slots, and which epoch, are decided on the device: a
+    captured decode graph replays a launch with its arguments frozen, so neither
+    may come from the host.
+    """
     flat = partial.reshape(-1)
     n_elem = flat.numel()
     block = 1024
     grid = triton.cdiv(n_elem, block)
     _store_partial_kernel[(grid,)](
         flat,
-        workspace.slot_for(epoch).reshape(-1),
+        workspace.partial_base,
         workspace.counter,
         workspace.inbox_ptrs,
-        epoch,
+        workspace.epoch_ptr,
         n_elem,
+        workspace.max_tokens * workspace.hidden,
         workspace.tp_rank,
         NUM_CTAS=grid,
         BLOCK=block,
         TP=workspace.tp_size,
+        num_warps=4,
+    )
+
+
+def _launch_reduce(
+    workspace,
+    residual: torch.Tensor | None,
+    out: torch.Tensor,
+    residual_out: torch.Tensor,
+    weight: torch.Tensor | None,
+    eps: float,
+    max_spin: int,
+) -> None:
+    M, N = out.shape
+    block_m = 1 if M <= 8 else 4
+    block_n = min(2048, triton.next_power_of_2(N))
+    grid = (triton.cdiv(M, block_m),)
+    _reduce_and_normalize_kernel[grid](
+        workspace.own_inbox,
+        workspace.slot_ptrs,
+        workspace.own_total,
+        # `residual` / `weight` are absent on the sum-only path; the kernel's
+        # HAS_RESIDUAL branch is the only one that dereferences them, so the
+        # output tensor stands in for a pointer it never reads.
+        out if residual is None else residual,
+        out if weight is None else weight,
+        out,
+        residual_out,
+        workspace.poison,
+        workspace.epoch_ptr,
+        M,
+        N,
+        eps,
+        TP=workspace.tp_size,
+        BLOCK_M=block_m,
+        BLOCK_N=block_n,
+        MAX_SPIN=max_spin,
+        HAS_RESIDUAL=residual is not None,
         num_warps=4,
     )
 
@@ -215,38 +289,32 @@ def reduce_and_normalize(
     residual: torch.Tensor,
     weight: torch.Tensor,
     eps: float,
-    epoch: int,
     max_spin: int = MAX_SPIN_ITERS,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """All-reduce the peers' partials, add the residual, RMSNorm — one pass."""
-    M, N = residual.shape
     normed = torch.empty_like(residual)
     residual_out = torch.empty_like(residual)
-    poison = workspace.poison
-
-    block_m = 1 if M <= 8 else 4
-    block_n = min(2048, triton.next_power_of_2(N))
-    grid = (triton.cdiv(M, block_m),)
-    _reduce_and_normalize_kernel[grid](
-        workspace.own_inbox,
-        workspace.slot_ptrs,
-        workspace.own_total,
-        residual,
-        weight,
-        normed,
-        residual_out,
-        poison,
-        epoch,
-        M,
-        N,
-        eps,
-        TP=workspace.tp_size,
-        BLOCK_M=block_m,
-        BLOCK_N=block_n,
-        MAX_SPIN=max_spin,
-        num_warps=4,
-    )
+    _launch_reduce(workspace, residual, normed, residual_out, weight, eps, max_spin)
     # Not checked here on purpose: an .item() per step would cost more than the
     # fusion saves. A timeout makes the rows zeros and sets `workspace.poison`,
     # which the caller's smoke test reads.
     return normed, residual_out
+
+
+def reduce_partials(
+    workspace,
+    num_tokens: int,
+    hidden: int,
+    dtype: torch.dtype,
+    max_spin: int = MAX_SPIN_ITERS,
+) -> torch.Tensor:
+    """The node's collective alone: the peer sum, nothing else.
+
+    Same kernel, so a profile counts these launches with the fused ones. The
+    residual add and the RMSNorm are skipped: their only consumer is a caller
+    holding a plain residual stream, and the MoE runner holds mHC's four-stream
+    mix instead.
+    """
+    total = torch.empty((num_tokens, hidden), dtype=dtype, device=workspace.device)
+    _launch_reduce(workspace, None, total, total, None, 0.0, max_spin)
+    return total

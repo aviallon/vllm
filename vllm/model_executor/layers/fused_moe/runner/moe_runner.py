@@ -480,6 +480,20 @@ class MoERunner(MoERunnerInterface):
             fused_output_is_reduced = True
         return fused_output, fused_output_is_reduced
 
+    @property
+    def _finalize_with_ar(self) -> Callable[[torch.Tensor], torch.Tensor] | None:
+        """The fused finalize node, when the experts class declares one.
+
+        ``TritonWNA16ExpertsFinalizeAR`` sets ``fuse_finalize_into_ar``; the
+        plain TRITON class does not, so ``--moe-backend triton`` keeps the
+        collective it had and the A/B stays single-variable.
+        """
+        kernel = self._quant_method.moe_kernel
+        experts = getattr(kernel, "fused_experts", None)
+        if not getattr(experts, "fuse_finalize_into_ar", False):
+            return None
+        return lambda states: experts.finalize_with_ar(states)[1]
+
     def _maybe_reduce_final_output(
         self,
         states: torch.Tensor,
@@ -492,6 +506,11 @@ class MoERunner(MoERunnerInterface):
         output was individually reduced, the combined sum is all-reduced
         here. Skipped when sequence-parallel is active (SP handles its
         own reduction) or when the early path already reduced both outputs.
+
+        This is also where the fused finalize node, when the experts class
+        offers one, takes over: the two per-rank partials have just been
+        combined above, so this is the single point where one cross-rank
+        exchange replaces the collective.
         """
         # skip_final_all_reduce must not coexist with a pre-reduced fused
         # output. This should be enforced by MoE config initialization.
@@ -512,7 +531,11 @@ class MoERunner(MoERunnerInterface):
             and (self.moe_config.tp_size > 1 or self.moe_config.ep_size > 1)
             and not output_is_reduced
         ):
-            states = tensor_model_parallel_all_reduce(states)
+            finalize_with_ar = self._finalize_with_ar
+            if finalize_with_ar is None:
+                states = tensor_model_parallel_all_reduce(states)
+            else:
+                states = finalize_with_ar(states)
 
         return states[..., :trunc_size] if trunc_size is not None else states
 

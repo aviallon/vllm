@@ -46,6 +46,7 @@ import torch
 __all__ = [
     "PeerAllReduceWorkspace",
     "combine_partials",
+    "moe_all_reduce",
     "moe_finalize_ar",
     "peer_transport_env_error",
     "register_moe_finalize_ar",
@@ -206,9 +207,12 @@ class PeerAllReduceWorkspace:
     everyone without any transport op. The exchange is a one-off at startup; the
     hot path is a flag and a load.
 
-    ``epoch`` is the call counter: it is bumped on the host before every launch
-    and compared with ``==`` inside the kernel. Starting from 1 and skipping 0
-    keeps a freshly zeroed buffer from ever matching.
+    ``epoch`` is the call counter, and it lives **on the device**: the store
+    kernel reads it to pick the parity slot and the last CTA advances it. A
+    host-side counter would be frozen into a captured decode graph, and every
+    replay would push an epoch its peers already hold. Starting from 0 and
+    advancing by one means the first call pushes 1, so a freshly zeroed buffer
+    never matches.
 
     The handshake is a **push**, not a poll: when rank ``r`` has finished writing
     its slot it writes ``epoch`` into *every* peer's ``inbox[r]``, so each rank
@@ -232,13 +236,26 @@ class PeerAllReduceWorkspace:
         if tp_size < 2:
             raise ValueError("PeerAllReduceWorkspace needs at least 2 ranks")
         _assert_peer_transport_env()
+        if torch.cuda.is_current_stream_capturing():
+            # The IPC exchange is collective and allocates, neither of which a
+            # graph capture can hold. vLLM warms every graph up eagerly before
+            # capturing it, so reaching here means the fused finalize was first
+            # taken inside a capture, and it must say so instead of hanging.
+            raise RuntimeError(
+                "The peer all-reduce workspace must be built eagerly: its IPC "
+                "handshake is collective and allocates. This is the first call "
+                "and it is inside a CUDA graph capture."
+            )
         self.tp_rank = tp_rank
         self.tp_size = tp_size
         self.max_tokens = max_tokens
         self.hidden = hidden
         self.device = device
         self.layout = _Layout.build(max_tokens, hidden, tp_size)
-        self._epoch = 0
+        # int32, on the device, advanced by `_store_partial_kernel`. Starting at
+        # 0 means the first call pushes 1, so a freshly zeroed buffer never
+        # matches.
+        self._epoch_dev = torch.zeros(1, dtype=torch.int32, device=device)
 
         storage = torch.zeros(
             self.layout.size, dtype=torch.uint8, device=device
@@ -304,6 +321,13 @@ class PeerAllReduceWorkspace:
     def own_total(self) -> torch.Tensor:
         return self._view(self._own, self.layout.total, dtype=torch.float32)
 
+    @property
+    def partial_base(self) -> torch.Tensor:
+        """Slot 0 of the double buffer, the kernel picks the parity."""
+        offset = self.layout.partial
+        span = 2 * self.max_tokens * self.hidden
+        return self._own[offset : offset + 4 * span].view(torch.float32)
+
     def slot_for(self, epoch: int) -> torch.Tensor:
         """This rank's double buffer for `epoch` — parity, so a peer's next call
         cannot be overwriting the slot we are reading."""
@@ -325,13 +349,18 @@ class PeerAllReduceWorkspace:
     def inbox_ptrs(self) -> torch.Tensor:
         return self._inbox_ptrs
 
-    def bump_epoch(self) -> int:
-        self._epoch = self._epoch + 1 if self._epoch < (1 << 30) else 1
-        return self._epoch
-
     @property
-    def epoch(self) -> int:
-        return self._epoch
+    def epoch_ptr(self) -> torch.Tensor:
+        """The call counter, on the device: the store kernel advances it.
+
+        It cannot live on the host. A decode step runs inside a captured graph,
+        a replay passes the captured arguments unchanged, so a host counter
+        would freeze: every replay would push an epoch the peers already hold,
+        their poll would return before they had written, and the reduce would
+        read the previous call's slot. Advancing it in the kernel is what makes
+        the launch capturable.
+        """
+        return self._epoch_dev
 
     def close(self) -> None:
         peers = getattr(self, "_peers", None)
@@ -436,14 +465,66 @@ def _peer_finalize(
     workspace = get_peer_workspace(
         tp_rank=tp_rank,
         tp_size=tp_size,
-        max_tokens=partial.shape[0],
+        max_tokens=_bucket_tokens(partial.shape[0]),
         hidden=partial.shape[1],
         device=partial.device,
         process_group=process_group,
     )
-    epoch = workspace.bump_epoch()
-    kernels.store_partial(partial, workspace, epoch)
-    return kernels.reduce_and_normalize(workspace, residual, weight, eps, epoch)
+    kernels.store_partial(partial, workspace)
+    return kernels.reduce_and_normalize(workspace, residual, weight, eps)
+
+
+def _bucket_tokens(num_tokens: int) -> int:
+    """Round the workspace's token capacity up to a power of two.
+
+    The workspace is built by every rank of the group at once, so its capacity
+    has to be a value they all agree on. A decode batch moves between 1 and 8
+    rows; bucketing keeps one workspace for the whole run instead of a fresh
+    collective handshake per batch size.
+    """
+    bucket = 8
+    while bucket < num_tokens:
+        bucket *= 2
+    return bucket
+
+
+def moe_all_reduce(
+    partial: torch.Tensor,
+    *,
+    tp_rank: int,
+    tp_size: int,
+    process_group=None,
+) -> torch.Tensor:
+    """The node's collective alone: the cross-rank sum of ``partial``.
+
+    This is the half of the node the MoE layer can use. The residual add and
+    the RMSNorm half needs a plain residual stream, and the residual this model
+    keeps is mHC's four-stream mix, so the caller that fuses those two stays
+    the layer that owns the mix.
+    """
+    if tp_size < 2:
+        return partial
+
+    from vllm.model_executor.layers.fused_moe import moe_finalize_ar_kernels as kernels
+
+    _assert_peer_transport_env()
+    dtype = partial.dtype
+    partial = partial.to(torch.float32)
+    if not partial.is_contiguous():
+        partial = partial.contiguous()
+    workspace = get_peer_workspace(
+        tp_rank=tp_rank,
+        tp_size=tp_size,
+        max_tokens=_bucket_tokens(partial.shape[0]),
+        hidden=partial.shape[1],
+        device=partial.device,
+        process_group=process_group,
+    )
+    kernels.store_partial(partial, workspace)
+    # Accumulated in fp32, stored back in the caller's dtype: the collective
+    # this replaces (vLLM's kernel all-reduce) also holds fp32 accumulators and
+    # returns the input's dtype.
+    return kernels.reduce_partials(workspace, partial.shape[0], partial.shape[1], dtype)
 
 
 def _moe_finalize_ar(

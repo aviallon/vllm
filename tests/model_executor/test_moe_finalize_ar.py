@@ -408,7 +408,7 @@ def _workspace_without_a_device(finalize, *, tp_size: int = TP):
     workspace._inbox_ptrs = torch.tensor(
         [base + workspace.layout.inbox] * tp_size, dtype=torch.int64
     )
-    workspace._epoch = 0
+    workspace._epoch_dev = torch.zeros(1, dtype=torch.int32)
     workspace.poison = torch.zeros(1, dtype=torch.int32)
     return workspace
 
@@ -459,7 +459,6 @@ def test_store_partial_kernel_compiles_for_gfx90a(finalize, monkeypatch):
         kernels.store_partial,
         torch.randn(M, H),
         workspace,
-        1,
     )
 
 
@@ -477,7 +476,6 @@ def test_reduce_and_normalize_kernel_compiles_for_gfx90a(finalize, monkeypatch):
         residual,
         torch.zeros(H, dtype=torch.bfloat16),
         EPS,
-        1,
     )
 
 
@@ -626,3 +624,273 @@ def test_ipc_open_places_the_tensor_on_the_storages_device(finalize, monkeypatch
     )
     assert opened.device == storage.device
     assert opened.untyped_storage().data_ptr() == storage.data_ptr()
+
+
+# ---------------------------------------------------------------------------
+# 9. The layer's late all-reduce IS the node — the test the first profile
+#    asked for, and the one this file was missing.
+#
+#    Until now every assertion here was about a symbol existing:
+#    `fuse_finalize_into_ar is True`, `hasattr(..., "finalize_with_ar")`. All of
+#    them passed while the node ran **zero** times on a real 8-rank step (7 493
+#    013 dispatches, `cross_device_reduce_1stage` at exactly 80 per step, its
+#    unchanged reference). So these tests assert on the *call*: what the layer's
+#    reduce reaches for, and what it stops reaching for.
+# ---------------------------------------------------------------------------
+
+
+def _runner_wired_to(experts):
+    """A `MoERunner` with only what its reduce reads, on the production class.
+
+    `__new__` rather than `__init__`: the reduce path needs `moe_config`,
+    `routed_experts.quant_method.moe_kernel`, and nothing else, and building a
+    real runner needs a device. What is *not* faked is `_finalize_with_ar` — the
+    property under test — nor the reduce method itself.
+    """
+    from vllm.model_executor.layers.fused_moe.runner.moe_runner import MoERunner
+
+    runner = MoERunner.__new__(MoERunner)
+    runner.moe_config = SimpleNamespace(
+        is_sequence_parallel=False,
+        skip_final_all_reduce=False,
+        tp_size=TP,
+        ep_size=1,
+    )
+    runner.routed_experts = SimpleNamespace(
+        quant_method=SimpleNamespace(
+            moe_kernel=SimpleNamespace(fused_experts=experts),
+        )
+    )
+    return runner
+
+
+def _experts_instance(cls, monkeypatch):
+    """An instance of `cls` without its `__init__` (which registers an op and
+    wants a device). The class attribute `fuse_finalize_into_ar` is untouched,
+    which is the whole point: the decision reads the class, not a local flag."""
+    monkeypatch.setattr(cls, "__init__", lambda self, *a, **kw: None)
+    return cls()
+
+
+def test_the_layers_late_reduce_runs_the_node(monkeypatch):
+    """The path that was dead: `_maybe_reduce_final_output` must reach the node."""
+    from vllm.model_executor.layers.fused_moe.experts.triton_moe_finalize_ar import (
+        TritonWNA16ExpertsFinalizeAR,
+    )
+    from vllm.model_executor.layers.fused_moe.runner import moe_runner
+
+    nodes: list[torch.Tensor] = []
+    collectives: list[torch.Tensor] = []
+
+    def fake_node(self, routed, shared=None, residual=None, weight=None, eps=0.0):
+        nodes.append(routed)
+        return None, routed + 1
+
+    monkeypatch.setattr(TritonWNA16ExpertsFinalizeAR, "finalize_with_ar", fake_node)
+    monkeypatch.setattr(
+        moe_runner,
+        "tensor_model_parallel_all_reduce",
+        lambda t: collectives.append(t) or t,
+    )
+
+    experts = _experts_instance(TritonWNA16ExpertsFinalizeAR, monkeypatch)
+    runner = _runner_wired_to(experts)
+    states = torch.zeros(M, H)
+
+    reduced = moe_runner.MoERunner._maybe_reduce_final_output(
+        runner, states, None, False
+    )
+
+    assert len(nodes) == 1, (
+        "the MoE layer reduced without going through the fused finalize node: "
+        "the backend is selected, its kernels are compiled, and it runs zero "
+        "times per step -- which is exactly what the 2026-12-06 profile measured "
+        "(0 occurrences of both kernels, 80 cross_device_reduce per step)"
+    )
+    assert collectives == [], (
+        "both the node and the collective ran: the node has to *replace* "
+        "tensor_model_parallel_all_reduce, not shadow it"
+    )
+    assert torch.equal(reduced, states + 1), "the node's result was not returned"
+
+
+def test_the_triton_arm_keeps_its_collective(monkeypatch):
+    """The A/B's control: the un-fused experts still reduce the old way."""
+    from vllm.model_executor.layers.fused_moe.experts.triton_moe import (
+        TritonWNA16Experts,
+    )
+    from vllm.model_executor.layers.fused_moe.runner import moe_runner
+
+    collectives: list[torch.Tensor] = []
+    monkeypatch.setattr(
+        moe_runner,
+        "tensor_model_parallel_all_reduce",
+        lambda t: collectives.append(t) or t,
+    )
+
+    experts = _experts_instance(TritonWNA16Experts, monkeypatch)
+    runner = _runner_wired_to(experts)
+    assert runner._finalize_with_ar is None, (
+        "the TRITON path must not start deferring its reduce: it is the arm "
+        "the fused backend is measured against"
+    )
+
+    states = torch.zeros(M, H)
+    reduced = moe_runner.MoERunner._maybe_reduce_final_output(
+        runner, states, None, False
+    )
+
+    assert len(collectives) == 1
+    assert torch.equal(reduced, states)
+
+
+def test_an_already_reduced_output_is_not_reduced_twice(monkeypatch):
+    """The branch condition is not decoration: a reduced output skips both."""
+    from vllm.model_executor.layers.fused_moe.experts.triton_moe_finalize_ar import (
+        TritonWNA16ExpertsFinalizeAR,
+    )
+    from vllm.model_executor.layers.fused_moe.runner import moe_runner
+
+    nodes: list[torch.Tensor] = []
+    monkeypatch.setattr(
+        TritonWNA16ExpertsFinalizeAR,
+        "finalize_with_ar",
+        lambda self, routed, **kw: nodes.append(routed) or (None, routed),
+    )
+    monkeypatch.setattr(
+        moe_runner, "tensor_model_parallel_all_reduce", lambda t: nodes.append(t) or t
+    )
+
+    runner = _runner_wired_to(
+        _experts_instance(TritonWNA16ExpertsFinalizeAR, monkeypatch)
+    )
+    moe_runner.MoERunner._maybe_reduce_final_output(
+        runner, torch.zeros(M, H), None, True
+    )
+    assert nodes == []
+
+
+def test_the_node_seam_hands_the_combined_partial_to_the_collective(
+    finalize, monkeypatch
+):
+    """`finalize_with_ar` without a residual is the collective alone.
+
+    It must (a) reach `moe_all_reduce` with the *already combined* partial, and
+    (b) run the two kernels in order, so a profile sees `_store_partial_kernel`
+    then `_reduce_and_normalize_kernel` once per layer.
+    """
+    from vllm.model_executor.layers.fused_moe import moe_finalize_ar_kernels as kernels
+    from vllm.model_executor.layers.fused_moe.experts.triton_moe_finalize_ar import (
+        TritonWNA16ExpertsFinalizeAR,
+    )
+
+    seen: list[tuple] = []
+
+    class _Workspace:
+        device = torch.device("cpu")
+
+        # The epoch is a device tensor the store kernel advances; the seam only
+        # hands it over, so the test asserts it reaches both launches.
+        epoch_ptr = "epoch-device-tensor"
+
+    workspace = _Workspace()
+
+    import vllm.distributed.parallel_state as ps
+
+    monkeypatch.setattr(ps, "get_tensor_model_parallel_rank", lambda: 0)
+    monkeypatch.setattr(ps, "get_tensor_model_parallel_world_size", lambda: TP)
+    monkeypatch.setattr(ps, "get_tp_group", lambda: SimpleNamespace(cpu_group="tp"))
+    monkeypatch.setattr(finalize, "_assert_peer_transport_env", lambda: None)
+    monkeypatch.setattr(
+        finalize,
+        "get_peer_workspace",
+        lambda **kw: (
+            seen.append(("workspace", kw["max_tokens"], kw["hidden"])) or workspace
+        ),
+    )
+    monkeypatch.setattr(
+        kernels,
+        "store_partial",
+        lambda p, w: seen.append(("store", tuple(p.shape), w.epoch_ptr)),
+    )
+    monkeypatch.setattr(
+        kernels,
+        "reduce_partials",
+        lambda w, m, n, dtype: (
+            seen.append(("reduce", m, n, dtype, w.epoch_ptr)),
+            torch.zeros(m, n, dtype=dtype),
+        )[1],
+    )
+
+    experts = TritonWNA16ExpertsFinalizeAR.__new__(TritonWNA16ExpertsFinalizeAR)
+    routed = torch.randn(M, H, dtype=torch.bfloat16)
+    numed, total = experts.finalize_with_ar(routed)
+
+    assert numed is None, "the sum-only seam has no normed output to return"
+    assert total.dtype == torch.bfloat16, "the layer expects its own dtype back"
+    names = [entry[0] for entry in seen]
+    assert names == ["workspace", "store", "reduce"], names
+    assert seen[0][1:] == (8, H), (
+        "the workspace capacity must be a bucket every TP rank agrees on, not "
+        "the raw row count: the handshake that builds it is collective"
+    )
+    assert seen[1][1] == (M, H)
+    assert seen[2] == ("reduce", M, H, torch.bfloat16, "epoch-device-tensor")
+    assert seen[1][2] == "epoch-device-tensor", (
+        "the store kernel advances the epoch itself: a host counter would be "
+        "frozen into a captured decode graph and every replay would reuse it"
+    )
+
+
+def test_the_sum_only_launch_compiles_for_gfx90a(finalize, monkeypatch):
+    """The collective-only branch is a real Triton path, not a Python shortcut."""
+    from vllm.model_executor.layers.fused_moe import moe_finalize_ar_kernels as kernels
+
+    workspace = _workspace_without_a_device(finalize)
+    workspace.device = torch.device("cpu")
+    _assert_launch_compiles(
+        monkeypatch,
+        kernels,
+        "_reduce_and_normalize_kernel",
+        lambda: kernels.reduce_partials(workspace, M, H, torch.bfloat16),
+    )
+
+
+def test_the_token_bucket_keeps_one_workspace_for_a_decode_run(finalize):
+    """Decode moves between 1 and 8 rows; the handshake must not repeat per size."""
+    assert {finalize._bucket_tokens(n) for n in range(1, 9)} == {8}
+    assert finalize._bucket_tokens(9) == 16
+    assert finalize._bucket_tokens(2048) == 2048
+
+
+def test_the_epoch_is_advanced_by_the_kernel_not_by_a_caller():
+    """A host-side epoch would be frozen into every captured decode graph.
+
+    A graph replay passes the launch's arguments unchanged. If the call counter
+    came from the host, replay `n+1` would push the same epoch as replay `n`:
+    the peers' mailboxes would already hold it, their poll would return before
+    they had written, and the reduce would read the previous call's slot —
+    silently wrong tokens. So the store kernel reads it to pick the parity slot
+    and the last CTA advances it, and both kernels dereference a pointer.
+    """
+    from vllm.model_executor.layers.fused_moe import moe_finalize_ar_kernels as kernels
+
+    store_src = inspect.getsource(_python_source(kernels._store_partial_kernel))
+    assert store_src.count("tl.load(epoch_ptr)") == 1, (
+        "the store kernel must read the epoch it is about to advance, to pick "
+        "the parity slot: a host-computed slot is frozen on replay"
+    )
+    assert "tl.atomic_add(epoch_ptr" in store_src, (
+        "the last CTA must advance the epoch on the device"
+    )
+    reduce_src = inspect.getsource(_python_source(kernels._reduce_and_normalize_kernel))
+    assert reduce_src.count("tl.load(epoch_ptr)") == 1
+    assert "parity = epoch & 1" in reduce_src
+
+    # And the wrappers must hand the tensor over, never an int.
+    store_wrapper = inspect.getsource(kernels.store_partial)
+    assert "workspace.epoch_ptr" in store_wrapper
+    assert "slot_for(" not in store_wrapper, (
+        "the slot has to be chosen inside the kernel: calling it here bakes "
+        "one parity into the launch"
+    )
