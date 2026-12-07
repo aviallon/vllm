@@ -964,3 +964,267 @@ def test_the_epoch_is_advanced_by_the_kernel_not_by_a_caller():
         "the slot has to be chosen inside the kernel: calling it here bakes "
         "one parity into the launch"
     )
+
+
+# ---------------------------------------------------------------------------
+# 10. The two defects the off-engine prototype measured, one test each
+#
+# Both were measured on the engine's own protocol, off-engine, 1 000 chained
+# calls without a host sync and against a bit-exact torch reference
+# (`research/deepseek-v41-flash-int4-2026-12-02/p2p-prototype/`):
+#
+#   * a stride of `parity * M * N` in the reduce against `parity * max_tokens *
+#     hidden` in the store: **exactly the odd calls**, 100/200 on a separate run;
+#   * a `value == epoch` wait on a box that holds only the *last* epoch a peer
+#     pushed: 970/1 000 at the real 80 KiB payload, and **locked in for good**
+#     after a single call where the peer was one ahead.
+# ---------------------------------------------------------------------------
+
+
+def _launch_arguments(monkeypatch, kernels, attr, wrapper, *args):
+    """The named arguments `wrapper` hands to `attr`, off-GPU.
+
+    Same recorder as `_assert_launch_compiles`, but returning what was passed
+    instead of compiling it: the two launches have to be compared to *each
+    other*, which is the whole point of a shared stride.
+    """
+    recorder = _LaunchRecorder(getattr(kernels, attr))
+    monkeypatch.setattr(kernels, attr, recorder)
+    wrapper(*args)
+    assert len(recorder.calls) == 1, f"{attr} was launched {len(recorder.calls)} times"
+    _grid, positional, kwargs = recorder.calls[0]
+    named = dict(zip(recorder.original.arg_names, positional, strict=False))
+    named.update(kwargs)
+    return named
+
+
+def _calls_to(jit_function, name: str) -> list[list[str]]:
+    """The argument lists of every `name(...)` call in a kernel's source."""
+    tree = ast.parse(textwrap.dedent(inspect.getsource(_python_source(jit_function))))
+    return [
+        [ast.unparse(argument) for argument in call.args]
+        for call in ast.walk(tree)
+        if isinstance(call, ast.Call) and ast.unparse(call.func) == name
+    ]
+
+
+def test_the_store_and_the_reduce_take_one_slot_stride(finalize, monkeypatch):
+    """A one-row decode batch against an eight-row bucket: the two must agree.
+
+    `_bucket_tokens` floors at 8, so the slot a rank publishes into is
+    `8 * hidden` elements wide while the batch is `M * hidden`. The store used
+    the slot's capacity as its stride and the reduce multiplied `parity * M * N`
+    by the batch, so for any batch smaller than the bucket — the normal shape of
+    a decode step, and the c1 target of this campaign — the reduce read a region
+    that had never been written (`zeros`, on exactly the odd calls).
+
+    Asserting the *same value* reaches both launches, and that both kernels call
+    the one function that computes the offset, is what makes the disagreement
+    impossible to reintroduce without a test failing: equality of the two
+    launches and a single definition, not two formulas that happen to agree.
+    """
+    from vllm.model_executor.layers.fused_moe import moe_finalize_ar_kernels as kernels
+
+    # Held before the launches: the recorders below replace the module attributes.
+    store_kernel = kernels._store_partial_kernel
+    reduce_kernel = kernels._reduce_and_normalize_kernel
+    workspace = _workspace_without_a_device(finalize)  # capacity: M x H
+    workspace.device = torch.device("cpu")
+    batch = 1  # one decode row, the shape the defect is franc on
+
+    store_args = _launch_arguments(
+        monkeypatch,
+        kernels,
+        "_store_partial_kernel",
+        kernels.store_partial,
+        torch.randn(batch, H),
+        workspace,
+    )
+    reduce_args = _launch_arguments(
+        monkeypatch,
+        kernels,
+        "_reduce_and_normalize_kernel",
+        kernels.reduce_partials,
+        workspace,
+        batch,
+        H,
+        torch.bfloat16,
+    )
+
+    assert workspace.slot_elems == M * H, (
+        "the stride is the slot's capacity, not the batch's"
+    )
+    assert store_args["SLOT_ELEMS"] == workspace.slot_elems
+    assert reduce_args["SLOT_ELEMS"] == store_args["SLOT_ELEMS"], (
+        f"the store strides by {store_args['SLOT_ELEMS']} and the reduce by "
+        f"{reduce_args.get('SLOT_ELEMS')}: the reduce reads past the slot"
+    )
+    assert reduce_args["SLOT_ELEMS"] != batch * H, (
+        "the reduce is striding by the batch again (parity * M * N): for M < bucket "
+        "that region was never written"
+    )
+
+    # One definition, and both kernels go through it with the same inputs.
+    store_offsets = _calls_to(store_kernel, "_slot_offset")
+    reduce_offsets = _calls_to(reduce_kernel, "_slot_offset")
+    assert store_offsets, "the store does not use the shared offset"
+    assert reduce_offsets, "the reduce does not use the shared offset"
+    for arguments in store_offsets + reduce_offsets:
+        assert arguments[0] == "parity", arguments
+        assert arguments[-1] == "SLOT_ELEMS", arguments
+
+    definition = ast.parse(
+        textwrap.dedent(inspect.getsource(_python_source(kernels._slot_offset)))
+    )
+    returns = [
+        ast.unparse(node.value)
+        for node in ast.walk(definition)
+        if isinstance(node, ast.Return)
+    ]
+    assert returns == ["parity * SLOT_ELEMS + index"], returns
+
+
+def test_the_reduce_refuses_a_batch_that_does_not_fit_the_slot(finalize):
+    """The guard that makes the shared stride checkable rather than assumed.
+
+    The reduce addresses a slot as `parity * slot_elems + row * N + col`: that is
+    the store's layout only while the width is the slot's own and the rows fit
+    in it. `_bucket_tokens` guarantees both for the production path, so a
+    mismatch is a caller bug and must be loud — a silent read past the slot is
+    exactly the defect above.
+    """
+    from vllm.model_executor.layers.fused_moe import moe_finalize_ar_kernels as kernels
+
+    workspace = _workspace_without_a_device(finalize)
+    workspace.device = torch.device("cpu")
+    with pytest.raises(ValueError, match="does not fit"):
+        kernels.reduce_partials(workspace, M + 1, H, torch.bfloat16)
+    with pytest.raises(ValueError, match="does not fit"):
+        kernels.reduce_partials(workspace, 1, H - 128, torch.bfloat16)
+
+
+def _comparison_against(node, name: str) -> ast.cmpop:
+    """The operator of the single comparison whose operand is `name`."""
+    comparisons = [
+        child
+        for child in ast.walk(node)
+        if isinstance(child, ast.Compare)
+        and any(ast.unparse(operand) == name for operand in child.comparators)
+    ]
+    assert len(comparisons) == 1, f"expected one comparison against {name}"
+    assert len(comparisons[0].ops) == 1
+    return comparisons[0].ops[0]
+
+
+def _accepts_when(op: ast.cmpop):
+    """The accept predicate implied by a wait comparison.
+
+    The loop spins *while* its test holds, so accepting is the negation of it.
+    Mapping the operator — instead of writing `>=` by hand — is what keeps the
+    model below testing the predicate the kernel actually carries.
+    """
+    import operator
+
+    return {
+        ast.Lt: operator.ge,
+        ast.LtE: operator.gt,
+        ast.Eq: operator.ne,
+        ast.NotEq: operator.eq,
+    }[type(op)]
+
+
+def _two_rank_handshake(
+    accepted, *, calls: int = 1000, ahead_from: int | None, dead=False
+):
+    """Calls the reader takes from the wrong epoch, on a two-rank model.
+
+    The box holds only the *last* epoch a peer pushed, so a peer that published
+    `e` and moved on to `e+1` leaves `e+1` there. `ahead_from` is the first call
+    where that happens, which is what a reduce completing before the other rank's
+    last CTA polled leaves behind. `dead` is the control that must still be
+    caught: nothing is ever published.
+    """
+    wrong = 0
+    for epoch in range(1, calls + 1):
+        if dead:
+            seen = 0
+        elif ahead_from is not None and epoch >= ahead_from:
+            seen = epoch + 1
+        else:
+            seen = epoch
+        if not accepted(seen, epoch):
+            wrong += 1
+    return wrong
+
+
+def test_the_epoch_wait_accepts_a_peer_that_is_one_call_ahead(finalize, monkeypatch):
+    """`value == epoch` on a last-value box locks the pair, and never recovers.
+
+    Measured off-engine on this protocol: 970 of 1 000 chained calls wrong, first
+    failure at call 29, and the lag *grows* from there — one skew and the flag can
+    never match again. The fix is a monotone wait, and this test pins it three
+    ways: the source's comparison, the instruction the compiler emits, and the
+    consequence of that comparison on the handshake's state machine.
+    """
+    from vllm.model_executor.layers.fused_moe import moe_finalize_ar_kernels as kernels
+
+    source = inspect.getsource(_python_source(kernels._reduce_and_normalize_kernel))
+    tree = ast.parse(textwrap.dedent(source))
+    wait = next(node for node in ast.walk(tree) if isinstance(node, ast.While))
+    assert "MAX_SPIN" in ast.unparse(wait.test), "the bounded loop moved"
+    wait_op = _comparison_against(wait.test, "epoch")
+    assert isinstance(wait_op, ast.Lt), (
+        "the wait spins while `value < epoch`, i.e. it accepts a peer that is at "
+        "or past the epoch it wants; an equality wait locks in as soon as the "
+        "peer publishes the next one"
+    )
+    # ... and the give-up branch must use the same comparison: a peer that never
+    # arrives is one *below* the epoch, never one that is not exactly equal to it.
+    give_up = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.If) and ast.unparse(node.test).startswith("value ")
+    ]
+    assert len(give_up) == 1, [ast.unparse(node.test) for node in give_up]
+    assert isinstance(_comparison_against(give_up[0].test, "epoch"), ast.Lt)
+    equality = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Compare)
+        and any(isinstance(op, (ast.Eq, ast.NotEq)) for op in node.ops)
+        and any(ast.unparse(operand) == "epoch" for operand in node.comparators)
+    ]
+    assert not equality, "an equality against the epoch came back into the reduce"
+
+    # The instruction, not only the source: `!=` compiled to `v_cmp_ne_u32` on
+    # this toolchain (artefact saved beside the report), and the monotone form
+    # to `v_cmp_ge_i32`.
+    workspace = _workspace_without_a_device(finalize)
+    workspace.device = torch.device("cpu")
+    compiled = _assert_launch_compiles(
+        monkeypatch,
+        kernels,
+        "_reduce_and_normalize_kernel",
+        lambda: kernels.reduce_partials(workspace, M, H, torch.bfloat16),
+    )
+    asm = compiled.asm["amdgcn"]
+    assert "v_cmp_ge_i32" in asm, (
+        "the wait does not compare the published epoch monotonically in the ISA: "
+        "this artefact is the one an `==` wait produced"
+    )
+    assert "v_cmp_ne_u32" not in asm
+
+    # And the consequence, using the predicate the loop was just pinned to.
+    accepted = _accepts_when(wait_op)
+    assert _two_rank_handshake(accepted, ahead_from=29) == 0
+    assert _accepts_when(ast.NotEq()) is not accepted
+    assert (
+        _two_rank_handshake(_accepts_when(ast.NotEq()), ahead_from=29) == 1000 - 29 + 1
+    ), (
+        "the equality wait must fail from the first one-call skew on, for ever: "
+        "that is the lock-in, not an intermittent race"
+    )
+    # A peer that is merely late is still waited for, and a dead one still
+    # poisons: the monotone wait did not lose the timeout.
+    assert _two_rank_handshake(accepted, ahead_from=None) == 0
+    assert _two_rank_handshake(accepted, ahead_from=None, dead=True) == 1000

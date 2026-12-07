@@ -216,11 +216,24 @@ class PeerAllReduceWorkspace:
 
     The handshake is a **push**, not a poll: when rank ``r`` has finished writing
     its slot it writes ``epoch`` into *every* peer's ``inbox[r]``, so each rank
-    waits on a line it owns. The double buffer alternates on the epoch's parity,
-    and the wait is on ``==``, which together bound the drift to one call: a
-    peer's call ``e+2`` would rewrite the parity ``e`` buffer, but it can only
-    get there after passing its own wait at ``e+1``, which needs our publish at
-    ``e+1`` — which happens after we have read slot ``e``.
+    waits on a line it owns.
+
+    The wait accepts **any epoch at or after** the one being read (``published >=
+    epoch``), never an equality. The mailbox is one int32 that a peer
+    overwrites, so a peer that published ``e`` and already moved to ``e+1``
+    leaves ``e+1`` in the box and ``==`` can never be satisfied again: measured
+    off-engine on this very protocol, 97.0 % of chained calls wrong at the real
+    80 KiB payload, locked in after ONE one-call skew. Accepting a later epoch is
+    sound because a peer that published at least ``e`` has finished writing
+    ``e``'s payload, and it cannot overwrite the parity slot we are reading
+    before our own next store: a peer's call ``e+2`` would rewrite the parity
+    ``e`` buffer, but it can only get there after passing its own wait at
+    ``e+1``, which needs our publish at ``e+1`` — which happens after the reduce
+    that reads slot ``e``, ordered on our stream. The drift is therefore still
+    bounded to one call, and no peer can stay ahead for ever: the epoch is a
+    monotone ``atomic_add`` that is never reset, so a mailbox only moves forward,
+    and a peer that never arrives stays below the epoch we want and is caught by
+    the spin bound (zeros + poison).
     """
 
     def __init__(
@@ -314,6 +327,18 @@ class PeerAllReduceWorkspace:
         )
 
     @property
+    def slot_elems(self) -> int:
+        """Capacity of **one** parity slot, in elements: the stride between them.
+
+        Every consumer of the stride goes through here — both kernel launches and
+        `slot_for` — and none of them may derive it from the batch. Deriving it
+        from the batch is the defect that read a never-written region on exactly
+        the odd calls: the store used this capacity and the reduce used
+        ``parity * M * N``.
+        """
+        return self.max_tokens * self.hidden
+
+    @property
     def own_partial(self) -> torch.Tensor:
         return self._view(self._own, self.layout.partial, dtype=torch.float32)
 
@@ -325,20 +350,20 @@ class PeerAllReduceWorkspace:
     def partial_base(self) -> torch.Tensor:
         """Slot 0 of the double buffer, the kernel picks the parity."""
         offset = self.layout.partial
-        span = 2 * self.max_tokens * self.hidden
+        span = 2 * self.slot_elems
         return self._own[offset : offset + 4 * span].view(torch.float32)
 
     def slot_for(self, epoch: int) -> torch.Tensor:
         """This rank's double buffer for `epoch` — parity, so a peer's next call
         cannot be overwriting the slot we are reading."""
-        offset = self.layout.partial + (epoch & 1) * self.max_tokens * self.hidden * 4
+        offset = self.layout.partial + (epoch & 1) * self.slot_elems * 4
         return self._view(self._own, offset, dtype=torch.float32)
 
     def _int32_at(self, buf: torch.Tensor, offset: int) -> torch.Tensor:
         return buf[offset : offset + 4].view(torch.int32)
 
     def _view(self, buf: torch.Tensor, offset: int, dtype: torch.dtype) -> torch.Tensor:
-        flat = buf[offset : offset + self.max_tokens * self.hidden * 4]
+        flat = buf[offset : offset + self.slot_elems * 4]
         return flat.view(dtype).view(self.max_tokens, self.hidden)
 
     @property

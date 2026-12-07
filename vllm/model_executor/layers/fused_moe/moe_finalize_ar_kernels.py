@@ -62,6 +62,23 @@ MAX_SPIN_ITERS = 1 << 16
 
 
 @triton.jit
+def _slot_offset(parity, index, SLOT_ELEMS):
+    """Element offset of the linear ``index`` inside a rank's ``parity`` slot.
+
+    The **only** place that knows how far apart the two buffers are, and it is
+    called by both kernels with the same arguments: the store used to pass the
+    bucket capacity as the stride while the reduce multiplied ``parity * M * N``
+    by the batch, and `_bucket_tokens` floors at 8, so the two disagreed for any
+    batch below the bucket — the normal shape of a decode step. The reduce then
+    read a region that had never been written: exactly the odd calls, 50.0 %,
+    measured off-engine on this protocol. `index` is a *linear* index inside one
+    slot, row-major at the slot's own width, which is also how the store lays its
+    contiguous copy out.
+    """
+    return parity * SLOT_ELEMS + index
+
+
+@triton.jit
 def _store_partial_kernel(
     partial_ptr,
     slot_base_ptr,
@@ -88,11 +105,14 @@ def _store_partial_kernel(
     # reduce would read a previous call's slot. Every CTA of this launch sees the
     # same value because only *our own* last CTA ever bumps it, at the end.
     parity = (tl.load(epoch_ptr) + 1) & 1
-    slot_ptr = slot_base_ptr + parity * SLOT_ELEMS
 
     offs = pid * BLOCK + tl.arange(0, BLOCK)
     mask = offs < n_elem
-    tl.store(slot_ptr + offs, tl.load(partial_ptr + offs, mask=mask), mask=mask)
+    tl.store(
+        slot_base_ptr + _slot_offset(parity, offs, SLOT_ELEMS),
+        tl.load(partial_ptr + offs, mask=mask),
+        mask=mask,
+    )
 
     arrived = tl.atomic_add(counter_ptr, 1, sem="release", scope="sys")
     if arrived == NUM_CTAS - 1:
@@ -124,6 +144,7 @@ def _reduce_and_normalize_kernel(
     epoch_ptr,
     M,
     N,
+    SLOT_ELEMS,
     eps,
     TP: tl.constexpr,
     BLOCK_M: tl.constexpr,
@@ -153,12 +174,26 @@ def _reduce_and_normalize_kernel(
         # L1 line and rereads our L2 — the home of this address, so the peer's
         # push into it is there. Polling a peer's mailbox instead is what turned
         # one call in three into an abandon: `glc` only rereads *our* L2.
+        #
+        # The wait is **monotone** and must stay that way. The box is a single
+        # int32 that a peer overwrites with its latest epoch, so the value we
+        # want is gone the moment the peer publishes the next one: it published
+        # ours, moved on, and `value == epoch` can never match again. Measured
+        # off-engine on this protocol at the real 80 KiB payload: 97.0 % of calls
+        # wrong, locked in after ONE one-call skew, and 76.8 % with the epoch
+        # frozen by a captured graph. Accepting `value >= epoch` is sound: a peer
+        # that published at least `epoch` has finished writing `epoch`'s payload
+        # into the parity slot we are about to read, and it cannot overwrite that
+        # slot before our own next store — to reach `epoch + 2` it must first
+        # publish `epoch + 1`, which needs our `epoch + 1`, which we push only
+        # after this launch has read slot `epoch`. That bound is why the double
+        # buffer and the monotone epoch are one mechanism, not two.
         value = tl.load(own_inbox_ptr + rank, cache_modifier=".cv")
         spin = 0
-        while value != epoch and spin < MAX_SPIN:
+        while value < epoch and spin < MAX_SPIN:
             spin += 1
             value = tl.load(own_inbox_ptr + rank, cache_modifier=".cv")
-        if value != epoch:
+        if value < epoch:
             unpublished = 1
 
     if unpublished != 0:
@@ -191,7 +226,11 @@ def _reduce_and_normalize_kernel(
             acc = tl.zeros((BLOCK_M, BLOCK_N), dtype=tl.float32)
             for rank in tl.static_range(TP):
                 base = tl.cast(tl.load(slot_ptrs + rank), tl.pointer_type(tl.float32))
-                acc += tl.load(base + parity * M * N + offsets, mask=mask, other=0.0)
+                acc += tl.load(
+                    base + _slot_offset(parity, offsets, SLOT_ELEMS),
+                    mask=mask,
+                    other=0.0,
+                )
             tl.store(normed_ptr + offsets, acc.to(out_dtype), mask=mask)
     else:
         # Pass 1: accumulate the peers, add the residual, accumulate squares.
@@ -205,7 +244,11 @@ def _reduce_and_normalize_kernel(
             acc = tl.zeros((BLOCK_M, BLOCK_N), dtype=tl.float32)
             for rank in tl.static_range(TP):
                 base = tl.cast(tl.load(slot_ptrs + rank), tl.pointer_type(tl.float32))
-                acc += tl.load(base + parity * M * N + offsets, mask=mask, other=0.0)
+                acc += tl.load(
+                    base + _slot_offset(parity, offsets, SLOT_ELEMS),
+                    mask=mask,
+                    other=0.0,
+                )
             acc += tl.load(residual_ptr + offsets, mask=mask, other=0.0).to(tl.float32)
             tl.store(own_total_ptr + offsets, acc, mask=mask)
             square_sum += tl.sum(tl.where(mask, acc * acc, 0.0), axis=1)
@@ -246,7 +289,9 @@ def store_partial(partial: torch.Tensor, workspace) -> None:
         workspace.inbox_ptrs,
         workspace.epoch_ptr,
         n_elem,
-        workspace.max_tokens * workspace.hidden,
+        # The stride between the two slots, from ONE place. The reduce is handed
+        # the same property, so no launch can derive it from its own batch size.
+        workspace.slot_elems,
         workspace.tp_rank,
         NUM_CTAS=grid,
         BLOCK=block,
@@ -265,6 +310,16 @@ def _launch_reduce(
     max_spin: int,
 ) -> None:
     M, N = out.shape
+    slot_cols, slot_rows = workspace.hidden, workspace.max_tokens
+    if slot_cols != N or slot_rows < M:
+        # The reduce addresses a slot as `parity * slot_elems + row * N + col`,
+        # which is the store's layout only while the width is the slot's own and
+        # the rows fit in it. Both are properties of the workspace, so a mismatch
+        # is a caller bug, not a shape to adapt to.
+        raise ValueError(
+            f"reduce shape {(M, N)} does not fit the workspace's "
+            f"{workspace.max_tokens} x {workspace.hidden} slot"
+        )
     block_m = 1 if M <= 8 else 4
     block_n = min(2048, triton.next_power_of_2(N))
     grid = (triton.cdiv(M, block_m),)
@@ -283,6 +338,7 @@ def _launch_reduce(
         workspace.epoch_ptr,
         M,
         N,
+        workspace.slot_elems,
         eps,
         TP=workspace.tp_size,
         BLOCK_M=block_m,
