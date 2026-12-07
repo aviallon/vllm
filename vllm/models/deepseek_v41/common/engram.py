@@ -770,7 +770,24 @@ def gather_engram_hashes(
 
 
 _GIB = 1 << 30
+_MIB = 1 << 20
 _SHM_PREFIX = "vllm_engram_"
+
+
+def _size_text(num_bytes: int) -> str:
+    """Human size in the unit that still shows a fraction."""
+    if num_bytes >= _GIB:
+        return f"{num_bytes / _GIB:.2f} GiB"
+    return f"{num_bytes / _MIB:.2f} MiB"
+
+
+def _shm_usage(path: str = SHM_PATH) -> tuple[int, int] | None:
+    """(available, total) bytes of the tmpfs backing the shared Engram mapping."""
+    try:
+        stats = os.statvfs(path)
+    except OSError:
+        return None
+    return stats.f_bavail * stats.f_frsize, stats.f_blocks * stats.f_frsize
 
 
 def _cuda_error_text(status: object) -> str:
@@ -785,13 +802,94 @@ def _cuda_error_text(status: object) -> str:
 
 def _shm_state(path: str = SHM_PATH) -> str:
     """Free space on the tmpfs backing the shared Engram mapping."""
-    try:
-        stats = os.statvfs(path)
-    except OSError as exc:
-        return f"{path}: statvfs failed ({exc})"
-    total = stats.f_blocks * stats.f_frsize
-    available = stats.f_bavail * stats.f_frsize
+    usage = _shm_usage(path)
+    if usage is None:
+        return f"{path}: statvfs failed"
+    available, total = usage
     return f"{path}: {available / _GIB:.2f} GiB available of {total / _GIB:.2f} GiB"
+
+
+def _engram_shm_candidates(path: str = SHM_PATH) -> list[os.DirEntry]:
+    """`vllm_engram_*` regular files in the shared tmpfs. Nothing else is ours.
+
+    `/dev/shm` is shared with every other user of the pod's tmpfs, so the scan is
+    bounded by this module's own prefix and by the file type.
+    """
+    try:
+        entries = [
+            entry for entry in os.scandir(path) if entry.name.startswith(_SHM_PREFIX)
+        ]
+    except OSError:
+        return []
+    return [entry for entry in entries if entry.is_file(follow_symlinks=False)]
+
+
+def _committed_bytes(entry: os.DirEntry) -> int:
+    """What a backing file really occupies: it is sparse, so its size says nothing."""
+    try:
+        return entry.stat().st_blocks * 512
+    except OSError:
+        return 0
+
+
+def _shm_holders(entries: list[os.DirEntry]) -> set[tuple[int, int]] | None:
+    """(st_dev, st_ino) of candidates a live process still holds open or mapped.
+
+    `os.unlink` drops the directory entry and nothing else: a holder keeps its own
+    pages (measured: `st_nlink` goes to 0 and the mapped bytes stay readable) but
+    can no longer open the file **by name**. Reclaiming a live peer's file would
+    break its next `open`, so holders are skipped.
+
+    Returns None when a process cannot be inspected, which means no candidate can
+    be proven free.
+    """
+    targets: dict[tuple[int, int], str] = {}
+    for entry in entries:
+        try:
+            stats = entry.stat()
+        except OSError:
+            continue
+        targets[(stats.st_dev, stats.st_ino)] = entry.name
+    if not targets:
+        return set()
+    by_name = {name: key for key, name in targets.items()}
+
+    held: set[tuple[int, int]] = set()
+    try:
+        processes = list(os.scandir("/proc"))
+    except OSError:
+        return None
+    for process in processes:
+        if not process.name.isdigit():
+            continue
+        try:
+            descriptors = list(os.scandir(f"/proc/{process.name}/fd"))
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        except OSError:
+            return None
+        for descriptor in descriptors:
+            try:
+                stats = os.stat(descriptor.path)
+            except OSError:
+                continue
+            key = (stats.st_dev, stats.st_ino)
+            if key in targets:
+                held.add(key)
+        try:
+            with open(f"/proc/{process.name}/maps", encoding="utf-8") as maps:
+                for line in maps:
+                    if _SHM_PREFIX not in line:
+                        continue
+                    mapped = line.rsplit(maxsplit=1)[-1].removesuffix("(deleted)")
+                    key = by_name.get(os.path.basename(mapped.strip()))
+                    if key is not None:
+                        held.add(key)
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        except OSError:
+            return None
+    return held
 
 
 def _engram_shm_leftovers(path: str = SHM_PATH) -> str:
@@ -801,24 +899,110 @@ def _engram_shm_leftovers(path: str = SHM_PATH) -> str:
     `/dev/shm` survives container restarts, so a failed registration can shrink
     the space the next attempt needs.
     """
-    try:
-        entries = [
-            entry for entry in os.scandir(path) if entry.name.startswith(_SHM_PREFIX)
-        ]
-    except OSError as exc:
-        return f"{path}: leftover scan failed ({exc})"
+    if not os.path.isdir(path):
+        return f"{path}: leftover scan failed (not a directory)"
+    entries = _engram_shm_candidates(path)
     if not entries:
         return f"no leftover {_SHM_PREFIX}* file in {path}"
-    held = 0
-    for entry in entries:
-        try:
-            held += entry.stat().st_blocks * 512
-        except OSError:
-            continue
+    held = sum(_committed_bytes(entry) for entry in entries)
     return (
         f"{len(entries)} leftover {_SHM_PREFIX}* file(s) in {path} holding "
         f"{held / _GIB:.2f} GiB"
     )
+
+
+def _cleanup_engram_shm_leftovers(path: str = SHM_PATH) -> str:
+    """Reclaim the files an attempt that never reached its exit left behind.
+
+    A backing file is unlinked only on a clean exit, and the emptyDir holding
+    `/dev/shm` outlives a container restart, so every retry starts with less room
+    than the one before -- until the ranks that no longer fit fail in silence.
+    """
+    entries = _engram_shm_candidates(path)
+    if not entries:
+        return f"no leftover {_SHM_PREFIX}* file in {path}"
+    holders = _shm_holders(entries)
+    if holders is None:
+        return (
+            f"kept all {len(entries)} {_SHM_PREFIX}* file(s) in {path}: "
+            "the live holders could not be enumerated"
+        )
+    reclaimed = skipped = freed = 0
+    for entry in entries:
+        committed = _committed_bytes(entry)
+        try:
+            stats = entry.stat()
+        except OSError:
+            continue
+        if (stats.st_dev, stats.st_ino) in holders:
+            skipped += 1
+            logger.info(
+                "Engram shared-memory leftover %s is held by a live process; "
+                "not reclaiming it",
+                entry.name,
+            )
+            continue
+        try:
+            os.unlink(entry.path)
+        except OSError as exc:
+            logger.warning(
+                "Engram shared-memory leftover %s could not be reclaimed: %s",
+                entry.name,
+                exc,
+            )
+            continue
+        reclaimed += 1
+        freed += committed
+        logger.info(
+            "Reclaimed Engram shared-memory leftover %s: %s committed",
+            entry.name,
+            _size_text(committed),
+        )
+    return (
+        f"reclaimed {reclaimed} leftover {_SHM_PREFIX}* file(s) in {path} "
+        f"holding {_size_text(freed)} committed; {skipped} still held by a live "
+        "process"
+    )
+
+
+def _require_shm_room(
+    num_bytes: int, *, path: str = SHM_PATH, allocation_name: str = "Engram table"
+) -> None:
+    """Refuse an allocation the tmpfs cannot hold, naming both numbers.
+
+    An attempt that over-commits `/dev/shm` loses ranks one at a time without an
+    error of its own, so the two numbers have to be in the message that stops the
+    engine instead of being read off a log afterwards.
+    """
+    usage = _shm_usage(path)
+    if usage is None:
+        raise RuntimeError(
+            f"{path} cannot be queried for free space; refusing to allocate the "
+            f"{allocation_name}"
+        )
+    available, total = usage
+    if num_bytes <= available:
+        return
+    raise RuntimeError(
+        f"Insufficient space in {path} for the {allocation_name}: needs "
+        f"{_size_text(num_bytes)}, and only {_size_text(available)} of "
+        f"{_size_text(total)} is available after reclaiming leftovers "
+        f"({_engram_shm_leftovers(path)}). Free {path} or enlarge it; the table "
+        "would commit pages this tmpfs does not have."
+    )
+
+
+def _prepare_shm(num_bytes: int, path: str = SHM_PATH) -> str:
+    """Reclaim dead attempts' files, then refuse early if the table cannot fit."""
+    reclaimed = _cleanup_engram_shm_leftovers(path)
+    logger.info(
+        "Engram shared table: %s to register; %s; %s",
+        _size_text(num_bytes),
+        reclaimed,
+        _shm_state(path),
+    )
+    _require_shm_room(num_bytes, path=path)
+    return reclaimed
 
 
 class DPSharedEngramStorage:
@@ -840,13 +1024,8 @@ class DPSharedEngramStorage:
         with ExitStack() as stack:
             path = error = None
             if group.rank_in_group == 0:
-                logger.info(
-                    "Engram shared table: %.2f GiB to register; %s; %s",
-                    num_bytes / _GIB,
-                    _shm_state(),
-                    _engram_shm_leftovers(),
-                )
                 try:
+                    _prepare_shm(num_bytes)
                     check_shm_free_space(num_bytes)
                     backing_file = stack.enter_context(
                         tempfile.NamedTemporaryFile(prefix=_SHM_PREFIX, dir=SHM_PATH)
@@ -965,7 +1144,9 @@ def can_share_engram_tables(layout: EngramLayout, block_size: int = 32) -> bool:
         if not os.path.isdir(SHM_PATH):
             error = f"{SHM_PATH} is not mounted"
         else:
+            logger.info("Engram shared tables: %s", _cleanup_engram_shm_leftovers())
             try:
+                _require_shm_room(num_bytes, allocation_name="Engram tables")
                 check_shm_free_space(num_bytes, allocation_name="Engram tables")
             except Exception as exc:
                 error = f"{type(exc).__name__}: {exc}"
