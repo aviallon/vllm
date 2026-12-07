@@ -156,6 +156,8 @@ class _Layout:
 
     inbox: int
     counter: int
+    barrier: int
+    base: int
     partial: int
     total: int
     size: int
@@ -165,11 +167,21 @@ class _Layout:
         slot = max_tokens * hidden * 4  # fp32
         inbox = 0
         counter = tp_size * 4
-        partial = 16 * ((counter + 4 + 15) // 16)  # 16 B aligned for the fp32 view
+        # `barrier` counts grid-barrier arrivals and is **never reset** (a
+        # monotone target needs history, and history is what `base` carries);
+        # `base` is the sum of `2 * grid` over this rank's store launches, i.e.
+        # the barrier counter's value once this call's two barriers are crossed.
+        # Both are int64: an int32 monotone counter wraps after 2**31 arrivals,
+        # which a decode loop reaches in days.
+        barrier = 8 * ((counter + 4 + 7) // 8)  # 8 B aligned for the int64 view
+        base = barrier + 8
+        partial = 16 * ((base + 8 + 15) // 16)  # 16 B aligned for the fp32 view
         total = partial + 2 * slot
         return cls(
             inbox=inbox,
             counter=counter,
+            barrier=barrier,
+            base=base,
             partial=partial,
             total=total,
             size=total + slot,
@@ -316,6 +328,29 @@ class PeerAllReduceWorkspace:
         return self._int32_at(self._own, self.layout.counter)
 
     @property
+    def barrier(self) -> torch.Tensor:
+        """The monotone grid-barrier counter, as int64.
+
+        Never reset: the target every CTA waits for is arithmetic
+        (``base - grid`` then ``base``), and an arithmetic target can only be
+        computed from the sum of the grids that came before — which `base`
+        carries. A sense-reversing barrier would need the arrival's *return
+        value* to be uniform across the CTA, and Triton only guarantees the
+        atomic runs once per CTA: measured, that form left `gen=56, cnt=15`.
+        """
+        return self._int64_at(self._own, self.layout.barrier)
+
+    @property
+    def barrier_base(self) -> torch.Tensor:
+        """``2 * sum(grid)`` over this rank's store launches, advanced by the store.
+
+        The store kernel of call ``j`` publishes the plan of call ``j``'s reduce
+        before it pushes the epoch, and the two launches are stream-ordered, so
+        the reduce reads a value that is already the tail of its own call.
+        """
+        return self._int64_at(self._own, self.layout.base)
+
+    @property
     def own_inbox(self) -> torch.Tensor:
         """This rank's mailboxes — one int32 per rank, `inbox[r]` written by r.
 
@@ -361,6 +396,9 @@ class PeerAllReduceWorkspace:
 
     def _int32_at(self, buf: torch.Tensor, offset: int) -> torch.Tensor:
         return buf[offset : offset + 4].view(torch.int32)
+
+    def _int64_at(self, buf: torch.Tensor, offset: int) -> torch.Tensor:
+        return buf[offset : offset + 8].view(torch.int64)
 
     def _view(self, buf: torch.Tensor, offset: int, dtype: torch.dtype) -> torch.Tensor:
         flat = buf[offset : offset + self.slot_elems * 4]

@@ -2,21 +2,38 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """Triton kernels behind :mod:`moe_finalize_ar`.
 
-Two launches, no grid barrier, no persistent grid:
+Two launches, no persistent grid:
 
 1. :func:`store_partial` — one contiguous copy of the local partial into the
    rank's symmetric slot, then the *last* CTA writes the epoch into every peer's
    mailbox. That trick turns "every CTA of this rank is done" into a single
    step, and the arrival is a **push into the peer's memory**, never a poll of it.
 2. :func:`reduce_and_normalize` — every CTA waits until all ranks pushed the
-   current epoch into *this* rank's mailbox, then does accumulate + residual +
-   RMSNorm in one pass.
+   current epoch into *this* rank's mailbox, drops the L2 of the reader, then
+   does accumulate + residual + RMSNorm in one pass.
 
-Why two kernels and not a persistent grid: a CTA spinning in kernel 2 can only
-wait on *another GPU* (kernel 1 of a peer rank), so it never competes for a CU
-with the producer it is waiting for. That removes the residency requirement
-entirely — the property triton-distributed has to buy with a cooperative launch
-and a fixed 32-CTA comm grid.
+The split is what keeps the *producer* of a flag out of the kernel that waits on
+it: a CTA spinning in kernel 2 can only wait on *another GPU* (kernel 1 of a peer
+rank), so it never competes for a CU with the producer, and the cross-rank wait
+needs no residency. What the reduce **does** need resident is its own grid, and
+only for the intra-rank half of the L2 drop (below).
+
+Why the reader has to drop its L2 at all, and why that has to happen *after* the
+wait: a peer writes its slot with a plain store, so the arrival does not carry
+the payload in. The slot is reused every other call (epoch parity), so the
+reader's L2 may still hold the lines it read two calls ago, and ``.cv``/``glc``
+only drops the L1. The instruction that drops L2 is ``buffer_invl2``, reached
+only through a ``scope="sys"`` acquire.
+
+Two ways to emit it, and the cheap one is measured at **3.8x**:
+
+* **every CTA drops L2** (:data:`INVL_ALL_CTAS`). One line of asm, no
+  coordination, no residency — and 44.3 us per 80 KiB call on two MI210s, because
+  the flush is paid 104 times a call at 104 CTAs.
+* **one CTA drops it, then a grid barrier releases the readers**
+  (:data:`INVL_ONE_CTA`). Same instruction, once per call, plus a grid barrier —
+  and 11.85 us. This is the form the engine uses; the barrier is why the grid
+  has to be fully resident, which is why the launch checks it.
 
 gfx90a constraints, all measured or read in the ISA, all load-bearing:
 
@@ -44,6 +61,9 @@ gfx90a constraints, all measured or read in the ISA, all load-bearing:
 
 from __future__ import annotations
 
+import os
+import re
+
 import torch
 import triton
 import triton.language as tl
@@ -59,6 +79,34 @@ import triton.language as tl
 # 600 s because of it. 20 ms is the point where a real straggler still fits and a
 # corpse does not.
 MAX_SPIN_ITERS = 1 << 16
+
+#: How the reader drops its L2 before it reads a peer's slot.
+INVL_ALL_CTAS = 0
+INVL_ONE_CTA = 1
+#: The mutant: no drop at all. Only reachable through the env override below.
+INVL_NONE = 2
+
+# Triton refuses module-level globals inside a `@triton.jit` body unless they are
+# `tl.constexpr` *instances*, so the kernel-side copies are declared that way and
+# the plain ints above stay usable from Python.
+_INVL_ALL_CTAS: tl.constexpr = tl.constexpr(0)
+_INVL_ONE_CTA: tl.constexpr = tl.constexpr(1)
+_INVL_NONE: tl.constexpr = tl.constexpr(2)
+
+#: `num_warps` for both kernels, so the asm block knows its CTA size (``THREADS``)
+#: without a second source of truth.
+NUM_WARPS = 4
+THREADS_PER_CTA = 64 * NUM_WARPS
+
+#: The env override the window uses to run this node's own variants (a mutation
+#: harness must be able to remove the flush or the barrier without a rebuild).
+#: Unset in production: the launch picks `INVL_ONE_CTA` when the grid is resident.
+INVL_ENV = "VLLM_MOE_FINALIZE_AR_INVL"
+_INVL_BY_NAME = {
+    "one": INVL_ONE_CTA,
+    "all": INVL_ALL_CTAS,
+    "none": INVL_NONE,
+}
 
 
 @triton.jit
@@ -79,6 +127,81 @@ def _slot_offset(parity, index, SLOT_ELEMS):
 
 
 @triton.jit
+def _grid_barrier(
+    barrier_ptr,
+    target,
+    NUM_CTAS: tl.constexpr,
+    MAX_SPIN: tl.constexpr,
+):
+    """Cross a grid barrier. ``target`` is arithmetic, never a reversed sense.
+
+    ``arrive -> atomic_add(cnt, 1)`` once per CTA (measured: a *scalar*
+    ``tl.atomic_add`` runs once per CTA, at 1, 2 and 4 warps), ``wait ->
+    load(cnt, .cv) >= target``. Each caller passes ``(k+1) * NUM_CTAS``-shaped
+    targets, spelled as ``base - NUM_CTAS`` then ``base`` because the grid size
+    changes with the batch and the history of grids lives in ``base``.
+
+    The sense-reversing form (reset the counter, flip a generation) was written
+    first and does not work: it needs the arrival's *return value* to be uniform
+    across the CTA, and Triton only guarantees the atomic runs once per CTA —
+    measured, it left ``gen=56, cnt=15`` after 100 barriers on a 42-CTA grid. A
+    monotone counter needs neither a leader nor a reset, and a stale read only
+    delays the waiter.
+
+    Returns ``1`` if the wait exhausted its bound (only possible on a grid that
+    is not resident, which the launch refuses to build), else ``0``. Bounded on
+    purpose: a barrier that never returns is indefensible in a worker.
+    """
+    tl.atomic_add(barrier_ptr, 1, sem="acq_rel", scope="sys")
+    spin = 0
+    seen = tl.load(barrier_ptr, cache_modifier=".cv", volatile=True)
+    while seen < target and spin < MAX_SPIN:
+        spin += 1
+        seen = tl.load(barrier_ptr, cache_modifier=".cv", volatile=True)
+    gave_up = 0
+    if seen < target:
+        gave_up = 1
+    # `s.barrier`: a CTA leaves only once *every* one of its waves has arrived,
+    # so "the CTA arrived" means what the counter says it means.
+    tl.debug_barrier()
+    return gave_up
+
+
+@triton.jit
+def _invalidate_l2(poison_ptr, THREADS: tl.constexpr):
+    """Drop this GPU's L2, from every wave of whichever CTA executes this.
+
+    Emitted as inline asm, not as ``tl.atomic_add(ptr, 0, acquire)``, because
+    Triton **scalarises a scalar atomic** to one lane of the CTA (measured
+    2026-12-06, ``emitScalarAtomic``: ``icmp eq (wave | lane), 0``), and an
+    elementwise asm whose operand has one element per thread is executed by all
+    of them. `s_waitcnt`` is inside the block: LLVM cannot see that an opaque asm
+    string depends on the loads issued before it.
+
+    ``buffer_invl2`` drops the whole L2 of the GPU, which is why one CTA's flush
+    is enough for all of them — and why the fold of the result into a value the
+    kernel uses is load-bearing: an unused result is elided.
+    """
+    lanes = tl.arange(0, THREADS).to(tl.int32)
+    inv = tl.inline_asm_elementwise(
+        asm=(
+            "s_waitcnt vmcnt(0)\n"
+            "buffer_invl2\n"
+            "buffer_wbinvl1_vol\n"
+            "s_waitcnt lgkmcnt(0)\n"
+            "s_mov_b32 $0, 0"
+        ),
+        constraints="=r,r",
+        args=[lanes],
+        dtype=tl.int32,
+        is_pure=False,
+        pack=1,
+    )
+    if tl.max(inv) > 0:
+        tl.atomic_xchg(poison_ptr, 0, sem="relaxed", scope="gpu")
+
+
+@triton.jit
 def _store_partial_kernel(
     partial_ptr,
     slot_base_ptr,
@@ -89,9 +212,11 @@ def _store_partial_kernel(
     counter_ptr,
     inbox_ptrs,
     epoch_ptr,
+    barrier_base_ptr,
     n_elem,
     SLOT_ELEMS,
     RANK,
+    REDUCE_CTAS,
     NUM_CTAS: tl.constexpr,
     BLOCK: tl.constexpr,
     TP: tl.constexpr,
@@ -121,6 +246,17 @@ def _store_partial_kernel(
         # peer's mailbox is a remote store over XGMI; the reader's poll then
         # hits a line it owns.
         tl.atomic_xchg(counter_ptr, 0, sem="relaxed", scope="sys")
+        # Publish this call's *reduce* plan before anyone can read `epoch`: the
+        # reduce's grid changes with the batch (it is `cdiv(M, BLOCK_M)`), so its
+        # monotone barrier target cannot be arithmetic without the sum of the
+        # grids that came before. This launch is stream-ordered before that
+        # reduce, so the value it reads is this call's tail.
+        tl.atomic_add(
+            barrier_base_ptr,
+            tl.cast(2 * REDUCE_CTAS, tl.int64),
+            sem="release",
+            scope="sys",
+        )
         epoch = tl.atomic_add(epoch_ptr, 1, sem="acq_rel", scope="sys") + 1
         for rank in tl.static_range(TP):
             box = tl.cast(tl.load(inbox_ptrs + rank), tl.pointer_type(tl.int32))
@@ -142,6 +278,8 @@ def _reduce_and_normalize_kernel(
     residual_out_ptr,
     poison_ptr,
     epoch_ptr,
+    barrier_ptr,
+    barrier_base_ptr,
     M,
     N,
     SLOT_ELEMS,
@@ -151,14 +289,11 @@ def _reduce_and_normalize_kernel(
     BLOCK_N: tl.constexpr,
     MAX_SPIN: tl.constexpr,
     HAS_RESIDUAL: tl.constexpr,
+    NUM_CTAS: tl.constexpr,
+    INVL: tl.constexpr,
+    THREADS: tl.constexpr,
 ):
     pid = tl.program_id(axis=0)
-    # The peer writes its slot with a plain store, so the arrival does not carry
-    # the payload in: `glc` on our load drops the L1 only, and the slot's lines are
-    # reused every other call (epoch parity) so a stale copy survives in L2. This
-    # value-neutral RMW on a line we own is the acquire that emits `buffer_invl2`,
-    # the one instruction which invalidates L2 (scope="agent" stops at the L1).
-    tl.atomic_add(poison_ptr, 0, sem="acquire", scope="sys")
     # Advanced by this call's store kernel, which is ordered before us on the
     # stream, so the value is this call's and not a captured constant.
     epoch = tl.load(epoch_ptr)
@@ -195,6 +330,46 @@ def _reduce_and_normalize_kernel(
             value = tl.load(own_inbox_ptr + rank, cache_modifier=".cv")
         if value < epoch:
             unpublished = 1
+
+    # The reader's L2 has to be dropped **here** — after the wait, inside the
+    # call — and not in the prologue. `buffer_invl2` in the prologue runs before
+    # the peer has written, so it protects nothing (measured: 0 % effect on the
+    # failure rate), and a flush by every CTA costs 44.3 us per 80 KiB call
+    # against 11.85 us for one flush plus this barrier.
+    if INVL == _INVL_ONE_CTA:
+        # `tail` is the tail of this call: the store added `2 * NUM_CTAS`.
+        tail = tl.load(barrier_base_ptr)
+        # First barrier: every CTA has finished its wait, so the single flush
+        # below is ordered after every peer write this rank was waiting for.
+        gave_up = _grid_barrier(
+            barrier_ptr,
+            tail - NUM_CTAS,
+            NUM_CTAS=NUM_CTAS,
+            MAX_SPIN=MAX_SPIN,
+        )
+        if gave_up > 0:
+            tl.atomic_xchg(poison_ptr, 1, sem="relaxed", scope="sys")
+        if pid == 0:
+            # `buffer_invl2` empties the whole L2 of the GPU, so one CTA is
+            # enough — and the barrier above is what makes "one CTA" legal.
+            _invalidate_l2(poison_ptr, THREADS)
+        # Second barrier: nobody may read a peer slot before that flush. Drop it
+        # and the fast CTAs read lines the flush has not dropped yet.
+        gave_up = _grid_barrier(
+            barrier_ptr,
+            tail,
+            NUM_CTAS=NUM_CTAS,
+            MAX_SPIN=MAX_SPIN,
+        )
+        if gave_up > 0:
+            tl.atomic_xchg(poison_ptr, 1, sem="relaxed", scope="sys")
+    elif INVL == _INVL_ALL_CTAS:
+        # The old form, kept for a grid that is not resident: every CTA drops
+        # the L2 itself, which needs no coordination and therefore no residency,
+        # and costs one flush per CTA per call.
+        _invalidate_l2(poison_ptr, THREADS)
+    # INVL == INVL_NONE: the mutant — no flush at all, which must read stale
+    # slots. Reachable only through the env override the window uses.
 
     if unpublished != 0:
         # A peer is gone. Leave a trace and make the result visibly wrong rather
@@ -276,7 +451,9 @@ def store_partial(partial: torch.Tensor, workspace) -> None:
 
     Which of the two slots, and which epoch, are decided on the device: a
     captured decode graph replays a launch with its arguments frozen, so neither
-    may come from the host.
+    may come from the host. The one thing the host does pass is the *reduce's*
+    grid, because the reduce is not launched yet and the barrier's monotone
+    target needs the sum of the grids that came before.
     """
     flat = partial.reshape(-1)
     n_elem = flat.numel()
@@ -288,16 +465,173 @@ def store_partial(partial: torch.Tensor, workspace) -> None:
         workspace.counter,
         workspace.inbox_ptrs,
         workspace.epoch_ptr,
+        workspace.barrier_base,
         n_elem,
         # The stride between the two slots, from ONE place. The reduce is handed
         # the same property, so no launch can derive it from its own batch size.
         workspace.slot_elems,
         workspace.tp_rank,
+        _reduce_plan(partial.shape[0], partial.shape[1])[2],
         NUM_CTAS=grid,
         BLOCK=block,
         TP=workspace.tp_size,
-        num_warps=4,
+        num_warps=NUM_WARPS,
     )
+
+
+def _reduce_plan(M: int, N: int) -> tuple[int, int, int]:
+    """``(BLOCK_M, BLOCK_N, grid)`` — the one place that decides the reduce grid.
+
+    The store kernel publishes this grid before the reduce exists, so it has to
+    be a pure function of the shapes: both launches call it, and neither may
+    derive its half from the other.
+    """
+    block_m = 1 if M <= 8 else 4
+    block_n = min(2048, triton.next_power_of_2(N))
+    return block_m, block_n, triton.cdiv(M, block_m)
+
+
+# ---------------------------------------------------------------------------
+# Residency: computed from the kernel's own resources, never assumed
+# ---------------------------------------------------------------------------
+
+#: Machine limits of gfx90a, from the ISA and from measurement: 4 SIMDs per CU,
+#: 10 wave slots per SIMD, 512 VGPR per SIMD (128 KiB of registers per SIMD, i.e.
+#: **512** per lane -- the 256 that circulates is GCN's), 64 KiB of LDS per CU,
+#: 2048 threads per CU, 64 lanes per wave.
+_SIMD_PER_CU = 4
+_WAVES_PER_SIMD = 10
+_VGPR_PER_SIMD = 512
+_LDS_PER_CU = 64 * 1024
+_THREADS_PER_CU = 2048
+_WAVE_LANES = 64
+_MAX_CTA_PER_CU = 4096
+
+
+def _ceil4(n: int) -> int:
+    """VGPRs are allocated in granules of 4."""
+    return (n + 3) & ~3
+
+
+def resident_cta_cap(*, vgpr: int, lds: int, num_warps: int, num_cu: int) -> int:
+    """CTAs this kernel can have co-resident, from its own resource demands.
+
+    Three terms, and the *smallest* wins — not "VGPR first": on RDNA3 the thread
+    term is what commands, and a formula that only looked at VGPRs over-estimated
+    by 60 % there. Each term is CTAs per CU:
+
+    * VGPR: ``min(10, 512 / ceil4(vgpr))`` waves per SIMD, times 4 SIMDs, divided
+      by the waves one CTA occupies;
+    * LDS: 64 KiB per CU over what one CTA reserves (unbounded if it asks none);
+    * threads: 2048 per CU over the CTA's own ``64 * num_warps``.
+    """
+    waves_per_cta = num_warps
+    waves_by_vgpr = min(_WAVES_PER_SIMD, _VGPR_PER_SIMD // _ceil4(vgpr))
+    by_vgpr = waves_by_vgpr * _SIMD_PER_CU // waves_per_cta
+    by_lds = _LDS_PER_CU // lds if lds > 0 else _MAX_CTA_PER_CU
+    by_threads = _THREADS_PER_CU // (_WAVE_LANES * num_warps)
+    return min(by_vgpr, by_lds, by_threads, _MAX_CTA_PER_CU) * num_cu
+
+
+def kernel_resources(asm: str) -> tuple[int, int]:
+    """``(vgpr, lds)`` as the assembler recorded them in the ``.amdgcn`` text."""
+    vgpr = re.search(r"next_free_vgpr[:\s]+(\d+)", asm)
+    lds = re.search(r"group_segment_fixed_size[:\s]+(\d+)", asm)
+    if vgpr is None or lds is None:
+        raise RuntimeError(
+            "the reduce kernel's resource directives are missing from its "
+            ".amdgcn: refusal to guess a residency cap"
+        )
+    return int(vgpr.group(1)), int(lds.group(1))
+
+
+#: ``key -> (cap, INVL the cap was measured on)``. Populated on the first launch
+#: of a shape, from the artefact that launch produced.
+_RESIDENT_CAP: dict[tuple, tuple[int, int]] = {}
+
+
+def _reduce_cap_key(workspace, M: int, N: int, has_residual: bool) -> tuple:
+    block_m, block_n, _ = _reduce_plan(M, N)
+    return (
+        str(workspace.device),
+        block_m,
+        block_n,
+        int(workspace.tp_size),
+        has_residual,
+    )
+
+
+def _env_invl() -> int | None:
+    """The window's variant switch, never set in production."""
+    raw = os.environ.get(INVL_ENV)
+    if not raw:
+        return None
+    try:
+        return _INVL_BY_NAME[raw.strip().lower()]
+    except KeyError:
+        raise RuntimeError(
+            f"{INVL_ENV}={raw!r} is not one of {sorted(_INVL_BY_NAME)}"
+        ) from None
+
+
+def choose_invl(grid: int, cap: int | None, forced: int | None = None) -> int:
+    """Pick the L2-drop form, and refuse loudly when the barrier form is not legal.
+
+    ``INVL_ONE_CTA`` needs the whole grid resident: the barrier waits for every
+    CTA, so one that is not scheduled yet is never arrived at, and the wait then
+    runs its bound out on every call (measured: 41 ms per call for a grid that is
+    not co-resident). ``INVL_ALL_CTAS`` needs no coordination at all.
+    """
+    if forced == INVL_NONE:
+        return INVL_NONE
+    if forced == INVL_ALL_CTAS:
+        return INVL_ALL_CTAS
+    if forced == INVL_ONE_CTA and cap is not None and grid > cap:
+        raise RuntimeError(
+            f"the reduce grid has {grid} CTAs but only {cap} are co-resident "
+            f"for this kernel: the grid barrier would never be crossed. "
+            f"Set {INVL_ENV}=all, or reduce the grid."
+        )
+    if forced == INVL_ONE_CTA:
+        return INVL_ONE_CTA
+    return INVL_ONE_CTA if cap is not None and grid <= cap else INVL_ALL_CTAS
+
+
+def _device_cu_count(device: torch.device) -> int:
+    return int(torch.cuda.get_device_properties(device).multi_processor_count)
+
+
+def _remember_cap(workspace, key: tuple, compiled, invl: int, grid: int) -> None:
+    """Record the cap of the artefact just launched, and refuse a bad one.
+
+    Measured once per (shape, variant): the parse walks the whole `.amdgcn` text, and
+    this runs on the MoE layer's hot path — forty times a step.
+    """
+    previous = _RESIDENT_CAP.get(key)
+    if previous is not None and previous[1] == invl:
+        return
+    asm = getattr(compiled, "asm", None)
+    if not asm or "amdgcn" not in asm:
+        return
+    vgpr, lds = kernel_resources(asm["amdgcn"])
+    cap = resident_cta_cap(
+        vgpr=vgpr,
+        lds=lds,
+        num_warps=NUM_WARPS,
+        num_cu=_device_cu_count(workspace.device),
+    )
+    _RESIDENT_CAP[key] = (cap, invl)
+    if invl == INVL_ONE_CTA and grid > cap:
+        # The cap the *chooser* used came from another artefact (the shape's
+        # first launch has to be the one that needs no residency), so this is
+        # the authoritative check, and it fires rather than letting a barrier
+        # that cannot be crossed poison every call.
+        raise RuntimeError(
+            f"the reduce kernel needs {grid} co-resident CTAs but its own "
+            f"resources allow {cap} ({vgpr} VGPR, {lds} B LDS, "
+            f"{NUM_WARPS} warps, {_device_cu_count(workspace.device)} CUs)"
+            + (f"; the previous measurement was {previous}" if previous else "")
+        )
 
 
 def _launch_reduce(
@@ -320,10 +654,13 @@ def _launch_reduce(
             f"reduce shape {(M, N)} does not fit the workspace's "
             f"{workspace.max_tokens} x {workspace.hidden} slot"
         )
-    block_m = 1 if M <= 8 else 4
-    block_n = min(2048, triton.next_power_of_2(N))
-    grid = (triton.cdiv(M, block_m),)
-    _reduce_and_normalize_kernel[grid](
+    has_residual = residual is not None
+    block_m, block_n, grid = _reduce_plan(M, N)
+    key = _reduce_cap_key(workspace, M, N, has_residual)
+    cached = _RESIDENT_CAP.get(key)
+    cap = cached[0] if cached is not None else None
+    invl = choose_invl(grid, cap, forced=_env_invl())
+    compiled = _reduce_and_normalize_kernel[(grid,)](
         workspace.own_inbox,
         workspace.slot_ptrs,
         workspace.own_total,
@@ -336,6 +673,8 @@ def _launch_reduce(
         residual_out,
         workspace.poison,
         workspace.epoch_ptr,
+        workspace.barrier,
+        workspace.barrier_base,
         M,
         N,
         workspace.slot_elems,
@@ -344,9 +683,13 @@ def _launch_reduce(
         BLOCK_M=block_m,
         BLOCK_N=block_n,
         MAX_SPIN=max_spin,
-        HAS_RESIDUAL=residual is not None,
-        num_warps=4,
+        HAS_RESIDUAL=has_residual,
+        NUM_CTAS=grid,
+        INVL=invl,
+        THREADS=THREADS_PER_CTA,
+        num_warps=NUM_WARPS,
     )
+    _remember_cap(workspace, key, compiled, invl, grid)
 
 
 def reduce_and_normalize(
