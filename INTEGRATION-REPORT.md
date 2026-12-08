@@ -1,5 +1,12 @@
 # INTEGRATION-REPORT.md — W4A8 MoE kernel stack into the vLLM fork (gfx90a-qwen4)
 
+**STATUS LINE (until int-10 resolves it): THE SEAM IS NOT NUMERICALLY
+VALIDATED YET.** Built, registered, CPU-side semantics tested, standalone
+kernel gates green at the integration shapes — but the op's first true
+numeric comparison against an independent reference FAILED (rel deviation
+1.46e+01 = 1460%, session w4a8-int-9). "Built + 8/8 CPU tests" is not
+"correct"; the numeric gate is the status line. See §6 (int-9) and §8.
+
 Date: 2026-12-08. Worktree: `~/Programing/Pro/vllm-meta/vllm-qwen4`, branch
 `gfx90a-qwen4` (base `gfx90a-rebase-2026-12-01` @ 3b6e3adde6). Kernel input:
 `~/Programing/Pro/w4a8-moe-gfx90a` main @ bdc00f0, `kernel/moe_w4a8.hip`
@@ -207,6 +214,7 @@ full (not grep-only).
 | `w4a8-int-6` | 4cc71f0735 wheel | Operator-authorized A/B/C flag-equality experiment, each probe in its own process. **ALL THREE PASS at the failing shapes** (A: -O2 + extension defines + cuda tensors — reproduce; B: -O3 — isolate; C: -O2 + CAS — atomic separation). The -O2-miscompile hypothesis is therefore NOT confirmed: the op runs at -O2 in a controlled probe, so gpu3's fault is not explained by the optimization level alone (the runtime context differs — pytest process, the reference's GPU work, the wheel's _rocm_C build). Atomic instruction evidence: the IR grep found neither `global_atomic_fadd_f32` nor `global_atomic_cmpswap` in the -emit-llvm output — that grep used the wrong token form for IR (`llvm.amdgcn.global.atomic.*`), so it was inconclusive; the CAS probe (C) and the native probe (A) passing at -O2 already answer the atomic question at the behavior level. |
 | `w4a8-int-7` | e57179e354 wheel (-O3 TU) | **gpu3's fault REPRODUCED, deterministically**: CPU seam suite 8/8 green; the GPU suite core-dumped at the same point as gpu3 (test_op_matches_reference[1], HSA `MEMORY_FAULT`, "Write access to a read-only page", faulting thread inside `reference_w4a8` right after the op). The fault is NOT an environment fluke and NOT explained by the -O3 rebuild. |
 | `w4a8-int-8` | e57179e354 wheel | BISECT — partially compromised by TWO bugs of mine, reported as such. (a) op-only, wheel, seed=1, +sync: **PASS** (the session-8 data set is innocent for the op alone; the wheel op alone does not fault). (b)/(f)/(c)/(d): all died on a PYTHON shape error in the bisect helper's reference — which exposed a STRUCTURAL bug in the test's references (they dotted the row with ONE physical w13 row — a scalar, one gate/up pair — instead of the full [2I] gemm1 output; both references shape-errored at the reshape and could never have validated anything). Fixed in the fork (commit "the references computed one gate/up pair per slot"). The GPU-side kernels that DID run before the Python error (op + dequant + quant + first matmul) did NOT fault on the session-8 data — so the fault needs gpu7's exact data or context. (e) resource profiles captured FULLY to /results — the numbers are in §6b. ALSO: the bisect data generation diverged from the test's (the test's `route()` uses seed+1000 for x/ids/tw; the helper used seed for everything) — gpu7's exact data was never re-tested. |
+| `w4a8-int-9` | e57179e354 wheel | Fault bisection stage 2 (operator GO + amendments; data via the TEST'S OWN code path). **(1) The fault did NOT reproduce**: the full pytest suite with the FIXED references, gpu7's exact context → 6 assertion failures, 2 passes, NO core dump. **(2) Step 4**: the OLD reference re-run verbatim with stage-granular syncs → its GPU work is WELL-FORMED (reached the expected reshape TypeError, no fault at any stage). So the gpu3/gpu7 fault required the OLD broken reference + ASYNC launch bursts; it is not reproducible with the corrected seam and the old pattern's work is not "invalid shapes" — closed as a harness-pattern-specific secondary mystery (production code never runs the old pattern). **(3) THE NUMERIC VALIDATION DELIVERABLE FAILED**: op-vs-FIXED-reference at gpu7's exact data = rel deviation 1.46e+01 (1460%; max|diff| 6.03e+03 vs ref max ~413); op-vs-reference failed at M=1/4/8 alike; the method-stack test produced NaN. The first true numeric comparison exposes a STRUCTURAL discrepancy — the seam is NOT numerically validated. **(4)** op-only at gpu7's exact data: PASS (data innocent for the op alone). **(5)** the mutation-scale test was a false negative of MY design (corrupted an element random routing may never select); strengthened to FORCED routing onto the corrupted expert + a relative-difference threshold above the atomic-noise floor. |
 
 Each failure was fixed in the fork (wrapper/tests only — the vendored kernel
 file was never touched) and re-verified by the next session; the gates that
@@ -254,22 +262,48 @@ alignment). The remaining defines (NDEBUG, C++20, the HIP/torch set) are
 less likely but not exonerated; the in-pod probe plan (A: -O2 reproduce,
 B: -O3, C: -O2+CAS) pins it with evidence.
 
-**Phase B status: BLOCKED on a reproducible device fault.** The kernel is
-exonerated at the failing shapes (gpu5 stage i); the -O2-miscompile
-hypothesis was NOT confirmed (gpu6 probes A/B/C all pass); and gpu7
-REPRODUCED gpu3's fault deterministically against the shipping -O3 image in
-gpu3's exact process order (same test, same faulting location). The fault is
-therefore real, reproducible, and NOT explained by flags, shapes, or the
-kernel's own gates — the remaining variables are the runtime context (the
-wheel's _rocm_C build vs the in-pod probe extension; the op-then-reference
-sequence; the data seed). A bisect session (proposed, awaiting the
-operator's go) separates them: op-only at the faulting seed; op+reference;
-reference-only; wheel-op vs extension-op both with the reference; plus the
-fixed resource-profile capture. The seam is **Phase-A-verified** (build,
-registration, CPU-side semantics, the standalone kernel's own gates at the
-integration shapes, the op under controlled probes) and **not yet validated
-through the full integrated stack** — that distinction is the point of this
-section.
+**Phase B status: BLOCKED on NUMERIC VALIDATION, not on the fault.** The
+device fault (gpu3/gpu7) is CLOSED as a harness-pattern-specific secondary
+mystery: it required the OLD structurally-broken reference running in ASYNC
+burst mode; with the FIXED references (session int-9 step 1, full pytest,
+gpu7's exact context) or with stage-granular syncs (int-9 step 4) it does not
+reproduce, and the old pattern's GPU work is well-formed up to its reshape.
+Production code never runs the old pattern, so the fault does not block
+integration. The kernel is exonerated four ways: gpu5 (harness gates at the
+shapes), gpu6 (flags/probes), the write-path proof (§6c), and int-9 step 2
+(op-only at gpu7's exact data).
+
+**The blocker is numeric**: int-9's first true op-vs-reference comparison
+failed at rel deviation 1.46e+01 (1460%) — a structural discrepancy, not
+rounding. int-10 (in flight) localizes it with a hand-computable microcase
+and a three-way stage comparison (campaign harness golden vs op vs fork
+reference). Until it resolves, the seam is **Phase-A-verified** (build,
+registration, CPU-side semantics, standalone kernel gates, op under
+controlled probes) and **NOT NUMERICALLY VALIDATED** — that is the status
+line, per the operator.
+
+**The numeric failure is the discipline paying off.** The operator ordered
+validation to be a DELIVERABLE of the GPU sessions, not a side effect; it
+became one, and it caught a structural discrepancy (1460%) before anyone
+called this seam integrated. A suite that only ever asserted "the op ran and
+produced finite numbers" would have shipped a structurally wrong kernel
+path. That is what the deliverable framing is for.
+
+**int-10 plan (numeric diagnostic, the last session without a further go):**
+(1) a HAND-COMPUTABLE MICROCASE first — single expert, single token, K/I small,
+weights crafted asymmetric (gate half positive, up half negative, distinct
+per-group magnitudes) so the expected output is computable by hand/pencil;
+the arithmetic goes in the report; it kills or confirms the pairing /
+direction / scale-application class in minutes. (2) A THREE-WAY stage
+comparison — (a) campaign harness device output (golden: its CPU reference
+matched the device all campaign), (b) the op's device stages, (c) the fork
+reference's host-side intermediates — with the operator's decision table
+(op≡harness & ref≠harness ⇒ the fork reference is still wrong; op≠harness &
+ref≡harness ⇒ wrapper/build path; both≠harness ⇒ data/construction path).
+(3) A determinism control: the op run TWICE on the same input — the 1460%
+deviation must be identical (structural) not varying (race). Inspection of
+the fork reference is NOT repeated — the three-way comparison IS the
+inspection substitute.
 
 ## 6b. Flags parity (standing rule — operator, 2026-12-08)
 

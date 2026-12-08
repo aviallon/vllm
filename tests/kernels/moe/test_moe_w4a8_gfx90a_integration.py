@@ -258,13 +258,14 @@ def _pack_tensors(w13_q, w2_q, w13_s, w2_s):
 def test_mutation_flipped_nibble_changes_output():
     w13_q, w2_q, w13_s, w2_s = make_synthetic_weights(seed=7)
     x, topk_ids, topk_weights = route(4, seed=7)
+    # FORCE the routing onto the mutated expert (operator amendment): a
+    # mutation only bites if the routing deterministically selects it.
+    e = 1
+    topk_ids[0, 0] = e
     clean = run_op(x, topk_ids, topk_weights, w13_q, w2_q, w13_s, w2_s)
 
-    # Mutate an element the routing DEFINITELY uses: expert ids[0,0]'s gate
-    # row 0 (physical row 0 within the expert's block), first k byte. A
-    # fixed-element mutation (e.g. expert 0) is a false negative when random
-    # routing never selects that expert.
-    e = int(topk_ids[0, 0])
+    # Expert e's gate row 0 (physical row 0 within the expert's block),
+    # first k byte.
     p13, p2, s13, s2 = pack_for_op(w13_q, w2_q, w13_s, w2_s)
     mutated = p13.clone()
     mutated[e, 0, 0] ^= 0x0F
@@ -274,30 +275,44 @@ def test_mutation_flipped_nibble_changes_output():
     _custom_ops.moe_w4a8_moe_gfx90a(
         out, x, topk_ids, topk_weights, mutated, s13, p2, s2, TOPK
     )
-    assert not torch.allclose(clean, out, atol=1e-6), (
-        "a flipped weight nibble of a SELECTED expert did not change the "
-        "output — the op is not consuming the packed weights it was given"
+    # Relative-difference threshold, not allclose(atol=1e-6): the op's
+    # atomic-add epilogue is non-deterministic at the fp32-noise level
+    # (~1e-7 relative), which an absolute 1e-6 gate would misread. A flipped
+    # nibble of a used weight moves the output far above that noise floor.
+    rel = (clean.float() - out.float()).abs().amax().item() / (
+        clean.float().abs().amax().item() or 1.0
+    )
+    assert rel > 1e-3, (
+        "a flipped weight nibble of a FORCED-selected expert did not change "
+        f"the output beyond atomic noise (rel={rel:.3e}) — the op is not "
+        "consuming the packed weights it was given"
     )
 
 
 def test_mutation_corrupted_scale_changes_output():
     w13_q, w2_q, w13_s, w2_s = make_synthetic_weights(seed=8)
     x, topk_ids, topk_weights = route(4, seed=8)
+    # Same forced-routing discipline as the nibble mutation.
+    e = 1
+    topk_ids[0, 0] = e
     clean = run_op(x, topk_ids, topk_weights, w13_q, w2_q, w13_s, w2_s)
 
-    # Same discipline: mutate the scale of a SELECTED expert's first row.
-    e = int(topk_ids[0, 0])
     p13, p2, s13, s2 = pack_for_op(w13_q, w2_q, w13_s, w2_s)
     s13m = s13.clone()
-    s13m[e, 0, 0] *= 2.0  # double one weight group's scale of expert e
+    s13m[e, 0, 0] *= 2.0  # double the forced expert's first-row scale
     out = torch.empty_like(x)
     from vllm import _custom_ops
 
     _custom_ops.moe_w4a8_moe_gfx90a(
         out, x, topk_ids, topk_weights, p13, s13m, p2, s2, TOPK
     )
-    assert not torch.allclose(clean, out, atol=1e-6), (
-        "a corrupted weight scale of a SELECTED expert did not change the output"
+    # Relative-difference threshold — see the nibble mutation for why.
+    rel = (clean.float() - out.float()).abs().amax().item() / (
+        clean.float().abs().amax().item() or 1.0
+    )
+    assert rel > 1e-3, (
+        "a corrupted weight scale of a FORCED-selected expert did not change "
+        f"the output beyond atomic noise (rel={rel:.3e})"
     )
 
 
