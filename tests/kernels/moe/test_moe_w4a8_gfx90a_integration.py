@@ -313,6 +313,147 @@ def test_cross_path_consistency_within_derived_tolerance():
     assert max(devs) < 0.05, f"cross-path deviation {max(devs)} exceeds 5%"
 
 
+def test_method_stack_gate_fires_both_sides():
+    """The FULL seam stack at reduced scale: CT method create/pack/modular
+    kernel, then apply() at M=4 (HIP path) and M=12 (W4A16 path). Each side
+    is checked against its own numeric reference — the gate firing is proven
+    by which kernel's math the output carries, not by a call counter."""
+    from compressed_tensors.quantization import (
+        QuantizationArgs,
+        QuantizationStrategy,
+        QuantizationType,
+    )
+
+    from vllm.model_executor.layers.fused_moe.config import (
+        FusedMoEConfig as _FMC,
+    )
+    from vllm.model_executor.layers.fused_moe.config import (
+        FusedMoEParallelConfig as _FMPC,
+    )
+    from vllm.model_executor.layers.fused_moe.config import (
+        RoutingMethodType as _RMT,
+    )
+    from vllm.model_executor.layers.fused_moe.experts.w4a8_hip_gfx90a_moe import (
+        Gfx90aW4A8Int8Experts as _GE,
+    )
+    from vllm.model_executor.layers.fused_moe.oracle.w4a8_int8 import (
+        W4A8Int8MoeBackend as _WB,
+    )
+    from vllm.model_executor.layers.quantization.compressed_tensors.compressed_tensors_moe.compressed_tensors_moe_w4a8_int8 import (  # noqa E501
+        CompressedTensorsW4A8Int8MoEMethod as _Method,
+    )
+
+    par = _FMPC(
+        tp_size=1,
+        pcp_size=1,
+        dp_size=1,
+        ep_size=1,
+        tp_rank=0,
+        pcp_rank=0,
+        dp_rank=0,
+        ep_rank=0,
+        sp_size=1,
+        use_ep=False,
+        all2all_backend="none",
+        enable_eplb=False,
+    )
+    moe_cfg = _FMC(
+        num_experts=E,
+        experts_per_token=TOPK,
+        hidden_dim=H,
+        intermediate_size=IM,
+        num_local_experts=E,
+        num_logical_experts=E,
+        activation=MoEActivation.SILU,
+        device=torch.device("cuda"),
+        routing_method=_RMT.Renormalize,
+        moe_parallel_config=par,
+        in_dtype=torch.bfloat16,
+    )
+    weight_quant = QuantizationArgs(
+        num_bits=4,
+        type=QuantizationType.INT,
+        strategy=QuantizationStrategy.GROUP,
+        group_size=GROUP,
+        symmetric=True,
+        dynamic=False,
+    )
+    input_quant = QuantizationArgs(
+        num_bits=8,
+        type=QuantizationType.INT,
+        strategy=QuantizationStrategy.TOKEN,
+        dynamic=True,
+        symmetric=True,
+    )
+    method = _Method(weight_quant, input_quant, moe_cfg)
+    assert method.backend is _WB.GFX90A_HIP
+    assert method.experts_cls is _GE
+
+    # A stub layer carrying what the method touches (the real host is
+    # RoutedExperts; its quant_method plumbing is exercised in production).
+    # Default device cuda so create_weights puts the parameters where the
+    # kernels read them (and the quant config's scale tensors stay on device).
+    layer = torch.nn.Module()
+    layer._expert_routing_tables = lambda: None
+    layer.activation = MoEActivation.SILU
+    layer.global_num_experts = E
+    layer.expert_map = None
+    layer.apply_router_weight_on_input = False
+    with torch.set_default_device("cuda"):
+        method.create_weights(
+            layer,
+            num_experts=E,
+            hidden_size=H,
+            intermediate_size_per_partition=IM,
+            params_dtype=torch.bfloat16,
+        )
+
+    # Synthetic checkpoint weights in the loader format (unpacked int8 +
+    # fp32 group-128 scales, logical vLLM row order).
+    w13_q, w2_q, w13_s, w2_s = make_synthetic_weights(seed=31)
+    with torch.no_grad():
+        layer.w13_weight.copy_(w13_q.cpu())
+        layer.w2_weight.copy_(w2_q.cpu())
+        layer.w13_weight_scale.copy_(w13_s.cpu())
+        layer.w2_weight_scale.copy_(w2_s.cpu())
+    assert layer.w13_weight_scale.dtype == torch.float32
+    method.process_weights_after_loading(layer)
+    assert layer.w13_weight_packed.dtype == torch.uint8
+    assert layer.w13_weight_packed.shape == (E, 2 * IM, H // 2)
+
+    # M = 4: the HIP path. Compare against the W4A8 reference (int8 acts).
+    w13_p = layer.w13_weight_packed.data
+    w2_p = layer.w2_weight_packed.data
+    s13 = layer.w13_weight_scale.data
+    s2 = layer.w2_weight_scale.data
+    x4, ids4, tw4 = route(4, seed=31)
+    x4 = x4.to(torch.bfloat16)  # the production activation dtype
+    out4 = method.apply(layer, x4, tw4, ids4, None, None)
+    ref4 = reference_w4a8(x4, ids4, tw4, w13_p, s13, w2_p, s2)
+    dev4 = rel_dev(out4, ref4)
+    print(f"stack M=4 (HIP): deviation vs W4A8 reference = {dev4:.3e}")
+    assert dev4 < 1e-3
+
+    # M = 12: the W4A16 path (bf16 activations). Compare against the W4A16
+    # reference — the two references differ exactly by the activation
+    # quantization, which is the cross-path delta this seam documents.
+    x12, ids12, tw12 = route(12, seed=32)
+    x12 = x12.to(torch.bfloat16)
+    out12 = method.apply(layer, x12, tw12, ids12, None, None)
+    ref12 = reference_w4a16(x12, ids12, tw12, w13_p, s13, w2_p, s2)
+    dev12 = rel_dev(out12, ref12)
+    print(f"stack M=12 (W4A16): deviation vs W4A16 reference = {dev12:.3e}")
+    # Triton W4A16 kernel noise on top of the fp32 reference: bf16
+    # activations + bf16 cache intermediates.
+    assert dev12 < 5e-2, f"W4A16 path deviation {dev12} too large"
+
+    # And the cross-path delta at the SAME input: the two references (and
+    # hence the two paths) must sit within the derived tolerance.
+    cross = rel_dev(ref4, reference_w4a16(x4, ids4, tw4, w13_p, s13, w2_p, s2))
+    print(f"stack M=4: cross-path (int8 vs bf16 acts) deviation = {cross:.3e}")
+    assert cross < 0.05
+
+
 def test_batch_gate_fires_both_sides():
     """Through the experts class: M <= 8 reaches the HIP op, M > 8 reaches
     the Triton W4A16 path — with the SAME packed weights."""

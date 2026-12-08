@@ -139,12 +139,9 @@ def test_pack_byte_parity_with_w4a16_format():
 
     # And the quantization itself is within the codec's bound: |w - s*code|
     # <= s/2 per element (round-to-nearest), s = max|w|/7 per group.
-    scales = torch.empty(2, dtype=torch.float32)
     v2, scales = reference_quantize_row(rows[0])
     s = scales.repeat_interleave(GROUP)
-    assert (rows[0].abs() - v2.to(torch.float32) * s).abs().max() <= (
-        s.max() / 2 + 1e-6
-    )
+    assert (rows[0] - v2.to(torch.float32) * s).abs().max() <= s.max() / 2 + 1e-6
 
 
 def test_gfx90a_packing_shapes_interleave_and_w2():
@@ -152,7 +149,8 @@ def test_gfx90a_packing_shapes_interleave_and_w2():
     interleave (physical 2j <- logical gate j, 2j+1 <- logical up j), scales
     permuted identically, w2 untouched."""
     torch.manual_seed(1)
-    e, i, h = 2, 64, 256
+    # i must be a multiple of the group size (the conversion asserts it).
+    e, i, h = 2, 128, 256
     w13 = torch.randint(-8, 8, (e, 2 * i, h), dtype=torch.int8)
     w2 = torch.randint(-8, 8, (e, h, i), dtype=torch.int8)
     w13_s = torch.rand(e, 2 * i, h // GROUP, dtype=torch.float32) + 0.1
@@ -314,8 +312,15 @@ def test_apply_dispatch_m_gate():
             calls["hip"].append(args)
 
     experts = object.__new__(Gfx90aW4A8Int8Experts)
-    experts.w1_scale = torch.tensor([1.0])
-    experts.w2_scale = torch.tensor([1.0])
+    # w1_scale/w2_scale are properties on the modular-experts base (they
+    # read the quant config); a bare instance has no config, so shadow them
+    # with fixed tensors for the dispatch test.
+    s13 = torch.tensor([1.0])
+    s2 = torch.tensor([1.0])
+    p_w1 = patch.object(Gfx90aW4A8Int8Experts, "w1_scale", property(lambda self: s13))
+    p_w2 = patch.object(Gfx90aW4A8Int8Experts, "w2_scale", property(lambda self: s2))
+    p_w1.start()
+    p_w2.start()
 
     output = torch.empty(1, 8, dtype=torch.bfloat16)
     x = torch.randn(1, 8, dtype=torch.bfloat16)
@@ -326,24 +331,28 @@ def test_apply_dispatch_m_gate():
 
     import vllm.model_executor.layers.fused_moe.experts.w4a8_hip_gfx90a_moe as mod
 
-    with patch.object(mod.ops, "moe_w4a8_moe_gfx90a", Recorder()):
-        experts.apply(
-            output,
-            x,
-            w1,
-            w2,
-            topk_weights,
-            topk_ids,
-            MoEActivation.SILU,
-            256,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            False,
-        )
+    try:
+        with patch.object(mod.ops, "moe_w4a8_moe_gfx90a", Recorder()):
+            experts.apply(
+                output,
+                x,
+                w1,
+                w2,
+                topk_weights,
+                topk_ids,
+                MoEActivation.SILU,
+                256,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                False,
+            )
+    finally:
+        p_w1.stop()
+        p_w2.stop()
     assert len(calls["hip"]) == 1
     args = calls["hip"][0]
     # (output, x, topk_ids, topk_weights, w1, w1_scale, w2, w2_scale, topk)
