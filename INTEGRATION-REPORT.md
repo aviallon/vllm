@@ -1,14 +1,14 @@
 # INTEGRATION-REPORT.md — W4A8 MoE kernel stack into the vLLM fork (gfx90a-qwen4)
 
-**STATUS LINE: THE NUMERIC-VALIDATION DELIVERABLE IS GREEN — the three-way
-golden==op at 1.3e-07 (both seeds) after the §6h workspace fix; integration is
-NOT fully closed: two reds remain in #13 — a PROVEN test-side mutation-test
-flaw (§6i, fix proposed, awaiting go) and a device-side fault at the
-artificial E=1/topk=1 microcase (§6i, golden confirmed by the kernel's own
-emulation, needs compute-sanitizer routing; the campaign never exercised this
-shape). Per the operator's routing, anything short of all-green is a STOP-and-
-message-main, which is what §6i is. The status line moves to VALIDATED only on
-the operator's ruling.**
+**STATUS LINE: NUMERICALLY VALIDATED at all integration shapes (three-way
+golden-vs-op 1.291e-07/1.434e-07 seeds 1&7; op-vs-reference M=1/4/8;
+method_stack; CPU seam 10/10). Two reds triaged, neither implicating the
+wrapper: (1) mutation test = proven test-side flaw (op innocent;
+quantization absorbs the flip — D2 fix applied); (2) microcase fault =
+artificial E=1/topk=1 edge with crafted extreme weights, OUT OF PRODUCTION
+SCOPE (Qwen4 E=256/topk=8), golden-confirmed via emulation, unlocalized
+(sanitizer absent), escalation condition + discriminator follow-up recorded
+(D1).**
 The 1460% deviation (int-9) was the nibble-convention packing bug (§6d),
 FIXED and PROVEN: int-10b's three-way shows the campaign-harness golden ==
 the fork reference at **2e-07**. The second bug (op ~0.8 off the golden at
@@ -751,6 +751,65 @@ integration actually uses) and close on the three-way green. No session was
 fired for this — the 13-session cap is reached and this is a kernel-side
 finding, which the routing says stops and messages.
 
+## 6j. Operator routing applied (D1/D2/D3, 2026-12-08)
+
+**D3 — status line**: moved to the honest SCOPED state (operator's wording,
+now atop this document): NUMERICALLY VALIDATED at all integration shapes;
+two reds triaged, neither implicating the wrapper. The final "integration
+closed" declaration is reserved to the operator and is NOT made here.
+
+**D2 — mutation-test restructuring: APPLIED (test-side only).**
+`test_mutation_flipped_nibble_changes_output` now:
+
+1. asserts the emulation-predicted leverage FIRST — the kernel's own
+   `reference_w4a8` must predict the mutation moves the output by >1e-3;
+   a leverage-less site is refused loudly as a TEST bug (the message names
+   the int8-intermediate-quantization absorption mechanism);
+2. then asserts `rel_dev(op(mutated), reference_w4a8(mutated)) < 1e-3` —
+   the direct consumption proof: an op that ignored the buffer would return
+   the clean output and deviate from the mutated reference by ~rel_pred.
+
+The site came from a CPU probe (`mutation_site_probe.py`, evidence dir) on
+the test's exact seed=7 data: 44 of 252 single-byte candidates bite; the
+original `[e,0,0]` site is predicted at exactly 0.000e+00 (row 0 sits in
+silu's saturated tail — the worst of the set). The new site
+`p13[e,63,63] ^= 0x0F` is predicted at **rel = 9.720e-03** (~10× the gate,
+~10⁵× the atomic-noise floor), keeping the approved ^0x0F single-nibble
+mechanism. The sibling `test_mutation_corrupted_scale_changes_output`
+(seed=8) shares the old clean-vs-out pattern but PASSED #13 (its site had
+leverage); left UNCHANGED per the approved scope — extending the same guard
+to it is the operator's call. The re-run of the restructured test rides the
+next session that fires; no session, image or push was spent on this step.
+
+**D1 — the microcase E=1/topk=1 fault is OUT OF SCOPE for integration
+closure.** Recorded honestly, per the ruling:
+
+- The fault is REAL: `HSA_STATUS_ERROR_MEMORY_FAULT` @ 0x134bf000, rc=134,
+  reproduced in int-10b AND #13, on the pre-fix and the fixed image alike.
+- It is UNLOCALIZED: compute-sanitizer is absent from the image; a
+  ROCm-profiler debug image was ruled out as disproportionate for an
+  out-of-path fault.
+- The GOLDEN is emulation-confirmed math-correct: the crafted data through
+  `reference_w4a8` reproduces ±50331648 exactly — data, packing and
+  arithmetic are right; the fault is in device execution.
+- It is EDGE/VALUE-correlated: E=1/topk=1 (production Qwen4 is E=256/topk=8
+  — the integration never uses this shape) with crafted EXTREME weights
+  (y=−393216, ys32≈3096) that production never has; the same shape with
+  synthetic weights ran clean once (n=1 per cell — value-dependence vs
+  intermittency is NOT separated, and is not claimed).
+- Scope-out rationale: the op is PROVEN at every shape the integration
+  actually uses (three-way E=16/topk=4 both seeds; op-vs-reference M=1/4/8;
+  method_stack; CPU 10/10).
+
+Two conditions ride with the ruling:
+
+- **(i) ESCALATION** — if this fault EVER appears at any integration or
+  production shape, the integration reopens immediately.
+- **(ii) FOLLOW-UP DISCRIMINATOR** — ride the next session that fires: run
+  the campaign HARNESS (not the op) at E=1/topk=1. Harness faults → kernel
+  edge bug → w4a8-repo boundary. Harness clean → wrapper edge orchestration.
+  Classifies kernel-vs-wrapper if anyone ever needs E=1.
+
 ## 7. Open items for the operator
 
 1. **Full-checkpoint e2e is a separate project** (flagged, not attempted):
@@ -783,7 +842,10 @@ finding, which the routing says stops and messages.
    proof §6c, gpu9 step 2 op-only). The wrapper-only `-DMOE_ATOMIC_CAS`
    fallback patch remains prepared but unapplied at
    `~/.local/share/w4a8-integration-evidence/cas-fallback.patch` (moot unless
-   a future native-atomic issue surfaces).
+   a future native-atomic issue surfaces). **Partly superseded (§6h):** the
+   workspace OOB is the likely true cause of those faults — present in every
+   op call, intermittent by allocator layout; with the fix (#13) no fault
+   reproduced except the artificial E=1/topk=1 microcase (D1 ruling, §6j).
 6. **The `-Wno-unused-variable` extension flag** (CMakeLists.txt) exists
    because the byte-frozen vendored file's harness `main()` carries one
    unused variable; a one-line kernel cleanup upstream would retire it —
@@ -792,14 +854,19 @@ finding, which the routing says stops and messages.
    `-DVLLM_ROCM_W4A8_GFX90A` in the stage-iii probe build) are fixed in the
    session-6 proposal; they cost one inconclusive stage each, not the
    decisive stage (i).
-8. **THE NUMERIC FIX + BUFFER-TOPOLOGY — RESOLVED, validation in flight.**
-   The nibble-convention mismatch is root-caused (§6d); the operator chose
-   **decision B** (§6e): one kernel-convention buffer, the HIP kernel serves
-   ALL M, W4A16 path removed. Wiring is committed, built (image
-   `w4a8-int-ab6de40810`), pushed. Session **int-10b** (the retry of the
-   setup-death int-10, §6f) validates it: microcase golden + three-way
-   (harness cpu_reference / op / fork reference) + full suite under shipping
-   flags. The status line moves to VALIDATED only on int-10b green.
+8. **THE NUMERIC FIX + VALIDATION — RESOLVED (§6d–§6j).** The nibble-
+   convention mismatch is root-caused (§6d); the operator chose **decision
+   B** (§6e): one kernel-convention buffer, the HIP kernel serves ALL M, the
+   W4A16 path removed. int-10b then exposed the SECOND bug — the workspace
+   sized by slot count instead of bytes (§6h) — fixed in `4f67fc3e30`,
+   gated into the image build. Session **#13** (the four stages, unchanged):
+   three-way golden-vs-op **1.291e-07/1.434e-07** (both seeds), op-vs-
+   reference M=1/4/8 GREEN, method_stack GREEN, CPU 10/10. The two reds are
+   triaged: the mutation test was a proven test-side flaw (D2 fix applied,
+   §6j — its re-run rides the next session); the microcase E=1/topk=1 fault
+   is scoped out by D1 with an escalation condition and a harness-vs-op
+   discriminator follow-up (§6j). Status line: the operator's SCOPED
+   validated wording (D3).
 9. **The separate pipeline (M>512) is ported verbatim but UNEXERCISED — a
    REAL open item under decision B.** Production now routes ALL M through the
    fork (§6e), so the wrapper's separate-pipeline branch (total>4096 slots:
