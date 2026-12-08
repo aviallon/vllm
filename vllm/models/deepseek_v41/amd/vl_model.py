@@ -22,6 +22,7 @@ from typing import Annotated
 import torch
 from torch import nn
 
+from vllm.compilation.decorators import support_torch_compile
 from vllm.distributed import get_tensor_model_parallel_world_size
 from vllm.model_executor.models.interfaces import (
     MultiModalEmbeddings,
@@ -110,6 +111,19 @@ def _make_deepseek_v4_vl_weights_mapper(
     )
 
 
+@support_torch_compile(
+    dynamic_arg_dims={
+        "input_ids": 0,
+        # positions is (num_tokens,) for this model; -1 keeps the convention
+        # used by the other models should a 2-D (mrope-style) layout appear.
+        "positions": -1,
+        "intermediate_tensors": 0,
+        "inputs_embeds": 0,
+        # (num_reqs, lookback_depth): the request count varies every step, so
+        # this must be dynamic or the graph is re-specialized per batch.
+        "lookback_token_ids": 0,
+    }
+)
 @MULTIMODAL_REGISTRY.register_processor(
     DeepseekV4VLMultiModalProcessor,
     info=DeepseekV4VLProcessingInfo,
