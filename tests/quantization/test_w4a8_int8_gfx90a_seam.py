@@ -356,10 +356,12 @@ def test_apply_dispatch_m_gate():
     assert len(calls["hip"]) == 1
     args = calls["hip"][0]
     # (output, x, topk_ids, topk_weights, w1, w1_scale, w2, w2_scale, topk)
+    # compared against the fixed tensors s13/s2: the property patches are
+    # already stopped here, so experts.w1_scale would no longer resolve.
     assert args[0] is output and args[1] is x
     assert args[2] is topk_ids and args[3] is topk_weights
-    assert args[4] is w1 and args[5] is experts.w1_scale
-    assert args[6] is w2 and args[7] is experts.w2_scale
+    assert args[4] is w1 and args[5] is s13
+    assert args[6] is w2 and args[7] is s2
     assert args[8] == 8
 
     # M > 8: the Triton W4A16 path takes it, the HIP op is untouched.
