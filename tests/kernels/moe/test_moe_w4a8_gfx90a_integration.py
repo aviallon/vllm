@@ -3,32 +3,26 @@
 """GPU integration tests for the gfx90a W4A8-Int8 MoE seam (Phase B).
 
 Runs the FULL seam stack — oracle selection -> CT method create/pack ->
-modular kernel -> experts batch gate -> HIP op — at a reduced scale
+modular kernel -> experts -> vendored HIP op — at a reduced scale
 (E=16, hidden=256, intermediate=128, topk=4; the real Qwen4-35B shape is
 E=256/H=2048/I=512/topk=8 and a full-model e2e is a separate project).
 Synthetic int4 weights stand in for a checkpoint: they are produced by the
 same quantizer the campaign used (symmetric int4, group-128, scale=max|w|/7,
-code=clamp(round(w/s),-7,7), nibble=code+8), so the bytes under test are
-checkpoint-format bytes.
+code=clamp(round(w/s),-7,7)) and packed in the KERNEL nibble convention
+(code>=0?code:code+16, decoded by moe_dq4 (nib^8)-8), so the bytes under test
+are the checkpoint-format bytes the kernel consumes.
+
+Operator decision B (2026-12-08): the vendored HIP kernel serves ALL M — the
+M<=8 batch gate and the Triton W4A16 fallback are REMOVED, and with them the
+cross-path int8-vs-bf16 consistency test (there is no second path, hence no
+boundary to compare). The three-way validation (campaign harness golden /
+op / fork reference) in the gpu-test session replaces it. The kernel's OWN
+M-aware rule (fused/separate, MODE, BM) is the scaling mechanism.
 
 Validation discipline mirrors tools/test_indexing.cpp of the kernel repo:
 pre-flight (the op's own TORCH_CHECK contract) + mutation (a flipped nibble
-or scale MUST change the output — a gate that cannot fail proves nothing).
-
-CROSS-PATH CONSISTENCY (locked item 3): the same weights and inputs run
-through the HIP path (int8 activations) and the Triton W4A16 path (bf16
-activations) must agree within a tolerance DERIVED from the activation
-quantization analysis, not chosen:
-
-  per-token int8 quantization error per activation element is bounded by
-  s/2 with s = max|x|/127; for a K-wide dot with independent errors the
-  output deviation has std ~= (s/sqrt(12)) * sqrt(K) * sigma_w, while the
-  signal is ~ sqrt(K) * sigma_x * sigma_w. With max|x| ~ 3.9 sigma_x at
-  K=2048 (Gaussian), the relative deviation per GEMM is ~ 3.9/(127*3.46)
-  ~= 0.9%; two GEMMs + the silu nonlinearity compound to a few percent.
-  The test gates at 3x the MEASURED max relative deviation across seeds
-  (measured values printed by the test), so the bound is both derived and
-  falsifiable.
+or scale of a FORCED-selected expert MUST change the output beyond the
+atomic-noise floor — a gate that cannot fail proves nothing).
 """
 
 import pytest
@@ -95,11 +89,15 @@ def make_synthetic_weights(seed: int, device: str = "cuda"):
 
 
 def dequant_packed(packed: torch.Tensor, scales: torch.Tensor) -> torch.Tensor:
-    """[E, N, K/2] uint8 + [E, N, K/G] fp32 -> fp32 [E, N, K] (public
-    packing: nibble = code + 8, low nibble = even k, decode (nib^8)-8)."""
+    """[E, N, K/2] uint8 + [E, N, K/G] fp32 -> fp32 [E, N, K].
+
+    Decodes the KERNEL nibble convention (pack_for_op emits it): nibble =
+    code if code >= 0 else code + 16, decoded by moe_dq4 (nib ^ 8) - 8, low
+    nibble = even k. (The W4A16 offset convention code+8 / (nib-8) is XOR-8
+    apart and would misread these bytes — INTEGRATION-REPORT.md §6d.)"""
     b = packed.to(torch.int16)
-    lo = (b & 0xF) - 8
-    hi = ((b >> 4) & 0xF) - 8
+    lo = ((b & 0xF) ^ 8) - 8
+    hi = (((b >> 4) & 0xF) ^ 8) - 8
     codes = torch.stack([lo, hi], dim=-1).reshape(packed.shape[0], packed.shape[1], -1)
     s = scales.repeat_interleave(GROUP, dim=-1)
     return codes.to(torch.float32) * s
@@ -155,36 +153,6 @@ def reference_w4a8(
         # contraction is over I, so the transpose is required — the campaign
         # CPU reference computes acc[n] = sum_i y[i] * w2[e][n][i].
         acc = y_deq @ w2d[e].to(torch.float32).T
-        out[token] += topk_weights[token, j] * acc
-    return out.to(x.dtype)
-
-
-def reference_w4a16(
-    x: torch.Tensor,
-    topk_ids: torch.Tensor,
-    topk_weights: torch.Tensor,
-    w13_phys: torch.Tensor,
-    w13_s: torch.Tensor,
-    w2: torch.Tensor,
-    w2_s: torch.Tensor,
-):
-    """The Triton W4A16 path's math: bf16 activations, dequantized int4
-    weights, fp32 accumulation, no intermediate quantization."""
-    m, k = x.shape
-    w13 = dequant_packed(w13_phys, w13_s)
-    w2d = dequant_packed(w2, w2_s)
-    out = torch.zeros(m, k, dtype=torch.float32, device=x.device)
-    xb = x.to(torch.bfloat16).to(torch.float32)
-    for t in range(m * TOPK):
-        token, j = divmod(t, TOPK)
-        e = int(topk_ids[token, j])
-        # gemm1 over ALL 2I columns (see reference_w4a8 for the earlier
-        # scalar-dot bug this replaces).
-        c1 = w13[e].to(torch.float32) @ xb[token]  # [2I]
-        gate = c1[0::2]
-        up = c1[1::2]
-        y = torch.nn.functional.silu(gate) * up  # [I], no intermediate quant
-        acc = y @ w2d[e].to(torch.float32).T  # contraction over I (see above)
         out[token] += topk_weights[token, j] * acc
     return out.to(x.dtype)
 
@@ -317,41 +285,19 @@ def test_mutation_corrupted_scale_changes_output():
 
 
 # ---------------------------------------------------------------------------
-# 3. Cross-path consistency (locked item 3) + the batch gate firing.
+# 3. The full integrated stack (decision B): every M through the kernel.
+#    The earlier cross-path int8-vs-bf16 consistency test is GONE — decision
+#    B removed the second (W4A16) path, so there is no boundary to compare;
+#    the three-way validation (campaign harness / op / fork reference) in the
+#    session replaces it.
 # ---------------------------------------------------------------------------
 
 
-def test_cross_path_consistency_within_derived_tolerance():
-    """Same weights/inputs: HIP path (int8 A) vs W4A16 path (bf16 A) must
-    agree within the tolerance derived from the activation-quantization
-    analysis (module docstring), gated at 3x the measured deviation."""
-    devs = []
-    for seed in (11, 12, 13):
-        w13_q, w2_q, w13_s, w2_s = make_synthetic_weights(seed=seed)
-        x, topk_ids, topk_weights = route(4, seed=seed)
-        p13, p2, s13, s2 = pack_for_op(w13_q, w2_q, w13_s, w2_s)
-
-        from vllm import _custom_ops
-
-        out_hip = torch.empty_like(x)
-        _custom_ops.moe_w4a8_moe_gfx90a(
-            out_hip, x, topk_ids, topk_weights, p13, s13, p2, s2, TOPK
-        )
-        out_w4a16 = reference_w4a16(x, topk_ids, topk_weights, p13, s13, p2, s2)
-        dev = rel_dev(out_hip, out_w4a16)
-        devs.append(dev)
-        print(f"seed={seed}: hip-vs-w4a16 max relative deviation = {dev:.3e}")
-
-    # Derived bound: a few percent (see docstring). Measured here; the gate
-    # is 3x the worst seed so a regression in EITHER path trips it.
-    assert max(devs) < 0.05, f"cross-path deviation {max(devs)} exceeds 5%"
-
-
-def test_method_stack_gate_fires_both_sides():
+def test_method_stack_all_M_through_kernel():
     """The FULL seam stack at reduced scale: CT method create/pack/modular
-    kernel, then apply() at M=4 (HIP path) and M=12 (W4A16 path). Each side
-    is checked against its own numeric reference — the gate firing is proven
-    by which kernel's math the output carries, not by a call counter."""
+    kernel, then apply() at M=4 and M=12. Decision B routes BOTH through the
+    vendored kernel (no W4A16 fallback), so each is checked against the W4A8
+    reference — the proof is the numeric match, not a call counter."""
     from compressed_tensors.quantization import (
         QuantizationArgs,
         QuantizationStrategy,
@@ -483,101 +429,15 @@ def test_method_stack_gate_fires_both_sides():
     print(f"stack M=4 (HIP): deviation vs W4A8 reference = {dev4:.3e}")
     assert dev4 < 1e-3
 
-    # M = 12: the W4A16 path (bf16 activations). Compare against the W4A16
-    # reference — the two references differ exactly by the activation
-    # quantization, which is the cross-path delta this seam documents.
+    # M = 12: decision B routes EVERY M through the kernel (the W4A16
+    # fallback is gone), so this is the SAME HIP path as M=4 — a
+    # prefill-scale batch. Same reference, same tolerance.
     x12, ids12, tw12 = route(12, seed=32)
     x12 = x12.to(torch.bfloat16)
     out12 = method.apply(layer, x12, tw12, ids12, None, None)
-    ref12 = reference_w4a16(x12, ids12, tw12, w13_p, s13, w2_p, s2)
+    ref12 = reference_w4a8(x12, ids12, tw12, w13_p, s13, w2_p, s2)
     dev12 = rel_dev(out12, ref12)
-    print(f"stack M=12 (W4A16): deviation vs W4A16 reference = {dev12:.3e}")
-    # Triton W4A16 kernel noise on top of the fp32 reference: bf16
-    # activations + bf16 cache intermediates.
-    assert dev12 < 5e-2, f"W4A16 path deviation {dev12} too large"
-
-    # And the cross-path delta at the SAME input: the two references (and
-    # hence the two paths) must sit within the derived tolerance.
-    cross = rel_dev(ref4, reference_w4a16(x4, ids4, tw4, w13_p, s13, w2_p, s2))
-    print(f"stack M=4: cross-path (int8 vs bf16 acts) deviation = {cross:.3e}")
-    assert cross < 0.05
-
-
-def test_batch_gate_fires_both_sides():
-    """Through the experts class: M <= 8 reaches the HIP op, M > 8 reaches
-    the Triton W4A16 path — with the SAME packed weights."""
-    from unittest.mock import patch
-
-    import vllm.model_executor.layers.fused_moe.experts.w4a8_hip_gfx90a_moe as mod
-    from vllm.model_executor.layers.fused_moe.experts.w4a8_hip_gfx90a_moe import (
-        Gfx90aW4A8Int8Experts,
+    print(
+        f"stack M=12 (kernel, prefill-scale): deviation vs W4A8 reference = {dev12:.3e}"
     )
-
-    w13_q, w2_q, w13_s, w2_s = make_synthetic_weights(seed=21)
-    p13, p2, s13, s2 = pack_for_op(w13_q, w2_q, w13_s, w2_s)
-
-    seen = {"hip": 0, "triton": 0}
-
-    class HipRecorder:
-        def __call__(self, out, x, topk_ids, topk_weights, w1, w1s, w2_, w2s, topk):
-            seen["hip"] += 1
-            assert w1 is p13 and w1s is s13 and w2_ is p2 and w2s is s2
-
-    # w1_scale/w2_scale are properties on the modular-experts base; a bare
-    # instance has no quant config, so shadow them with the fixed tensors.
-    experts = object.__new__(Gfx90aW4A8Int8Experts)
-    p_w1 = patch.object(Gfx90aW4A8Int8Experts, "w1_scale", property(lambda self: s13))
-    p_w2 = patch.object(Gfx90aW4A8Int8Experts, "w2_scale", property(lambda self: s2))
-
-    def _count_triton(self, *a, **k):
-        seen["triton"] += 1
-
-    p_w1.start()
-    p_w2.start()
-    try:
-        with (
-            patch.object(mod.ops, "moe_w4a8_moe_gfx90a", HipRecorder()),
-            patch.object(mod.TritonWNA16Experts, "apply", _count_triton),
-        ):
-            for m in (1, 8):
-                x, ids, tw = route(m, seed=m)
-                experts.apply(
-                    torch.empty_like(x),
-                    x,
-                    p13,
-                    p2,
-                    tw,
-                    ids,
-                    MoEActivation.SILU,
-                    E,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    False,
-                )
-            for m in (9, 32):
-                x, ids, tw = route(m, seed=m)
-                experts.apply(
-                    torch.empty_like(x),
-                    x,
-                    p13,
-                    p2,
-                    tw,
-                    ids,
-                    MoEActivation.SILU,
-                    E,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    False,
-                )
-    finally:
-        p_w1.stop()
-        p_w2.stop()
-    assert seen == {"hip": 2, "triton": 2}, seen
+    assert dev12 < 1e-3
