@@ -1536,6 +1536,16 @@ if(VLLM_GPU_LANG STREQUAL "HIP")
       "csrc/rocm/moe_q_gemm_rdna3.cu")
   endif()
 
+  # The hardware-verified W4A8 MoE kernel is gfx90a/CDNA2-only (the vendored
+  # kernel carries a hard #error for any other device target), so it enters
+  # the build only when gfx90a is one of the target arches.
+  set(VLLM_ROCM_HAS_W4A8_GFX90A OFF)
+  if("gfx90a" IN_LIST VLLM_GPU_ARCHES)
+    set(VLLM_ROCM_HAS_W4A8_GFX90A ON)
+    list(APPEND VLLM_ROCM_EXT_SRC
+      "csrc/rocm/moe_w4a8_gfx90a.cu")
+  endif()
+
   define_extension_target(
     _rocm_C
     DESTINATION vllm
@@ -1554,6 +1564,9 @@ if(VLLM_GPU_LANG STREQUAL "HIP")
 
   if(VLLM_ROCM_HAS_GFX1100)
     target_compile_definitions(_rocm_C PRIVATE VLLM_ROCM_GFX1100)
+  endif()
+  if(VLLM_ROCM_HAS_W4A8_GFX90A)
+    target_compile_definitions(_rocm_C PRIVATE VLLM_ROCM_W4A8_GFX90A)
   endif()
 endif()
 
