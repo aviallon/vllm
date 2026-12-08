@@ -260,10 +260,14 @@ def test_mutation_flipped_nibble_changes_output():
     x, topk_ids, topk_weights = route(4, seed=7)
     clean = run_op(x, topk_ids, topk_weights, w13_q, w2_q, w13_s, w2_s)
 
+    # Mutate an element the routing DEFINITELY uses: expert ids[0,0]'s gate
+    # row 0 (physical row 0 within the expert's block), first k byte. A
+    # fixed-element mutation (e.g. expert 0) is a false negative when random
+    # routing never selects that expert.
+    e = int(topk_ids[0, 0])
     p13, p2, s13, s2 = pack_for_op(w13_q, w2_q, w13_s, w2_s)
     mutated = p13.clone()
-    # Flip the low nibble of one byte of expert 0, row 0 (gate 0, k=0).
-    mutated[0, 0, 0] ^= 0x0F
+    mutated[e, 0, 0] ^= 0x0F
     out = torch.empty_like(x)
     from vllm import _custom_ops
 
@@ -271,8 +275,8 @@ def test_mutation_flipped_nibble_changes_output():
         out, x, topk_ids, topk_weights, mutated, s13, p2, s2, TOPK
     )
     assert not torch.allclose(clean, out, atol=1e-6), (
-        "a flipped weight nibble did not change the output — the op is not "
-        "consuming the packed weights it was given"
+        "a flipped weight nibble of a SELECTED expert did not change the "
+        "output — the op is not consuming the packed weights it was given"
     )
 
 
@@ -281,9 +285,11 @@ def test_mutation_corrupted_scale_changes_output():
     x, topk_ids, topk_weights = route(4, seed=8)
     clean = run_op(x, topk_ids, topk_weights, w13_q, w2_q, w13_s, w2_s)
 
+    # Same discipline: mutate the scale of a SELECTED expert's first row.
+    e = int(topk_ids[0, 0])
     p13, p2, s13, s2 = pack_for_op(w13_q, w2_q, w13_s, w2_s)
     s13m = s13.clone()
-    s13m[0, 0, 0] *= 2.0  # double one weight group's scale
+    s13m[e, 0, 0] *= 2.0  # double one weight group's scale of expert e
     out = torch.empty_like(x)
     from vllm import _custom_ops
 
@@ -291,7 +297,7 @@ def test_mutation_corrupted_scale_changes_output():
         out, x, topk_ids, topk_weights, p13, s13m, p2, s2, TOPK
     )
     assert not torch.allclose(clean, out, atol=1e-6), (
-        "a corrupted weight scale did not change the output"
+        "a corrupted weight scale of a SELECTED expert did not change the output"
     )
 
 
