@@ -6,34 +6,38 @@
 // this file as moe_w4a8_gfx90a_kernel.hip). gfx90a / MI210 only.
 //
 // The vendored file is the campaign artifact: its device kernels, its M-aware
-// rule helpers and its CPU reference are what the correctness and perf gates
-// ran against. NOTHING in it is modified here; this TU only supplies the host
-// orchestration that the standalone harness carries inside its main(), with
-// the two integrations the seam requires:
+// rule helpers (pick_pipeline_separate / pick_bmode_auto / pick_block_m /
+// pick_waves / dispatch_gemm / gemm_combo_valid) and its CPU reference are
+// what the correctness and perf gates ran against. NOTHING in it is modified
+// here; this TU only supplies the host orchestration that the standalone
+// harness carries inside main(), with the integrations the seam requires:
 //
 //   * routing comes from vLLM (topk_ids int32 [M, topk], topk_weights fp32
 //     [M, topk]) — moe_topk_kernel is NOT launched; the align/schedule/scatter
 //     chain consumes the incoming ids exactly as it consumes the router's;
-//   * the shipped M-aware rule resolves to ONE configuration for the whole
-//     M <= 8 band this backend serves: fused pipeline, MODE 0 (native f32
-//     atomic reduce — the campaign default), BM 16, WAVES 4, BK 64, and the
-//     fused epilogues (gemm1 EPI 1 emits the per-32-group int8 intermediate;
-//     gemm2 EPI 2 atomic-adds the weighted result into fp32 out). This is the
-//     configuration the M=1 (2.62x) and M=8 (1.47x) wins were measured in
-//     (PERF-P2B-REPORT.md §6/§8.1). M > 8 never reaches this op: the seam's
-//     batch gate routes it to the Triton W4A16 path instead.
+//   * the kernel's OWN M-aware rule resolves the configuration for ANY M
+//     (operator decision B, 2026-12-08: the HIP kernel serves ALL M; the
+//     kernel's internal fused/separate + MODE + BM rule is the scaling
+//     mechanism, so this wrapper drives it through the vendored pick_* and
+//     dispatch_gemm rather than pinning one band). For M <= 512 (total <=
+//     4096 slots) that rule resolves to the fused pipeline / MODE 0 / BM 16 /
+//     WAVES 4 / BK 64 — byte-identical instantiations to the configuration
+//     the M=1 (2.62x) and M=8 (1.47x) wins were measured in
+//     (PERF-P2B-REPORT.md §6/§8.1); beyond it the separate pipeline takes
+//     over exactly as the harness runs it.
 //
 // Layout contract (the kernel's public format, unchanged):
 //   x          [M, K]           fp32 (the wrapper casts bf16/fp16 input up)
 //   w13        [E, 2I, K/2]     uint8, 2 int4 codes/byte ALONG K, low nibble
-//                               = even k, nibble = code + 8. Rows are in the
+//                               = even k, KERNEL nibble convention (code>=0 ?
+//                               code : code+16, moe_w4a8.hip:1934; decoded by
+//                               moe_dq4 (nib^8)-8, :179). Rows are in the
 //                               kernel's INTERNAL interleaved order
 //                               (w13_phys_row: gate j at row 2j, up j at
-//                               2j+1) — the seam's packing branch applies
-//                               that permutation at load time, as the kernel
-//                               header instructs.
+//                               2j+1) — the seam's packing branch applies that
+//                               permutation at load time.
 //   w13_scale  [E, 2I, K/128]   fp32, same row order as w13
-//   w2         [E, K, I/2]      uint8, same nibble packing, NOT permuted
+//   w2         [E, K, I/2]      uint8, same nibble convention, NOT permuted
 //   w2_scale   [E, K, I/128]    fp32
 //   topk_ids   [M, topk]        int32, topk_weights [M, topk] fp32
 //   out        [M, K]           any float dtype (gemm2 accumulates fp32,
@@ -73,31 +77,28 @@
                 ": ", hipGetErrorString(_e));                                   \
   } while (0)
 
-// The vendored campaign kernel: device kernels + host-side rule helpers
-// (pick_block_m / pick_pipeline_separate / pick_bmode_auto / dispatch_gemm)
-// + the standalone harness (its main() is dead code in a shared object and
-// is never called). Included verbatim — no edit, no -D surgery.
+// The vendored campaign kernel: device kernels + the host-side M-aware rule
+// helpers (pick_block_m / pick_pipeline_separate / pick_bmode_auto /
+// pick_waves / dispatch_gemm / gemm_combo_valid) + the standalone harness
+// (its main() is dead code in a shared object and is never called). Included
+// verbatim — no edit, no -D surgery.
 #include "moe_w4a8_gfx90a_kernel.hip"
 
 namespace vllm {
 namespace gfx90a_w4a8 {
 
-// The shipped M-aware rule's decode band, as one resolved configuration.
-// BM/WAVES/BK/MODE/pipeline are exactly what pick_* resolve to for every
-// total <= 4096 slots (PERF-P2B-REPORT.md §6); this op is only ever called
-// with M <= 8 (total <= 64 slots at topk=8), far inside the band.
-constexpr int kBM = 16;
-constexpr int kWAVES = 4;
-constexpr int kBK = 64;
 constexpr int kBlockN = BLOCK_N; // 64, from the vendored file
 constexpr int kGroupK = GROUP_K; // 128, from the vendored file
-constexpr int kMaxM = 8;
 
 static inline int64_t align256(int64_t x) {
   return (x + 255) & ~static_cast<int64_t>(255);
 }
 
-// Byte offsets of every scratch region inside the single workspace tensor.
+// Byte offsets of the scratch regions inside the single workspace tensor.
+// The workspace always carries the COMMON regions plus the fused pipeline's
+// per-32 y scales; the SEPARATE pipeline's three large fp32 buffers (inter,
+// per-row y scales, expert partials) are allocated separately by the caller
+// only when the resolved rule selects it, so the decode band stays lean.
 struct Offsets {
   int64_t xq;       // [M, K] int8
   int64_t xs;       // [M] fp32
@@ -110,8 +111,8 @@ struct Offsets {
   int64_t brow0;    // [nblocks_max] int32
   int64_t bnrows;   // [nblocks_max] int32
   int64_t nblocks;  // [1] int32
-  int64_t yq;       // [total, I] int8
-  int64_t ys32;     // [total, I/32] fp32
+  int64_t yq;       // [total, I] int8 (written by gemm1 fused OR silu_mul_quant)
+  int64_t ys32;     // [total, I/32] fp32 (fused per-32 y scales)
   int64_t ck1;      // [2] u64 (unused: checksum_expert = -1)
   int64_t ck2;      // [2] u64 (unused)
   int64_t total;
@@ -149,9 +150,10 @@ void moe_w4a8_moe_gfx90a(
     const at::Tensor& x,   // [M, K] bf16/fp16/fp32
     const at::Tensor& topk_ids,    // [M, topk] int32
     const at::Tensor& topk_weights, // [M, topk] fp32
-    const at::Tensor& w13,   // [E, 2I, K/2] uint8, interleaved rows
+    const at::Tensor& w13,   // [E, 2I, K/2] uint8, interleaved rows, KERNEL
+                             //            nibble convention (see header)
     const at::Tensor& w13_scale, // [E, 2I, K/128] fp32, interleaved rows
-    const at::Tensor& w2,    // [E, K, I/2] uint8
+    const at::Tensor& w2,    // [E, K, I/2] uint8, KERNEL nibble convention
     const at::Tensor& w2_scale, // [E, K, I/128] fp32
     int64_t topk) {
 #ifndef __HIP__MOE_W4A8_GFX90A__
@@ -172,8 +174,8 @@ void moe_w4a8_moe_gfx90a(
   TORCH_CHECK(out.scalar_type() == x.scalar_type(),
               "out must match x dtype");
   TORCH_CHECK(out.size(1) == x.size(1), "out/x column mismatch");
-  TORCH_CHECK(x.is_contiguous() && out.is_contiguous(), "x/out must be "
-              "contiguous");
+  TORCH_CHECK(x.is_contiguous() && out.is_contiguous(),
+              "x/out must be contiguous");
   TORCH_CHECK(x.scalar_type() == at::kBFloat16 ||
               x.scalar_type() == at::kHalf || x.scalar_type() == at::kFloat,
               "x must be bf16/fp16/fp32");
@@ -201,9 +203,6 @@ void moe_w4a8_moe_gfx90a(
   const int I = N1 / 2;
   const int N2 = static_cast<int>(w2.size(1)); // K (hidden)
   const int topk_i = static_cast<int>(topk);
-  TORCH_CHECK(M <= vllm::gfx90a_w4a8::kMaxM,
-              "moe_w4a8_moe_gfx90a serves M <= 8 only (the verified winning "
-              "region); M=", M, " must be gated to the W4A16 path");
   TORCH_CHECK(w13.size(2) * 2 == K, "w13 packed K mismatch");
   TORCH_CHECK(N2 == K, "w2 output dim must equal hidden K");
   TORCH_CHECK(w2.size(2) * 2 == I, "w2 packed I mismatch");
@@ -216,18 +215,46 @@ void moe_w4a8_moe_gfx90a(
   TORCH_CHECK(N1 % vllm::gfx90a_w4a8::kBlockN == 0 &&
               N2 % vllm::gfx90a_w4a8::kBlockN == 0,
               "N must be a multiple of BLOCK_N=64");
+  TORCH_CHECK(M > 0, "M must be positive");
 
   cudaStream_t stream = at::cuda::getCurrentCUDAStream();
-  const int total = M * topk_i;
-  const int nblocks_max = (total + vllm::gfx90a_w4a8::kBM - 1) /
-                              vllm::gfx90a_w4a8::kBM +
-                          E;
+  const long total_l = static_cast<long>(M) * topk_i;
+  const int total = static_cast<int>(total_l);
 
-  // One workspace for every scratch region (single allocation per call; the
-  // decode band is latency-sensitive). out_f32 stays separate: gemm2
-  // atomic-adds into it and it is zeroed inside the call.
+  // ---- the kernel's OWN M-aware rule, verbatim (PERF-P2B-REPORT.md §6) ----
+  // These are the vendored file's static helpers, reachable because this TU
+  // #includes it. resolve: pipeline (fused/separate), bmode (MODE), BM, WAVES,
+  // BK=64 — exactly what the harness main() resolves before running.
+  const bool separate = pick_pipeline_separate(M, total_l, E);
+  const int bmode = pick_bmode_auto(total_l, separate, /*reduce_bf16=*/false);
+  int BM = (separate && bmode == 2 && total_l > 8192)
+               ? 64
+               : pick_block_m(total, E);
+  const int WAVES = pick_waves(BM, /*override_waves=*/0);
+  const int block_k = 64; // the harness default (wave-3 tile)
+  const int nblocks_max = (total + BM - 1) / BM + E;
+  const int Ng1 = K / vllm::gfx90a_w4a8::kGroupK;
+  const int Ng2 = I / vllm::gfx90a_w4a8::kGroupK;
+
+  // Belt-and-suspenders: every instantiation this run will dispatch is
+  // validated with the kernel's own matrix gate BEFORE launch, so a bad
+  // resolve throws (TORCH_CHECK) instead of reaching dispatch_gemm's exit(2)
+  // (which would kill the server process).
+  {
+    const int g1_epi = separate ? 0 : 1;
+    const int g2_epi = separate ? 0 : 2; // reduce_bf16=false -> variant A
+    TORCH_CHECK(gemm_combo_valid(BM, WAVES, block_k, bmode, g1_epi),
+                "moe_w4a8_moe_gfx90a: no gemm1 instantiation for (BM=", BM,
+                ", WAVES=", WAVES, ", BK=", block_k, ", MODE=", bmode,
+                ", EPI=", g1_epi, ")");
+    TORCH_CHECK(gemm_combo_valid(BM, WAVES, block_k, bmode, g2_epi),
+                "moe_w4a8_moe_gfx90a: no gemm2 instantiation for (BM=", BM,
+                ", WAVES=", WAVES, ", BK=", block_k, ", MODE=", bmode,
+                ", EPI=", g2_epi, ")");
+  }
+
   using namespace vllm::gfx90a_w4a8;
-  const Offsets o = compute_offsets(M, E, K, I, topk_i, kBM);
+  const Offsets o = compute_offsets(M, E, K, I, topk_i, BM);
   auto ws = at::empty({o.total}, x.options().dtype(at::kByte));
   uint8_t* base = ws.data_ptr<uint8_t>();
   auto f32 = [&](int64_t off) {
@@ -258,10 +285,24 @@ void moe_w4a8_moe_gfx90a(
   auto out_f32 = at::empty({M, K}, x.options().dtype(at::kFloat));
   float* d_out = out_f32.data_ptr<float>();
 
+  // Separate-pipeline buffers (allocated ONLY when the rule selects it):
+  //   inter  [total, N1] fp32  — gemm1 EPI0 output
+  //   d_ys   [total]     fp32  — silu_mul_quant per-ROW y scales
+  //   eout   [total, N2] fp32  — gemm2 EPI0 output (expert partials)
+  at::Tensor t_inter, t_ys, t_eout;
+  float *d_inter = nullptr, *d_ys = nullptr, *d_eout = nullptr;
+  if (separate) {
+    t_inter = at::empty({total_l, N1}, x.options().dtype(at::kFloat));
+    t_ys = at::empty({total_l}, x.options().dtype(at::kFloat));
+    t_eout = at::empty({total_l, N2}, x.options().dtype(at::kFloat));
+    d_inter = t_inter.data_ptr<float>();
+    d_ys = t_ys.data_ptr<float>();
+    d_eout = t_eout.data_ptr<float>();
+  }
+
   // Inputs: the act_quant kernel reads fp32 x; widening bf16/fp16 -> fp32 is
   // exact, done by torch's dtype-converting copy (one extra tensor only when
-  // the input is not already fp32). Route tensors go in as-is: both already
-  // carry the kernel's expected dtype and layout.
+  // the input is not already fp32). Route tensors go in as-is.
   at::Tensor x32;
   const float* d_x;
   if (x.scalar_type() == at::kFloat) {
@@ -278,6 +319,10 @@ void moe_w4a8_moe_gfx90a(
   const uint8_t* d_w2 = w2.data_ptr<uint8_t>();
   const float* d_w2s = w2_scale.data_ptr<float>();
 
+  // Dummy C for a GEMM instantiation that does not write C (the harness's
+  // d_c_unused = the yq pointer; hipLaunchKernelGGL type-checks every arg).
+  void* d_c_unused = d_yq;
+
   // ---- align: ragged schedule, fully device-side (no host sync) ----
   const int hist_blocks = (total + 255) / 256;
   const size_t sched_sh = (static_cast<size_t>(E) + 2048) * sizeof(int);
@@ -287,7 +332,7 @@ void moe_w4a8_moe_gfx90a(
                      d_topk, d_counts, total);
   hipLaunchKernelGGL(moe_schedule_kernel, dim3(1), dim3(1024), sched_sh,
                      stream, d_counts, d_offsets, d_cursor, d_bexpert,
-                     d_brow0, d_bnrows, d_nblocks, E, kBM);
+                     d_brow0, d_bnrows, d_nblocks, E, BM);
   hipLaunchKernelGGL(moe_scatter_kernel, dim3(hist_blocks), dim3(256), 0,
                      stream, d_topk, d_cursor, d_sorted, d_inv, total);
 
@@ -295,48 +340,73 @@ void moe_w4a8_moe_gfx90a(
   hipLaunchKernelGGL(moe_act_quant_kernel, dim3(M), dim3(64), 0, stream, d_x,
                      d_xq, d_xscale, K);
 
-  // Template-argument launches go through a lambda, exactly like the
-  // vendored kernel's own dispatch_gemm: hipLaunchKernelGGL is a variadic
-  // macro, and the commas of <16, EPI, 4, 64, MODE> would split it.
-  // ---- gemm1 (gate_up): fused epilogue EPI 1 — emits y_q int8 + per-32
-  // fp32 scales directly; no fp32 intermediate is written. ----
+  // ---- gemm1 (gate_up). Template-argument launches go through dispatch_gemm
+  // (the kernel's own instantiation dispatcher) via a (kern, blk) lambda —
+  // hipLaunchKernelGGL is variadic and the template commas would split it.
+  //   fused    (EPI 1): epilogue emits y_q + per-32 y_scale; C unused.
+  //   separate (EPI 0): writes the fp32 intermediate to C=inter; y_scale unused.
   {
     dim3 grid(nblocks_max, N1 / kBlockN);
-    dim3 blk(kWAVES * 64);
-    void* c1 = d_yq; // C unused under EPI 1 (the harness passes the yq ptr)
-    auto L = [&](auto kern) {
-      hipLaunchKernelGGL(kern, grid, blk, 0, stream, d_xq, d_xscale, 1,
-                         d_w13, d_w13s, d_sorted, d_bexpert, d_brow0,
-                         d_bnrows, d_nblocks, c1, K, N1, K / kGroupK, topk_i,
-                         0, -1, d_ck1, d_yq, d_ys32, nullptr, nullptr,
-                         nullptr);
+    void* c1 = separate ? static_cast<void*>(d_inter) : d_c_unused;
+    float* ys1 = separate ? nullptr : d_ys32;
+    auto L = [&](auto kern, dim3 blk) {
+      hipLaunchKernelGGL(kern, grid, blk, 0, stream, d_xq, d_xscale, 1, d_w13,
+                         d_w13s, d_sorted, d_bexpert, d_brow0, d_bnrows,
+                         d_nblocks, c1, K, N1, Ng1, topk_i, 0, -1, d_ck1, d_yq,
+                         ys1, nullptr, nullptr, nullptr);
     };
-    L(moe_gemm_w4a8_kernel<16, 1, 4, 64, 0>);
+    if (separate)
+      dispatch_gemm<0>(L, BM, WAVES, block_k, bmode);
+    else
+      dispatch_gemm<1>(L, BM, WAVES, block_k, bmode);
   }
 
-  // ---- gemm2 (down): EPI 2 fused epilogue — per-32 A scales, per-32-K
-  // flush, native f32 atomic-add of the topk-weighted result into out. ----
+  // ---- silu-mul + quant: SEPARATE pipeline only. Reads the interleaved
+  // fp32 intermediate, emits y_q + PER-ROW y scales (the old quantization).
+  if (separate) {
+    size_t sh = (static_cast<size_t>(I) + 256) * sizeof(float);
+    hipLaunchKernelGGL(moe_silu_mul_quant_kernel, dim3(total), dim3(256), sh,
+                       stream, d_inter, d_yq, d_ys, I);
+  }
+
+  // ---- gemm2 (down).
+  //   fused    (EPI 2): per-32 A scales (stride I/32), atomic-add the
+  //            topk-weighted result into out (zeroed here).
+  //   separate (EPI 0): per-ROW A scales (stride 1), writes fp32 expert
+  //            partials to C=eout (out is filled by the reduce below).
   {
     dim3 grid(nblocks_max, N2 / kBlockN);
-    dim3 blk(kWAVES * 64);
-    W4A8_GFX90A_CHECK(
-        hipMemsetAsync(d_out, 0, static_cast<size_t>(M) * K * 4, stream));
-    auto L = [&](auto kern) {
-      hipLaunchKernelGGL(kern, grid, blk, 0, stream, d_yq, d_ys32, I / 32,
+    if (!separate)
+      W4A8_GFX90A_CHECK(hipMemsetAsync(
+          d_out, 0, static_cast<size_t>(M) * K * 4, stream));
+    void* c2 = separate ? static_cast<void*>(d_eout) : d_c_unused;
+    const float* as2 = separate ? d_ys : d_ys32;
+    const int as_stride = separate ? 1 : (I / 32);
+    auto L = [&](auto kern, dim3 blk) {
+      hipLaunchKernelGGL(kern, grid, blk, 0, stream, d_yq, as2, as_stride,
                          d_w2, d_w2s, d_sorted, d_bexpert, d_brow0, d_bnrows,
-                         d_nblocks, d_yq /* C unused under EPI 2 */, I, N2,
-                         I / kGroupK, topk_i, 1, -1, d_ck2, nullptr, nullptr,
-                         d_out, d_topkw, d_inv);
+                         d_nblocks, c2, I, N2, Ng2, topk_i, 1, -1, d_ck2,
+                         nullptr, nullptr, d_out, d_topkw, d_inv);
     };
-    L(moe_gemm_w4a8_kernel<16, 2, 4, 64, 0>);
+    if (separate)
+      dispatch_gemm<0>(L, BM, WAVES, block_k, bmode);
+    else
+      dispatch_gemm<2>(L, BM, WAVES, block_k, bmode);
+  }
+
+  // ---- weighted reduction: SEPARATE pipeline only (fp32 expert partials ->
+  // out). Fused variant A: the reduction IS the gemm2 epilogue; nothing here.
+  if (separate) {
+    dim3 grid(M, (K + 255) / 256);
+    hipLaunchKernelGGL(moe_reduce_kernel<float>, grid, dim3(256), 0, stream,
+                       d_eout, d_topkw, d_inv, d_out, K, topk_i);
   }
 
   // ---- cast fp32 accumulator down to the output dtype ----
   out.copy_(out_f32);
 
   auto err = hipGetLastError();
-  TORCH_CHECK(err == hipSuccess,
-              "moe_w4a8_moe_gfx90a: device error: ",
+  TORCH_CHECK(err == hipSuccess, "moe_w4a8_moe_gfx90a: device error: ",
               hipGetErrorString(err));
 #endif // __HIP__MOE_W4A8_GFX90A__
 }

@@ -315,10 +315,11 @@ class CompressedTensorsW4A8Int8MoEMethod(CompressedTensorsMoEMethod):
         self, layer: torch.nn.Module
     ) -> FusedMoEQuantConfig | None:
         if self._platform_backend == W4A8Int8MoeBackend.GFX90A_HIP:
-            # The M > 8 fallback is the Triton W4A16 path, whose quant config
-            # is the stock int4/W4A16 one (unquantized activations, "int4"
-            # weights, block_shape [0, group]); the M <= 8 HIP path reads the
-            # same packed tensors and scales directly.
+            # Decision B: the vendored HIP kernel serves ALL M (no W4A16
+            # fallback). This config carries the fp32 group scales the kernel
+            # reads via the experts class (self.w1_scale / self.w2_scale); the
+            # int4/block_shape fields are vestigial for this backend (only the
+            # removed W4A16 path consumed them) but harmless.
             return int4_w4a16_moe_quant_config(
                 w1_scale=layer.w13_weight_scale,
                 w2_scale=layer.w2_weight_scale,

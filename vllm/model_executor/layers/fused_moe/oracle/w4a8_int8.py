@@ -409,17 +409,20 @@ def convert_to_w4a8_int8_moe_format_gfx90a(
 
     Returns (w13_packed, w2_packed, w13_scale, w2_scale):
 
-    * w13_packed [E, 2I, H/2] uint8 — public packing (see
-      _pack_int4_rows_to_uint8) with rows PERMUTED to the kernel's internal
-      interleaved order; the kernel header instructs the checkpoint loader to
-      apply exactly this permutation (per-row bytes and scales unchanged);
+    * w13_packed [E, 2I, H/2] uint8 — the kernel's OWN nibble convention
+      (KERNEL_CONVENTION: nibble = code if code >= 0 else code + 16, decoded
+      by moe_dq4 (nib^8)-8 — NOT the W4A16 offset convention; see the module
+      comment on _pack_int4_rows_to_uint8) with rows PERMUTED to the kernel's
+      internal interleaved order; the kernel header instructs the checkpoint
+      loader to apply exactly this permutation (per-row bytes and scales
+      unchanged);
     * w13_scale [E, 2I, H/group_size] fp32 — same row permutation;
-    * w2_packed / w2_scale — packed, NOT permuted (the kernel does not
-      permute w2).
+    * w2_packed / w2_scale — packed (kernel convention), NOT permuted (the
+      kernel does not permute w2).
 
-    The same buffers feed the M > 8 Triton W4A16 fallback: its GEMMs read row
-    n from packed row n and the experts class pairs the interleaved output
-    columns (see Gfx90aW4A8Int8Experts.activation).
+    Operator decision B (2026-12-08): the vendored HIP kernel serves ALL M,
+    so these buffers are the single source for the routed experts — there is
+    no second (W4A16) path consuming them.
     """
     assert group_size == 128, (
         f"gfx90a W4A8 kernel is group-128 only, got group_size={group_size}"
@@ -429,12 +432,16 @@ def convert_to_w4a8_int8_moe_format_gfx90a(
     assert n1 == 2 * i, f"w13 rows {n1} != 2 * intermediate {i}"
     assert h % group_size == 0 and i % group_size == 0
 
-    w13_packed = _pack_int4_rows_to_uint8(w13_weight.reshape(e * n1, h)).reshape(
-        e, n1, h // 2
-    )
-    w2_packed = _pack_int4_rows_to_uint8(w2_weight.reshape(e * h, i)).reshape(
-        e, h, i // 2
-    )
+    # KERNEL_CONVENTION — the vendored kernel decodes (nib^8)-8 over codes
+    # packed code>=0?code:code+16 (moe_w4a8.hip:1934/179). The W4A16 offset
+    # convention (code+8) is XOR-8 apart and the kernel misreads it (the
+    # 1460% deviation root cause, INTEGRATION-REPORT.md §6d).
+    w13_packed = _pack_int4_rows_to_uint8(
+        w13_weight.reshape(e * n1, h), KERNEL_CONVENTION
+    ).reshape(e, n1, h // 2)
+    w2_packed = _pack_int4_rows_to_uint8(
+        w2_weight.reshape(e * h, i), KERNEL_CONVENTION
+    ).reshape(e, h, i // 2)
 
     idx = _w13_interleave_index(i, w13_weight.device)
     w13_packed = w13_packed[:, idx, :].contiguous()
