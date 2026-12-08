@@ -11,7 +11,7 @@ import torch.nn.functional as F
 
 import vllm.envs as envs
 from vllm.compilation.breakable_cudagraph import eager_break_during_capture
-from vllm.config import CUDAGraphMode, get_current_vllm_config
+from vllm.config import CUDAGraphMode, VllmConfig, get_current_vllm_config
 from vllm.forward_context import get_forward_context
 from vllm.logger import init_logger
 from vllm.platforms import current_platform
@@ -1075,6 +1075,53 @@ def mqa_logits_module():
     return None
 
 
+def _aiter_prefill_logits_available() -> bool:
+    """Whether the prefill scorer runs an AITER logits kernel.
+
+    Those kernels reduce over the indexer heads inside the kernel, so they only
+    ever hold an ``[M, N]`` tile. `fp8_mqa_logits_torch`, the fallback used when
+    they are unavailable, instead materialises the whole ``[H, M, N]`` fp32
+    score tensor. Anything sizing memory for the prefill logits has to know
+    which of the two is in play -- see `prefill_logits_row_width`.
+    """
+    from vllm._aiter_ops import rocm_aiter_ops
+
+    if _ON_GFX942 and rocm_aiter_ops.is_enabled():
+        return True
+    if rocm_aiter_ops.is_enabled() or rocm_aiter_ops.is_rdna_aiter_enabled():
+        return mqa_logits_module() is not None
+    return False
+
+
+# Models whose indexer forwards to `rocm_aiter_sparse_attn_indexer`, and thus to
+# `rocm_fp8_mqa_logits`. GLM5-Next ships its own ROCm scorer
+# (`models/glm5next/amd/sparse_indexer.py`), which selects its top-k while
+# scoring, so it is deliberately not in this set.
+_DENSE_REFERENCE_MODEL_TYPES = frozenset({"deepseek_v4", "deepseek_v41"})
+
+
+def prefill_logits_row_width(vllm_config: VllmConfig) -> int:
+    """Logits rows the indexer's prefill scorer holds per query token.
+
+    This is the ceiling the prefill chunker may charge on top of ``M * N``, not
+    a flat multiplier: `_split_indexer_prefill_chunks` charges it only to a
+    chunk that would otherwise blow the budget, since a shorter context splits
+    identically either way and paying the factor there only costs chunks.
+    """
+    if not current_platform.is_rocm() or _aiter_prefill_logits_available():
+        return 1
+    hf_config = vllm_config.model_config.hf_text_config
+    if getattr(hf_config, "model_type", "") not in _DENSE_REFERENCE_MODEL_TYPES:
+        return 1
+    row_width = int(getattr(hf_config, "index_n_heads", 1) or 1)
+    logger.info_once(
+        "DSA indexer prefill: the dense logits reference charges %d rows per "
+        "query token to the chunking budget.",
+        row_width,
+    )
+    return max(1, row_width)
+
+
 def rocm_fp8_mqa_logits(
     q: torch.Tensor,
     kv: tuple[torch.Tensor, torch.Tensor],
@@ -1111,9 +1158,9 @@ def rocm_fp8_mqa_logits(
             q, k_fp8, scale, weights, cu_seqlen_ks, cu_seqlen_ke
         )
 
-    aiter_mqa_logits_module = None
-    if rocm_aiter_ops.is_enabled() or rocm_aiter_ops.is_rdna_aiter_enabled():
-        aiter_mqa_logits_module = mqa_logits_module()
+    aiter_mqa_logits_module = (
+        mqa_logits_module() if _aiter_prefill_logits_available() else None
+    )
 
     if aiter_mqa_logits_module is not None:
         fp8_mqa_logits = aiter_mqa_logits_module.fp8_mqa_logits
