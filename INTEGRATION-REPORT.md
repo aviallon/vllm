@@ -1,17 +1,21 @@
 # INTEGRATION-REPORT.md — W4A8 MoE kernel stack into the vLLM fork (gfx90a-qwen4)
 
-**STATUS LINE: THE SEAM IS NOT NUMERICALLY VALIDATED — a SECOND bug is
-isolated to the wrapper.** The 1460% deviation (int-9) was the nibble-
-convention packing bug (§6d), FIXED and now PROVEN correct: int-10b's three-way
-shows the campaign-harness golden == the fork reference at **2e-07**, so the
-packed weights, inputs, routing, packing convention and reference are all
-mutually consistent. But the **OP** (wrapper → vendored kernel) diverges from
-that golden by **~0.8 (80–92%)** — a SECOND, wrapper-level bug the packing bug
-had masked (deviation fell 1460%→~80% when packing was fixed). The microcase
-(E=1/topk=1) also HSA-memory-faults. Inspection is exhausted (the wrapper
-matches the harness run_rep launch-for-launch); it needs on-device
-instrumentation. A debug session is proposed, awaiting the operator. Status
-moves to VALIDATED only on green. See §6d, §6e, §6g.
+**STATUS LINE: THE SEAM IS NOT NUMERICALLY VALIDATED YET — the second bug is
+PINNED, the fix is COMMITTED, and the four-stage re-run (#13) is pending.**
+The 1460% deviation (int-9) was the nibble-convention packing bug (§6d),
+FIXED and PROVEN: int-10b's three-way shows the campaign-harness golden ==
+the fork reference at **2e-07**. The second bug (op ~0.8 off the golden at
+E=16/topk=4; intermittent HSA fault at E=1/topk=1) was named by the
+operator-directed **allocation-size audit** (§6h), with zero GPU time: the
+single torch workspace was sized `at::empty({o.total})` while `compute_offsets`
+set `o.total` to the SLOT COUNT (M×topk) instead of the workspace's end offset
+— the kernel wrote its ~3.8–4.1 KB working set into a 1-byte (E=1/topk=1) or
+4-byte (E=16/topk=4) allocation, and the out-of-bounds overflow into the torch
+caching allocator corrupted neighbouring live tensors, scaling with the shape.
+FIX committed (`4f67fc3e30`, wrapper-side only; the vendored kernel is
+untouched and the sha-gate intact). Session #13 re-runs int-10b's four stages
+UNCHANGED against the fixed image; the status line moves to VALIDATED only on
+green. See §6d, §6e, §6g, §6h.
 
 Date: 2026-12-08. Worktree: `~/Programing/Pro/vllm-meta/vllm-qwen4`, branch
 `gfx90a-qwen4` (base `gfx90a-rebase-2026-12-01` @ 3b6e3adde6). Kernel input:
@@ -585,6 +589,75 @@ equivalence to the harness. The conditional pre-authorization for session #13
 (cause pinned + wrapper-side fix + int-10b's four stages) does **not** apply —
 the cause is not yet pinned and the needed run is the discriminator, not the
 four stages. Awaiting operator routing.
+
+## 6h. The allocation-size audit names the second bug (2026-12-08, zero GPU time)
+
+Operator routing after dbg1: before spending a session on an intermediate-shape
+sweep, audit **every wrapper buffer ALLOCATION** (size/dtype/stride/lifetime)
+against the harness's host-side allocations for the same shapes — buffer sizes
+are not in the launch argument lists, so a wrapper that allocates a smaller
+buffer than the harness passes byte-identical args and still corrupts memory.
+The priority hypothesis was a per-row vs per-32 `y_scale` layout mismatch.
+
+**Audit result — the hypothesis's shape was wrong, its mechanism was right.**
+Every region inside the wrapper's workspace matches the harness 1:1
+(`.hip:2728-2784` vs `moe_w4a8_gfx90a.cu:121-145`): xq M·K, xs M·4, sorted/inv
+total·4, counts/cursor/offsets E·4, bexpert/brow0/bnrows nblocks_max·4, nblocks
+4, yq total·I, **ys32 total·(I/32)·4 — the per-32 wave-2 layout is CORRECT in
+the wrapper**, ck1/ck2 8, out_f32 M·K·4, and the separate pipeline's three
+buffers match `.hip:2776-2778`. The mis-sized allocation is the one that
+CONTAINS them all:
+
+```cpp
+const Offsets o = compute_offsets(M, E, K, I, topk_i, BM);
+auto ws = at::empty({o.total}, x.options().dtype(at::kByte));   // BUG
+// … and in compute_offsets:
+o.total = total;   // total = M * topk — the SLOT COUNT, not the byte size
+```
+
+The workspace was therefore **M×topk bytes**: 1 byte at E=1/topk=1, 4 bytes at
+E=16/topk=4 — while the kernel writes its ~3.8–4.1 KB working set into it.
+Torch's caching allocator rounds small allocations to a 512-byte block, so the
+overflow (~3.3–3.6 KB past the block) corrupted whatever sat next to it in the
+pool. This explains every observation in §6g at once:
+
+- **E=1/topk=1 correct (9.8e-08)**: the computation is self-consistent (the
+  kernel writes then reads back its own regions); when the overflow lands in
+  slack/free pool — or in `out_f32`, which gemm2 re-zeroes — the output is
+  still right. Allocator-layout luck.
+- **E=16/topk=4 wrong (~80%)**: the overflow corrupts neighbouring LIVE
+  tensors (weights/scales the gemms read throughout) → deterministically wrong
+  output.
+- **Intermittent HSA faults** (int-10b microcase rc=134; and in all likelihood
+  the gpu3/gpu7 faults closed in §6c as "harness-pattern-specific"): the
+  overflow hitting a guard page or unmapped memory. The true cause was this
+  OOB, present in every op call.
+- **CPU suite 10/10 green**: no GPU op runs there.
+- **Invisible to the launch≡harness audit**: argument LISTS are identical; the
+  size is not an argument.
+- **1460% → ~80% when packing was fixed**: two stacked bugs; the OOB corruption
+  was always there, previously dominated by the nibble mismatch.
+
+**Fix (`4f67fc3e30`, wrapper-side only).** The trap field is renamed to its
+actual meaning — `Offsets::ws_bytes`, set to the end offset `p` — and the image
+build's content gate now REQUIRES `o.ws_bytes = p` and FORBIDS `o.total =
+total`, so a stale or reverted tree fails the build instead of shipping. The
+vendored kernel and its sha-gate are untouched.
+
+**Blocker notes carried forward.** (a) The `dbg` discriminator binary is NO
+LONGER NEEDED — the audit named the bug without it. If it is ever needed again,
+the FULL compile output must be captured to a file first: dbg1's log kept only
+`tail -4`, which is the same evidence-loss class as the earlier under-capture
+(§6f). (b) `compute-sanitizer` remains absent from the image; the OOB it would
+have caught is now fixed at the source, so it is only needed if the four-stage
+re-run still shows corruption — options then: a ROCm-profiler debug image or
+`hipcc -fsanitize` (no speculative rebuild).
+
+**Re-run routing.** Cause pinned by discriminator evidence + wrapper-side-only
+fix + int-10b's four stages UNCHANGED (`make-int10.py <new-image> w4a8-int-13`;
+the only delta is the image wheel) → the conditional pre-auth for session #13
+RE-FIRES. Green → status line VALIDATED, integration closed. Red → STOP, no
+#14 without a further go.
 
 ## 7. Open items for the operator
 
