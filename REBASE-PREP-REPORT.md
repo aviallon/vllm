@@ -14,8 +14,26 @@ against `git merge-tree` output saved in `tools/rebase-prep/evidence/`.
 
 ## 0. RECOMMENDATION (leads with Strategy B, per the operator pivot)
 
-**Go with Strategy B — a merge-upstream of `upstream/main` into the campaign base,
-resolved area-by-area — NOT a literal linear rebase of the 151 campaign commits.**
+**Go with Strategy B — merge `upstream/main` INTO the campaign-derived branch
+(upstream flows into our branch), resolved area-by-area — NOT a literal linear
+rebase of the 151 campaign commits.**
+
+**Direction, explicitly (operator decision 2026-12-09):** the operator said
+« il faut le faire dans l'autre sens (merge depuis upstream notre branche) ».
+That is the SAME direction this plan already proposed — "merge upstream into
+base" and "merge depuis upstream notre branche" are one and the same operation:
+our branch is checked out and `upstream/main` is the incoming parent. Exact
+commands on the prep branch (working copy; the operator decides the eventual
+integration target):
+
+```sh
+git checkout rebase-prep-qwen4-20261208
+git merge upstream/main        # upstream flows INTO our branch
+```
+
+Our branch moves and carries the merge commit (first parent = campaign side);
+`upstream/main` is untouched. See §1.5 for the measured proof that direction
+does not change resolved content.
 
 The operator asked for « un rebase propre sur les derniers travaux upstream ». The
 honest answer on "clean":
@@ -25,15 +43,16 @@ honest answer on "clean":
   **96 of 151 commits touch at least one file upstream also changed** (101-file
   intersection), so ~96 sequential conflict-resolution rounds against a moving
   target. That is a multi-day marathon with the worst possible error profile.
-- A **merge of `upstream/main` into the base** resolves the collision **once, per
-  file**: `git merge-tree` simulation (git 2.55, read-only) of HEAD × upstream/main
+- A **merge of `upstream/main` INTO our branch** resolves the collision **once,
+  per file**: `git merge-tree` simulation (git 2.55, read-only) of HEAD × upstream/main
   gives **152 files touched by both sides → 99 auto-merge cleanly, 53 conflicts**
   (49 content + 4 modify/delete). 53 files is a bounded, enumerable, reviewable
   job — that is what "clean" can mean here.
 - The repo **already has precedent** for exactly this: other refs in the fork carry
   `Merge remote-tracking branch 'upstream/main' into …` commits
   (`dcd8d7a4dc`, `84b09492e2`, `a9fb6e0a29`). The campaign history itself is
-  merge-shaped (13 merges of `dsv41-*` feature branches), so a merge-upstream fits
+  merge-shaped (13 merges of `dsv41-*` feature branches), so merging upstream
+  into our branch fits
   the repo's history shape; a linear rebase would not.
 
 **Estimated size of the B job**: 53 conflict files, concentrated in
@@ -124,8 +143,10 @@ Structural facts that decide the plan:
   (prompt_progress — a *duplicate of upstream PR #40371*, guaranteed clash),
   `077d5b0589` (INT8 act_quant fusion pass, 9). Linear history would also destroy
   the 13 feature-branch merges that give the campaign its reviewable shape.
-- **Can**: `git merge upstream/main` into the campaign base (or into a fresh
-  integration branch cut from it). One resolution per file (≤53), the campaign's
+- **Can**: check out OUR branch and `git merge upstream/main` (upstream flows
+  into the campaign-derived branch; on the prep working copy:
+  `git checkout rebase-prep-qwen4-20261208 && git merge upstream/main`).
+  One resolution per file (≤53), the campaign's
   merge topology preserved, upstream's 4329 commits arrive intact. This is the
   fork's own precedent (`Merge remote-tracking branch 'upstream/main'` exists on
   other refs) and matches the skill
@@ -139,12 +160,17 @@ Structural facts that decide the plan:
 ### 1.4 Execution plan for B (for operator review — NOT started)
 
 0. **Cut a fresh integration branch** from `3b6e3adde6` (never mutate
-   `gfx90a-rebase-2026-12-01` in place); work in its own worktree.
+   `gfx90a-rebase-2026-12-01` in place); work in its own worktree. The prep
+   branch `rebase-prep-qwen4-20261208` is the working copy for assessment; the
+   operator decides the eventual integration target.
 1. **API-survival check on the 4 modify/delete files** (before merging): grep the
    campaign's call sites of `csrc/libtorch_stable` ops and `scaled_mm`
    cutlass/triton; find their upstream replacements (upstream moved scaled_mm
    around — locate the new home). Decide keep-HEAD / take-upstream / port.
-2. **`git merge upstream/main`**, resolve in this order (cheap+universal first,
+2. **Check out the integration branch, then `git merge upstream/main`**
+   (direction fixed by the operator: upstream flows INTO our branch — our
+   branch moves and carries the merge commit; `upstream/main` is never
+   modified). Resolve in this order (cheap+universal first,
    so later resolutions see a stable base):
    a. `vllm/envs.py` + `vllm/config/*` (additive on both sides; ~15 min);
    b. `vllm/models/deepseek_v41/*` (take upstream, re-apply the 7 campaign deltas);
@@ -176,6 +202,32 @@ Effort estimate: the 53-file surface is bounded; steps 2a–2b are hours, 2c–2
 the bulk (days, semantic not textual), step 4 is one GPU window per gate. A clean
 B is **tractable**; a *fast* B is not. UNVERIFIED: exact conflict hunk sizes
 (merge-tree lists files, not hunks).
+
+### 1.5 Merge direction — measured, and why it does not change the plan
+
+Operator decision (2026-12-09): « merge depuis upstream notre branche » —
+upstream flows into our branch. This is the same direction the plan always
+proposed (§0 states it explicitly now). Measured facts so a future reader is
+not confused by "merge upstream" phrasing:
+
+- merge-base = `fe4df3df0e` (2026-10-12), a strict ancestor of `upstream/main`
+  (`git merge-base --is-ancestor` rc=0); upstream/main is **4329 commits ahead,
+  0 merge commits** (fully linear merge-queue history).
+- `git merge-tree --write-tree 3b6e3adde6 upstream/main` and the reverse order
+  produce **different tree OIDs**, but `git diff` between the two trees is
+  **exactly symmetric: 47 files, 1083 insertions / 1083 deletions** (re-measured
+  on this branch 2026-12-09; representative files: `deepseek_v41/engram.py`,
+  `vllm/v1/attention/*`, `benchmarks/kernels/benchmark_moe.py`,
+  `tests/kernels/mhc/*`).
+- This is **not a resolution disagreement**: it is the `--write-tree` artifact
+  where the FIRST parent is "ours", so cleanly-auto-merged files that BOTH
+  sides touched get their ours/theirs labels reversed by direction.
+  **Resolved content is identical either way.**
+- What direction DOES decide: (a) which branch moves and carries the merge
+  commit (ours — the campaign-derived branch), and (b) the ours-vs-theirs
+  framing while resolving the 53 conflicts ("ours" = campaign side,
+  "theirs" = upstream). The conflict count and the area-by-area plan are
+  unchanged.
 
 ---
 
@@ -278,7 +330,8 @@ to keep on the prep branch and documents the minimum path.
 
 ## 4. Open items for the operator's decision
 
-1. **B mechanism**: merge-upstream (recommended, §1.3) vs cluster-squash linear
+1. **B mechanism**: merge upstream INTO our branch (recommended and operator-
+   accepted direction, §0/§1.3/§1.5) vs cluster-squash linear
    (B′) vs literal rebase (not recommended — §1.3 numbers).
 2. **Go/no-go on B execution** — the plan in §1.4 is ready; step 0 cuts a fresh
    integration branch, the campaign base is never mutated.
