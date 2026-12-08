@@ -136,10 +136,15 @@ def reference_w4a8(
         token, j = divmod(t, TOPK)
         e = int(topk_ids[token, j])
         xrow = xq[token].to(torch.float32) * xs[token, 0]
-        # physical rows: gate j at 2j, up j at 2j+1
-        gate_v = xrow @ w13[e, 2 * j].to(torch.float32)
-        up_v = xrow @ w13[e, 2 * j + 1].to(torch.float32)
-        y = torch.nn.functional.silu(gate_v) * up_v
+        # gemm1: ALL 2I columns of expert e for this token's quantized row.
+        # (An earlier version dotted xrow with a single physical row — a
+        # scalar, one gate/up pair instead of the I pairs — and shape-errored
+        # at the reshape below; found by the session-8 bisect.)
+        c1 = w13[e].to(torch.float32) @ xrow  # [2I]
+        # physical rows interleaved: gate j at row 2j, up j at 2j+1
+        gate = c1[0::2]
+        up = c1[1::2]
+        y = torch.nn.functional.silu(gate) * up  # [I]
         # int8 intermediate, per-32-column-group symmetric + fp32 scales
         y32 = y.reshape(IM // 32, 32)
         yamax = y32.abs().amax(dim=-1, keepdim=True)
@@ -173,9 +178,12 @@ def reference_w4a16(
     for t in range(m * TOPK):
         token, j = divmod(t, TOPK)
         e = int(topk_ids[token, j])
-        gate_v = xb[token] @ w13[e, 2 * j].to(torch.float32)
-        up_v = xb[token] @ w13[e, 2 * j + 1].to(torch.float32)
-        y = torch.nn.functional.silu(gate_v) * up_v
+        # gemm1 over ALL 2I columns (see reference_w4a8 for the earlier
+        # scalar-dot bug this replaces).
+        c1 = w13[e].to(torch.float32) @ xb[token]  # [2I]
+        gate = c1[0::2]
+        up = c1[1::2]
+        y = torch.nn.functional.silu(gate) * up  # [I], no intermediate quant
         acc = y @ w2d[e].to(torch.float32).T  # contraction over I (see above)
         out[token] += topk_weights[token, j] * acc
     return out.to(x.dtype)
