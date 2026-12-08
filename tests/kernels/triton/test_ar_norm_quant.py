@@ -96,8 +96,109 @@ from vllm.kernels.triton import ar_norm_quant as k  # noqa: E402
 
 HAS_GPU = torch.cuda.is_available() and torch.cuda.device_count() >= 1
 HAS_2GPU = torch.cuda.is_available() and torch.cuda.device_count() >= 2
+HAS_4GPU = torch.cuda.is_available() and torch.cuda.device_count() >= 4
 needs_gpu = pytest.mark.skipif(not HAS_GPU, reason="needs a GPU")
 needs_2gpu = pytest.mark.skipif(not HAS_2GPU, reason="needs 2 GPUs")
+needs_4gpu = pytest.mark.skipif(not HAS_4GPU, reason="needs 4 GPUs")
+
+
+# ---------------------------------------------------------------------------
+# 0. ring sizing (CPU): the buffer must be dimensioned for the PEERS
+# ---------------------------------------------------------------------------
+class TestRingGeometry:
+    """TP=4 has three peers reading the same slot, so the staging buffer is
+    ``peers`` slots deep and the flags are one publish cell per ``(slot, row)``
+    plus one counter cell per row. A mono-slot sizing (``rows * hidden * 2``)
+    passes TP=2 and silently overwrites at TP=4 -- so the assertion is on the
+    PEER-DEPENDENT growth, not on a constant."""
+
+    def test_tp2_is_the_mono_slot_observed_on_2026_10_22(self):
+        data_bytes, flag_bytes = k.ring_geometry(256, 2048, 1)
+        assert data_bytes == 256 * 2048 * 2  # 1 MiB/rank, unchanged
+        assert flag_bytes == 2 * 256 * k.FLAG_STRIDE_BYTES
+
+    def test_tp4_sizes_for_three_peers(self):
+        rows, hidden = k.MAX_ROWS, 5120  # the DSV4.1 decode row bound
+        data_bytes, flag_bytes = k.ring_geometry(rows, hidden, 3)
+        # three calls of my own rows, not one: the ring is the slack
+        assert data_bytes == 3 * rows * hidden * 2
+        assert flag_bytes == 4 * rows * k.FLAG_STRIDE_BYTES
+        # and it is exactly 3x the mono-slot data buffer: the discriminator
+        mono, mono_flags = k.ring_geometry(rows, hidden, 1)
+        assert data_bytes == 3 * mono
+        assert flag_bytes == mono_flags + 2 * rows * k.FLAG_STRIDE_BYTES
+
+    @pytest.mark.parametrize("peers", [0, -1, 4, 7])
+    def test_depth_outside_the_ring_ceiling_is_refused(self, peers):
+        # TP=8 -> 7 peers spans two hives: the kernel must decline, never
+        # allocate a buffer it cannot index
+        with pytest.raises(ValueError, match="outside 1\\.\\.3"):
+            k.ring_geometry(32, 2048, peers)
+
+    def test_ceiling_matches_the_covered_world_sizes(self):
+        assert k.PEERS_MAX == 3  # TP=2 (1 peer) and TP=4 (3 peers)
+
+
+# ---------------------------------------------------------------------------
+# 0b. the activation gate: sized by the TP group, not the GLOBAL world
+# ---------------------------------------------------------------------------
+class TestReadinessShape:
+    """TP=4 x DP=2 is a world of 8 whose comm is a TP group of 4. The old
+    ``world_size != 2`` test refused exactly the layout the ring was widened
+    for (measured 2026-12-03: it is why the kernel never ran there)."""
+
+    @staticmethod
+    def _fake_tp(world_size: int):
+        class FakeGroup:
+            pass
+
+        return type(
+            "Tp", (), {"world_size": world_size, "cpu_group": FakeGroup()}
+        )()
+
+    @staticmethod
+    def _install(monkeypatch, world: int, tp_world: int, c_ops_ok: bool = True):
+        import vllm.kernels.triton.ar_norm_quant as kk
+
+        monkeypatch.setattr(
+            kk.torch.distributed, "get_world_size", lambda group=None: world
+        )
+        monkeypatch.setattr(
+            kk, "get_tp_group", lambda: TestReadinessShape._fake_tp(tp_world)
+        )
+        monkeypatch.setattr(
+            kk,
+            "_c_ops_available",
+            lambda: (True, "") if c_ops_ok else (False, "no _C"),
+        )
+        return kk
+
+    def test_tp4_dp2_world8_is_ready(self, monkeypatch):
+        kk = self._install(monkeypatch, world=8, tp_world=4)
+        ready, why, group = kk._local_readiness()
+        assert ready is True and why == "ready" and group is not None
+
+    def test_tp2_dp1_is_still_ready(self, monkeypatch):
+        kk = self._install(monkeypatch, world=2, tp_world=2)
+        ready, _, group = kk._local_readiness()
+        assert ready is True and group is not None
+
+    @pytest.mark.parametrize("tp_world", [1, 8])
+    def test_tp_outside_the_ring_is_refused_locally(self, monkeypatch, tp_world):
+        kk = self._install(monkeypatch, world=tp_world, tp_world=tp_world)
+        ready, why, group = kk._local_readiness()
+        assert ready is False and group is None
+        assert "tp world_size" in why
+
+    def test_world_not_a_multiple_of_tp_is_refused(self, monkeypatch):
+        kk = self._install(monkeypatch, world=6, tp_world=4)
+        ready, why, group = kk._local_readiness()
+        assert ready is False and group is None and "multiple" in why
+
+    def test_missing_c_ops_falls_back(self, monkeypatch):
+        kk = self._install(monkeypatch, world=8, tp_world=4, c_ops_ok=False)
+        ready, why, _ = kk._local_readiness()
+        assert ready is False and "no _C" in why
 
 
 # ---------------------------------------------------------------------------
@@ -161,7 +262,7 @@ class TestGfx90aCodegen:
 
         for ptr_ty in ("i64", "i32"):
             # "i32" is what the JIT really infers for Python int args that
-            # fit (the PEER=0 dummies are 0): tt.int_to_ptr rejects i32 unless
+            # fit (the NP=0 dummies are 0): tt.int_to_ptr rejects i32 unless
             # the kernel promotes to i64 itself (regression for the 2026-10-22
             # aragorn failure: "operand #0 must be 64-bit signless integer").
             sig = {
@@ -172,24 +273,31 @@ class TestGfx90aCodegen:
                 "scale_ptr": "*fp32",
                 "normed_ptr": "*bf16",
                 "slot_ptr": ptr_ty,
-                "peer_ptr": ptr_ty,
+                "peer0_ptr": ptr_ty,
+                "peer1_ptr": ptr_ty,
+                "peer2_ptr": ptr_ty,
                 "flag_ptr": ptr_ty,
-                "peer_flag_ptr": ptr_ty,
+                "pflag0_ptr": ptr_ty,
+                "pflag1_ptr": ptr_ty,
+                "pflag2_ptr": ptr_ty,
                 "eps": "fp32",
                 "stride_x": "i32",
                 "stride_res": "i32",
                 "stride_out": "i32",
                 "stride_normed": "i32",
-                "stride_slot": "i32",
+                "stride_ring": "i32",
+                "stride_flags": "i32",
             }
-            for peer in (0, 1):
+            # NP is the number of TP peers: 0 = norm+quant only, 1 = TP=2,
+            # 3 = TP=4 (the arm this ring was widened for)
+            for np in (0, 1, 3):
                 src = ASTSource(
                     fn=k._norm_quant_int8_kernel,
                     signature=sig,
                     constexprs={
                         "H": 2048,
                         "BLOCK_H": 2048,
-                        "PEER": peer,
+                        "NP": np,
                         "FLAG_STRIDE": 32,
                     },
                 )
@@ -201,9 +309,12 @@ class TestGfx90aCodegen:
                 assert len(asm) > 1000
                 # the contract's rounding primitive: rint -> v_rndne_f32
                 assert "v_rndne_f32" in asm
-                if peer:
-                    # the barrier primitives must survive lowering
+                if np:
+                    # the barrier primitives must survive lowering: the
+                    # publish/claim xchg + the acquire spins. NP=3 issues
+                    # three spins, so the count must grow with the peer set.
                     assert "global_atomic" in asm
+                    assert asm.count("global_atomic") >= np
 
 
 # ---------------------------------------------------------------------------
@@ -321,9 +432,14 @@ class TestKernelExecution:
         assert torch.equal(out2.cpu(), q_ref.cpu())
 
 
-def _two_rank_worker(rank, world, port, outdir):
+def _multi_rank_worker(rank, world, port, outdir, calls=3):
     """Module-level so spawn can pickle it (a nested closure cannot be
     pickled -- measured 2026-10-22 in the gpu-test session).
+
+    ``world`` ranks, ``calls`` CONSECUTIVE calls: more than one call is what
+    exercises the publish ring (``slot = seq % peers``), so a mono-slot buffer
+    answering at TP=4 has nowhere to hide -- call 2 would read call 1's data
+    or hang on a sequence that no longer matches.
 
     Results are written as FILES, not sent through a multiprocessing Queue:
     torch's queue reductions share storages via file descriptors and the
@@ -339,50 +455,107 @@ def _two_rank_worker(rank, world, port, outdir):
     dev = f"cuda:{rank}"
     rows, hidden = 32, 2048
     torch.manual_seed(7)
-    # SAME weight and residual on both ranks, different x shards
+    # SAME weight and starting residual on every rank, different x shards
     w = torch.randn(hidden, device=dev).to(torch.float32)
     res = torch.randn(rows, hidden, device=dev).to(torch.bfloat16)
-    res_orig = res.clone()  # the op mutates res in place: keep the original
-    torch.manual_seed(100 + rank)
-    x = torch.randn(rows, hidden, device=dev).to(torch.bfloat16)
+    xs = []
+    for call in range(calls):
+        torch.manual_seed(100 + 10 * call + rank)
+        xs.append(torch.randn(rows, hidden, device=dev).to(torch.bfloat16))
     comm = k.ArNormQuantComm(dist.group.WORLD, k.MAX_ROWS, hidden)
-    result = torch.empty((rows, hidden), dtype=torch.int8, device=dev)
-    scale = torch.empty((rows, 1), dtype=torch.float32, device=dev)
+    payload = {
+        "rank": rank,
+        "world": world,
+        "calls": calls,
+        "w": w.cpu(),
+        "x": [x.cpu() for x in xs],
+        "res_pre": [],
+        "result": [],
+        "scale": [],
+        "res": [],
+        "peers": comm.peers,
+        "data_bytes": comm.data_bytes,
+        "flag_bytes": comm.flag_bytes,
+    }
     k._decision = {"enabled": True, "reason": "test", "comm": comm}
     try:
-        k._ar_norm_quant_int8_impl(result, x, w, scale, 1e-6, res)
+        for call in range(calls):
+            # the op mutates res in place: keep the pre-call state, that is
+            # what the reference must consume
+            payload["res_pre"].append(res.cpu())
+            result = torch.empty((rows, hidden), dtype=torch.int8, device=dev)
+            scale = torch.empty((rows, 1), dtype=torch.float32, device=dev)
+            k._ar_norm_quant_int8_impl(result, xs[call], w, scale, 1e-6, res)
+            torch.cuda.synchronize()
+            payload["result"].append(result.cpu())
+            payload["scale"].append(scale.cpu())
+            payload["res"].append(res.cpu())
     finally:
         k._decision = None
-    torch.cuda.synchronize()
-    torch.save(
-        {
-            "rank": rank,
-            "result": result.cpu(),
-            "scale": scale.cpu(),
-            "res": res.cpu(),
-            "res_orig": res_orig.cpu(),
-            "x": x.cpu(),
-            "w": w.cpu(),
-        },
-        f"{outdir}/rank{rank}.pt",
-    )
+    torch.save(payload, f"{outdir}/rank{rank}.pt")
     dist.destroy_process_group()
 
 
-@needs_2gpu
-class TestTwoRankOneShot:
-    """The 3-way barrier + peer-load data path, end to end, on 2 ranks.
+def _check_one_shot(got: dict[int, dict], world: int, calls: int) -> None:
+    """The peer-sum contract, rank by rank and call by call."""
+    w0 = got[0]["w"]
+    assert got[0]["peers"] == world - 1
+    for call in range(calls):
+        xs = {r: got[r]["x"][call] for r in range(world)}
+        res_pre = got[0]["res_pre"][call]
+        # every rank must agree on the residual: a disagreement there means
+        # the all-reduce itself differed (class-3 would show the same way)
+        for r in range(1, world):
+            assert torch.equal(got[r]["res_pre"][call], res_pre), (
+                f"call {call}: ranks disagree on the pre-call residual"
+            )
+        for rank in range(world):
+            peers = [xs[q] for q in range(world) if q != rank]
+            q_ref, scale_ref, res_ref = k.reference_norm_quant_int8(
+                xs[rank], res_pre, w0, 1e-6, peers=peers
+            )
+            result = got[rank]["result"][call]
+            scale = got[rank]["scale"][call]
+            res_out = got[rank]["res"][call]
+            assert torch.equal(scale, scale_ref), (
+                f"call {call} rank {rank}: scale mismatch"
+            )
+            assert torch.equal(res_out, res_ref), (
+                f"call {call} rank {rank}: res mismatch"
+            )
+            flips = (result.int() - q_ref.int()).abs()
+            assert (flips <= 1).all(), (
+                f"call {call} rank {rank}: q off by >1 LSB"
+            )
+            print(
+                f"call {call} rank {rank}: q +/-1 LSB flips: "
+                f"{int((flips > 0).sum())}/{flips.numel()}"
+            )
+        # every rank must have the SAME outputs (the AR sums all shards)
+        for r in range(1, world):
+            assert torch.equal(
+                got[0]["result"][call], got[r]["result"][call]
+            ), f"call {call}: ranks disagree on quant"
+            assert torch.equal(
+                got[0]["scale"][call], got[r]["scale"][call]
+            ), f"call {call}: ranks disagree on scale"
+
+
+class _OneShotBase:
+    """The 3-way barrier + peer-load data path, end to end, on ``world`` ranks.
 
     Opt-in (env ``AR_NORM_QUANT_2GPU_TEST=1``) because it needs an XGMI (or
-    otherwise peer-atomic-capable) pair: on a PCIe pair the MI200/XGMI
+    otherwise peer-atomic-capable) group: on a PCIe set the MI200/XGMI
     integer-atomic guarantee does not hold and the test would spin forever.
+
+    TP=4 (world 4) is exactly one hive on this machine -- every pair one XGMI
+    hop -- which is the arm the ring was widened for.
     """
 
-    @pytest.mark.skipif(
-        os.environ.get("AR_NORM_QUANT_2GPU_TEST") != "1",
-        reason="set AR_NORM_QUANT_2GPU_TEST=1 on an XGMI pair",
-    )
-    def test_ar_norm_quant_two_ranks(self):
+    WORLD = 2
+    PORT = 29517
+
+    def _run(self) -> None:
         import torch.multiprocessing as mp
 
         try:
@@ -392,52 +565,59 @@ class TestTwoRankOneShot:
                 pytest.skip("vllm._C lacks the shared-buffer IPC ops")
         except Exception as exc:  # noqa: BLE001
             pytest.skip(f"vllm._custom_ops unavailable: {exc}")
+        world, calls = self.WORLD, 3
         ctx = mp.get_context("spawn")
-        outdir = os.environ.get("AR_NORM_QUANT_TEST_OUT", "/tmp/ar-v2-2rank")
+        outdir = os.environ.get(
+            "AR_NORM_QUANT_TEST_OUT", f"/tmp/ar-v2-{world}rank"
+        )
         os.makedirs(outdir, exist_ok=True)
         procs = [
-            ctx.Process(target=_two_rank_worker, args=(r, 2, 29517, outdir))
-            for r in (0, 1)
+            ctx.Process(
+                target=_multi_rank_worker,
+                args=(r, world, self.PORT, outdir, calls),
+            )
+            for r in range(world)
         ]
         for p in procs:
             p.start()
         for p in procs:
-            p.join(timeout=300)
+            p.join(timeout=600)
         assert all(not p.is_alive() for p in procs), "worker did not terminate"
         assert all(p.exitcode == 0 for p in procs), (
             f"worker exit codes: {[p.exitcode for p in procs]}"
         )
-        got = {}
-        for r in (0, 1):
-            got[r] = torch.load(f"{outdir}/rank{r}.pt", weights_only=False)
+        got = {r: torch.load(f"{outdir}/rank{r}.pt", weights_only=False)
+               for r in range(world)}
+        _check_one_shot(got, world, calls)
 
-        x0, res0, w0 = got[0]["x"], got[0]["res_orig"], got[0]["w"]
-        for rank in (0, 1):
-            x_self = got[rank]["x"]
-            x_peer = got[1 - rank]["x"]
-            q_ref, scale_ref, res_ref = k.reference_norm_quant_int8(
-                x_self, res0, w0, 1e-6, peer=x_peer
-            )
-            result, scale, res_out = (
-                got[rank]["result"],
-                got[rank]["scale"],
-                got[rank]["res"],
-            )
-            assert torch.equal(scale, scale_ref), f"rank {rank}: scale mismatch"
-            assert torch.equal(res_out, res_ref), f"rank {rank}: res mismatch"
-            flips = (result.int() - q_ref.int()).abs()
-            assert (flips <= 1).all(), f"rank {rank}: q off by >1 LSB"
-            print(
-                f"rank {rank}: q +/-1 LSB flips: "
-                f"{int((flips > 0).sum())}/{flips.numel()}"
-            )
-        # both ranks must have the SAME outputs (the AR sums both shards)
-        assert torch.equal(got[0]["result"], got[1]["result"]), (
-            "ranks disagree on quant"
-        )
-        assert torch.equal(got[0]["scale"], got[1]["scale"]), (
-            "ranks disagree on scale"
-        )
+
+@needs_2gpu
+class TestTwoRankOneShot(_OneShotBase):
+    WORLD = 2
+
+    @pytest.mark.skipif(
+        os.environ.get("AR_NORM_QUANT_2GPU_TEST") != "1",
+        reason="set AR_NORM_QUANT_2GPU_TEST=1 on an XGMI pair",
+    )
+    def test_ar_norm_quant_two_ranks(self):
+        self._run()
+
+
+@needs_4gpu
+class TestFourRankOneShot(_OneShotBase):
+    """TP=4: three peers read the same slot, so this is the arm where the
+    ring matters. Distinct port from the 2-rank class so the two cannot
+    collide in one CI run."""
+
+    WORLD = 4
+    PORT = 29519
+
+    @pytest.mark.skipif(
+        os.environ.get("AR_NORM_QUANT_4GPU_TEST") != "1",
+        reason="set AR_NORM_QUANT_4GPU_TEST=1 on one XGMI hive (4 ranks)",
+    )
+    def test_ar_norm_quant_four_ranks(self):
+        self._run()
 
 
 # ---------------------------------------------------------------------------

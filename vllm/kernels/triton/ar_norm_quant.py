@@ -45,6 +45,19 @@ integers: MI200 Infinity Fabric has NO FP32 atomic add (silent NOP). The
 sequence number is derived IN-KERNEL from the persistent flag slot, never
 passed as an argument -- a baked scalar would be captured in the CUDA graph
 and replay #2+ would sail through the barrier on a stale sequence.
+
+Rank count (TP=2 and TP=4, one hive each): the staging buffer is a RING of
+``peers = world_size - 1`` slots per rank, indexed by ``seq % peers``, with
+one publish flag per ``(slot, row)``. At TP=2 that is one slot -- byte for
+byte the mono-slot behaviour measured on 2026-10-22 -- and at TP=4 it is three
+slots, so a peer up to two calls behind still finds ITS slot intact instead
+of reading the next call's data. The ring is a BOUND, not a proof: a peer
+exactly ``peers`` calls behind lands on the same slot carrying ``seq -/+ peers``
+and the ``!=`` spin hangs it loudly rather than letting it read silently wrong
+data. Reporting the C++ ``barrier_at_end`` (WAIT B) into this kernel would
+close the window entirely, but it costs a full second cross-rank round -- the
+same barrier latency the kernel exists to remove -- so it is deliberately NOT
+done (see ``PEERS_MAX``).
 """
 
 import threading
@@ -73,8 +86,9 @@ except ImportError:  # pragma: no cover - non-ROCm toolchains
 # (kMaxBlocks=80); the real decode universe of this deployment is bounded by
 # max_num_seqs (128) and by the captured decode graphs (cudagraph_capture_sizes
 # ends at 256), while prefill/mixed chunks run up to max_num_batched_tokens
-# (4096). Sizing the comm buffers for 256 rows (1 MiB/rank) covers EVERY
-# captured decode graph with the fused kernel and leaves only prefill-scale
+# (4096). Sizing the comm buffers for 256 rows covers EVERY captured decode
+# graph with the fused kernel (peers x 256 x hidden x 2 bytes per rank: 1 MiB
+# at TP=2, 7,5 MiB at TP=4 for hidden=5120) and leaves only prefill-scale
 # calls on the exact-chain fallback. At 80, the fallback would have taken
 # c96..c256 decode -- and the eager fallback chain costs ~7 extra launches per
 # site vs the compiled baseline (measured cost model, 2026-10-22).
@@ -100,7 +114,80 @@ FLAG_STRIDE_BYTES = 128
 cache line -- the 2026-10-22 probe's data-then-flag anomaly tracked a
 req/ack/data set sharing 16-byte allocation granularity)."""
 
+PEERS_MAX = 3
+"""Ring depth ceiling: ``peers = world_size - 1``.
+
+TP=2 -> 1 peer, one ring slot: the mono-slot behaviour measured on 2026-10-22,
+unchanged byte for byte. TP=4 -> 3 peers, three ring slots. TP=4 is EXACTLY
+one hive on this machine -- every pair one XGMI hop at 81 GB/s, no cross-hive
+-- which is what makes the widening sensible at all; TP=8 spans two hives and
+declines in ``_local_readiness`` before a buffer is allocated.
+
+The ring is what bounds the buffer reuse, and the bound is provable from the
+barrier that is already in the kernel:
+
+* skew ``k < peers`` calls: I write slot ``(n + k) % peers``, which is NOT
+  the slot the straggler is about to read, so it finds ITS slot carrying ITS
+  ``seq`` and proceeds -- correct, and it never waits;
+* skew ``k = peers`` (the ring turned under the reader): the slot it reads now
+  carries ``seq -/+ peers``, which is not its ``seq``, so the existing
+  ``while v != seq`` spin HANGS it loudly. Reading another call's data --
+  silent corruption -- is exactly what ``!=`` (rather than the spec's ``<``)
+  forbids, and the rotation is what keeps that check reachable instead of
+  letting it be satisfied one call too late.
+
+Reporting WAIT B (``barrier_at_end``, ``csrc/custom_all_reduce.cuh:96``) into
+this kernel would close the window outright and is deliberately NOT done: it
+costs a second full cross-rank round -- the same barrier latency (~25-57
+us/appel, the dominant term of the 60,0 us the kernel exists to remove) --
+on top of the arrival barrier already paid. Doubling the per-call cost to
+protect a 1,0-3,4 ms/pas ceiling costs more than the ceiling. The ring costs
+ONE local store and ONE modulo per row and keeps the whole budget; its price
+is a bounded window (peers - 1 calls) instead of a proof."""
+
 _NUM_WARPS = 8
+
+
+@triton.jit
+def _ar_row(
+    x_ptr,
+    peer0_p,
+    peer1_p,
+    peer2_p,
+    row,
+    stride_x,
+    slot_off,
+    offs,
+    m,
+    NP: tl.constexpr,
+):
+    """``x_f`` of one block of one row: the all-reduce half of the contract.
+
+    NP == 0 returns ``x`` itself (no AR at all). NP >= 1 sums my block and the
+    NP peer blocks in fp32 and rounds ONCE to bf16, the executed baseline's
+    ``bf16(all_reduce(x))``: the fp32 accumulation order (self, then peers in
+    index order) is the class-3 divergence against NCCL's own tree order
+    (~1e-7), the only place this kernel may differ.
+    """
+    if NP:
+        acc = tl.load(
+            x_ptr + row * stride_x + offs, mask=m, other=0.0
+        ).to(tl.float32)
+        acc += tl.load(peer0_p + slot_off + offs, mask=m, other=0.0).to(
+            tl.float32
+        )
+        if NP > 1:
+            acc += tl.load(peer1_p + slot_off + offs, mask=m, other=0.0).to(
+                tl.float32
+            )
+        if NP > 2:
+            acc += tl.load(peer2_p + slot_off + offs, mask=m, other=0.0).to(
+                tl.float32
+            )
+        out = acc.to(tl.bfloat16)
+    else:
+        out = tl.load(x_ptr + row * stride_x + offs, mask=m, other=0.0)
+    return out
 
 
 @triton.jit
@@ -112,80 +199,130 @@ def _norm_quant_int8_kernel(
     scale_ptr,
     normed_ptr,
     slot_ptr,
-    peer_ptr,
+    peer0_ptr,
+    peer1_ptr,
+    peer2_ptr,
     flag_ptr,
-    peer_flag_ptr,
+    pflag0_ptr,
+    pflag1_ptr,
+    pflag2_ptr,
     eps,
     stride_x,
     stride_res,
     stride_out,
     stride_normed,
-    stride_slot,
+    stride_ring,
+    stride_flags,
     H: tl.constexpr,
     BLOCK_H: tl.constexpr,
-    PEER: tl.constexpr,
+    NP: tl.constexpr,
     FLAG_STRIDE: tl.constexpr,
 ):
     """One program per row; the full row is reduced inside the program.
 
-    PEER=1 adds the publish + barrier + peer-sum phases (3-way); PEER=0 takes
-    ``x`` itself as ``x_f`` (norm+quant only). Both share one numeric chain.
+    ``NP`` = number of TP peers (1 at TP=2, 3 at TP=4): adds the publish +
+    barrier + peer-sum phases (3-way). NP == 0 takes ``x`` itself as ``x_f``
+    (norm+quant only). Both share one numeric chain.
+
+    The publish ring has ``NP`` slots per rank, ``slot = seq % NP``, the same
+    on every rank of the group (they are in the same call). The publish flags
+    are per ``(slot, row)``, so a peer that is k < NP calls behind still finds
+    ITS slot with ITS ``seq`` and proceeds; a peer exactly NP calls behind
+    lands on a flag carrying ``seq -/+ NP`` and the ``!=`` spin hangs it loudly
+    instead of letting it read another call's data. That is the reuse bound --
+    see ``PEERS_MAX`` for why it is a ring and not a reported WAIT B.
     """
     row = tl.program_id(0)
 
     # int64 scalar args -> pointers (the peer buffers arrive as raw addresses
     # opened from hipIpc handles; the 2026-10-22 probe proved this exact cast
-    # form on gfx90a). All zero when PEER=0, never dereferenced there.
+    # form on gfx90a). All zero when NP=0, never dereferenced there.
     # The explicit promotion to i64 is load-bearing: the Triton JIT infers a
-    # Python int argument as i32 when it fits (the PEER=0 dummies are 0), and
+    # Python int argument as i32 when it fits (the NP=0 dummies are 0), and
     # tt.int_to_ptr REJECTS an i32 operand (measured 2026-10-22 on aragorn:
     # "'tt.int_to_ptr' op operand #0 must be 64-bit signless integer").
     slot_p = tl.cast(slot_ptr.to(tl.int64), tl.pointer_type(tl.bfloat16))
-    peer_p = tl.cast(peer_ptr.to(tl.int64), tl.pointer_type(tl.bfloat16))
     flag_p = tl.cast(flag_ptr.to(tl.int64), tl.pointer_type(tl.int32))
-    pflag_p = tl.cast(peer_flag_ptr.to(tl.int64), tl.pointer_type(tl.int32))
+    peer0_p = tl.cast(peer0_ptr.to(tl.int64), tl.pointer_type(tl.bfloat16))
+    peer1_p = tl.cast(peer1_ptr.to(tl.int64), tl.pointer_type(tl.bfloat16))
+    peer2_p = tl.cast(peer2_ptr.to(tl.int64), tl.pointer_type(tl.bfloat16))
+    pflag0_p = tl.cast(pflag0_ptr.to(tl.int64), tl.pointer_type(tl.int32))
+    pflag1_p = tl.cast(pflag1_ptr.to(tl.int64), tl.pointer_type(tl.int32))
+    pflag2_p = tl.cast(pflag2_ptr.to(tl.int64), tl.pointer_type(tl.int32))
 
-    # ---- phase 0 (PEER): publish my row, then release my flag, then wait
-    # for the peer's flag. Order is load-bearing: data stores strictly before
-    # the release xchg (release/acquire pair gives the peer the data).
-    if PEER:
+    # where this row sits inside one ring slot (the slots are stride_ring
+    # apart, the rows H apart inside a slot)
+    slot_off = row * H
+    if NP:
+        # ---- phase 0 (NP): publish my row into MY ring slot, release my
+        # per-(slot,row) flag, then wait on EVERY peer's flag for that same
+        # slot and sequence. Order is load-bearing: data stores strictly
+        # before the release xchg (release/acquire pair gives the peers the
+        # data).
+        f_off = row * FLAG_STRIDE  # my monotone counter cell, one per row
+        cur = tl.atomic_add(flag_p + f_off, 0, sem="acquire", scope="sys")
+        seq = cur + 1
+        slot = seq % NP
+        slot_off = slot * stride_ring + row * H
+        # publish cells start after the counter cells: one per (slot, row)
+        pub_off = (stride_flags + slot * stride_flags + row) * FLAG_STRIDE
         for base in range(0, H, BLOCK_H):
             offs = base + tl.arange(0, BLOCK_H)
             m = offs < H
             xv = tl.load(x_ptr + row * stride_x + offs, mask=m, other=0.0)
-            tl.store(slot_p + row * stride_slot + offs, xv, mask=m)
-        f_off = row * FLAG_STRIDE
-        # sequence derived from MY persistent flag slot, in-kernel (graph-safe)
-        cur = tl.atomic_add(flag_p + f_off, 0, sem="acquire", scope="sys")
-        seq = cur + 1
-        tl.atomic_xchg(flag_p + f_off, seq, sem="release", scope="sys")
-        # spin on the PEER's flag with an atomic RMW: effects-bearing, so
-        # neither Triton's LICM nor LLVM may hoist it out of the loop.
-        # `!= seq` (fail loud) rather than the spec's `< seq` (fail silent):
-        # if the peer were ever a full call ahead on this row's monotone
-        # counter (its next-call xchg lands between my xchg and my first
-        # spin read -- a microsecond-scale window needing my wave to be
-        # descheduled for the peer's whole next kernel), `!=` hangs both
-        # ranks while `<` would silently read the NEXT call's slot data.
-        # Hang beats silent corruption here (the spec's own doctrine); the
-        # window is documented in REPORT section 3 note 9.
-        v = tl.atomic_add(pflag_p + f_off, 0, sem="acquire", scope="sys")
+            tl.store(slot_p + slot_off + offs, xv, mask=m)
+        tl.atomic_xchg(flag_p + pub_off, seq, sem="release", scope="sys")
+        # spin on a peer's flag with an atomic RMW: effects-bearing, so neither
+        # Triton's LICM nor LLVM may hoist it out of the loop.
+        # `!= seq` (fail loud) rather than the spec's `< seq` (fail silent): a
+        # peer ahead by a multiple of NP maps onto this same slot carrying a
+        # different sequence, and `!=` then hangs both ranks while `<` would
+        # silently read that other call's data. Hang beats silent corruption
+        # here (the spec's own doctrine); the ring is what bounds the window,
+        # and the three waits are issued one after the other -- the peers
+        # publish concurrently, so only the first one can actually wait.
+        v = tl.atomic_add(pflag0_p + pub_off, 0, sem="acquire", scope="sys")
         while v != seq:
             v = tl.atomic_add(
-                pflag_p + f_off, 0, sem="acquire", scope="sys"
+                pflag0_p + pub_off, 0, sem="acquire", scope="sys"
             )
+        if NP > 1:
+            v = tl.atomic_add(
+                pflag1_p + pub_off, 0, sem="acquire", scope="sys"
+            )
+            while v != seq:
+                v = tl.atomic_add(
+                    pflag1_p + pub_off, 0, sem="acquire", scope="sys"
+                )
+        if NP > 2:
+            v = tl.atomic_add(
+                pflag2_p + pub_off, 0, sem="acquire", scope="sys"
+            )
+            while v != seq:
+                v = tl.atomic_add(
+                    pflag2_p + pub_off, 0, sem="acquire", scope="sys"
+                )
+        # commit my monotone counter LAST: only I read it, and the next launch
+        # sees it through kernel completion, not through a fence.
+        tl.store(flag_p + f_off, seq)
 
     # ---- phase 1: residual add (fp32, unrounded) + variance accumulator
     var_acc = 0.0
     for base in range(0, H, BLOCK_H):
         offs = base + tl.arange(0, BLOCK_H)
         m = offs < H
-        if PEER:
-            a = tl.load(x_ptr + row * stride_x + offs, mask=m, other=0.0)
-            b = tl.load(peer_p + row * stride_slot + offs, mask=m, other=0.0)
-            xf = (a.to(tl.float32) + b.to(tl.float32)).to(tl.bfloat16)
-        else:
-            xf = tl.load(x_ptr + row * stride_x + offs, mask=m, other=0.0)
+        xf = _ar_row(
+            x_ptr,
+            peer0_p,
+            peer1_p,
+            peer2_p,
+            row,
+            stride_x,
+            slot_off,
+            offs,
+            m,
+            NP,
+        )
         rs = tl.load(res_ptr + row * stride_res + offs, mask=m, other=0.0)
         s = xf.to(tl.float32) + rs.to(tl.float32)
         var_acc += tl.sum(s * s)
@@ -199,12 +336,18 @@ def _norm_quant_int8_kernel(
     for base in range(0, H, BLOCK_H):
         offs = base + tl.arange(0, BLOCK_H)
         m = offs < H
-        if PEER:
-            a = tl.load(x_ptr + row * stride_x + offs, mask=m, other=0.0)
-            b = tl.load(peer_p + row * stride_slot + offs, mask=m, other=0.0)
-            xf = (a.to(tl.float32) + b.to(tl.float32)).to(tl.bfloat16)
-        else:
-            xf = tl.load(x_ptr + row * stride_x + offs, mask=m, other=0.0)
+        xf = _ar_row(
+            x_ptr,
+            peer0_p,
+            peer1_p,
+            peer2_p,
+            row,
+            stride_x,
+            slot_off,
+            offs,
+            m,
+            NP,
+        )
         rs = tl.load(res_ptr + row * stride_res + offs, mask=m, other=0.0)
         s = xf.to(tl.float32) + rs.to(tl.float32)
         w = tl.load(weight_ptr + offs, mask=m, other=0.0)
@@ -222,12 +365,18 @@ def _norm_quant_int8_kernel(
     for base in range(0, H, BLOCK_H):
         offs = base + tl.arange(0, BLOCK_H)
         m = offs < H
-        if PEER:
-            a = tl.load(x_ptr + row * stride_x + offs, mask=m, other=0.0)
-            b = tl.load(peer_p + row * stride_slot + offs, mask=m, other=0.0)
-            xf = (a.to(tl.float32) + b.to(tl.float32)).to(tl.bfloat16)
-        else:
-            xf = tl.load(x_ptr + row * stride_x + offs, mask=m, other=0.0)
+        xf = _ar_row(
+            x_ptr,
+            peer0_p,
+            peer1_p,
+            peer2_p,
+            row,
+            stride_x,
+            slot_off,
+            offs,
+            m,
+            NP,
+        )
         rs = tl.load(res_ptr + row * stride_res + offs, mask=m, other=0.0)
         s = xf.to(tl.float32) + rs.to(tl.float32)
         w = tl.load(weight_ptr + offs, mask=m, other=0.0)
@@ -261,8 +410,26 @@ def _zero_kernel(ptr, n, BLOCK: tl.constexpr):
 # production all-reduce uses on this cluster -- and hands the raw peer
 # addresses to the kernel as int64 scalars, exactly what the Triton side needs.
 # ---------------------------------------------------------------------------
+def ring_geometry(rows: int, hidden: int, peers: int) -> tuple[int, int]:
+    """``(data_bytes, flag_bytes)`` of a ``peers``-deep publish ring.
+
+    Pure arithmetic, so the sizing is falsifiable with no GPU at all: the data
+    buffer holds ``peers`` calls of MY OWN rows -- every peer reads the slot I
+    write, and the ring is what gives a slow peer ``peers - 1`` calls of slack
+    before my next write to that same slot -- and the flags are one publish
+    cell per ``(slot, row)`` plus one monotone counter cell per row, each
+    ``FLAG_STRIDE_BYTES`` apart so no two cells share a cache line.
+    """
+    if peers < 1 or peers > PEERS_MAX:
+        raise ValueError(
+            f"ring depth {peers} outside 1..{PEERS_MAX} (TP=2 and TP=4 are "
+            f"the covered world sizes)"
+        )
+    return peers * rows * hidden * 2, (1 + peers) * rows * FLAG_STRIDE_BYTES
+
+
 class ArNormQuantComm:
-    """Own + peer symmetric buffers for the one-shot 2-rank AR kernel."""
+    """Own + peer symmetric buffers for the one-shot ``peers``-rank AR kernel."""
 
     def __init__(self, group: Any, rows: int, hidden: int) -> None:
         from vllm.distributed.device_communicators.custom_all_reduce import (
@@ -272,33 +439,49 @@ class ArNormQuantComm:
         self.group = group
         self.rows = rows
         self.hidden = hidden
-        data_bytes = rows * hidden * 2  # bf16
-        flag_bytes = rows * FLAG_STRIDE_BYTES
+        self.world = torch.distributed.get_world_size(group=group)
+        # ring depth == number of peers: TP=2 -> 1, TP=4 -> 3
+        self.peers = self.world - 1
+        self.data_bytes, self.flag_bytes = ring_geometry(
+            rows, hidden, self.peers
+        )
         # registered BEFORE any graph capture; pointers are process-lifetime
         self.data_ptrs = CustomAllreduce.create_shared_buffer(
-            data_bytes, group=group
+            self.data_bytes, group=group
         )
         self.flag_ptrs = CustomAllreduce.create_shared_buffer(
-            flag_bytes, group=group
+            self.flag_bytes, group=group
+        )
+        assert len(self.data_ptrs) == self.world, (
+            f"expected {self.world} data buffers, got {len(self.data_ptrs)}"
+        )
+        assert len(self.flag_ptrs) == self.world, (
+            f"expected {self.world} flag buffers, got {len(self.flag_ptrs)}"
         )
         rank = torch.distributed.get_rank(group=group)
-        peer = 1 - rank
-        assert len(self.data_ptrs) == 2, "TP=2 only (v2 scope)"
         self.data_ptr = self.data_ptrs[rank]
-        self.peer_data_ptr = self.data_ptrs[peer]
         self.flag_ptr = self.flag_ptrs[rank]
-        self.peer_flag_ptr = self.flag_ptrs[peer]
+        # every rank's buffer has the same geometry, so one stride (passed to
+        # the kernel as stride_ring / stride_flags) indexes all of them
+        self.peer_data_ptrs = [
+            p for r, p in enumerate(self.data_ptrs) if r != rank
+        ]
+        self.peer_flag_ptrs = [
+            f for r, f in enumerate(self.flag_ptrs) if r != rank
+        ]
         self.flag_stride = FLAG_STRIDE_BYTES // 4  # int32 elements
         # flags start at 0 -> first derived sequence is 1
-        _zero_flags(self.flag_ptr, rows * self.flag_stride)
+        _zero_flags(
+            self.flag_ptr, (1 + self.peers) * rows * self.flag_stride
+        )
 
     @property
-    def peer_args(self) -> tuple[int, int, int, int]:
+    def peer_args(self) -> tuple[int, ...]:
         return (
             self.data_ptr,
-            self.peer_data_ptr,
+            *self.peer_data_ptrs,
             self.flag_ptr,
-            self.peer_flag_ptr,
+            *self.peer_flag_ptrs,
         )
 
 
@@ -344,25 +527,60 @@ def _log_capture_regime(rows: int, branch: str, why: str) -> None:
 
 
 def _local_readiness() -> tuple[bool, str, Any]:
-    if torch.distributed.get_world_size(group=None) != 2:
-        return False, "world_size != 2", None
+    """Shape and capability of the group this kernel can serve.
+
+    The comm is built on the TENSOR-PARALLEL group, so the TP world size --
+    not the global one -- is what the kernel is sized for: TP=2 -> one peer,
+    TP=4 -> three peers (one hive at 81 GB/s XGMI, no cross-hive hop). DP
+    rides on top of it and never enters the barrier: at TP=4 x DP=2 the global
+    world is 8 while every all-reduce this kernel touches is intra-hive. The
+    old ``world_size != 2`` test was the wrong witness for that reason -- it
+    refused the very layout the ring is built for.
+    """
+    world = torch.distributed.get_world_size(group=None)
+    if world < 2:
+        return False, f"world_size {world} < 2 (nothing to reduce)", None
     try:
         from vllm.distributed import get_tp_group
 
         tp = get_tp_group()
-        if tp.world_size != 2:
-            return False, "tp world_size != 2", None
+        if tp.world_size < 2 or tp.world_size - 1 > PEERS_MAX:
+            return (
+                False,
+                f"tp world_size {tp.world_size} outside 2..{PEERS_MAX + 1} "
+                f"(ring covers at most {PEERS_MAX} peers)",
+                None,
+            )
+        if world % tp.world_size != 0:
+            return (
+                False,
+                f"world_size {world} not a multiple of tp {tp.world_size}",
+                None,
+            )
         cpu_group = tp.cpu_group
     except Exception as e:  # noqa: BLE001 - readiness probing must not crash
         return False, f"tp group unavailable: {e}", None
+    ok, why = _c_ops_available()
+    if not ok:
+        return False, why, None
+    return True, "ready", cpu_group
+
+
+def _c_ops_available() -> tuple[bool, str]:
+    """The one C++-side capability this kernel needs (IPC shared buffers).
+
+    Split out as its own seam: it is the only part of the readiness probe a
+    GPU-less test cannot fake through ``vllm._custom_ops`` (the extension is
+    absent there), and the ring accounting below is testable without it.
+    """
     try:
         import vllm._custom_ops as ops  # noqa: PLC0415
 
         if not hasattr(ops, "allocate_shared_buffer_and_handle"):
-            return False, "_C shared-buffer IPC ops unavailable", None
+            return False, "_C shared-buffer IPC ops unavailable"
     except Exception as e:  # noqa: BLE001
-        return False, f"_C ops unavailable: {e}", None
-    return True, "ready", cpu_group
+        return False, f"_C ops unavailable: {e}"
+    return True, ""
 
 
 def _collective_and(local_yes: bool, cpu_group: Any) -> bool:
@@ -518,16 +736,24 @@ def _launch(
     assert scale.stride(0) == 1, "scale must be [rows, 1] contiguous"
     if comm is None:
         slot_ptr = 0
-        peer_ptr = 0
+        peer_ptrs = [0, 0, 0]
         flag_ptr = 0
-        peer_flag_ptr = 0
+        peer_flag_ptrs = [0, 0, 0]
+        stride_ring = 0
+        stride_flags = 0
         flag_stride = FLAG_STRIDE_BYTES // 4
+        npeers = 0
     else:
         slot_ptr = comm.data_ptr
-        peer_ptr = comm.peer_data_ptr
+        peer_ptrs = list(comm.peer_data_ptrs) + [0, 0, 0]
         flag_ptr = comm.flag_ptr
-        peer_flag_ptr = comm.peer_flag_ptr
+        peer_flag_ptrs = list(comm.peer_flag_ptrs) + [0, 0, 0]
+        # the comm buffer is contiguous [slot][row][hidden]; every peer's
+        # buffer has that same geometry
+        stride_ring = comm.rows * comm.hidden
+        stride_flags = comm.rows  # flag cells per region
         flag_stride = comm.flag_stride
+        npeers = comm.peers
     _norm_quant_int8_kernel[grid](
         input,
         residual,
@@ -536,18 +762,23 @@ def _launch(
         scale,
         normed,
         slot_ptr,
-        peer_ptr,
+        peer_ptrs[0],
+        peer_ptrs[1],
+        peer_ptrs[2],
         flag_ptr,
-        peer_flag_ptr,
+        peer_flag_ptrs[0],
+        peer_flag_ptrs[1],
+        peer_flag_ptrs[2],
         epsilon,
         input.stride(0),
         residual.stride(0),
         result.stride(0),
         normed.stride(0),
-        hidden,  # stride_slot: the comm slot is contiguous [MAX_ROWS, hidden]
+        stride_ring,
+        stride_flags,
         H=hidden,
         BLOCK_H=block,
-        PEER=comm is not None,
+        NP=npeers,
         FLAG_STRIDE=flag_stride,
         num_warps=_NUM_WARPS,
     )
@@ -759,14 +990,24 @@ def reference_norm_quant_int8(
     weight: torch.Tensor,
     epsilon: float,
     peer: torch.Tensor | None = None,
+    peers: list[torch.Tensor] | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Returns (quant int8 [M,H], scale fp32 [M,1], res_out bf16 [M,H])."""
-    if peer is None:
+    """Returns (quant int8 [M,H], scale fp32 [M,1], res_out bf16 [M,H]).
+
+    ``peer`` is the TP=2 form (one peer); ``peers`` the TP=4 one (three). Both
+    sum in fp32 and round ONCE, the order (self, then peers in list order) the
+    kernel uses -- so the two can be compared bit for bit, the ONLY divergence
+    against the engine being NCCL's own tree order (class-3, ~1e-7).
+    """
+    if peers is None:
+        peers = [] if peer is None else [peer]
+    if not peers:
         xf = input
     else:
-        xf = (input.to(torch.float32) + peer.to(torch.float32)).to(
-            torch.bfloat16
-        )
+        acc = input.to(torch.float32)
+        for p in peers:
+            acc += p.to(torch.float32)
+        xf = acc.to(torch.bfloat16)
     s = xf.to(torch.float32) + residual.to(torch.float32)
     res_out = s.to(torch.bfloat16)
     var = (s * s).mean(dim=-1, keepdim=True)
