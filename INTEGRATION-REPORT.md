@@ -890,6 +890,81 @@ This pursues the FIX per the operator directive; it does not alter the D1
 scope-out of integration closure (the shape remains out of production scope;
 the escalation condition stands unchanged).
 
+## 6l. Session #14 REFUTES the offline classification: the fault needs the WRAPPER ENVIRONMENT (§6k corrected)
+
+Operator ruling after §6k: before opening a w4a8-repo kernel-fix effort on an
+offline classification, get empirical confirmation — session #14 authorized,
+run the campaign HARNESS (standalone, `-O3` per `scripts/build.sh`) at
+E=1/topk=1/M=1 on MI210, fixed image, with BOTH weight sets. Full log:
+`~/.local/share/w4a8-integration-evidence/session-w4a8-int-14.log`.
+
+**Mechanics.** The harness source (decoded, sha-gated to the campaign artifact
+`f73758a2…fbe7` at stage 1) took a 5-substitution diagnostic patch
+(`craft_patch.py`, strict anchors, hunks printed in-log, +40 lines) making
+`W4A8_CRAFTED=1` swap the random fills for the microcase's extreme constants
+(gate +2/+4, up −1/−3, w2 ±1, x=1.0); `quant_weight_row` turns each constant
+group into code ±7 with scale ≈ constant/7, and a self-verifying CRAFT-CHECK
+aborts (rc 4) if the payload mis-lands. With the env unset every insertion is
+inert — identical RNG sequence, so cell B runs byte-equivalent orchestration.
+Routing self-produces ids=[[0]]/tw=[[1.0]] at E=1/topk=1 for any logits
+(confirmed in-log: "topk_ids exact 1/1 … topk_weights max abs diff=0").
+Compile: BUILD_RC=0, silent log (no -Wall; 0 bytes — recorded, not assumed).
+
+### The 2×2 (+ control)
+
+| | CRAFTED extremes | SYNTHETIC |
+|---|---|---|
+| **HARNESS** (-O3, hipMalloc, stream 0) | **CLEAN — RESULT: PASS**, rc=0. CRAFT-CHECK OK ([2/7,4/7],[1/7,3/7],w2 1/7); routing exact; int32 checksums device==reference MATCH; output max abs diff **0.000000e+00** vs cpu_reference (ref_max=50331652 ≈ the hand-computed ±50331648 + 1 ulp); determinism diff 0.0 | **CLEAN — PASS**, rc=0 (checksums 9759/11702 MATCH, rel 8.6e-06) |
+| **WRAPPER op** (torch, fixed image 4f67fc3e30) | **FAULT — rc=134**, `HSA_STATUS_ERROR_MEMORY_FAULT` @ 0x35bcd000 (control cell D = #13 stage 1 reproduced) | **CLEAN — rc=0** (`OP-PROBE OK sum=4738.19`; fills the cell dbg1 never covered) |
+
+Per the authorized decision tree this is the third branch: **"harness CLEAN on
+both → the fault is allocation-layout-dependent (torch workspace vs hipMalloc)
+OR wrapper-side → classification WRONG, come back before any w4a8 routing."**
+
+### What the matrix proves
+
+1. **The kernel computes the crafted extreme case EXACTLY** at this shape under
+   known-good orchestration — zero output deviation from its own reference,
+   matched checksums, deterministic across two runs. There is NO inherent
+   kernel edge bug at E=1/topk=1 with these values, and **the §6k KERNEL-side
+   classification is WITHDRAWN**. Its load-bearing inference ("identical
+   kernel + identical inputs ⇒ identical behavior") failed precisely because
+   the wrapper environment differs beyond the launch parameters — which is
+   §6k caveat 2 (allocation-layout-dependent UB), now DEMONSTRATED rather than
+   merely possible. Caveat 1 (value-vs-shape confound) is also resolved: the
+   value axis lives INSIDE the wrapper (synthetic clean, crafted faults —
+   cells C vs D on one pod/image), while shape alone is exonerated (cells A/B).
+2. **The positive control held** (D faults, at a DIFFERENT page-aligned
+   address than #13 — 0x35bcd000 vs 0x134bf000): the pod/GPU/image still
+   reproduce the mode, and the moving address is consistent with
+   layout/timing dependence rather than a fixed logical offset.
+3. Remaining wrapper-environment axes, in cheap-first order:
+   - **B1 — wrapper launch code vs torch environment**: repair `dbg.cpp`
+     (re-capture FULL compile output to a file first — the §6h lesson) and run
+     it with the crafted payloads on raw hipMalloc. Faults → the wrapper's
+     launch/orchestration differs from the harness at this shape despite the
+     §6k static parity (dynamic re-audit with the divergence named). Clean →
+     the fault is specific to the torch environment (allocator/stream/
+     context/compile-env), not to the launch code.
+   - **B2 — allocator layout probe, zero new code**: rerun the microcase
+     under `PYTORCH_NO_CUDA_MEMORY_CACHING=1` (every tensor gets dedicated
+     cudaMalloc VA instead of pool blocks). Clean → layout-dependence
+     confirmed; still faults → deeper torch-env factor.
+   - **B3 — compile environment (last resort)**: the shipping TU builds
+     `-O3` through the extension's `.cu→.hip` step WITH torch headers and
+     gnu++20 (buildC log `[45/52] _rocm_C_w4a8.dir/…hip.o`); the harness is
+     raw hipcc `-O3` without them. §6b established register-level parity for
+     the gemm instantiations inside the extension context (-O2→-O3), so this
+     axis is narrow but not excluded.
+4. Nothing was patched, nothing pushed, the vendored kernel is untouched
+   (sha-gated at decode), and the D1 scope-out + escalation condition stand —
+   indeed #14 strengthens the scope-out: every production-relevant observation
+   (three-way, M=1/4/8, method_stack, CPU suite, harness cells A/B) is green;
+   the fault exists only at the artificial shape inside the wrapper
+   environment. No w4a8-repo routing follows from this session: per the
+   ruling, the evidence comes back here first. Sessions spent: 14 (cap reached;
+   anything further needs a go).
+
 ## 7. Open items for the operator
 
 1. **Full-checkpoint e2e is a separate project** (flagged, not attempted):
