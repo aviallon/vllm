@@ -1544,6 +1544,12 @@ if(VLLM_GPU_LANG STREQUAL "HIP")
     set(VLLM_ROCM_HAS_W4A8_GFX90A ON)
     list(APPEND VLLM_ROCM_EXT_SRC
       "csrc/rocm/moe_w4a8_gfx90a.cu")
+    # The vendored kernel file is byte-frozen (it is the hardware-verified
+    # campaign artifact, sha256-gated at build time) and its standalone
+    # harness main() carries one unused variable; -Werror=unused-variable
+    # would fail the build on dead code that never runs in a shared object.
+    # Downgrade just that diagnostic for this extension.
+    list(APPEND VLLM_ROCM_EXT_FLAGS "-Wno-unused-variable")
   endif()
 
   define_extension_target(
