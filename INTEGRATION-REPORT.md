@@ -399,6 +399,65 @@ re-tested gpu7's actual data, and its "no fault" result said nothing about the
 fault. Session 9 imports the test module and calls its own
 `make_synthetic_weights`/`route`/`pack_for_op` instead.
 
+## 6d. Root cause of the numeric failure: the nibble-convention mismatch
+
+**The bug.** The fork's packing branch emitted the **W4A16/GPTQ offset**
+nibble convention (nibble = code + 8, which the Triton W4A16 kernel decodes
+as `nib - 8`, `fused_moe.py:274`). The campaign HIP kernel uses a **different**
+convention: it packs `nibble = code if code >= 0 else code + 16`
+(`quant_weight_row`, vendored `moe_w4a8.hip:1934`, with the ±7 clamp at
+`:1932` keeping -8 out of the nibble space) and decodes `(nib ^ 8) - 8`
+(`moe_dq4`, `moe_w4a8.hip:179`). The two nibble values are **XOR-8 apart**
+(`kernel_nib == w4a16_nib ^ 8` for every code), so the op decoded every
+weight with XOR-8 corruption — code 0 read as **-8**, code +7 as **-1**, code
+-7 as **+1**. An exhaustive CPU round-trip (all 15 codes): kernel-pack →
+kernel-decode round-trips; W4A16-pack → W4A16-decode round-trips; the
+fork's offset pack read by the kernel decode round-trips for **none**. That
+is the 1460% deviation (and the method-stack NaN): every weight wrong.
+
+**Why the byte-parity test missed it — the circularity lesson (named, per the
+operator).** `test_pack_byte_parity_with_w4a16_format` compared the packer
+against a **mirror of the W4A16 convention written in the test itself**
+(`reference_pack`, `w4a16_decode`) — it proved the mirror, never the artifact.
+A parity test built from your own mirror of a convention can only ever confirm
+the mirror. **Ground truth during integration is ALWAYS the vendored source
+itself** (`quant_weight_row` / `moe_dq4`), consulted directly — which is what
+the new `test_nibble_conventions_ground_truth` and
+`test_production_packer_emits_both_conventions_correctly` do (they cite the
+vendored line numbers and decode with `moe_dq4`, not a mirror).
+
+**Provenance of the wrong premise.** The "byte-identical weight packing"
+claim traces to `research/BENCH-TARGET.md` (w4a8 repo), whose format note
+("raw nibble `(code+8)&0xF`, decode `(nib^8)-8`") is internally inconsistent
+and contradicts the vendored `quant_weight_row` (`c/c+16`, not `(code+8)&0xF`).
+The operator is correcting that doc in the w4a8 repo directly; this integration
+stays out of it. The vendored kernel source is authoritative.
+
+**The locked-design contradiction.** Locked item 1 says the W4A16 fallback uses
+"same int4 checkpoint, byte-identical weight packing". Byte-identical is
+**false**: W4A16 decode (`nib-8`) needs `code+8`; kernel decode (`nib^8-8`)
+needs `(code+8)^8`; no single byte satisfies both (`nib-8=c` AND `nib^8-8=c`
+would require 8=0). One packed buffer cannot serve both decode logics. The
+checkpoint invariant (one CT checkpoint, zero checkpoint changes) IS still
+preservable — both paths pack from it at load time — but the load-time packing
+must produce the right convention per consumer.
+
+**The fix (staged, wrapper-side; kernel untouched, sha-gate intact).** The
+packer (`oracle/w4a8_int8.py`) is now parameterized by convention
+(`W4A16_OFFSET_CONVENTION` / `KERNEL_CONVENTION`); the default is unchanged so
+no behavior moves until the **buffer-topology decision** (operator's A/B/C:
+dual packed buffers vs single kernel-convention buffer) lands. The hand-computed
+microcase (`w4a8-microcase.py`, ready to fire) validates the fix end-to-end:
+crafted asymmetric weights (gate half positive, up half negative, distinct
+per-group magnitudes) whose output is exact by pencil arithmetic —
+`out[n<128] = -50331648`, `out[n>=128] = +50331648` (gate=768, up=-512,
+y=silu(768)·(-512)=-393216, ·128) — killing the pairing/direction/scales class
+in one shot. Mutation tests now FORCE routing onto the corrupted expert.
+
+**Status line: NOT NUMERICALLY VALIDATED** until the fix is wired, the microcase
+passes on device, and the three-way (harness / op / fork-reference) comparison
+lands. int-10 HELD pending the topology decision.
+
 ## 7. Open items for the operator
 
 1. **Full-checkpoint e2e is a separate project** (flagged, not attempted):
@@ -417,17 +476,17 @@ fault. Session 9 imports the test module and calls its own
    QWEN4-ROUTER-SPEC local-image gap) is a model-registry concern outside
    this seam; the fork's registry already maps the `Qwen4Exp*` arches
    (registry.py:112, 598, 694).
-5. **The device fault** (§6): NOT pinned. Exonerated: shapes (gpu5),
-   flags (gpu6 + the §6b resource numbers), the kernel's own gates (gpu5),
-   the op alone (gpu8 step a). Remaining suspects: gpu7's exact DATA (the
-   test's `route()` uses seed+1000 for x/ids/tw — a data set no step has
-   re-tested) or the pytest CONTEXT. Session 9 (proposed, needs the
-   operator's go — condition (i) "cause pinned" is NOT met): the FIXED
-   references + gpu7's exact data + gpu7's exact sequence (the test2.py
-   suite, or a bare-python replica of its data generation), with an
-   op-only-at-gpu7-data step to split data from context. The wrapper-only
-   `-DMOE_ATOMIC_CAS` fallback patch remains prepared but unapplied at
-   `~/.local/share/w4a8-integration-evidence/cas-fallback.patch`.
+5. **The device fault** (§6): CLOSED as a harness-pattern-specific secondary
+   mystery. It required the OLD structurally-broken reference running in async
+   burst mode; with the fixed references (gpu9 step 1, full pytest, gpu7's
+   context) or stage-granular syncs (gpu9 step 4) it does not reproduce, and
+   the old pattern's GPU work is well-formed up to its reshape. Production
+   code never runs the old pattern, so it does not block integration. The
+   kernel is exonerated four ways (gpu5 gates, gpu6 flags, the write-path
+   proof §6c, gpu9 step 2 op-only). The wrapper-only `-DMOE_ATOMIC_CAS`
+   fallback patch remains prepared but unapplied at
+   `~/.local/share/w4a8-integration-evidence/cas-fallback.patch` (moot unless
+   a future native-atomic issue surfaces).
 6. **The `-Wno-unused-variable` extension flag** (CMakeLists.txt) exists
    because the byte-frozen vendored file's harness `main()` carries one
    unused variable; a one-line kernel cleanup upstream would retire it —
@@ -436,6 +495,14 @@ fault. Session 9 imports the test module and calls its own
    `-DVLLM_ROCM_W4A8_GFX90A` in the stage-iii probe build) are fixed in the
    session-6 proposal; they cost one inconclusive stage each, not the
    decisive stage (i).
+8. **THE NUMERIC FIX + BUFFER-TOPOLOGY DECISION (§6d) — the active blocker.**
+   The nibble-convention mismatch is root-caused and the packer is staged
+   (parameterized, default unchanged). The operator's A/B/C decision (dual
+   packed buffers vs single kernel-convention buffer vs defer-M>8) gates the
+   wiring. Once decided: wire the HIP path to the kernel convention, fire
+   int-10 (microcase + three-way comparison + full suite under shipping
+   flags), and only then does the status line move off "NOT NUMERICALLY
+   VALIDATED".
 
 ## Glossary
 
