@@ -8,9 +8,13 @@ import torch
 # import vllm.model_executor.kernels.mhc  # noqa: F401
 import vllm.model_executor.kernels.mhc as mhc_kernels
 from vllm._aiter_ops import is_aiter_found_and_supported
+from vllm.logger import init_logger
 from vllm.model_executor.custom_op import CustomOp
+from vllm.model_executor.kernels.mhc import branch_stats
 from vllm.platforms import current_platform
 from vllm.utils.import_utils import has_tilelang
+
+logger = init_logger(__name__)
 
 
 def _has_tilelang_mhc() -> bool:
@@ -78,6 +82,19 @@ HAS_AITER_MHC_FUSED = _has_aiter_mhc_fused()
 HAS_AITER_MHC_PRE_NORM = _aiter_mhc_op_accepts_norm("mhc_pre")
 HAS_AITER_MHC_FUSED_NORM = _aiter_mhc_op_accepts_norm("mhc_fused_post_pre")
 HAS_MHC_FUSED_SEAM_NORM = _has_mhc_fused_seam_norm()
+
+
+def _record_seam_branch(branch: str) -> None:
+    """Count the branch this seam call takes, and log the tally once.
+
+    The seam is dispatched 80 times per pass (40 layers x 2 sublayers) by shape
+    predicates, so which branch each call takes is otherwise only inferable
+    from a profile. One line per process is the evidence; a line per call would
+    flood the log and pay its own cost inside the step it measures.
+    """
+    summary = branch_stats.record(branch)
+    if summary is not None:
+        logger.info("%s", summary)
 
 
 def _aiter_mhc_supported(
@@ -433,6 +450,7 @@ class MHCPreDelayedOp(CustomOp):
                 norm_eps,
                 residual_out,
             )
+            _record_seam_branch("fused_seam")
             return (residual if residual_out is None else residual_out), *rest
         # The unfused AITER delayed path drives mhc_pre_gemm_sqrsum against
         # `residual` and folds no RMSNorm, so it cannot serve the model-entry
@@ -479,12 +497,13 @@ class MHCPreDelayedOp(CustomOp):
                 comb_res_mix,
                 residual_out,
             )
+            _record_seam_branch("aiter_delayed")
             return (residual if residual_out is None else residual_out), *rest
         residual = self._maybe_post(
             residual, sublayer_out, post_layer_mix, comb_res_mix
         )
         if HAS_TILELANG_MHC:
-            return residual, *torch.ops.vllm.mhc_pre_delayed_tilelang(
+            out = torch.ops.vllm.mhc_pre_delayed_tilelang(
                 residual,
                 fn,
                 hc_scale,
@@ -499,7 +518,10 @@ class MHCPreDelayedOp(CustomOp):
                 norm_weight,
                 norm_eps,
             )
+            _record_seam_branch("tilelang")
+            return residual, *out
         # The post is already applied, so it must not be requested again.
+        _record_seam_branch("native")
         return self.forward_native(
             residual,
             fn,
