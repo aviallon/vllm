@@ -40,6 +40,8 @@ from vllm.model_executor.layers.fused_moe.experts.w4a8_hip_gfx90a_moe import (
 )
 from vllm.model_executor.layers.fused_moe.oracle import w4a8_int8
 from vllm.model_executor.layers.fused_moe.oracle.w4a8_int8 import (
+    KERNEL_CONVENTION,
+    W4A16_OFFSET_CONVENTION,
     W4A8Int8MoeBackend,
     _get_priority_backends,
     _pack_int4_rows_to_uint8,
@@ -118,6 +120,141 @@ def w4a16_decode(packed: torch.Tensor) -> torch.Tensor:
     out[:, 0::2] = lo
     out[:, 1::2] = hi
     return out
+
+
+# --- The campaign HIP kernel's OWN nibble convention, reimplemented from the
+# vendored ground-truth SOURCE TEXT (w4a8-moe-gfx90a @ bdc00f0,
+# kernel/moe_w4a8.hip, sha256 f73758a2...), NOT from memory:
+#   quant_weight_row (line 1917):
+#     line 1930-1931: c = (int)lrintf(w / s)          (round-to-nearest)
+#     line 1932-1933: c = clamp(c, -7, 7)             (-8 is clamped AWAY;
+#                                                       the code range is
+#                                                       [-7, 7], so the
+#                                                       unreachable -8 never
+#                                                       reaches a nibble)
+#     line 1934-1935: n = c < 0 ? c + 16 : c          (THE kernel convention)
+#     line 1936-1937: byte = n0 | (n1 << 4)           (low nibble = even k)
+#   moe_dq4 (line 179):     (nib ^ 8) - 8             (THE kernel decode)
+#   GEMM use (line 1227-1230): moe_dq4(b0 & 15), moe_dq4(b0 >> 4), ...
+# This is NOT the W4A16 offset convention above; the two are XOR-8 apart
+# (kernel_nib == w4a16_nib ^ 8 for every code). The fork's packing branch
+# currently emits the W4A16 offset convention, which the HIP kernel misreads
+# — see test_nibble_conventions_ground_truth and INTEGRATION-REPORT.md §6/§8.
+KERNEL_DECODE_SOURCE = "moe_w4a8.hip:179  moe_dq4(int nib) { return (nib ^ 8) - 8; }"
+KERNEL_PACK_SOURCE = "moe_w4a8.hip:1934  int n0 = c0 < 0 ? c0 + 16 : c0;"
+
+
+def kernel_pack_nib(code: int) -> int:
+    """quant_weight_row's nibble (moe_w4a8.hip:1934) for an int4 code in
+    [-7, 7] (the ±7 clamp at line 1932 keeps -8 out of the nibble space)."""
+    return code if code >= 0 else code + 16
+
+
+def kernel_decode_nib(nib: int) -> int:
+    """moe_dq4 (moe_w4a8.hip:179): (nib ^ 8) - 8."""
+    return (nib ^ 8) - 8
+
+
+def kernel_pack_rows(rows: torch.Tensor) -> torch.Tensor:
+    """Pack int4 codes (int8 [-8,7]) with the KERNEL convention: nibble =
+    code if code>=0 else code+16, byte = nib(even k) | nib(odd k) << 4."""
+    r, k = rows.shape
+    out = torch.empty(r, k // 2, dtype=torch.uint8)
+    for i in range(r):
+        for byte in range(k // 2):
+            lo = kernel_pack_nib(int(rows[i, 2 * byte].to(torch.int16)))
+            hi = kernel_pack_nib(int(rows[i, 2 * byte + 1].to(torch.int16)))
+            out[i, byte] = (lo | (hi << 4)) & 0xFF
+    return out
+
+
+def kernel_decode(packed: torch.Tensor) -> torch.Tensor:
+    """Decode with moe_dq4: (nib ^ 8) - 8, low nibble = even k."""
+    b = packed.to(torch.int16)
+    lo = ((b & 0xF) ^ 8) - 8
+    hi = (((b >> 4) & 0xF) ^ 8) - 8
+    out = torch.empty(packed.shape[0], packed.shape[1] * 2, dtype=torch.int16)
+    out[:, 0::2] = lo
+    out[:, 1::2] = hi
+    return out
+
+
+def test_nibble_conventions_ground_truth():
+    """Pin the TWO int4 nibble conventions from ground truth and their
+    XOR-8 relationship — the regression guard for the packing fix.
+
+    The campaign HIP kernel packs code>=0?code:code+16 and decodes
+    (nib^8)-8; the Triton W4A16 path packs code+8 and decodes (nib-8). The
+    packed BYTES differ by XOR-8 per nibble, so one buffer cannot serve both
+    decode logics (nib-8=c AND nib^8-8=c would require 8=0)."""
+    # All 15 reachable codes [-7, 7]. The int4 code -8 is UNREACHABLE: the
+    # kernel's ±7 clamp (moe_w4a8.hip:1932) never emits it, so the nibble
+    # space is [0,7] U [9,15] and nibble 8 is unused by the kernel packer.
+    codes = list(range(-7, 8))
+    assert len(codes) == 15
+    # Each convention round-trips on its own.
+    assert all(kernel_decode_nib(kernel_pack_nib(c)) == c for c in codes)
+    # kernel decode of the XOR-form nibble (== kernel_pack_nib) also gives c:
+    assert all(kernel_decode_nib(((c + 8) & 0xF) ^ 8) == c for c in codes)
+    assert all(((c + 8) & 0xF) - 8 == c for c in codes)  # W4A16 offset form
+    # The two conventions are XOR-8 apart, nibble for nibble.
+    assert all(kernel_pack_nib(c) == (((c + 8) & 0xF) ^ 8) for c in codes)
+    # The kernel packer never emits nibble 8 (the -8 code is clamped away).
+    assert all(kernel_pack_nib(c) != 8 for c in codes)
+    # The cross reads FAIL — this is the bug the fix removes: the kernel
+    # decoding W4A16-offset bytes does NOT recover the codes (for ANY code).
+    assert all(kernel_decode_nib((c + 8) & 0xF) != c for c in codes)
+    # Concrete corruption the op suffered before the fix: code 0 reads as -8,
+    # code +7 as -1, code -7 as +1.
+    assert kernel_decode_nib(kernel_pack_nib(0)) == 0
+    assert ((0 + 8) & 0xF) ^ 8 == 0 and kernel_decode_nib(8) == -8
+    assert kernel_decode_nib((7 + 8) & 0xF) == -1
+    assert kernel_decode_nib((-7 + 8) & 0xF) == 1
+    # Byte-level: kernel_pack_rows + kernel_decode round-trips; the W4A16
+    # packer's bytes read by the kernel decode do not.
+    rows = torch.tensor([[3, -5, 7, 0], [-1, 2, -7, 6]], dtype=torch.int8)
+    kp = kernel_pack_rows(rows)
+    assert torch.equal(kernel_decode(kp), rows.to(torch.int16))
+    wp = reference_pack(rows)
+    assert not torch.equal(kernel_decode(wp), rows.to(torch.int16))
+
+
+def test_production_packer_emits_both_conventions_correctly():
+    """The STAGED production packer (oracle/w4a8_int8.py) emits each consumer's
+    convention correctly, validated against the GROUND-TRUTH decodes (the
+    kernel's moe_dq4 and the W4A16 (nib-8)) — not against a mirror of itself.
+
+    This is the regression guard for the packing fix: the HIP path consumes
+    the "kernel" branch, the Triton W4A16 path the "w4a16_offset" branch. The
+    buffer TOPOLOGY (one kernel-convention buffer vs two) is the pending
+    operator decision; this test pins the packer either way."""
+    torch.manual_seed(123)
+    rows = torch.randint(-7, 8, (8, 256), dtype=torch.int8)
+
+    # kernel branch round-trips through the kernel's ACTUAL decode (moe_dq4).
+    kp = _pack_int4_rows_to_uint8(rows, KERNEL_CONVENTION)
+    assert torch.equal(kernel_decode(kp), rows.to(torch.int16))
+    # ...and matches the hand-transcribed kernel packer byte for byte.
+    assert torch.equal(kp, kernel_pack_rows(rows))
+
+    # w4a16_offset branch round-trips through the W4A16 decode (nib - 8).
+    wp = _pack_int4_rows_to_uint8(rows, W4A16_OFFSET_CONVENTION)
+    assert torch.equal(w4a16_decode(wp), rows.to(torch.int16))
+
+    # The default is the W4A16 offset convention (current production behavior,
+    # unchanged until the topology decision wires the HIP path).
+    assert torch.equal(_pack_int4_rows_to_uint8(rows), wp)
+
+    # The two branches are XOR-8 apart per nibble (=> every byte differs by
+    # the XOR of its two nibbles), and the kernel decode of the W4A16 bytes is
+    # NOT the codes (the bug this fix removes).
+    assert not torch.equal(kp, wp)
+    assert not torch.equal(kernel_decode(wp), rows.to(torch.int16))
+    # byte-level XOR-8 relation: kernel_byte == w4a16_byte with each nibble
+    # XORed by 8. Computed in int32 to avoid uint8 shift/promotion quirks.
+    w = wp.to(torch.int32)
+    expect = ((((w >> 4) & 0x0F) ^ 8) << 4) | ((w & 0x0F) ^ 8)
+    assert torch.equal(kp, expect.to(torch.uint8))
 
 
 def test_pack_byte_parity_with_w4a16_format():
