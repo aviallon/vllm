@@ -810,6 +810,86 @@ Two conditions ride with the ruling:
   edge bug → w4a8-repo boundary. Harness clean → wrapper edge orchestration.
   Classifies kernel-vs-wrapper if anyone ever needs E=1.
 
+## 6k. Operator fix directive: the offline parity audit classifies the microcase fault KERNEL-side (session #14 NOT fired)
+
+The operator directed: pursue the FIX (cheapest-first — free offline
+localization before any GPU session). STEP 1 was the parity audit: does the
+wrapper's launch path hold AT THE MICROCAShape SPECIFICALLY (E=1/topk=1,
+M=1, crafted extreme weights, post-workspace-fix)? Parity at this shape ⇒
+identical kernel + identical inputs ⇒ identical behavior ⇒ the fault lives in
+the vendored kernel at an edge the campaign never exercised (KERNEL-side →
+w4a8-repo boundary). Divergence ⇒ WRAPPER-side.
+
+### The parity table at E=1/topk=1/M=1 (K=256, I=128, BM=16)
+
+| dimension | harness `run_rep` (`.hip`) | wrapper (`moe_w4a8_gfx90a.cu`, post-fix) | parity |
+|---|---|---|---|
+| pipeline choice | `pick_pipeline_separate(M,total,E)` (:2556) → total=1≤4096 → **fused** | same static, same args (:232) | ✓ |
+| bmode | `pick_bmode_auto(total,false,false)` (:2559-2560) → total≤4096 → **MODE 0**; `Cfg.bmode=-1` auto-default | same call, reduce_bf16=false (:233) | ✓ |
+| BM | `(separate && bmode==2 && total>8192) ? 64 : pick_block_m(total,E)` (:2566-2570) → avg=1≤16 → **16** | verbatim same expression (:234-236) | ✓ |
+| WAVES | `pick_waves(BM, cfg.waves=0)` (:2579) → **4** | `pick_waves(BM, 0)` (:237) | ✓ |
+| block_k | `Cfg.block_k=64` default (:1673) | hardcoded 64 (:238) | ✓ |
+| nblocks_max | `(total+BM-1)/BM + E` (:2577) → **2** | same (:239) | ✓ |
+| grids | hist (1,256); schedule (1,1024) sh=(E+2048)·4=8196 (:2819-2820,:2844-2849); scatter (1,256) (:2850); act_quant (M=1,64) (:2858); gemm1 (2, N1/64=4) (:2874); gemm2 (2, N2/64=4) (:2915) | identical formulas/numbers (:334,:353,:382) | ✓ |
+| gemm instantiations | `dispatch_gemm<1>/<2>(L,16,4,64,0)` → `moe_gemm_w4a8_kernel<16,EPI,4,64,0>`, dim3(256) (:2377-2378) | same calls (:363-365,:396-398) | ✓ |
+| arg lists | gemm1/gemm2 argument sequences (:2874-2879,:2915-2921) | byte-identical EXCEPT checksum_expert (see below) (:357-360,:390-393) | ✓* |
+| buffer sizes/layout | per-buffer hipMalloc: xq M·K, xs M·4, sorted/inv total·4, counts/cursor/offsets E·4, tables nblocks_max·4, nblocks 4, yq total·I, ys32 total·(I/32)·4 (:2728-2748,:2774-2784) | same regions carved at align256 offsets — every region ≥ the harness's exact size; all ≥256-B aligned like hipMalloc | ✓ |
+| out zeroing | `hipMemsetAsync(d_out_p,0,M·K·4)` before fused gemm2 (:2909) | same memset (:384-385) | ✓ |
+| ck memset | zeroes ck1/ck2 (8 B) before each gemm | none — inert (below) | Δ† |
+| checksum_expert | `R.checksum_expert` = first expert with tokens (**0** here) → checksum path ACTIVE, u64 atomicAdd into the zeroed 8-B ck buffers | **-1** → kernel gate `checksum_expert>=0` (`.hip:1289,1346`) skips the path entirely; ck never read/written | Δ† |
+| routing origin | `moe_topk_kernel` from logits (stage 0) | ids/tw arrive as input tensors (microcase: ids=[[0]] i32, tw=[[1.0]] f32 — what any topk-1 router emits) | Δ‡ |
+| stream / lifetime | stream 0; buffers live through sync | current torch stream (default in-test); ws/out/inputs alive through `out.copy_` + sync | ✓ |
+
+† The two checksum deltas are OUTPUT-NEUTRAL and make the wrapper do strictly
+LESS memory traffic: the kernel gates every checksum write on
+`checksum_expert>=0`, the folded `csum` is register-level, and with -1 nothing
+is read or written. They cannot produce a wrapper-only fault.
+‡ Given identical ids/tw BYTES (they are), stages 1-6 see identical inputs.
+
+### The empirical cross-evidence agrees
+
+- **The shape's orchestration ran clean once**: dbg1 stage 3 executed the op
+  at E=1/topk=1/M=1 (synthetic weights) with correct output — schedule at E=1,
+  topk_div=1, grid (2,4) all exercised.
+- **The gemm geometry is proven at E=16/topk=4**: the three-way green uses the
+  SAME instantiations `<16,{1,2},4,64,0>`, same Ng1=2/Ng2=1/as_stride=4, and
+  the same nrows=1-in-a-BM16-block tail structure (4 experts × 1 slot).
+- **The fault is image-independent**: reproduced pre-fix (int-10b) and
+  post-fix (#13) — the workspace bug is not its cause.
+- **The data is mathematically valid**: the emulation reproduces ±50331648
+  exactly; every int32 partial ≤ ~2.3e5, every fp32 magnitude finite and
+  moderate; no value feeds an address or a size anywhere in the kernel chain
+  (tables derive from counts←ids only).
+
+### Classification and routing
+
+**Parity holds at the microcase shape → KERNEL-side.** Identical kernel +
+identical inputs ⟹ identical behavior: the harness fed the microcase's buffers
+would fault the same way. The fault is in the vendored kernel at the
+never-exercised edge (E=1/topk=1) correlated with the crafted extreme weights.
+Per the standing boundary rule: **nothing patched** — the vendored copy, its
+sha-gate and the fork are untouched; the fix routes through the w4a8 repo
+(kernel edge fix + re-vendor + re-validate) as a separate effort. **Session
+#14 was NOT fired** — the offline classification succeeded, which is the
+directive's cheapest-first outcome.
+
+**Caveats recorded honestly:**
+1. The value-vs-shape confound is NOT separated: one clean run (synthetic
+   weights, OLD image) against two faults (crafted weights, both images);
+   "fixed image + synthetic weights at E=1/topk=1" was never tested. The
+   classification rests on launch-parity, not on isolating the trigger.
+2. Launch-level parity cannot exclude undefined behaviour whose manifestation
+   depends on allocation layout (single torch workspace vs per-buffer
+   hipMalloc) — that exclusion is exactly what compute-sanitizer would do, and
+   it remains absent from the image (D1 stands: no debug image built).
+3. The D1(ii) discriminator (campaign harness at E=1/topk=1, riding the next
+   session that fires) doubles as the empirical confirmation of this
+   classification and is the natural first step of the w4a8-repo effort.
+
+This pursues the FIX per the operator directive; it does not alter the D1
+scope-out of integration closure (the shape remains out of production scope;
+the escalation condition stands unchanged).
+
 ## 7. Open items for the operator
 
 1. **Full-checkpoint e2e is a separate project** (flagged, not attempted):
