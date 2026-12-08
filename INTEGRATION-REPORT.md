@@ -1,7 +1,14 @@
 # INTEGRATION-REPORT.md — W4A8 MoE kernel stack into the vLLM fork (gfx90a-qwen4)
 
-**STATUS LINE: THE SEAM IS NOT NUMERICALLY VALIDATED YET — the second bug is
-PINNED, the fix is COMMITTED, and the four-stage re-run (#13) is pending.**
+**STATUS LINE: THE NUMERIC-VALIDATION DELIVERABLE IS GREEN — the three-way
+golden==op at 1.3e-07 (both seeds) after the §6h workspace fix; integration is
+NOT fully closed: two reds remain in #13 — a PROVEN test-side mutation-test
+flaw (§6i, fix proposed, awaiting go) and a device-side fault at the
+artificial E=1/topk=1 microcase (§6i, golden confirmed by the kernel's own
+emulation, needs compute-sanitizer routing; the campaign never exercised this
+shape). Per the operator's routing, anything short of all-green is a STOP-and-
+message-main, which is what §6i is. The status line moves to VALIDATED only on
+the operator's ruling.**
 The 1460% deviation (int-9) was the nibble-convention packing bug (§6d),
 FIXED and PROVEN: int-10b's three-way shows the campaign-harness golden ==
 the fork reference at **2e-07**. The second bug (op ~0.8 off the golden at
@@ -658,6 +665,91 @@ fix + int-10b's four stages UNCHANGED (`make-int10.py <new-image> w4a8-int-13`;
 the only delta is the image wheel) → the conditional pre-auth for session #13
 RE-FIRES. Green → status line VALIDATED, integration closed. Red → STOP, no
 #14 without a further go.
+
+## 6i. Session #13 (the four-stage re-run): three-way GREEN, two reds triaged offline
+
+Image `w4a8-int-4f67fc3e30@sha256:4d37fe71…31a2a` (content gate extended: the
+build now REQUIRES `o.ws_bytes = p` and FORBIDS `o.total = total`). Stages
+byte-identical to int-10b except the image line (diff-verified). Ran
+2026-12-08 18:46-18:48 local; full log:
+`~/.local/share/w4a8-integration-evidence/session-w4a8-int-13.log`.
+
+| stage | result |
+|---|---|
+| 0 device/op/version | MI210 gfx90a; op registered; **vllm 0.31.1rc0+4f67fc3e30** (the fixed wheel) |
+| 1 microcase (E=1/topk=1) | **RED** — `HSA_STATUS_ERROR_MEMORY_FAULT` @ 0x134bf000, rc=134, despite the workspace fix |
+| 2a CPU seam suite | GREEN — 10/10 |
+| 2b GPU suite | **5/6** — `test_op_matches_reference[1,4,8]` GREEN (were RED in int-10b), `test_method_stack_all_M` GREEN (was NaN), `test_mutation_flipped_nibble_changes_output` **RED** (rel=8.913e-08) |
+| 3 three-way (seeds 1,7) | **GREEN** — golden vs op **1.291e-07 / 1.434e-07** (were 7.9e-01 / 9.2e-01 in int-10b); structural gates PASS |
+
+**The workspace fix is proven by the three-way: 7.9e-01 → 1.3e-07.** The
+numeric-validation deliverable of the integration is met at the
+integration-relevant shape.
+
+### Red 1 — the mutation test: PROVEN test-side flaw, the op is innocent
+
+The failure says "the op is not consuming the packed weights it was given"
+(rel=8.913e-08 between clean and mutated-weight runs). A free CPU discriminator
+(`mutation_leverage_probe.py`, evidence dir; runs the test's OWN functions and
+the oracle's OWN packer — ast-extracted, no re-implementation — on torch
+2.11.0+cpu) reproduces the test's exact data (seed=7, forced expert 1, flip
+`p13[1,0,0] ^= 0x0F`) and asks the kernel's own pipeline emulation
+(`reference_w4a8`, the same code that matched the op at 1.9e-07) what the flip
+SHOULD do:
+
+- `^= 0x0F` flips ONE nibble (the low = even-k code), not both: byte
+  `0xef→0xe0`, one code unit (−1→0), dequant diff 0.2231 at exactly `[1,0,0]`;
+- gate[0] −4.757→−4.900, y[0] −0.512→−0.458 (Δy=0.054);
+- **but y's per-32 group scale is ys=2.631** (the group holds values up to
+  ~334), so `yq[0] = round(y[0]/2.631) = −0.0` BEFORE and AFTER — the int8
+  intermediate quantization absorbs the flip EXACTLY. The emulation predicts
+  **rel = 0.000e+00**; the GPU's 8.9e-08 is atomic noise over a zero expected
+  effect. Even flipping the whole physical row 0 stays at rel=0.000e+00
+  (gate[0] sits in silu's saturated tail, silu′≈−0.03); doubling the row's
+  scale only reaches 1.07e-3 — barely over the test's own 1e-3 gate.
+
+So the test's mutation site has zero leverage through the kernel's own pipeline
+for this data, and its `rel > 1e-3` threshold is unreachable — a false negative
+of the TEST's design (the same class int-9 already fixed once by forcing the
+routing; the leverage assumption was never validated). **Proposed test-side
+fix (awaiting go):** restructure the assertion to (1) compute the emulation's
+predicted effect of the candidate mutation and REFUSE the mutation as leverage-
+less (a test bug, loudly) if the prediction is under the noise floor, and
+(2) assert `rel_dev(op(mutated), reference_w4a8(mutated)) < 1e-3` — direct
+proof the op consumes the buffer it was given, with no leverage requirement.
+No wrapper/kernel change is implicated.
+
+### Red 2 — the microcase fault: device-side, golden confirmed, needs routing
+
+The microcase golden itself is CONFIRMED: `microcase_emulation_check.py`
+(same CPU harness) runs the exact crafted data through `reference_w4a8` and
+reproduces the hand-computed −50331648 / +50331648 exactly. So data, packing
+and arithmetic are correct; the fault is device-side op behaviour at
+E=1/topk=1. What the evidence does and does not support:
+
+- It is NOT the workspace bug (fixed image; ws_bytes=3840 for this shape;
+  every region audited in §6h fits).
+- It is NOT surplus-block table reads: the kernel checks
+  `if (b >= *num_blocks) return;` (`.hip:868-870`) BEFORE reading the block
+  table (`.hip:882-885`), so garbage table entries are never touched.
+- It is NOT LDS/shared overcommit for BM=16/WAVES=4/BK=64 (sSc+sAs+sSorted ≈
+  <1 KB on a 64 KB-LDS part).
+- It correlates with the CRAFTED extreme weights (y=−393216, ys32≈3096):
+  E=1/topk=1 with SYNTHETIC weights ran clean once (dbg1 stage 3, old image),
+  and E=16/topk=4 synthetic runs clean (#13 three-way). One observation per
+  cell — value-dependence vs intermittency is NOT separated.
+- `compute-sanitizer` is absent from the image, so the fault cannot be
+  localized. This is exactly the operator-pre-flagged class ("an edge shape
+  the campaign never exercised"): E=1/topk=1 is artificial (production Qwen4
+  is E=256/topk=8) and was never campaign-tested.
+
+Per the standing rule: **recorded, kernel NOT patched.** Routing options for
+the operator: (a) a ROCm-profiler debug image (compute-sanitizer) + one
+session to localize the fault; (b) `hipcc -fsanitize` build; (c) declare the
+artificial E=1/topk=1 edge out of scope (the op is proven at every shape the
+integration actually uses) and close on the three-way green. No session was
+fired for this — the 13-session cap is reached and this is a kernel-side
+finding, which the routing says stops and messages.
 
 ## 7. Open items for the operator
 
