@@ -318,6 +318,44 @@ build's resources — but per the operator's rule the SHIPPING build is -O3
 and validated under -O3, so no transfer caveat is needed for the artifact;
 the caveat would apply only to a future -O2 experiment.
 
+### 6c. Fault evidence register
+
+**Fault addresses** (HSA message, every occurrence):
+
+| session | address | alignment |
+|---|---|---|
+| `w4a8-int-gpu3` | `0x707fcc600000` | 2 MB-aligned |
+| `w4a8-int-7` | `0x7e4f2c400000` | 2 MB-aligned |
+
+Both fault VAs are 2 MB-aligned — the torch CUDA allocator's segment
+granularity. Reasoning (not a measured fact): a write fault at a segment
+boundary is consistent with a kernel writing into a freed/unmapped segment
+(a use-after-free at segment granularity) rather than a small out-of-bounds
+offset inside a live buffer — the faulting write lands on the segment's
+start, not mid-buffer. This points the remaining investigation at the
+allocator/lifecycle context, not at an offset bug in the kernel's indexing.
+
+**Write-path proof (the kernel's third exoneration).** Every global write of
+the serving configuration (fused pipeline, gemm1 EPI 1, gemm2 EPI 2 atomic)
+was audited against the vendored source for gpu8:
+
+- `moe_hist_kernel`: `counts[topk_ids[i]]` — ids bounded by `randint(0, E)`;
+- `moe_schedule_kernel`: offsets/cursor/tables sized `E` / `nblocks_max`;
+  block counts `ceil(cnt/BM)`, `row0 + nrows <= total` (compact layout);
+- `moe_scatter_kernel`: `sorted[pos]`, `inv[i]`, `pos < total` (atomic
+  cursors per expert, sum of counts = total);
+- `moe_act_quant_kernel`: `xq[t*K+k]` (`t < M`), `xscale[t]`;
+- gemm1 EPI 1 epilogue: `y_q[slot*I + col]` guarded `slot = row0+rc+rr <
+  row0+nrows <= total`, `col < I`; `y_scale[slot*(I/32) + n0/64]`;
+- gemm2 EPI 2 epilogue: `atomicAdd(out[token*N + col])` with
+  `token = sorted[r]/topk < M`, `col < N`.
+
+Every write is bounded by SHAPE-derived quantities (counts are data-derived
+but every consumer is bounded by total/E/M) — for ANY id/value distribution.
+Combined with gpu5 (harness gates at the shapes) and gpu8 step (a) (op-only
+does not fault), the fault is not an out-of-bounds write by the vendored
+kernel.
+
 ## 7. Open items for the operator
 
 1. **Full-checkpoint e2e is a separate project** (flagged, not attempted):
