@@ -1,11 +1,13 @@
 # INTEGRATION-REPORT.md — W4A8 MoE kernel stack into the vLLM fork (gfx90a-qwen4)
 
-**STATUS LINE (until int-10 resolves it): THE SEAM IS NOT NUMERICALLY
-VALIDATED YET.** Built, registered, CPU-side semantics tested, standalone
-kernel gates green at the integration shapes — but the op's first true
-numeric comparison against an independent reference FAILED (rel deviation
-1.46e+01 = 1460%, session w4a8-int-9). "Built + 8/8 CPU tests" is not
-"correct"; the numeric gate is the status line. See §6 (int-9) and §8.
+**STATUS LINE: THE SEAM IS NOT NUMERICALLY VALIDATED YET.** The 1460%
+deviation (session w4a8-int-9) is ROOT-CAUSED to a nibble-convention mismatch
+in the fork's packing (§6d) and FIXED; operator decision B (§6e) put the
+kernel on the all-M path with one kernel-convention buffer. int-10 is FIRED
+to validate it (microcase golden + three-way harness/op/reference + full suite
+under shipping flags). The status line moves to VALIDATED only on green
+evidence from int-10 — "built + CPU tests green" is not "correct". See §6d,
+§6e, §8.
 
 Date: 2026-12-08. Worktree: `~/Programing/Pro/vllm-meta/vllm-qwen4`, branch
 `gfx90a-qwen4` (base `gfx90a-rebase-2026-12-01` @ 3b6e3adde6). Kernel input:
@@ -456,7 +458,49 @@ in one shot. Mutation tests now FORCE routing onto the corrupted expert.
 
 **Status line: NOT NUMERICALLY VALIDATED** until the fix is wired, the microcase
 passes on device, and the three-way (harness / op / fork-reference) comparison
-lands. int-10 HELD pending the topology decision.
+lands. The topology decision landed (B); int-10 FIRED to validate it — the
+status line moves only on green evidence from that session.
+
+## 6e. Operator decision B — the wiring that shipped (2026-12-08)
+
+**Decision (verbatim, operator, 2026-12-08 16:30 UTC): « On prend l'option B »**
+— the vendored HIP kernel serves **ALL M**; one kernel-convention buffer; the
+Triton W4A16 path is gone. What this superseded and what shipped:
+
+- **Locked item 1 SUPERSEDED.** Its "automatic batch selection (our kernel for
+  M≤8, W4A16 fallback for M>8)" is replaced by: every M routes to the kernel,
+  and the kernel's INTERNAL M-aware rule (fused/separate pipeline, MODE, BM —
+  PERF-P2B-REPORT.md §6) is the scaling mechanism. The M≤8 batch gate and the
+  W4A16 fallback branch are REMOVED (clean removal: `use_hip_path`,
+  `W4A8_GFX90A_MAX_M`, the interleave-aware `activation()` override and the
+  `super().apply` W4A16 branch are all gone from the experts class).
+- **The cross-path int8-vs-bf16 consistency test is REMOVED** with the second
+  path (locked item 3's boundary comparison no longer exists). The three-way
+  validation (campaign-harness `cpu_reference` golden / op / fork reference on
+  identical data) replaces it.
+- **Wrapper rewritten rule-driven** (`csrc/rocm/moe_w4a8_gfx90a.cu`): it resolves
+  (pipeline, bmode, BM, WAVES, BK) through the vendored `pick_pipeline_separate`
+  / `pick_bmode_auto` / `pick_block_m` / `pick_waves` and dispatches through the
+  vendored `dispatch_gemm`, running BOTH pipelines exactly as the harness
+  `run_rep` does. For M≤512 (total≤4096) it resolves to the fused band — the
+  same instantiations the verified M=1/M=8 wins used. `gemm_combo_valid` guards
+  each resolve so a bad combo throws instead of reaching `dispatch_gemm`'s
+  `exit(2)`.
+- **Packing emits the KERNEL convention** (§6d fix): `convert_to_w4a8_int8_
+  moe_format_gfx90a` packs `code>=0?code:code+16` (moe_dq4-decoded), not the
+  W4A16 offset convention.
+- **Build verified**: wheel `w4a8-int-ab6de40810` @ digest `6a50d1a3...`,
+  content-gated (kernel sha + Decision-B markers: no `W4A8_GFX90A_MAX_M`,
+  `KERNEL_CONVENTION` present), compiled clean, 10/10 CPU seam tests green
+  in-image.
+
+**Boundary stated explicitly (not silently dropped):** the SEPARATE pipeline
+(M>512, total>4096 slots) is ported verbatim from the harness `run_rep` but is
+NOT exercised by int-10 (which tests M≤12, the fused band). It is shipped per
+decision B but carries no device evidence yet — a follow-up session at M≥1024
+should validate it before production long-prefill use. The optional head-to-head
+(M=32/128/512 vs stock W4A16, quantifying what decision B gives up at M>8) was
+NOT run in int-10 (session size budget); flagged as a follow-up.
 
 ## 7. Open items for the operator
 
