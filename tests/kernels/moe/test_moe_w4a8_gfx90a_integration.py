@@ -326,6 +326,13 @@ def test_method_stack_gate_fires_both_sides():
         QuantizationType,
     )
 
+    # The modular kernel allocates its workspaces through vLLM's
+    # WorkspaceManager, which the engine initializes; a standalone stack
+    # test has to do it itself (measured in session w4a8-int-gpu2).
+    from vllm.v1.worker.workspace import init_workspace_manager
+
+    init_workspace_manager(torch.device("cuda"))
+
     from vllm.model_executor.layers.fused_moe.config import (
         FusedMoEConfig as _FMC,
     )
@@ -484,53 +491,61 @@ def test_batch_gate_fires_both_sides():
             seen["hip"] += 1
             assert w1 is p13 and w1s is s13 and w2_ is p2 and w2s is s2
 
+    # w1_scale/w2_scale are properties on the modular-experts base; a bare
+    # instance has no quant config, so shadow them with the fixed tensors.
     experts = object.__new__(Gfx90aW4A8Int8Experts)
-    experts.w1_scale = s13
-    experts.w2_scale = s2
+    p_w1 = patch.object(Gfx90aW4A8Int8Experts, "w1_scale", property(lambda self: s13))
+    p_w2 = patch.object(Gfx90aW4A8Int8Experts, "w2_scale", property(lambda self: s2))
 
     def _count_triton(self, *a, **k):
         seen["triton"] += 1
 
-    with (
-        patch.object(mod.ops, "moe_w4a8_moe_gfx90a", HipRecorder()),
-        patch.object(mod.TritonWNA16Experts, "apply", _count_triton),
-    ):
-        for m in (1, 8):
-            x, ids, tw = route(m, seed=m)
-            experts.apply(
-                torch.empty_like(x),
-                x,
-                p13,
-                p2,
-                tw,
-                ids,
-                MoEActivation.SILU,
-                E,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                False,
-            )
-        for m in (9, 32):
-            x, ids, tw = route(m, seed=m)
-            experts.apply(
-                torch.empty_like(x),
-                x,
-                p13,
-                p2,
-                tw,
-                ids,
-                MoEActivation.SILU,
-                E,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                False,
-            )
+    p_w1.start()
+    p_w2.start()
+    try:
+        with (
+            patch.object(mod.ops, "moe_w4a8_moe_gfx90a", HipRecorder()),
+            patch.object(mod.TritonWNA16Experts, "apply", _count_triton),
+        ):
+            for m in (1, 8):
+                x, ids, tw = route(m, seed=m)
+                experts.apply(
+                    torch.empty_like(x),
+                    x,
+                    p13,
+                    p2,
+                    tw,
+                    ids,
+                    MoEActivation.SILU,
+                    E,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    False,
+                )
+            for m in (9, 32):
+                x, ids, tw = route(m, seed=m)
+                experts.apply(
+                    torch.empty_like(x),
+                    x,
+                    p13,
+                    p2,
+                    tw,
+                    ids,
+                    MoEActivation.SILU,
+                    E,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    False,
+                )
+    finally:
+        p_w1.stop()
+        p_w2.stop()
     assert seen == {"hip": 2, "triton": 2}, seen
