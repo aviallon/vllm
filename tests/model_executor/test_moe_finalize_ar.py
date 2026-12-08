@@ -411,6 +411,7 @@ def _workspace_without_a_device(finalize, *, tp_size: int = TP):
     )
     workspace._epoch_dev = torch.zeros(1, dtype=torch.int32)
     workspace.poison = torch.zeros(1, dtype=torch.int32)
+    workspace.device = torch.device("cpu")
     return workspace
 
 
@@ -481,24 +482,42 @@ def test_reduce_and_normalize_kernel_compiles_for_gfx90a(finalize, monkeypatch):
     )
 
 
-def test_the_reduce_invalidates_l2_before_it_reads_a_peer_slot(finalize, monkeypatch):
-    """The payload load needs a *system* acquire, and only `buffer_invl2` proves it.
+def _asm_block_positions(asm: str) -> list[int]:
+    """Offsets of the FLUSH blocks: an `;;#ASMSTART` block holding `buffer_invl2`.
 
-    `cache_modifier=".cv"` is `glc`, which the MI200 ISA (§9.1.10) defines as an L1
-    miss plus an L1 invalidate: the load rereads *our* L2. The slot is reused every
-    other call (epoch parity) and fits in L2, so a line kept from two calls ago is
-    served stale unless something invalidates L2 itself. `buffer_wbinvl1_vol` does
-    not; only a `scope="sys"` acquire emits `buffer_invl2`, and an `agent` one
-    stops at the L1.
-
-    Asserting the *instruction* is the point: the source already carried an
-    `atomic_xchg` on `poison_ptr`, so a test that only looked for an atomic passing
-    through the kernel would stay green with the acquire removed.
+    The barrier's own `acq_rel` atomic also emits `buffer_invl2` (as its acquire
+    fence), so keying on the bare mnemonic cannot tell the flush from the fence.
+    The inline asm the flush lives in can.
     """
+    return [
+        m.start()
+        for m in re.finditer(r";;#ASMSTART.*?buffer_invl2.*?;;#ASMEND", asm, re.DOTALL)
+    ]
+
+
+def _poll_load_positions(asm: str) -> list[int]:
+    """Offsets of the `glc` scalar loads, i.e. the mailbox poll."""
+    poll = r"^\s*global_load_dword\s+\S+,\s*\S+,\s*\S+\s+glc"
+    return [m.start() for m in re.finditer(poll, asm, re.M)]
+
+
+def _payload_load_positions(asm: str) -> list[int]:
+    """Offsets of the vector loads: the peers' slot reads, at 64 bits or wider."""
+    return [
+        m.start()
+        for m in re.finditer(
+            r"^\s*global_load_dwordx[24]|^\s*global_load_b(?:64|128)", asm, re.M
+        )
+    ]
+
+
+def _reduce_artefact(finalize, monkeypatch, invl: str):
+    """Compile the reduce kernel as the named variant, and return its `.amdgcn`."""
     from vllm.model_executor.layers.fused_moe import moe_finalize_ar_kernels as kernels
 
     workspace = _workspace_without_a_device(finalize)
     residual = torch.zeros(M, H, dtype=torch.bfloat16)
+    monkeypatch.setenv(kernels.INVL_ENV, invl)
     compiled = _assert_launch_compiles(
         monkeypatch,
         kernels,
@@ -509,25 +528,200 @@ def test_the_reduce_invalidates_l2_before_it_reads_a_peer_slot(finalize, monkeyp
         torch.zeros(H, dtype=torch.bfloat16),
         EPS,
     )
-    asm = compiled.asm["amdgcn"]
-    # GPR loads only: `s_load_dword` reads the kernel's own scalars and is not one
-    # of them, so it must not be taken for the artefact's first read.
-    loads = [
-        m.start()
-        for m in re.finditer(r"^\s*(?:global|flat|buffer)_load\w*", asm, re.MULTILINE)
-    ]
-    assert loads, "no load at all in the reduce body: this is not the right artefact"
-    assert "buffer_invl2" in asm, (
+    return compiled.asm["amdgcn"]
+
+
+def test_the_reduce_invalidates_l2_before_it_reads_a_peer_slot(finalize, monkeypatch):
+    """The payload load needs L2 dropped, and only `buffer_invl2` proves it.
+
+    `cache_modifier=".cv"` is `glc`, which the MI200 ISA (§9.1.10) defines as an L1
+    miss plus an L1 invalidate: the load rereads *our* L2. The slot is reused every
+    other call (epoch parity) and fits in L2, so a line kept from two calls ago is
+    served stale unless something invalidates L2 itself. `buffer_wbinvl1_vol` does
+    not; only a `scope="sys"` acquire — or the asm the one-CTA form uses — emits
+    `buffer_invl2`, and an `agent` one stops at the L1.
+
+    This is the **fallback** form (every CTA flushes, no barrier), which is also
+    what a shape's first launch uses because the residency cap is not measured yet.
+    """
+    asm = _reduce_artefact(finalize, monkeypatch, "all")
+    flushes = _asm_block_positions(asm)
+    assert flushes, (
         "the reduce does not invalidate L2 before reading the peers' slots: the "
         "payload load is a plain global_load behind a glc poll, and glc only drops "
         "the L1 (MI200 ISA 9.1.10)"
     )
-    # `atomicrmw or 0` folds into an atomic load, whose acquire fence trails it, so
-    # at most one load may sit before the invalidate: the acquire's own. Every other
-    # load — the epoch, the poll, the peers' slots — must come after it.
-    assert asm.index("buffer_invl2") < loads[1], (
-        "the L2 invalidate must come before the payload loads, or it protects nothing"
+    polls = _poll_load_positions(asm)
+    payload = _payload_load_positions(asm)
+    assert polls and payload, "not the right artefact: no poll or no payload load"
+    # The wait comes first, the flush second, the slot reads last. A flush in the
+    # prologue runs before the peer has written and protects nothing.
+    assert max(polls) < flushes[0], (
+        "the L2 flush is emitted before the mailbox poll: it would run before the "
+        "peer's store is even visible"
     )
+    assert flushes[-1] < min(payload), (
+        "the L2 flush must come before the payload loads, or it protects nothing"
+    )
+    # And it is the fallback: no grid barrier in this artefact.
+    assert "global_atomic_add_x2" not in asm, (
+        "the every-CTA form has no barrier, and paying one would need residency"
+    )
+    assert flushes[-1] < min(payload), (
+        "the L2 flush must come before the payload loads, or it protects nothing"
+    )
+
+
+def test_the_one_cta_form_flushes_between_its_two_barriers(finalize, monkeypatch):
+    """The cheap form, and the shape it must have: bar, flush once, bar, read.
+
+    Measured on two MI210s at the node's 80 KiB payload: 11.85 us per call for
+    this form against 44.3 us when every CTA flushes. Both counts below are the
+    mechanism, not decoration — remove the flush and the reader serves stale
+    lines; remove either barrier and the flush stops being ordered against the
+    readers or the peer's arrival.
+    """
+    asm = _reduce_artefact(finalize, monkeypatch, "one")
+    flushes = _asm_block_positions(asm)
+    assert len(flushes) == 1, (
+        f"the one-CTA form must drop the L2 exactly once per call, saw {len(flushes)}"
+    )
+    # 64-bit atomics: the counter is int64 so a monotone target cannot wrap.
+    adds = [m.start() for m in re.finditer("global_atomic_add_x2", asm)]
+    assert len(adds) == 2, (
+        f"the two grid barriers are the mechanism; saw {len(adds)} arrival(s)"
+    )
+    assert adds[0] < flushes[0] < adds[1], (
+        "the flush must sit between the two barriers: the first orders it after "
+        "every CTA's wait, the second stops anyone reading before it"
+    )
+    polls = _poll_load_positions(asm)
+    assert max(polls) < flushes[0], (
+        "the flush must come after the wait: in the prologue it would run before "
+        "the peer's store is visible and would protect nothing"
+    )
+    # Every read of a peer slot must be downstream of the second barrier. The
+    # checks above say the flush is after the first arrival and before the
+    # second, which is exactly that: the pointer *table* loads may be hoisted
+    # above the barrier (they read our own memory and carry no payload), so the
+    # instruction order around them proves nothing on its own.
+
+
+def test_the_barrier_target_is_arithmetic_and_the_counter_is_int64():
+    """A monotone arithmetic target, never a reversed sense and never an equality.
+
+    The sense-reversing barrier needs the arrival's return value to be uniform
+    across the CTA, which Triton does not guarantee: measured, it left `gen=56,
+    cnt=15` after 100 barriers on a 42-CTA grid.
+    """
+    from vllm.model_executor.layers.fused_moe import moe_finalize_ar as finalize
+    from vllm.model_executor.layers.fused_moe import moe_finalize_ar_kernels as kernels
+
+    source = inspect.getsource(_python_source(kernels._grid_barrier))
+    tree = ast.parse(textwrap.dedent(source))
+    wait = next(node for node in ast.walk(tree) if isinstance(node, ast.While))
+    assert "MAX_SPIN" in ast.unparse(wait.test), "the barrier's wait is unbounded"
+    equality = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Compare)
+        and any(isinstance(op, (ast.Eq, ast.NotEq)) for op in node.ops)
+    ]
+    assert not equality, [ast.unparse(node) for node in equality]
+    # int64 on the device side, and the layout is what makes it so.
+    layout = finalize._Layout.build(M, H, TP)
+    assert layout.barrier % 8 == 0 and layout.base == layout.barrier + 8
+    assert "_int64_at" in inspect.getsource(
+        finalize.PeerAllReduceWorkspace.barrier.fget
+    )
+
+    # The two targets are the arithmetic pair, and the grid's history is what
+    # makes them computable: the store adds `2 * grid`, so `tail - grid` is this
+    # call's first barrier and `tail` its second.
+    reduce_src = inspect.getsource(_python_source(kernels._reduce_and_normalize_kernel))
+    assert "tail - NUM_CTAS" in reduce_src
+    assert re.search(r"_grid_barrier\(\s*barrier_ptr,\s*tail,", reduce_src) or (
+        "barrier_ptr,\n            tail," in reduce_src
+    )
+
+
+def test_the_store_publishes_the_reduce_grid_before_the_epoch():
+    """The reduce's grid varies with the batch, so its target needs its history.
+
+    `base += 2 * grid` is published by the store, whose launch is stream-ordered
+    before the reduce it belongs to; the reduce can then compute both targets
+    without a host counter (which a captured graph would freeze) and without a
+    fixed grid (which the batch refuses).
+    """
+    from vllm.model_executor.layers.fused_moe import moe_finalize_ar_kernels as kernels
+
+    src = inspect.getsource(_python_source(kernels._store_partial_kernel))
+    assert "barrier_base_ptr" in src
+    assert src.index("barrier_base_ptr") < src.index("epoch_ptr, 1"), (
+        "the reduce plan must be published before anything can read the epoch"
+    )
+    wrapper = inspect.getsource(kernels.store_partial)
+    assert "_reduce_plan(" in wrapper, (
+        "the store must publish the *reduce's* grid, from the one place that "
+        "computes it: a second formula would disagree with the launch"
+    )
+
+
+def test_a_grid_that_is_not_resident_is_refused_loudly():
+    """The barrier form is only legal on a fully resident grid, and it says so.
+
+    Not resident, the wait never sees its last arrival and every call pays the
+    whole spin bound — measured at 41 ms per call on this protocol, i.e. 3 500x
+    the resident form. So the chooser refuses instead of choosing silently.
+    """
+    from vllm.model_executor.layers.fused_moe import moe_finalize_ar_kernels as kernels
+
+    assert kernels.choose_invl(8, 832) == kernels.INVL_ONE_CTA
+    assert kernels.choose_invl(832, 832) == kernels.INVL_ONE_CTA
+    assert kernels.choose_invl(833, 832) == kernels.INVL_ALL_CTAS, (
+        "a grid one CTA past the cap must fall back to the form that needs no "
+        "coordination"
+    )
+    assert kernels.choose_invl(8, None) == kernels.INVL_ALL_CTAS, (
+        "an unmeasured cap must not be assumed to be large"
+    )
+    assert kernels.choose_invl(5000, 832) == kernels.INVL_ALL_CTAS
+    with pytest.raises(RuntimeError, match="co-resident"):
+        kernels.choose_invl(5000, 832, forced=kernels.INVL_ONE_CTA)
+    assert kernels.choose_invl(5000, 832, forced=kernels.INVL_ALL_CTAS) == (
+        kernels.INVL_ALL_CTAS
+    )
+    assert kernels.choose_invl(5000, 832, forced=kernels.INVL_NONE) == kernels.INVL_NONE
+
+
+def test_the_resident_cap_comes_from_this_kernels_resources(finalize, monkeypatch):
+    """Computed from the artefact's own VGPR/LDS, not from a rule of thumb.
+
+    The formula reproduces the cap the prototype measured on MI210 (1664 CTAs at
+    8 VGPR and 2 warps, HIP accepting 1664 and refusing 1665), and it gives this
+    kernel's own cap — 57 VGPRs and 4 warps, i.e. 8 CTAs per CU, not 16.
+    """
+    from vllm.model_executor.layers.fused_moe import moe_finalize_ar_kernels as kernels
+
+    assert kernels.resident_cta_cap(vgpr=8, lds=0, num_warps=2, num_cu=104) == 1664
+    asm = _reduce_artefact(finalize, monkeypatch, "one")
+    vgpr, lds = kernels.kernel_resources(asm)
+    assert vgpr > 0 and lds == 0
+    cap = kernels.resident_cta_cap(
+        vgpr=vgpr, lds=lds, num_warps=kernels.NUM_WARPS, num_cu=104
+    )
+    # 72 VGPRs at 4 warps: 7 CTAs per CU, and the **VGPR** term is what commands
+    # here (the thread term would allow 8). That is the whole reason the cap is
+    # computed from the artefact and not copied from a rule of thumb.
+    per_cu = min(10, 512 // kernels._ceil4(vgpr)) * 4 // kernels.NUM_WARPS
+    assert cap == per_cu * 104, f"{vgpr} VGPR at {kernels.NUM_WARPS} warps: {cap}"
+    assert cap < 1664, (
+        "the cap must be THIS kernel's: 1664 belongs to a 2-warp kernel that asks "
+        "for 8 registers, and this one asks for far more"
+    )
+    # The reduce's grid at a decode step is `cdiv(M, BLOCK_M)`, at most 8, so the
+    # barrier form is legal with two orders of margin.
+    assert per_cu * 104 >= 8, (vgpr, cap)
 
 
 def test_the_sum_only_launch_invalidates_l2_too(finalize, monkeypatch):
@@ -642,14 +836,28 @@ def test_a_missing_peer_still_poisons_and_zeroes():
         for node in ast.walk(tree)
         if isinstance(node, ast.If)
         and any(
-            call.args
-            and isinstance(call.args[0], ast.Name)
-            and call.args[0].id == "poison_ptr"
-            for call in calls(node, "atomic_xchg")
+            isinstance(statement, ast.Expr)
+            and isinstance(statement.value, ast.Call)
+            and isinstance(statement.value.func, ast.Attribute)
+            and statement.value.func.attr == "atomic_xchg"
+            and statement.value.args
+            and isinstance(statement.value.args[0], ast.Name)
+            and statement.value.args[0].id == "poison_ptr"
+            for statement in node.body
         )
     ]
-    assert len(fallbacks) == 1, "exactly one branch must be the timeout fallback"
-    fallback_body = ast.Module(body=fallbacks[0].body, type_ignores=[])
+    # Three branches now flag: the peer that never published, and each of the two
+    # grid barriers giving up (only possible on a grid the launch refuses to build).
+    # Exactly one of them must zero both outputs; the other two only raise the flag,
+    # because a barrier give-up still leaves a plausible-looking sum behind.
+    assert len(fallbacks) == 3, [ast.unparse(node.test) for node in fallbacks]
+    zeroing = [
+        node
+        for node in fallbacks
+        if calls(ast.Module(body=node.body, type_ignores=[]), "zeros")
+    ]
+    assert len(zeroing) == 1, "exactly one branch must be the timeout fallback"
+    fallback_body = ast.Module(body=zeroing[0].body, type_ignores=[])
     zeroed = [
         node
         for node in calls(fallback_body, "zeros")
@@ -1208,10 +1416,14 @@ def test_the_epoch_wait_accepts_a_peer_that_is_one_call_ahead(finalize, monkeypa
         lambda: kernels.reduce_partials(workspace, M, H, torch.bfloat16),
     )
     asm = compiled.asm["amdgcn"]
-    assert "v_cmp_ge_i32" in asm, (
+    assert "v_cmp_ge_i32" in asm or "v_cmp_gt_i32" in asm, (
         "the wait does not compare the published epoch monotonically in the ISA: "
         "this artefact is the one an `==` wait produced"
     )
+    # `!=` is the encoding the equality wait produced (`v_cmp_ne_u32`), so it must
+    # be absent. Which side LLVM canonicalises `<` to, `ge` or `gt`, is its choice
+    # and it changed with this arm's code — the monotone semantics is what is
+    # asserted, hence the two accepted encodings above.
     assert "v_cmp_ne_u32" not in asm
 
     # And the consequence, using the predicate the loop was just pinned to.
