@@ -15,11 +15,15 @@ from vllm.model_executor.layers.fused_moe import (
 from vllm.model_executor.layers.fused_moe.config import (
     FusedMoEConfig,
     FusedMoEQuantConfig,
+    int4_w4a16_moe_quant_config,
 )
 from vllm.model_executor.layers.fused_moe.oracle.w4a8_int8 import (
+    W4A8Int8MoeBackend,
     convert_to_w4a8_int8_moe_format,
+    convert_to_w4a8_int8_moe_format_gfx90a,
     make_w4a8_int8_moe_kernel,
     make_w4a8_int8_moe_quant_config,
+    probe_w4a8_int8_backend,
     select_w4a8_int8_moe_backend,
 )
 from vllm.model_executor.layers.quantization.compressed_tensors.compressed_tensors_moe import (  # noqa E501
@@ -36,10 +40,19 @@ logger = init_logger(__name__)
 
 
 class CompressedTensorsW4A8Int8MoEMethod(CompressedTensorsMoEMethod):
-    """CPU-only MoE method using dynamic 4-bit matmul kernels on Arm Platform
+    """W4A8-Int8 MoE method: int4 group weights x dynamic per-token int8 A.
+
+    Backends (selected by platform, oracle/w4a8_int8.py):
+    - CPU (KleidiAI): unpacked int8 [-8,7] weights, bf16 groupwise scales.
+    - gfx90a/MI210: the hardware-verified standalone HIP kernel for M <= 8
+      (Triton W4A16 above), fp32 group-128 scales, packed uint8 weights in
+      the kernel's interleaved w13 row order. Stock compressed-tensors
+      checkpoint (int4 group-128 symmetric + tokens/dynamic int8 input), no
+      checkpoint changes.
     - Weights: int4 (stored as int8 values in [-8,7], packed to uint8 nibbles)
-    - Scales: Fp32 for Channelwise , bf16 for groupwise quantization
-    - Bias: Same data type as original weights
+    - Scales: Fp32 for Channelwise and gfx90a, bf16 for CPU groupwise
+    - Bias: Same data type as original weights (CPU only; the gfx90a kernel
+      has no bias)
     - Activations: FP32/Bf16 dynamic per-token (A8 Int),
       quantized inside the kernel
     """
@@ -72,11 +85,30 @@ class CompressedTensorsW4A8Int8MoEMethod(CompressedTensorsMoEMethod):
                 f"partition ({moe.intermediate_size_per_partition})."
             )
 
+        # The gfx90a kernel's contract, probed BEFORE the QuantKey is built:
+        # group-128 only, fp32 scales (the checkpoint's own dtype — no
+        # bf16 round-trip). The CPU/Kleidi path keeps its historical dtypes.
+        self._platform_backend = probe_w4a8_int8_backend()
+        if self._platform_backend == W4A8Int8MoeBackend.GFX90A_HIP:
+            if self.group_size != 128:
+                raise ValueError(
+                    f"The gfx90a W4A8 kernel requires group_size=128, got "
+                    f"{self.group_size}."
+                )
+            if moe.has_bias:
+                raise ValueError(
+                    "The gfx90a W4A8 kernel does not support expert biases."
+                )
+
         # Construct QuantKey for weights from QuantizationArgs
         # W4A8 INT4: 4-bit weights (stored as int8), static quantization
         if self.group_size == -1:
             # Channel-wise quantization
             group_shape = GroupShape(-1, 1)
+            scale_dtype = torch.float32
+        elif self._platform_backend == W4A8Int8MoeBackend.GFX90A_HIP:
+            # Group-wise quantization, gfx90a kernel: fp32 scales
+            group_shape = GroupShape(1, self.group_size)
             scale_dtype = torch.float32
         else:
             # Group-wise quantization
@@ -133,9 +165,13 @@ class CompressedTensorsW4A8Int8MoEMethod(CompressedTensorsMoEMethod):
         layer.register_parameter("w2_weight", w2)
 
         # Register scales
-        # KleidiAI groupwise kernels accepts float32 scales
-        # KleidiAI groupwise kernels accepts bfloat16 scales
-        scale_dtype = torch.float32 if g == -1 else torch.bfloat16
+        # KleidiAI channelwise kernels accept float32 scales; KleidiAI
+        # groupwise kernels accept bfloat16 scales; the gfx90a kernel
+        # requires float32 group scales (its checkpoint dtype).
+        if g == -1 or self._platform_backend == W4A8Int8MoeBackend.GFX90A_HIP:
+            scale_dtype = torch.float32
+        else:
+            scale_dtype = torch.bfloat16
 
         w13_s = torch.nn.Parameter(
             torch.ones(E, 2 * IN, _n_scale_cols(H), dtype=scale_dtype),
@@ -188,11 +224,32 @@ class CompressedTensorsW4A8Int8MoEMethod(CompressedTensorsMoEMethod):
         layer.w2_out_features = H
         layer.group_size = g
 
-    # post-load packing to dyn-4bit KleidiAI kernel's format
+    # post-load packing to the selected backend's kernel format
     def process_weights_after_loading(self, layer: torch.nn.Module) -> None:
         # Use oracle to pack weights.
-        w13_packed, w2_packed, w13_weight_scale, w2_weight_scale, w13_bias, w2_bias = (
-            convert_to_w4a8_int8_moe_format(
+        if self._platform_backend == W4A8Int8MoeBackend.GFX90A_HIP:
+            # Public uint8 packing + the kernel's internal w13 row interleave
+            # (gate j at row 2j, up j at row 2j+1); fp32 scales, same row
+            # order. The same buffers feed the M > 8 Triton W4A16 fallback.
+            w13_packed, w2_packed, w13_weight_scale, w2_weight_scale = (
+                convert_to_w4a8_int8_moe_format_gfx90a(
+                    w13_weight=layer.w13_weight,
+                    w2_weight=layer.w2_weight,
+                    w13_weight_scale=layer.w13_weight_scale,
+                    w2_weight_scale=layer.w2_weight_scale,
+                    group_size=self.group_size,
+                )
+            )
+            w13_bias = w2_bias = None
+        else:
+            (
+                w13_packed,
+                w2_packed,
+                w13_weight_scale,
+                w2_weight_scale,
+                w13_bias,
+                w2_bias,
+            ) = convert_to_w4a8_int8_moe_format(
                 w13_weight=layer.w13_weight,
                 w2_weight=layer.w2_weight,
                 w13_weight_scale=layer.w13_weight_scale,
@@ -201,7 +258,6 @@ class CompressedTensorsW4A8Int8MoEMethod(CompressedTensorsMoEMethod):
                 w13_bias=layer.w13_bias if self.has_bias else None,
                 w2_bias=layer.w2_bias if self.has_bias else None,
             )
-        )
 
         # Register packed weights as parameters
         replace_parameter(
@@ -258,6 +314,16 @@ class CompressedTensorsW4A8Int8MoEMethod(CompressedTensorsMoEMethod):
     def get_fused_moe_quant_config(
         self, layer: torch.nn.Module
     ) -> FusedMoEQuantConfig | None:
+        if self._platform_backend == W4A8Int8MoeBackend.GFX90A_HIP:
+            # The M > 8 fallback is the Triton W4A16 path, whose quant config
+            # is the stock int4/W4A16 one (unquantized activations, "int4"
+            # weights, block_shape [0, group]); the M <= 8 HIP path reads the
+            # same packed tensors and scales directly.
+            return int4_w4a16_moe_quant_config(
+                w1_scale=layer.w13_weight_scale,
+                w2_scale=layer.w2_weight_scale,
+                block_shape=[0, self.group_size],
+            )
         # Determine block shape from group_size
         # group_size=-1 means channel-wise: (-1, 1)
         # group_size=N means group-wise: (1, N)

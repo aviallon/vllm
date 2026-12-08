@@ -27,6 +27,7 @@ logger = init_logger(__name__)
 
 class W4A8Int8MoeBackend(Enum):
     CPU_INT4 = "CPU_INT4"
+    GFX90A_HIP = "GFX90A_HIP"
 
 
 def _get_priority_backends(
@@ -34,11 +35,30 @@ def _get_priority_backends(
 ) -> list[W4A8Int8MoeBackend]:
     """Get available backends in priority order based on platform and config.
 
-    Currently only CPU INT4 backend is available for W4A8 INT8 MoE.
+    CPU INT4 (KleidiAI) on Arm CPUs; the hardware-verified standalone HIP
+    kernel (w4a8-moe-gfx90a campaign) on gfx90a/MI210. The HIP backend serves
+    M <= 8 tokens; larger batches are routed to the Triton W4A16 path inside
+    the experts class (same packed checkpoint).
     """
     if current_platform.is_cpu():
         return [W4A8Int8MoeBackend.CPU_INT4]
+    if current_platform.is_rocm():
+        from vllm.platforms.rocm import on_gfx90a
+
+        if on_gfx90a():
+            return [W4A8Int8MoeBackend.GFX90A_HIP]
     return []
+
+
+def probe_w4a8_int8_backend() -> W4A8Int8MoeBackend | None:
+    """Platform-only probe: the first backend this platform offers, or None.
+
+    Used by the CT method to decide the weight-scale dtype BEFORE building
+    the QuantKey that the real selection consumes (the gfx90a kernel contract
+    is fp32 group scales; the Kleidi path uses bf16 groupwise).
+    """
+    available = _get_priority_backends(None)
+    return available[0] if available else None
 
 
 def backend_to_kernel_cls(
@@ -51,6 +71,12 @@ def backend_to_kernel_cls(
         )
 
         return [CPUExpertsInt4]
+    elif backend == W4A8Int8MoeBackend.GFX90A_HIP:
+        from vllm.model_executor.layers.fused_moe.experts.w4a8_hip_gfx90a_moe import (
+            Gfx90aW4A8Int8Experts,
+        )
+
+        return [Gfx90aW4A8Int8Experts]
 
     else:
         raise ValueError(f"Unknown W4A8 Int8 MoE backend: {backend.value}")
@@ -88,7 +114,10 @@ def select_w4a8_int8_moe_backend(
     AVAILABLE_BACKENDS = _get_priority_backends(config)
 
     if not AVAILABLE_BACKENDS:
-        raise NotImplementedError("W4A8 Int8 MoE is only supported on CPU platforms")
+        raise NotImplementedError(
+            "W4A8 Int8 MoE is only supported on CPU (KleidiAI) and "
+            "gfx90a/MI210 (standalone HIP kernel) platforms"
+        )
 
     activation_format = (
         mk.FusedMoEActivationFormat.BatchedExperts
@@ -307,6 +336,79 @@ def convert_to_w4a8_int8_moe_format(
     return w13_packed, w2_packed, empty, empty, empty, empty
 
 
+def _pack_int4_rows_to_uint8(rows: torch.Tensor) -> torch.Tensor:
+    """Pack int4 values (int8 tensor, [-8, 7]) two-per-byte ALONG K.
+
+    The public packing of the campaign kernel, byte-identical to the layout
+    the Triton W4A16 (GPTQ-style) kernel decodes: nibble = value + 8 in
+    [0, 15], low nibble = even k (byte = code(k) | code(k+1) << 4), decode
+    (nib ^ 8) - 8. Input [R, K] -> output [R, K // 2] uint8.
+    """
+    assert rows.shape[1] % 2 == 0
+    nib = rows.to(torch.int32).add(8)
+    return ((nib[:, 1::2] << 4) | nib[:, 0::2]).to(torch.uint8)
+
+
+def _w13_interleave_index(i: int, device: torch.device) -> torch.Tensor:
+    """Row indices that turn vLLM-convention logical w13 rows (n < I = gate n,
+    n >= I = up n-I) into the kernel's INTERNAL interleaved physical order
+    (gate j at row 2j, up j at row 2j+1 — w13_phys_row in the vendored
+    kernel). physical_row p reads logical row idx[p].
+    """
+    return torch.stack(
+        [torch.arange(i, device=device), torch.arange(i, 2 * i, device=device)],
+        dim=1,
+    ).flatten()
+
+
+def convert_to_w4a8_int8_moe_format_gfx90a(
+    w13_weight: torch.Tensor,
+    w2_weight: torch.Tensor,
+    w13_weight_scale: torch.Tensor,
+    w2_weight_scale: torch.Tensor,
+    group_size: int,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Pack the CT W4A8-Int8 checkpoint weights for the gfx90a HIP kernel.
+
+    Returns (w13_packed, w2_packed, w13_scale, w2_scale):
+
+    * w13_packed [E, 2I, H/2] uint8 — public packing (see
+      _pack_int4_rows_to_uint8) with rows PERMUTED to the kernel's internal
+      interleaved order; the kernel header instructs the checkpoint loader to
+      apply exactly this permutation (per-row bytes and scales unchanged);
+    * w13_scale [E, 2I, H/group_size] fp32 — same row permutation;
+    * w2_packed / w2_scale — packed, NOT permuted (the kernel does not
+      permute w2).
+
+    The same buffers feed the M > 8 Triton W4A16 fallback: its GEMMs read row
+    n from packed row n and the experts class pairs the interleaved output
+    columns (see Gfx90aW4A8Int8Experts.activation).
+    """
+    assert group_size == 128, (
+        f"gfx90a W4A8 kernel is group-128 only, got group_size={group_size}"
+    )
+    e, n1, h = w13_weight.shape
+    i = w2_weight.shape[2]
+    assert n1 == 2 * i, f"w13 rows {n1} != 2 * intermediate {i}"
+    assert h % group_size == 0 and i % group_size == 0
+
+    w13_packed = _pack_int4_rows_to_uint8(w13_weight.reshape(e * n1, h)).reshape(
+        e, n1, h // 2
+    )
+    w2_packed = _pack_int4_rows_to_uint8(w2_weight.reshape(e * h, i)).reshape(
+        e, h, i // 2
+    )
+
+    idx = _w13_interleave_index(i, w13_weight.device)
+    w13_packed = w13_packed[:, idx, :].contiguous()
+    w13_scale = w13_weight_scale[:, idx, :].contiguous()
+    # fp32 scales are the kernel contract; the CT method registers them fp32
+    # for this backend, so this is a no-op cast guard, not a conversion.
+    w13_scale = w13_scale.to(torch.float32)
+    w2_scale = w2_weight_scale.to(torch.float32)
+    return w13_packed, w2_packed, w13_scale, w2_scale
+
+
 def make_w4a8_int8_moe_kernel(
     moe_quant_config: FusedMoEQuantConfig,
     moe_config: FusedMoEConfig,
@@ -318,7 +420,8 @@ def make_w4a8_int8_moe_kernel(
     Args:
         moe_quant_config: Quantization configuration
         moe_config: MoE configuration
-        experts_cls: Expert kernel class (should be CPUExpertsInt4)
+        experts_cls: Expert kernel class (CPUExpertsInt4 monolithic, or
+            Gfx90aW4A8Int8Experts modular)
         routing_tables: Optional routing tables for expert parallelism
 
     Returns:
@@ -337,18 +440,32 @@ def make_w4a8_int8_moe_kernel(
 
     logger.info_once("Using %s", prepare_finalize.__class__.__name__)
 
-    # Create Experts.
-    # W4A8 Int8 currently only supports monolithic interface
+    # Create Experts. The CPU backend is monolithic (it routes internally);
+    # the gfx90a backend is modular and consumes the router's
+    # topk_ids/topk_weights produced by vLLM's fused_topk path.
     if not issubclass(experts_cls, mk.FusedMoEExpertsMonolithic):
-        raise ValueError(
-            f"W4A8 Int8 MoE only supports monolithic experts, "
-            f"but got {experts_cls.__name__}"
+        if (
+            prepare_finalize.activation_format
+            == mk.FusedMoEActivationFormat.BatchedExperts
+        ):
+            max_num_tokens = prepare_finalize.max_num_tokens_per_rank()
+            assert max_num_tokens is not None
+            experts = experts_cls(
+                moe_config=moe_config,
+                quant_config=moe_quant_config,
+                max_num_tokens=max_num_tokens,
+                num_dispatchers=prepare_finalize.num_dispatchers(),
+            )
+        else:
+            experts = experts_cls(
+                moe_config=moe_config,
+                quant_config=moe_quant_config,
+            )
+    else:
+        experts = experts_cls(
+            moe_config=moe_config,
+            quant_config=moe_quant_config,
         )
-
-    experts = experts_cls(
-        moe_config=moe_config,
-        quant_config=moe_quant_config,
-    )
 
     kernel = mk.FusedMoEKernel(
         prepare_finalize,
