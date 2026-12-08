@@ -34,9 +34,7 @@ from vllm.model_executor.layers.fused_moe.experts.triton_moe import (
     TritonWNA16Experts,
 )
 from vllm.model_executor.layers.fused_moe.experts.w4a8_hip_gfx90a_moe import (
-    W4A8_GFX90A_MAX_M,
     Gfx90aW4A8Int8Experts,
-    use_hip_path,
 )
 from vllm.model_executor.layers.fused_moe.oracle import w4a8_int8
 from vllm.model_executor.layers.fused_moe.oracle.w4a8_int8 import (
@@ -300,15 +298,25 @@ def test_gfx90a_packing_shapes_interleave_and_w2():
     assert p2.shape == (e, h, i // 2) and p2.dtype == torch.uint8
     assert s13.dtype == torch.float32 and s2.dtype == torch.float32
 
-    # Unpermuted reference packing of each tensor.
-    ref13 = _pack_int4_rows_to_uint8(w13.reshape(e * 2 * i, h)).reshape(
-        e, 2 * i, h // 2
+    # Unpermuted reference packing of each tensor — KERNEL convention (the
+    # conversion emits code>=0?code:code+16; decision B routes every M through
+    # the kernel, so there is no W4A16-offset buffer anymore).
+    ref13 = _pack_int4_rows_to_uint8(
+        w13.reshape(e * 2 * i, h), KERNEL_CONVENTION
+    ).reshape(e, 2 * i, h // 2)
+    ref2 = _pack_int4_rows_to_uint8(w2.reshape(e * h, i), KERNEL_CONVENTION).reshape(
+        e, h, i // 2
     )
-    ref2 = _pack_int4_rows_to_uint8(w2.reshape(e * h, i)).reshape(e, h, i // 2)
 
-    # w2: packed, NOT permuted.
+    # w2: packed (kernel convention), NOT permuted, and moe_dq4-decodable back
+    # to the original codes — the round trip the kernel actually performs.
+    # (kernel_decode is 2-D; flatten the [e, h, i//2] tensor first.)
     assert torch.equal(p2, ref2)
     assert torch.equal(s2, w2_s)
+    assert torch.equal(
+        kernel_decode(p2.reshape(e * h, i // 2)),
+        w2.reshape(e * h, i).to(torch.int16),
+    )
 
     # w13: every physical row holds the logical row the interleave index
     # names (gate j at 2j, up j at 2j+1).
@@ -421,113 +429,142 @@ def test_experts_supports_seam_quant_scheme():
 
 
 # ---------------------------------------------------------------------------
-# 3. The batch gate (locked item 1): M <= 8 -> ours; M > 8 -> W4A16.
+# 3. Decision B (operator, 2026-12-08): the vendored HIP kernel serves ALL M.
+#    There is NO batch gate and NO W4A16 fallback. apply() routes every M to
+#    the op and rejects the configurations it cannot serve LOUDLY.
 # ---------------------------------------------------------------------------
 
 
-def test_gate_predicate():
-    assert use_hip_path(1, None, False, MoEActivation.SILU, None)
-    assert use_hip_path(W4A8_GFX90A_MAX_M, None, False, MoEActivation.SILU, None)
-    assert not use_hip_path(
-        W4A8_GFX90A_MAX_M + 1, None, False, MoEActivation.SILU, None
-    )
-    # Unsupported configurations fall to the W4A16 path, whatever M is.
-    assert not use_hip_path(
-        1, torch.zeros(4, dtype=torch.int32), False, MoEActivation.SILU, None
-    )
-    assert not use_hip_path(1, None, True, MoEActivation.SILU, None)
-    assert not use_hip_path(1, None, False, MoEActivation.GELU, None)
-
-
-def test_apply_dispatch_m_gate():
-    """M <= 8 calls the HIP op with the packed weights + fp32 scales;
-    M > 8 delegates to the stock Triton W4A16 apply. Nothing else runs."""
-    calls = {"hip": [], "triton": []}
-
-    class Recorder:
-        def __call__(self, *args, **kwargs):
-            calls["hip"].append(args)
-
+def _bare_experts():
+    """A Gfx90aW4A8Int8Experts without __init__ (the modular base needs a full
+    config); the scale properties are shadowed with fixed tensors. Returns
+    (experts, s13, s2, patches_to_stop)."""
     experts = object.__new__(Gfx90aW4A8Int8Experts)
-    # w1_scale/w2_scale are properties on the modular-experts base (they
-    # read the quant config); a bare instance has no config, so shadow them
-    # with fixed tensors for the dispatch test.
     s13 = torch.tensor([1.0])
     s2 = torch.tensor([1.0])
     p_w1 = patch.object(Gfx90aW4A8Int8Experts, "w1_scale", property(lambda self: s13))
     p_w2 = patch.object(Gfx90aW4A8Int8Experts, "w2_scale", property(lambda self: s2))
     p_w1.start()
     p_w2.start()
+    return experts, s13, s2, (p_w1, p_w2)
 
-    output = torch.empty(1, 8, dtype=torch.bfloat16)
-    x = torch.randn(1, 8, dtype=torch.bfloat16)
-    topk_ids = torch.randint(0, 256, (1, 8), dtype=torch.int32)
-    topk_weights = torch.rand(1, 8, dtype=torch.float32)
-    w1 = torch.randint(0, 256, (256, 1024, 4), dtype=torch.uint8)
-    w2 = torch.randint(0, 256, (256, 8, 2), dtype=torch.uint8)
 
+def test_apply_routes_all_M_to_op():
+    """Every M — decode AND prefill-scale — reaches the HIP op; the removed
+    W4A16 fallback is never invoked (decision B)."""
     import vllm.model_executor.layers.fused_moe.experts.w4a8_hip_gfx90a_moe as mod
 
-    try:
-        with patch.object(mod.ops, "moe_w4a8_moe_gfx90a", Recorder()):
-            experts.apply(
-                output,
-                x,
-                w1,
-                w2,
-                topk_weights,
-                topk_ids,
-                MoEActivation.SILU,
-                256,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                False,
-            )
-    finally:
-        p_w1.stop()
-        p_w2.stop()
-    assert len(calls["hip"]) == 1
-    args = calls["hip"][0]
-    # (output, x, topk_ids, topk_weights, w1, w1_scale, w2, w2_scale, topk)
-    # compared against the fixed tensors s13/s2: the property patches are
-    # already stopped here, so experts.w1_scale would no longer resolve.
-    assert args[0] is output and args[1] is x
-    assert args[2] is topk_ids and args[3] is topk_weights
-    assert args[4] is w1 and args[5] is s13
-    assert args[6] is w2 and args[7] is s2
-    assert args[8] == 8
+    experts, s13, s2, patches = _bare_experts()
+    hip_calls, triton_calls = [], []
 
-    # M > 8: the Triton W4A16 path takes it, the HIP op is untouched.
-    with patch.object(
-        TritonWNA16Experts,
-        "apply",
-        lambda self, *a, **k: calls["triton"].append(a),
-    ):
-        x9 = torch.randn(9, 8, dtype=torch.bfloat16)
-        out9 = torch.empty(9, 8, dtype=torch.bfloat16)
-        experts.apply(
-            out9,
-            x9,
-            w1,
-            w2,
-            torch.rand(9, 8, dtype=torch.float32),
-            torch.randint(0, 256, (9, 8), dtype=torch.int32),
-            MoEActivation.SILU,
-            256,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            False,
+    class HipRecorder:
+        def __call__(self, *a, **k):
+            hip_calls.append(a)
+
+    w1 = torch.randint(0, 256, (16, 256, 128), dtype=torch.uint8)
+    w2 = torch.randint(0, 256, (16, 256, 64), dtype=torch.uint8)
+    try:
+        with (
+            patch.object(mod.ops, "moe_w4a8_moe_gfx90a", HipRecorder()),
+            patch.object(
+                TritonWNA16Experts,
+                "apply",
+                lambda self, *a, **k: triton_calls.append(a),
+            ),
+        ):
+            for m in (1, 8, 12, 512):
+                x = torch.randn(m, 256, dtype=torch.bfloat16)
+                out = torch.empty(m, 256, dtype=torch.bfloat16)
+                ids = torch.randint(0, 16, (m, 4), dtype=torch.int32)
+                tw = torch.rand(m, 4, dtype=torch.float32)
+                experts.apply(
+                    out,
+                    x,
+                    w1,
+                    w2,
+                    tw,
+                    ids,
+                    MoEActivation.SILU,
+                    16,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    False,
+                )
+    finally:
+        for p in patches:
+            p.stop()
+    assert len(hip_calls) == 4, "every M must reach the HIP op"
+    assert len(triton_calls) == 0, "the W4A16 fallback is gone (decision B)"
+    # op argument contract: (out, x, topk_ids, topk_weights, w1, w1_scale,
+    # w2, w2_scale, topk) — the scale slots are the shadowed tensors.
+    a = hip_calls[0]
+    assert a[4] is w1 and a[5] is s13 and a[6] is w2 and a[7] is s2
+    assert a[8] == 4
+
+
+def test_apply_rejects_unsupported_configs():
+    """The configurations the kernel cannot serve raise LOUDLY (never silently
+    compute the wrong result): expert parallelism, router-weight-on-input,
+    non-silu activation, batched format, pre-quantized inputs."""
+    import vllm.model_executor.layers.fused_moe.experts.w4a8_hip_gfx90a_moe as mod
+
+    experts, _, _, patches = _bare_experts()
+    w1 = torch.randint(0, 256, (16, 256, 128), dtype=torch.uint8)
+    w2 = torch.randint(0, 256, (16, 256, 64), dtype=torch.uint8)
+    x = torch.randn(1, 256, dtype=torch.bfloat16)
+    out = torch.empty(1, 256, dtype=torch.bfloat16)
+    ids = torch.randint(0, 16, (1, 4), dtype=torch.int32)
+    tw = torch.rand(1, 4, dtype=torch.float32)
+
+    def op_should_not_run(*a, **k):
+        raise AssertionError("the HIP op must not run for an unsupported config")
+
+    def raises(**ov):
+        kw = dict(
+            expert_map=None,
+            activation=MoEActivation.SILU,
+            expert_tokens_meta=None,
+            apply_router_weight_on_input=False,
+            a1q_scale=None,
+            a2_scale=None,
         )
-    assert len(calls["triton"]) == 1
-    assert len(calls["hip"]) == 1  # unchanged
+        kw.update(ov)
+        with patch.object(mod.ops, "moe_w4a8_moe_gfx90a", op_should_not_run):
+            try:
+                experts.apply(
+                    out,
+                    x,
+                    w1,
+                    w2,
+                    tw,
+                    ids,
+                    kw["activation"],
+                    16,
+                    kw["expert_map"],
+                    kw["a1q_scale"],
+                    kw["a2_scale"],
+                    None,
+                    None,
+                    kw["expert_tokens_meta"],
+                    kw["apply_router_weight_on_input"],
+                )
+                return False
+            except AssertionError:
+                return True
+
+    try:
+        assert raises(expert_map=torch.zeros(16, dtype=torch.int32))  # EP
+        assert raises(apply_router_weight_on_input=True)
+        assert raises(activation=MoEActivation.GELU)
+        assert raises(expert_tokens_meta=object())  # batched format
+        assert raises(a1q_scale=torch.tensor([1.0]))  # pre-quantized input
+    finally:
+        for p in patches:
+            p.stop()
 
 
 # ---------------------------------------------------------------------------
