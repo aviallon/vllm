@@ -78,17 +78,19 @@ def quantize_rows(rows: torch.Tensor):
 def make_synthetic_weights(seed: int, device: str = "cuda"):
     """Synthetic checkpoint tensors in the CT W4A8-Int8 loader format:
     unpacked int8 [-8,7] weights + fp32 group-128 scales (vLLM-convention
-    logical w13 rows: n < I = gate n, n >= I = up n-I)."""
+    logical w13 rows: n < I = gate n, n >= I = up n-I). The quantizer works
+    per 2-D [R, K] matrix; the expert tensors are flattened for it and
+    reshaped back."""
     gen = torch.Generator(device="cpu").manual_seed(seed)
     w13 = torch.randn(E, 2 * IM, H, generator=gen) * 0.5
     w2 = torch.randn(E, H, IM, generator=gen) * 0.5
-    w13_q, w13_s = quantize_rows(w13)
-    w2_q, w2_s = quantize_rows(w2)
+    w13_q, w13_s = quantize_rows(w13.reshape(E * 2 * IM, H))
+    w2_q, w2_s = quantize_rows(w2.reshape(E * H, IM))
     return (
-        w13_q.to(device),
-        w2_q.to(device),
-        w13_s.to(device, torch.float32),
-        w2_s.to(device, torch.float32),
+        w13_q.reshape(E, 2 * IM, H).to(device),
+        w2_q.reshape(E, H, IM).to(device),
+        w13_s.reshape(E, 2 * IM, H // GROUP).to(device, torch.float32),
+        w2_s.reshape(E, H, IM // GROUP).to(device, torch.float32),
     )
 
 
@@ -399,7 +401,13 @@ def test_method_stack_gate_fires_both_sides():
     layer.global_num_experts = E
     layer.expert_map = None
     layer.apply_router_weight_on_input = False
-    with torch.set_default_device("cuda"):
+    # Set/restore the default device manually: this torch build's
+    # set_default_device did not return the context manager (measured in
+    # session w4a8-int-gpu1), and leaving it set poisons every later test
+    # (a cpu generator under a cuda default device raises).
+    prev_device = torch.get_default_device()
+    torch.set_default_device("cuda")
+    try:
         method.create_weights(
             layer,
             num_experts=E,
@@ -407,6 +415,8 @@ def test_method_stack_gate_fires_both_sides():
             intermediate_size_per_partition=IM,
             params_dtype=torch.bfloat16,
         )
+    finally:
+        torch.set_default_device(prev_device)
 
     # Synthetic checkpoint weights in the loader format (unpacked int8 +
     # fp32 group-128 scales, logical vLLM row order).
