@@ -54,6 +54,18 @@
 #define __HIP__MOE_W4A8_GFX90A__
 #endif
 
+// Error-checked HIP call. NOT named HIP_CHECK: the build's hipify step
+// rewrites that token to CUDA_CHECK in this translation unit (measured in
+// the w4a8-int wheel build), which the vendored file's own #define does not
+// cover after rewriting.
+#define W4A8_GFX90A_CHECK(call)                                                 \
+  do {                                                                          \
+    hipError_t _e = (call);                                                     \
+    TORCH_CHECK(_e == hipSuccess,                                               \
+                "moe_w4a8_moe_gfx90a: HIP error at ", __FILE__, ":", __LINE__,  \
+                ": ", hipGetErrorString(_e));                                   \
+  } while (0)
+
 // The vendored campaign kernel: device kernels + host-side rule helpers
 // (pick_block_m / pick_pipeline_separate / pick_bmode_auto / dispatch_gemm)
 // + the standalone harness (its main() is dead code in a shared object and
@@ -254,7 +266,8 @@ void moe_w4a8_moe_gfx90a(
   // ---- align: ragged schedule, fully device-side (no host sync) ----
   const int hist_blocks = (total + 255) / 256;
   const size_t sched_sh = (static_cast<size_t>(E) + 2048) * sizeof(int);
-  HIP_CHECK(hipMemsetAsync(d_counts, 0, static_cast<size_t>(E) * 4, stream));
+  W4A8_GFX90A_CHECK(
+      hipMemsetAsync(d_counts, 0, static_cast<size_t>(E) * 4, stream));
   hipLaunchKernelGGL(moe_hist_kernel, dim3(hist_blocks), dim3(256), 0, stream,
                      d_topk, d_counts, total);
   hipLaunchKernelGGL(moe_schedule_kernel, dim3(1), dim3(1024), sched_sh,
@@ -267,17 +280,23 @@ void moe_w4a8_moe_gfx90a(
   hipLaunchKernelGGL(moe_act_quant_kernel, dim3(M), dim3(64), 0, stream, d_x,
                      d_xq, d_xscale, K);
 
+  // Template-argument launches go through a lambda, exactly like the
+  // vendored kernel's own dispatch_gemm: hipLaunchKernelGGL is a variadic
+  // macro, and the commas of <16, EPI, 4, 64, MODE> would split it.
   // ---- gemm1 (gate_up): fused epilogue EPI 1 — emits y_q int8 + per-32
   // fp32 scales directly; no fp32 intermediate is written. ----
   {
     dim3 grid(nblocks_max, N1 / kBlockN);
     dim3 blk(kWAVES * 64);
     void* c1 = d_yq; // C unused under EPI 1 (the harness passes the yq ptr)
-    hipLaunchKernelGGL(
-        moe_gemm_w4a8_kernel<16, 1, 4, 64, 0>, grid, blk, 0, stream, d_xq,
-        d_xscale, 1, d_w13, d_w13s, d_sorted, d_bexpert, d_brow0, d_bnrows,
-        d_nblocks, c1, K, N1, K / kGroupK, topk_i, 0, -1, d_ck1, d_yq,
-        d_ys32, nullptr, nullptr, nullptr);
+    auto L = [&](auto kern) {
+      hipLaunchKernelGGL(kern, grid, blk, 0, stream, d_xq, d_xscale, 1,
+                         d_w13, d_w13s, d_sorted, d_bexpert, d_brow0,
+                         d_bnrows, d_nblocks, c1, K, N1, K / kGroupK, topk_i,
+                         0, -1, d_ck1, d_yq, d_ys32, nullptr, nullptr,
+                         nullptr);
+    };
+    L(moe_gemm_w4a8_kernel<16, 1, 4, 64, 0>);
   }
 
   // ---- gemm2 (down): EPI 2 fused epilogue — per-32 A scales, per-32-K
@@ -285,13 +304,16 @@ void moe_w4a8_moe_gfx90a(
   {
     dim3 grid(nblocks_max, N2 / kBlockN);
     dim3 blk(kWAVES * 64);
-    HIP_CHECK(hipMemsetAsync(d_out, 0,
-                             static_cast<size_t>(M) * K * 4, stream));
-    hipLaunchKernelGGL(
-        moe_gemm_w4a8_kernel<16, 2, 4, 64, 0>, grid, blk, 0, stream, d_yq,
-        d_ys32, I / 32, d_w2, d_w2s, d_sorted, d_bexpert, d_brow0, d_bnrows,
-        d_nblocks, d_yq /* C unused under EPI 2 */, I, N2, I / kGroupK,
-        topk_i, 1, -1, d_ck2, nullptr, nullptr, d_out, d_topkw, d_inv);
+    W4A8_GFX90A_CHECK(
+        hipMemsetAsync(d_out, 0, static_cast<size_t>(M) * K * 4, stream));
+    auto L = [&](auto kern) {
+      hipLaunchKernelGGL(kern, grid, blk, 0, stream, d_yq, d_ys32, I / 32,
+                         d_w2, d_w2s, d_sorted, d_bexpert, d_brow0, d_bnrows,
+                         d_nblocks, d_yq /* C unused under EPI 2 */, I, N2,
+                         I / kGroupK, topk_i, 1, -1, d_ck2, nullptr, nullptr,
+                         d_out, d_topkw, d_inv);
+    };
+    L(moe_gemm_w4a8_kernel<16, 2, 4, 64, 0>);
   }
 
   // ---- cast fp32 accumulator down to the output dtype ----
