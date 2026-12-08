@@ -115,7 +115,11 @@ struct Offsets {
   int64_t ys32;     // [total, I/32] fp32 (fused per-32 y scales)
   int64_t ck1;      // [2] u64 (unused: checksum_expert = -1)
   int64_t ck2;      // [2] u64 (unused)
-  int64_t total;
+  // Workspace size in BYTES (the end offset). Not the slot count: the
+  // allocation below is sized from this field, and a slot-count value here
+  // under-allocates by ~3 orders of magnitude (the OOB corruption this
+  // rename exists to prevent).
+  int64_t ws_bytes;
 };
 
 static Offsets compute_offsets(int M, int E, int K, int I, int topk, int BM) {
@@ -138,7 +142,7 @@ static Offsets compute_offsets(int M, int E, int K, int I, int topk, int BM) {
   o.ys32 = p;    p += align256(total * (I / 32) * 4);
   o.ck1 = p;     p += align256(8);
   o.ck2 = p;     p += align256(8);
-  o.total = total;
+  o.ws_bytes = p;
   return o;
 }
 
@@ -255,7 +259,7 @@ void moe_w4a8_moe_gfx90a(
 
   using namespace vllm::gfx90a_w4a8;
   const Offsets o = compute_offsets(M, E, K, I, topk_i, BM);
-  auto ws = at::empty({o.total}, x.options().dtype(at::kByte));
+  auto ws = at::empty({o.ws_bytes}, x.options().dtype(at::kByte));
   uint8_t* base = ws.data_ptr<uint8_t>();
   auto f32 = [&](int64_t off) {
     return reinterpret_cast<float*>(base + off);
