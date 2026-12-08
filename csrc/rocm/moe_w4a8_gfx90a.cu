@@ -50,7 +50,14 @@
 
 #include <hip/hip_runtime.h>
 
-#if defined(__HIPCC__) && defined(__gfx90a__)
+// Feature gate for the HOST function. NOT __gfx90a__: that macro exists
+// only in the device compilation pass (the vendored file says so at its
+// line 696), and a host function is compiled once — in the host pass — so
+// a __gfx90a__-gated body would ship the refusal branch (measured in
+// session w4a8-int-gpu2). The CMake define is set exactly when gfx90a is
+// one of the target arches, and the vendored kernel's own #error guards the
+// device pass against any other target.
+#if defined(__HIPCC__) && defined(VLLM_ROCM_W4A8_GFX90A)
 #define __HIP__MOE_W4A8_GFX90A__
 #endif
 
@@ -152,6 +159,14 @@ void moe_w4a8_moe_gfx90a(
                      "MoE kernel (compiled without __gfx90a__)");
 #else
   const at::cuda::OptionalCUDAGuard guard(x.device());
+
+  // Runtime device check: the build gate admits the TU per arch, but the
+  // DEVICE must be the one the kernel was verified on.
+  const auto *props = at::cuda::getCurrentDeviceProperties();
+  TORCH_CHECK(props != nullptr && props->gcnArchName != nullptr &&
+              strstr(props->gcnArchName, "gfx90a") != nullptr,
+              "moe_w4a8_moe_gfx90a: device is not gfx90a (gcnArchName='",
+              props ? props->gcnArchName : "?", "')");
 
   TORCH_CHECK(out.dim() == 2 && x.dim() == 2, "out/x must be 2-D");
   TORCH_CHECK(out.scalar_type() == x.scalar_type(),
