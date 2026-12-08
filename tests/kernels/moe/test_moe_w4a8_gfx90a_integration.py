@@ -146,7 +146,10 @@ def reference_w4a8(
         ys = torch.where(yamax > 0, yamax / 127.0, torch.ones_like(yamax))
         yq = torch.clamp(torch.round(y32 / ys), -127, 127)
         y_deq = (yq * ys).reshape(IM).to(torch.float32)
-        acc = y_deq @ w2d[e].to(torch.float32)
+        # w2d[e] is [K, I] (dequant of the packed [E, K, I/2]); the
+        # contraction is over I, so the transpose is required — the campaign
+        # CPU reference computes acc[n] = sum_i y[i] * w2[e][n][i].
+        acc = y_deq @ w2d[e].to(torch.float32).T
         out[token] += topk_weights[token, j] * acc
     return out.to(x.dtype)
 
@@ -173,7 +176,7 @@ def reference_w4a16(
         gate_v = xb[token] @ w13[e, 2 * j].to(torch.float32)
         up_v = xb[token] @ w13[e, 2 * j + 1].to(torch.float32)
         y = torch.nn.functional.silu(gate_v) * up_v
-        acc = y @ w2d[e].to(torch.float32)
+        acc = y @ w2d[e].to(torch.float32).T  # contraction over I (see above)
         out[token] += topk_weights[token, j] * acc
     return out.to(x.dtype)
 
