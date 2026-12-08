@@ -117,9 +117,18 @@ w2 is not permuted. This avoids a second packed copy (which would have cost
   the batch gate and dispatch, the fallback quant config. 8/8 green in the
   built image (above).
 - Image: `y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:
-  w4a8-int-a0bb4ddba2` @ `sha256:8dcc23f5...4e47b` (registry-served digest;
-  pushed via the established dsv41 route — the only way an image reaches a
-  gpu-test node).
+  w4a8-int-4cc71f0735` @ `sha256:d65d31ff...a2e` (registry-served manifest
+  digest, verified through the registry API after push).
+  **Tag provenance**: `w4a8-int-<sha10>` where the sha10 is the fork commit
+  the wheel was compiled from (`4cc71f0735` = HEAD at build time; an earlier
+  arm at `a0bb4ddba2` was superseded by the host-compile-pass fix).
+  **Route**: the image went to the campaign's own Harbor repo
+  (`brio/vllm-gfx90a`, the dsv41 test-image repo — the same repo that carries
+  `v0.31.1rc0-c22e8f340d-justai119` etc.), because that registry is the only
+  sanctioned path to the gpu-test nodes: a gpu-test pod pulls its image from
+  the registry (digest-pinned), and importing images onto the node is
+  forbidden by the repo policy. Sessions pin the tag@digest (a stale local
+  RepoDigest would give ErrImagePull).
 - Commits on `gfx90a-qwen4` (base 3b6e3adde6), GPG-signed, explicit paths:
   f44c7c34c5 (kernel+wrapper+wiring), 70df1ac87c (seam), 8b5caf85c5 (tests),
   a0bb4ddba2 (build-flag fixes), 2677aa3358 (in-image-gate test defects),
@@ -192,20 +201,110 @@ full (not grep-only).
 | `w4a8-int-gpu1` | a0bb4ddba2 wheel | CPU seam suite 8/8 green on the pod; GPU suite 8 failed — three test-code defects (3-D tensors handed to the 2-D quantizer; this torch build's `set_default_device` not returning the context manager, leaving the cuda default active for later tests) |
 | `w4a8-int-gpu2` | a0bb4ddba2 wheel | test defects fixed; the OP itself failed: "this build has no gfx90a W4A8 MoE kernel" — the wrapper's feature gate tested `__gfx90a__`, which exists only in the device compile pass, so the host function shipped the refusal branch (fixed: gate on the CMake define + runtime gcnArchName check). Also: the stack test needs `init_workspace_manager` (the engine does it; a standalone stack does not), and the gate test must shadow the scale properties |
 | `w4a8-int-gpu3` | 4cc71f0735 wheel | CPU seam suite 8/8 green on the pod; the OP reached the device and faulted: `HSA_STATUS_ERROR_MEMORY_FAULT`, "Write access to a read-only page", on the first op call at the small test shapes (E=16/K=256/I=128/topk=4/M=1). Every buffer, launch and index computation was audited offline against the harness and is in bounds; the instantiation is the campaign's verified one. Open hypotheses (need device data): shape interaction at K=256/I=128; the native f32 atomic builtin's codegen under the torch extension flags (-O2 vs the campaign's -O3); the torch allocator/stream environment |
-| `w4a8-int-gpu4` | 4cc71f0735 wheel | Purpose-built debug session (harness at campaign shapes / at the small shapes, op at both with explicit sync, CAS-atomic rebuild probe) — **died before running**: the pod was allocated and started, produced zero output (no /results/session.log) and exited in ~2 s; container logs went with the pod. Suspect: the 227 KB embedded script (the kernel embedded twice) hit a CRI/pod size limit — the first submit of this session was rejected by the 262144-byte annotation limit. A compressed re-run (gzip+base64, ~75 KB script — the size range that provably works) is prepared |
+| `w4a8-int-gpu4` | 4cc71f0735 wheel | Purpose-built debug session (harness at campaign shapes / at the small shapes, op at both with explicit sync, CAS-atomic rebuild probe) — **died before running**: the pod was allocated and started, produced zero output (no /results/session.log) and exited in ~2 s; container logs went with the pod. Cause established by contrast with gpu5: the 227 KB embedded script (the kernel embedded twice, plain base64) crossed a CRI/annotation limit — the first submit of this session was rejected by the 262144-byte annotation limit outright |
+| `w4a8-int-5` | 4cc71f0735 wheel | Operator-authorized 5th session, gzip+base64 compressed (~80 KB — ran clean; the size diagnosis confirmed by contrast). **Stage (i) DECISIVE: the standalone harness (campaign binary, -O3) PASSES at the exact failing small shapes** (E=16/K=256/I=128/topk=4/M=1: routing exact, int32 checksums MATCH, output gate passed, determinism clean) **and at campaign shapes** — the vendored kernel (sha verified in-pod) is innocent at these shapes; the fault is in the wrapper/env/flags path. Stage (ii) inconclusive — a debug-script bug fed the op CPU tensors (missing `.to("cuda")`), so it was correctly rejected at dispatch and never ran on the GPU. Stage (iii) inconclusive — the in-pod CAS probe build lacked `-DVLLM_ROCM_W4A8_GFX90A` and shipped the refusal branch. Stage (iv): the flag audit below |
+
+| `w4a8-int-6` | 4cc71f0735 wheel | Operator-authorized A/B/C flag-equality experiment, each probe in its own process. **ALL THREE PASS at the failing shapes** (A: -O2 + extension defines + cuda tensors — reproduce; B: -O3 — isolate; C: -O2 + CAS — atomic separation). The -O2-miscompile hypothesis is therefore NOT confirmed: the op runs at -O2 in a controlled probe, so gpu3's fault is not explained by the optimization level alone (the runtime context differs — pytest process, the reference's GPU work, the wheel's _rocm_C build). Atomic instruction evidence: the IR grep found neither `global_atomic_fadd_f32` nor `global_atomic_cmpswap` in the -emit-llvm output (the grep evidence was inconclusive at the IR level; the resource-profile comparison in session 7 carries the instruction-level question instead). |
+| `w4a8-int-7` | e57179e354 wheel (-O3 TU) | **gpu3's fault REPRODUCED, deterministically**: CPU seam suite 8/8 green; the GPU suite core-dumped at the same point as gpu3 (test_op_matches_reference[1], HSA `MEMORY_FAULT`, "Write access to a read-only page", faulting thread inside `reference_w4a8` right after the op). The fault is NOT an environment fluke and NOT explained by the -O3 rebuild. The resource-profile comparison UNDERCAPTURED: the in-session grep matched only the `-Rpass-analysis` "Function Name" lines and the raw profile files went to the pod's emptyDir (not the /results mount) — the diff proved -O2 and -O3 profile the SAME SET of kernel instantiations, NOT identical VGPR/AGPR/spill/occupancy numbers. The numeric comparison is deferred to the bisect session (capture fix: full output to /results). |
 
 Each failure was fixed in the fork (wrapper/tests only — the vendored kernel
 file was never touched) and re-verified by the next session; the gates that
 fired are recorded above because they are the evidence the gates discriminate.
+The in-pod vendored-kernel sha was verified in sessions 5/6/7
+(`f73758a2feb0518a1a87c8ee9fc78af68b36cb877928ed8c5d604cc344ebfbe7`).
 
-**Phase B status: BLOCKED** on the device fault + the session budget (4
-submitted; gpu4 yielded no data). The operator has been asked for a 5th
-session for the compressed debug re-run and, optionally, for a wrapper-only
-`-DMOE_ATOMIC_CAS` fallback to bisect the atomic-codegen hypothesis (the wave-3
-CAS path is numerically identical; the campaign's A/B record shows it
-wins-or-ties at every fused M). Until then the seam is **Phase-A-verified**
-(build, registration, CPU-side semantics) and **not yet device-verified** —
-that distinction is the point of this section.
+**Session-size lesson** (worth keeping): plain-base64 embedding works up to
+roughly 120–200 KB of script; gpu4's 227 KB crossed a CRI/annotation limit
+(zero output from a started pod). Compress (gzip+base64: kernel 175 KB →
+62 KB) beyond that — gpu5 ran clean at ~80 KB.
+
+**Flag audit (verbatim).** Campaign build (`scripts/build.sh`):
+
+```
+hipcc -x hip --offload-arch=gfx90a -O3 kernel/moe_w4a8.hip
+```
+
+The extension's compile line for the same TU (from the wheel build log):
+
+```
+ccache clang++ -DHIPBLASLT_USE_ROCROLLER -DPy_LIMITED_API=3
+-DROCSOLVER_ENABLE_EIGENSOLVERS_64 -DTORCH_EXTENSION_NAME=_rocm_C
+-DUSE_C10D_GLOO -DUSE_C10D_NCCL -DUSE_DISTRIBUTED -DUSE_NVSHMEM
+-DUSE_PROF_API=1 -DUSE_RPC -DUSE_TENSORPIPE -DVLLM_ROCM_W4A8_GFX90A
+-D__HIP_PLATFORM_AMD__ -D__HIP_PLATFORM_AMD__=1 -D__HIP_ROCclr__=1
+-D_rocm_C_EXPORTS -isystem <torch includes> -Wno-unused-result
+-Wno-unused-value -O2 -g -DNDEBUG -std=gnu++20 --offload-arch=gfx90a
+-fPIC -DUSE_ROCM=1 -DHIPBLAS_V2 -DCUDA_HAS_FP16=1
+-D__HIP_NO_HALF_OPERATORS__=1 -D__HIP_NO_HALF_CONVERSIONS__=1
+-DHIP_ENABLE_WARP_SYNC_BUILTINS=1 -DUSE_ROCM -DENABLE_FP8
+-U__HIP_NO_HALF_CONVERSIONS__ -U__HIP_NO_HALF_OPERATORS__
+-Werror=unused-variable -fno-gpu-rdc -Wno-unused-variable
+-DTORCH_HIP_VERSION=715 -Wno-shift-count-negative
+-Wno-shift-count-overflow -DCAFFE2_USE_MIOPEN
+-DTHRUST_DEVICE_SYSTEM=THRUST_DEVICE_SYSTEM_HIP
+-DHIPBLASLT_OUTER_VEC -DUSE_ROCM_CK_GEMM -x hip -c <TU>
+```
+
+The optimization-level delta is **-O2 (extension) vs -O3 (campaign)** — with
+the standalone -O3 binary passing at the failing shapes and the -O2 extension
+faulting, a -O2 codegen issue in this kernel under the torch-extension flags
+is the leading hypothesis (the operator's first fix candidate: flag
+alignment). The remaining defines (NDEBUG, C++20, the HIP/torch set) are
+less likely but not exonerated; the in-pod probe plan (A: -O2 reproduce,
+B: -O3, C: -O2+CAS) pins it with evidence.
+
+**Phase B status: BLOCKED on a reproducible device fault.** The kernel is
+exonerated at the failing shapes (gpu5 stage i); the -O2-miscompile
+hypothesis was NOT confirmed (gpu6 probes A/B/C all pass); and gpu7
+REPRODUCED gpu3's fault deterministically against the shipping -O3 image in
+gpu3's exact process order (same test, same faulting location). The fault is
+therefore real, reproducible, and NOT explained by flags, shapes, or the
+kernel's own gates — the remaining variables are the runtime context (the
+wheel's _rocm_C build vs the in-pod probe extension; the op-then-reference
+sequence; the data seed). A bisect session (proposed, awaiting the
+operator's go) separates them: op-only at the faulting seed; op+reference;
+reference-only; wheel-op vs extension-op both with the reference; plus the
+fixed resource-profile capture. The seam is **Phase-A-verified** (build,
+registration, CPU-side semantics, the standalone kernel's own gates at the
+integration shapes, the op under controlled probes) and **not yet validated
+through the full integrated stack** — that distinction is the point of this
+section.
+
+## 6b. Flags parity (standing rule — operator, 2026-12-08)
+
+**Rule (verbatim): « Bah, en -O2, ça peut complètement changer l'occupancy
+ou autres. Donc il faut toujours tester à flags égaux. »** A kernel verified
+under one flag set is NOT the shipped artifact if the extension compiles it
+under another; optimization level changes register allocation → occupancy →
+behavior. Future kernel changes in the fork inherit this: **validated under
+SHIPPING flags, never only campaign flags.**
+
+| what | flags |
+|---|---|
+| Campaign verification (`scripts/build.sh`, every PERF report) | `hipcc -x hip --offload-arch=gfx90a -O3` |
+| Extension default before the targeted fix | the torch-extension set at **-O2** (full verbatim line in §6) |
+| **Shipping extension (wheel `w4a8-int-e57179e354`)** | the W4A8 TU is built as its own OBJECT library (`_rocm_C_w4a8`, the skinny_gemms pattern) with the extension's flags **+ `-O3` appended last** (wins) + `-Wno-unused-variable`; pinned to gfx90a. **Proof in the build log** (`build9-e57179e354.log:3769`): `W4A8 gfx90a TU compile options: ...;$<$<COMPILE_LANGUAGE:HIP>:-O3>;$<$<COMPILE_LANGUAGE:HIP>:-Wno-unused-variable>` |
+| Session 6 probes | A: -O2 + defines; B: -O3; C: -O2 + CAS — the flag-equality experiment, all three PASS at the failing shapes |
+| Session 7 (this phase) | full suite against the SHIPPING -O3 image + the resource-profile comparison (-Rpass-analysis=kernel-resource-usage, same source, -O2 vs -O3, deltas printed) |
+
+**The -O2 finding, stated precisely**: session 6 did NOT confirm a -O2
+miscompile — the -O2 probe PASSED at the failing shapes (with cuda tensors),
+so gpu3's fault is NOT explained by the optimization level alone; what
+differs between the passing probe and the faulting gpu3 run is the runtime
+context (pytest process, the reference computation's GPU work, the wheel's
+_rocm_C build), not the flags. The -O3 rebuild was still applied because it
+is the operator's specified path AND the campaign-verified level — flag
+parity is now a property of the shipped artifact, independent of the fault's
+cause. Session 7's resource-profile comparison UNDERCAPTURED the numbers
+(the grep captured only the function-name lines; the raw profile files went
+to the pod's emptyDir, not the /results mount): it proved -O2 and -O3
+profile the same SET of kernel instantiations, NOT identical resource usage.
+The numeric VGPR/AGPR/spill/occupancy comparison is deferred to the bisect
+session with the capture fix (full output to /results). Until then the parity
+statement carries the flag proof above and the open numeric question — not a
+conclusion. If the deferred profile shows the two levels identical, the
+campaign's timing/occupancy tables transfer; if it shows deltas, they do NOT
+transfer without re-measurement.
 
 ## 7. Open items for the operator
 
@@ -225,15 +324,22 @@ that distinction is the point of this section.
    QWEN4-ROUTER-SPEC local-image gap) is a model-registry concern outside
    this seam; the fork's registry already maps the `Qwen4Exp*` arches
    (registry.py:112, 598, 694).
-5. **The device fault + dead debug pod** (§6): a 5th gpu-test session for
-   the compressed debug re-run, and optionally the wrapper-only
-   `-DMOE_ATOMIC_CAS` fallback, are awaiting the operator's decision. The
-   gpu4 pod-level death (started, zero output, ~2 s) may also deserve a
-   cluster-side look if it recurs — it is not reproducible from the fork.
+5. **The device fault** (§6): the kernel is exonerated at the failing shapes
+   (gpu5 stage i); the leading hypothesis is the -O2-vs--O3 codegen delta
+   (§6 flag audit). Session 6 is proposed (in-pod probes A/B/C, then the
+   full integration run) and awaits the operator's go — the 5-session budget
+   is spent. The wrapper-only `-DMOE_ATOMIC_CAS` fallback patch is prepared
+   at `~/.local/share/w4a8-integration-evidence/cas-fallback.patch` (NOT
+   applied; it revisits the native-default decision, which is the
+   operator's).
 6. **The `-Wno-unused-variable` extension flag** (CMakeLists.txt) exists
    because the byte-frozen vendored file's harness `main()` carries one
    unused variable; a one-line kernel cleanup upstream would retire it —
    kernel-repo territory, operator's call.
+7. **Two debug-script bugs of gpu5** (CPU tensors in stage ii; missing
+   `-DVLLM_ROCM_W4A8_GFX90A` in the stage-iii probe build) are fixed in the
+   session-6 proposal; they cost one inconclusive stage each, not the
+   decisive stage (i).
 
 ## Glossary
 
