@@ -224,36 +224,62 @@ def _pack_tensors(w13_q, w2_q, w13_s, w2_s):
 
 
 def test_mutation_flipped_nibble_changes_output():
+    """The op consumes the packed weights it is given (gate discrimination).
+
+    Restructured 2026-12-08 (operator D2) after session #13 proved the old
+    form a false-negative machine: it required the clean-vs-mutated OUTPUT
+    delta to exceed 1e-3, but the kernel's int8 intermediate quantization
+    absorbs a weight change EXACTLY — a CPU probe on this data predicted
+    rel = 0.000e+00 for the original ^0x0F flip at [e,0,0] (y[0] moves 0.054
+    while its group scale is 2.631, so yq[0] = -0.0 before and after). The
+    old assertion blamed the op for a mutation the pipeline cannot see.
+
+    New form: (1) the kernel's own emulation must PREDICT the mutation moves
+    the output — a leverage-less site is a TEST bug, refused loudly; (2) the
+    op on the mutated buffer must track the emulation on the SAME mutated
+    weights. If the op ignored the buffer (zeros/stale memory) it would
+    return the clean output and deviate from the mutated reference by
+    ~rel_pred, which the 1e-3 gate catches.
+    """
     w13_q, w2_q, w13_s, w2_s = make_synthetic_weights(seed=7)
     x, topk_ids, topk_weights = route(4, seed=7)
     # FORCE the routing onto the mutated expert (operator amendment): a
     # mutation only bites if the routing deterministically selects it.
     e = 1
     topk_ids[0, 0] = e
-    clean = run_op(x, topk_ids, topk_weights, w13_q, w2_q, w13_s, w2_s)
-
-    # Expert e's gate row 0 (physical row 0 within the expert's block),
-    # first k byte.
     p13, p2, s13, s2 = pack_for_op(w13_q, w2_q, w13_s, w2_s)
+
+    # Site chosen by the CPU site probe on this exact data (44/252 probed
+    # sites bite; row 0's silu-saturated tail is the worst of them, predicted
+    # exactly 0). [e,63,63] ^= 0x0F is predicted at rel=9.7e-03 — ~10x the
+    # gate, far above the ~1e-7 atomic-noise floor.
     mutated = p13.clone()
-    mutated[e, 0, 0] ^= 0x0F
-    out = torch.empty_like(x)
+    mutated[e, 63, 63] ^= 0x0F
+
+    ref_clean = reference_w4a8(x, topk_ids, topk_weights, p13, s13, p2, s2)
+    ref_mut = reference_w4a8(x, topk_ids, topk_weights, mutated, s13, p2, s2)
+    rel_pred = rel_dev(ref_mut, ref_clean)
+    assert rel_pred > 1e-3, (
+        f"the mutation at [{e},63,63] has NO leverage through the kernel's "
+        f"own pipeline (emulation predicts rel={rel_pred:.3e}) — TEST bug: "
+        "the int8 intermediate quantization absorbs small weight changes "
+        "exactly; pick a site the emulation predicts moves the output"
+    )
+
     from vllm import _custom_ops
 
+    out = torch.empty_like(x)
     _custom_ops.moe_w4a8_moe_gfx90a(
         out, x, topk_ids, topk_weights, mutated, s13, p2, s2, TOPK
     )
-    # Relative-difference threshold, not allclose(atol=1e-6): the op's
-    # atomic-add epilogue is non-deterministic at the fp32-noise level
-    # (~1e-7 relative), which an absolute 1e-6 gate would misread. A flipped
-    # nibble of a used weight moves the output far above that noise floor.
-    rel = (clean.float() - out.float()).abs().amax().item() / (
-        clean.float().abs().amax().item() or 1.0
-    )
-    assert rel > 1e-3, (
-        "a flipped weight nibble of a FORCED-selected expert did not change "
-        f"the output beyond atomic noise (rel={rel:.3e}) — the op is not "
-        "consuming the packed weights it was given"
+    # Consumption proof: the op must track the emulation on the SAME mutated
+    # weights — same 1e-3 gate as test_op_matches_reference (fp32
+    # accumulation-order + int8 rounding-boundary differences only).
+    dev = rel_dev(out, ref_mut)
+    assert dev < 1e-3, (
+        "op deviates from the emulation on the mutated weights "
+        f"(rel={dev:.3e}) — the op is not consuming the packed buffer it "
+        "was given"
     )
 
 
