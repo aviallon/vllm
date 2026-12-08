@@ -502,6 +502,29 @@ should validate it before production long-prefill use. The optional head-to-head
 (M=32/128/512 vs stock W4A16, quantifying what decision B gives up at M>8) was
 NOT run in int-10 (session size budget); flagged as a follow-up.
 
+## 6f. Session-script reliability — the defect-class map and the pre-flight
+
+Three session-script defect classes have now cost a gpu-test session or stage
+in this campaign; they are mapped so the next one is not rediscovered:
+
+| # | class | symptom | instance |
+|---|---|---|---|
+| 1 | **payload size** | the rendered Job manifest crossed the apiserver annotation / CRI limit; the pod started and died in ~2 s with ZERO output | int-gpu4 (227 KB embedded script) |
+| 2 | **data-path divergence** | a bisect re-implemented the test's data generation with different seeding, so its "no fault" proved nothing about the test's fault | int-gpu8 helper vs test2.py `route()` (seed vs seed+1000) |
+| 3 | **heredoc termination** | an embedded payload without a trailing newline glued its heredoc terminator to the last code line (`...main())MICRO_EOF`); bash swallowed the rest of the script and the stages never ran | int-10 first attempt (microcase/orchestrator/driver all lacked trailing `\n`) |
+
+**Pre-flight for every generated session script (the gate that closes class
+3, run BEFORE submission, alongside the kernel repo's `test_indexing.cpp`
+pre-flight discipline):**
+1. the generator normalizes every embedded text artifact to end with a
+   newline (`nl()`); base64 payloads already carry their own `\n`;
+2. render the manifest, extract the container `args[0]` script verbatim;
+3. `bash -n` it (syntax check — catches an unterminated heredoc);
+4. confirm every heredoc terminator sits at column 0 after the YAML block
+   scalar strips its indentation.
+All four passed for int-10b before it was submitted (the first int-10 failed
+at step 3's absence).
+
 ## 7. Open items for the operator
 
 1. **Full-checkpoint e2e is a separate project** (flagged, not attempted):
@@ -512,10 +535,14 @@ NOT run in int-10 (session size budget); flagged as a follow-up.
    in the test module docstring.
 2. **TP=2 runtime validation** (2-GPU session) and the int8 all-reduce
    follow-up (§5).
-3. **M-band policy**: the gate sits at 8 per the locked design; the kernel
-   itself stays competitive to M=512 per its M-aware rule, but the locked
-   comparison target (tuned W8A8) wins from M=32 up — moving the gate needs
-   new measurements against the W4A16 path, not the W8A8 one.
+3. **M>8 performance under decision B**: the old M≤8 batch gate is GONE
+   (§6e) — every M routes through the kernel, whose M-aware rule keeps it
+   correct to M=16384 but SLOWER than a tuned Triton path from M≈32 up
+   (PERF-P2B-REPORT.md §8.1: 0.77×/0.66×/0.62× vs tuned W8A8 at M=32/64/512).
+   The optional head-to-head that would quantify what decision B gives up at
+   M>8 (HIP kernel vs stock vLLM W4A16, M=32/128/512, clocks locked) was NOT
+   run in int-10b (size budget) — it remains an open measurement, operator's
+   call whether to schedule it.
 4. **The registry mapping** for `Qwen4MoeForConditionalGeneration` (the
    QWEN4-ROUTER-SPEC local-image gap) is a model-registry concern outside
    this seam; the fork's registry already maps the `Qwen4Exp*` arches
@@ -539,14 +566,24 @@ NOT run in int-10 (session size budget); flagged as a follow-up.
    `-DVLLM_ROCM_W4A8_GFX90A` in the stage-iii probe build) are fixed in the
    session-6 proposal; they cost one inconclusive stage each, not the
    decisive stage (i).
-8. **THE NUMERIC FIX + BUFFER-TOPOLOGY DECISION (§6d) — the active blocker.**
-   The nibble-convention mismatch is root-caused and the packer is staged
-   (parameterized, default unchanged). The operator's A/B/C decision (dual
-   packed buffers vs single kernel-convention buffer vs defer-M>8) gates the
-   wiring. Once decided: wire the HIP path to the kernel convention, fire
-   int-10 (microcase + three-way comparison + full suite under shipping
-   flags), and only then does the status line move off "NOT NUMERICALLY
-   VALIDATED".
+8. **THE NUMERIC FIX + BUFFER-TOPOLOGY — RESOLVED, validation in flight.**
+   The nibble-convention mismatch is root-caused (§6d); the operator chose
+   **decision B** (§6e): one kernel-convention buffer, the HIP kernel serves
+   ALL M, W4A16 path removed. Wiring is committed, built (image
+   `w4a8-int-ab6de40810`), pushed. Session **int-10b** (the retry of the
+   setup-death int-10, §6f) validates it: microcase golden + three-way
+   (harness cpu_reference / op / fork reference) + full suite under shipping
+   flags. The status line moves to VALIDATED only on int-10b green.
+9. **The separate pipeline (M>512) is ported verbatim but UNEXERCISED — a
+   REAL open item under decision B.** Production now routes ALL M through the
+   fork (§6e), so the wrapper's separate-pipeline branch (total>4096 slots:
+   EPI0 gemm1 → silu_mul_quant → EPI0 gemm2 → reduce) ships with no device
+   evidence — int-10b tests M≤12 (the fused band). It is a verbatim mirror of
+   the harness `run_rep`, but "verbatim" is not "validated in integrated
+   form." The operator will schedule its exercise (an M=1024-class shape
+   through the fork op vs the harness golden) after seeing int-10b green.
+   Until then, long-prefill (M>512) correctness through this seam is
+   UNVERIFIED.
 
 ## Glossary
 
