@@ -336,16 +336,53 @@ def convert_to_w4a8_int8_moe_format(
     return w13_packed, w2_packed, empty, empty, empty, empty
 
 
-def _pack_int4_rows_to_uint8(rows: torch.Tensor) -> torch.Tensor:
+# The two int4 nibble conventions in play, and why they are NOT interchangeable.
+# Both pack two codes per byte ALONG K (low nibble = even k, byte =
+# code(k) | code(k+1) << 4); they differ ONLY in the nibble value for a code:
+#
+#   "w4a16_offset" (Triton W4A16 / GPTQ):  nibble = code + 8,
+#       decoded by the W4A16 kernel as (nib - 8)  (fused_moe.py:274, b_zp_num=8).
+#   "kernel" (the campaign HIP kernel, vendored moe_w4a8.hip @ bdc00f0):
+#       nibble = code if code >= 0 else code + 16   (quant_weight_row,
+#       moe_w4a8.hip:1934; the ±7 clamp at :1932 keeps -8 out of the nibble
+#       space), decoded by moe_dq4 as (nib ^ 8) - 8   (moe_w4a8.hip:179).
+#
+# The two nibble values are XOR-8 apart (kernel_nib == w4a16_nib ^ 8 for every
+# code), so ONE packed buffer cannot serve both decode logics: a byte that
+# (nib - 8) reads as code c, (nib ^ 8) - 8 reads as something else (e.g. the
+# W4A16 bytes for code 0 are read by the kernel as -8). The HIP path MUST be
+# given the "kernel" convention; the Triton W4A16 path the "w4a16_offset" one.
+# Ground truth is the vendored source text, not a mirror of either convention
+# (see tests/quantization/test_w4a8_int8_gfx90a_seam.py).
+W4A16_OFFSET_CONVENTION = "w4a16_offset"
+KERNEL_CONVENTION = "kernel"
+
+
+def _pack_int4_rows_to_uint8(
+    rows: torch.Tensor, convention: str = W4A16_OFFSET_CONVENTION
+) -> torch.Tensor:
     """Pack int4 values (int8 tensor, [-8, 7]) two-per-byte ALONG K.
 
-    The public packing of the campaign kernel, byte-identical to the layout
-    the Triton W4A16 (GPTQ-style) kernel decodes: nibble = value + 8 in
-    [0, 15], low nibble = even k (byte = code(k) | code(k+1) << 4), decode
-    (nib ^ 8) - 8. Input [R, K] -> output [R, K // 2] uint8.
+    Args:
+        rows: [R, K] int8 with int4 values in [-8, 7].
+        convention: which consumer's nibble convention to emit —
+            "w4a16_offset" (nibble = code + 8; the Triton W4A16 path) or
+            "kernel" (nibble = code if code >= 0 else code + 16; the campaign
+            HIP kernel, moe_w4a8.hip:1934). See the module comment above for
+            why the two are not interchangeable.
+
+    Returns:
+        [R, K // 2] uint8, low nibble = even k.
+
     """
     assert rows.shape[1] % 2 == 0
-    nib = rows.to(torch.int32).add(8)
+    v = rows.to(torch.int32)
+    if convention == W4A16_OFFSET_CONVENTION:
+        nib = v + 8
+    elif convention == KERNEL_CONVENTION:
+        nib = torch.where(v >= 0, v, v + 16)
+    else:
+        raise ValueError(f"unknown int4 packing convention: {convention!r}")
     return ((nib[:, 1::2] << 4) | nib[:, 0::2]).to(torch.uint8)
 
 
