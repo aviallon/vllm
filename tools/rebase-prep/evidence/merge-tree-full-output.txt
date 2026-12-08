@@ -1,0 +1,309 @@
+176e5f91d9ebabe85b199dd4e932fbd020ad22ab
+100644 f746e9aab339c07385f54c0cc123e0326ace254a 1	benchmarks/kernels/benchmark_moe.py
+100644 d3da70f22f3ebdb6db628f962f1d2d5f11bf01a0 2	benchmarks/kernels/benchmark_moe.py
+100644 d0dd1f20bd99c4ab965f982d5595e247e3ae37c4 3	benchmarks/kernels/benchmark_moe.py
+100644 3266d28b1edbc370b88143706113f9498527a6f8 1	csrc/libtorch_stable/ops.h
+100644 f596faebab9d98aa8c6f1e8ecc2e081425db1bdf 2	csrc/libtorch_stable/ops.h
+100644 3d4f9ab273897861418f3d907b5132389d25c6f3 1	csrc/libtorch_stable/torch_bindings.cpp
+100644 f1f90b0e5cbcdb7122e00d0565286401cf859dd3 2	csrc/libtorch_stable/torch_bindings.cpp
+100644 a81ea219f7180c85eba18693e1b18f5dbff0399d 1	docs/features/quantization/online.md
+100644 7d728a455f8efcb37e2148e95eab3abd8a851903 2	docs/features/quantization/online.md
+100644 d884920bab0f49c07161b0288146d0e839e6a1eb 3	docs/features/quantization/online.md
+100644 0a14d1b841c413d6d6b212162ac8254f649fb4f4 1	rust/src/cmd/src/cli/unsupported.rs
+100644 6d518eae13d2ca11a63b1e4ee272e9128a7c3dbf 2	rust/src/cmd/src/cli/unsupported.rs
+100644 edfbba9d0e666ea4b10d4b496615b22fbf2aa2bd 3	rust/src/cmd/src/cli/unsupported.rs
+100644 4afb45f503ef43d40318e5eef8cf1cf7f4d103a7 1	tests/kernels/mhc/test_mhc_kernels.py
+100644 b0fa0e864fc6d93b03151d9793581b41e94eded7 2	tests/kernels/mhc/test_mhc_kernels.py
+100644 49f9e2b06454cb2d3cd5fe5d7a534b0fd25a7f2a 3	tests/kernels/mhc/test_mhc_kernels.py
+100644 899045d39cc3ee4b2d8a0ce1f8beca4d4f4fa4fa 1	tests/kernels/test_rocm_fp32_router_gemm.py
+100644 1a69ea61e72310fac8c2ae794822cb4af916d066 2	tests/kernels/test_rocm_fp32_router_gemm.py
+100644 b9767b6f9255de60804788bfc5dbf135c4660a0b 3	tests/kernels/test_rocm_fp32_router_gemm.py
+100644 9f718703a7c16dadb637c9cc0d7d3c229e1dc924 1	tests/utils_/test_numa_utils.py
+100644 6a87d5fc948e36ccd87cc584b5a6f4b1ab9aba46 2	tests/utils_/test_numa_utils.py
+100644 3c966f0550c6f0a4b937f7157cc569a922c6a987 3	tests/utils_/test_numa_utils.py
+100644 15be166c8c0e45acbc66dcef823860a75a781b46 1	tests/v1/engine/test_admission_control.py
+100644 717c6dad9d74d397d10aff1010c61482a9a17d25 2	tests/v1/engine/test_admission_control.py
+100644 7a585ec7b7ac04b7c05a17e3d4077477ed6564e2 3	tests/v1/engine/test_admission_control.py
+100644 0ed84906185cc0f157ead486555584c62385dbd7 1	vllm/_aiter_ops.py
+100644 9d0cb2f656acb728fa51ef737e7413ec9028670c 2	vllm/_aiter_ops.py
+100644 2beb0b2e931be89e8c2a5d6b09d9f5c29ca4eeb7 3	vllm/_aiter_ops.py
+100644 ffafb57d9d34a057df8189d4bd431a3d2da48ea5 1	vllm/compilation/passes/fusion/act_quant_fusion.py
+100644 11b7dde6bd1c40fcd10d643159250e0aa00c89f4 2	vllm/compilation/passes/fusion/act_quant_fusion.py
+100644 13a02570583df3574080f28717e5afa384b42a14 3	vllm/compilation/passes/fusion/act_quant_fusion.py
+100644 b2961debcec253d42efd13cbcddc184b173088d6 1	vllm/compilation/passes/fusion/allreduce_rms_fusion.py
+100644 6a72d56a1fa555170667d15ec7096bdd5da20803 2	vllm/compilation/passes/fusion/allreduce_rms_fusion.py
+100644 61195c9135a093f82909cce643cb3dd295e85672 3	vllm/compilation/passes/fusion/allreduce_rms_fusion.py
+100644 6d959c30677a8d81307fdb3482c164bf14e3bb76 1	vllm/compilation/passes/fusion/matcher_utils.py
+100644 b1d858730ac3a81184435cfb5536dbe1c5743acd 2	vllm/compilation/passes/fusion/matcher_utils.py
+100644 1b8d1891bc9cbdb1db04279a409c6e56ba9d3422 3	vllm/compilation/passes/fusion/matcher_utils.py
+100644 fa3ecf5df95da3b2cc3da73b8601686698f7dc25 1	vllm/config/kernel.py
+100644 f0807301ebfdb9759457f0be1d2df55511e46a60 2	vllm/config/kernel.py
+100644 1f8caf14c2b5d17c1e35e118019ec6d86c5f9dd2 3	vllm/config/kernel.py
+100644 face2c3a7ba7dcaaa29d05778a9f256120f1d2d3 1	vllm/config/quantization.py
+100644 6d6d2c6268b9c9a513e9495f0803adbc17159b80 2	vllm/config/quantization.py
+100644 c38aa03a8b44953c8e60294a1ddc70f7db3a7fba 3	vllm/config/quantization.py
+100755 14489a3f250301eb8eb6d8ae2c365ff4a38d748f 1	vllm/envs.py
+100755 ce3553c79bdec5c738a6b2de571b7acea5f0bfe1 2	vllm/envs.py
+100644 ae9d960782f6eb40db3eb1ecccb1ee7c27edf6ca 3	vllm/envs.py
+100644 03e9be51cfa87abe5dc17097b74b3174ffc66ea9 1	vllm/model_executor/kernels/linear/fp8/aiter.py
+100644 2e40c6125970975350447198c3b2751ebbbab550 2	vllm/model_executor/kernels/linear/fp8/aiter.py
+100644 16c3701bc626a50fc8c3c6a15be58baefd3ecf44 3	vllm/model_executor/kernels/linear/fp8/aiter.py
+100644 da8c69eed0a2ce640a358ac89497bb1e3631384d 1	vllm/model_executor/kernels/linear/scaled_mm/cutlass.py
+100644 743546c51c5989e916b2b8c5480e367690a0ca88 2	vllm/model_executor/kernels/linear/scaled_mm/cutlass.py
+100644 d6169d2cfc1a4676f88ef5cf5cb91ff406752b73 1	vllm/model_executor/kernels/linear/scaled_mm/triton.py
+100644 93bb9df8143407f89c68482cb1abb1910e607d84 2	vllm/model_executor/kernels/linear/scaled_mm/triton.py
+100644 6fc49199891eb3e4a61f406946e4e561775764b1 1	vllm/model_executor/kernels/mhc/__init__.py
+100644 b2ec52056eee95f550c68042be4fd0f71512e726 2	vllm/model_executor/kernels/mhc/__init__.py
+100644 0e411b177fd322f38e009925038655ddd100ab1a 3	vllm/model_executor/kernels/mhc/__init__.py
+100644 07eddbf4a092b9789d97048baddf42085be2d104 1	vllm/model_executor/layers/fused_moe/experts/rocm_aiter_moe.py
+100644 a97f102b110c4a7239d901ad23554b3c2f6e7f1b 2	vllm/model_executor/layers/fused_moe/experts/rocm_aiter_moe.py
+100644 2e03040755fdfa3336a565e04d67aa0bf9646fb5 3	vllm/model_executor/layers/fused_moe/experts/rocm_aiter_moe.py
+100644 ee3b9b3f4bb2e28cfc3160740204c3703dbccb74 1	vllm/model_executor/layers/fused_moe/experts/triton_moe.py
+100644 ae437ecb2af74c0f6199323f08f1bb907b5c0e72 2	vllm/model_executor/layers/fused_moe/experts/triton_moe.py
+100644 64ee2766d05519e514850211c5b9aa5d33ac3618 3	vllm/model_executor/layers/fused_moe/experts/triton_moe.py
+100644 9b4b1633790ff56a1d2d79ab498294e6f01c772f 1	vllm/model_executor/layers/fused_moe/oracle/int_wna16.py
+100644 097985637b5714dabd9d8e32a726db51a0db178b 2	vllm/model_executor/layers/fused_moe/oracle/int_wna16.py
+100644 b7dbb04b1767b5be9ac3d5bd1e0783bf117d7e9a 3	vllm/model_executor/layers/fused_moe/oracle/int_wna16.py
+100644 42d4b5d4ad3388ef6b6510044ecf235f33cb11c6 1	vllm/model_executor/layers/fused_moe/router/aiter_shared_routed_fused_moe_router.py
+100644 ad0502b762811e7354438ea0192063d3a2255aa9 2	vllm/model_executor/layers/fused_moe/router/aiter_shared_routed_fused_moe_router.py
+100644 b4b10045f4d16837bac2280a416758738d936154 3	vllm/model_executor/layers/fused_moe/router/aiter_shared_routed_fused_moe_router.py
+100644 28f67b5c6931c38dc44a8d469d10f249213acc5c 1	vllm/model_executor/layers/fused_moe/router/fused_topk_router.py
+100644 a731fd06391ebfd5e760018d05cab03b5d3d6da9 2	vllm/model_executor/layers/fused_moe/router/fused_topk_router.py
+100644 aad859f2125895118cbc4c15281d288271fe8288 3	vllm/model_executor/layers/fused_moe/router/fused_topk_router.py
+100644 8c4961f269b802f09b00d5772760440cb80c844a 1	vllm/model_executor/layers/fused_moe/router/gate_linear.py
+100644 f599c0dcd2bc54970f5ceea0a2ffcc7ebb4fb58d 2	vllm/model_executor/layers/fused_moe/router/gate_linear.py
+100644 ffac461506d1aa556626ac77574e111687fe8e08 3	vllm/model_executor/layers/fused_moe/router/gate_linear.py
+100644 785bd8a72c2203c0da26d8249a18297055846ecc 1	vllm/model_executor/layers/fused_moe/router/rocm_fp32_router_gemm.py
+100644 7a0a120b045748a34d8d03bfa51902e2661d101a 2	vllm/model_executor/layers/fused_moe/router/rocm_fp32_router_gemm.py
+100644 910c807f3db56a44a7e433cd6e677de3ede69521 3	vllm/model_executor/layers/fused_moe/router/rocm_fp32_router_gemm.py
+100644 19e8b427b494bb28876a811e456673aa5a5b0d37 1	vllm/model_executor/layers/mhc.py
+100644 eb62eec202226c58e0a5c19c234451a1dbf15659 2	vllm/model_executor/layers/mhc.py
+100644 5070e1dbe01921f443d87a6c526bcac5ff722e03 3	vllm/model_executor/layers/mhc.py
+100644 e0d1fdf27170c63f4aea1f1abcb463e5102b722b 1	vllm/model_executor/layers/quantization/compressed_tensors/triton_scaled_mm.py
+100644 69630e81db4c436efd4bf39037ada01a0dff4841 2	vllm/model_executor/layers/quantization/compressed_tensors/triton_scaled_mm.py
+100644 3aa030b4ebff9884cce4dda78ec1264e19f26a3f 3	vllm/model_executor/layers/quantization/compressed_tensors/triton_scaled_mm.py
+100644 69ddd0045bbc1aa9d913cc3c6cecd53d5bdb48f6 1	vllm/model_executor/layers/quantization/mxfp4.py
+100644 7e3ff616d43fd3890502e3458c966c2fb5c84840 2	vllm/model_executor/layers/quantization/mxfp4.py
+100644 3c263cbfea12c9f26a313a59004c2172bb6f89b0 3	vllm/model_executor/layers/quantization/mxfp4.py
+100644 511714837faa9e0966718554b9199abe93580e52 1	vllm/model_executor/layers/quantization/online/base.py
+100644 5ca94d6d4f6b78cb71c45ec10f472fd1a49c3128 2	vllm/model_executor/layers/quantization/online/base.py
+100644 940f47e3d9d07563f201431446c1e72cc44e6bac 3	vllm/model_executor/layers/quantization/online/base.py
+100644 268345ca090dbf5cd711c08d3f4ad1fccce6e5be 1	vllm/model_executor/layers/quantization/online/int8.py
+100644 96814ca52d6ec80459500a0afbebb87868de57d1 2	vllm/model_executor/layers/quantization/online/int8.py
+100644 3921bc458ea0618275c83d274ce94e4bb5887ffe 3	vllm/model_executor/layers/quantization/online/int8.py
+100644 935e4c0d2d446059c620e4729bbbadb79e76ca64 1	vllm/model_executor/layers/sparse_attn_indexer.py
+100644 0155038b6a01ea69a4ce4ab4372d024574d62432 2	vllm/model_executor/layers/sparse_attn_indexer.py
+100644 d42caa15ac229beff6d050025b1bf84e2d5adfe0 3	vllm/model_executor/layers/sparse_attn_indexer.py
+100644 80eef7c75a12d157a992d6e52b8c3bb9bd1469e8 1	vllm/model_executor/layers/utils.py
+100644 1aabd842a629efa1dd655fb834c55f7f304a1665 2	vllm/model_executor/layers/utils.py
+100644 205280379f4188fd06aa9d6beb2946ebe70c954f 3	vllm/model_executor/layers/utils.py
+100644 7f6a3aef40a7e5f132c8211911ea37710cf6dc4d 1	vllm/model_executor/models/config.py
+100644 84cc139249fac09c6fe572315730f6d5222e2e55 2	vllm/model_executor/models/config.py
+100644 79f85f93b93a49388cc878afd5e66a1f6a6a3498 3	vllm/model_executor/models/config.py
+100644 52d4f4c3b0179f7e123745668dd3782ba490c7d6 1	vllm/models/deepseek_v4/cpu/cpu_mla.py
+100644 82f7370cca150f5d44d221f3a2ca80bc89b91454 2	vllm/models/deepseek_v4/cpu/cpu_mla.py
+100644 a403782ee6d6279c1c04d88ea8573f0bb85af3e8 3	vllm/models/deepseek_v4/cpu/cpu_mla.py
+100644 5de173a8706c962f8da1257802d46797cb9f6942 1	vllm/models/deepseek_v41/amd/model.py
+100644 f2b5aeb588bb5c62d1b7d5cd3c1f9e52e3076e57 2	vllm/models/deepseek_v41/amd/model.py
+100644 1b633252987153e1075aedb06d89eec888d2d3e4 3	vllm/models/deepseek_v41/amd/model.py
+100644 236235dfa82fd74a4c3a77a69bdfc08d1b20f021 1	vllm/models/deepseek_v41/common/engram.py
+100644 64daf6fbb646c8b2204ab2f26a6def6e5958350b 2	vllm/models/deepseek_v41/common/engram.py
+100644 f5798d82c86b21c69ce19759ee8e6f15d32ed6c8 3	vllm/models/deepseek_v41/common/engram.py
+100644 1d92943db4258e492d7f35fcd6cf01324abcd279 1	vllm/models/deepseek_v41/quant_config.py
+100644 d4e4def9ad09f3fc838088d3961fdfc67295f2ca 2	vllm/models/deepseek_v41/quant_config.py
+100644 37a1bad4c473a0be851da7a3407d349845d8c4c9 3	vllm/models/deepseek_v41/quant_config.py
+100644 13e67de04bf78ffad7ed52aa6b6f93e5ae4a71a4 1	vllm/models/glm5next/amd/sparse_indexer.py
+100644 19c8864547eed7a0e33e7b52fa8e3f8d2246b139 2	vllm/models/glm5next/amd/sparse_indexer.py
+100644 5586c4adbc556c3e6d5f4be4ad34594d7cf3b8ea 3	vllm/models/glm5next/amd/sparse_indexer.py
+100644 eb08b938c2fbc9609a4b5c1ec31477e4f2388a0e 1	vllm/third_party/flash_linear_attention/ops/fused_recurrent.py
+100644 fabbe30e03b412c6940cca6d9400db3c6a5cfa16 2	vllm/third_party/flash_linear_attention/ops/fused_recurrent.py
+100644 6c9c2347c0cd6324c91263752904303897a44a74 3	vllm/third_party/flash_linear_attention/ops/fused_recurrent.py
+100644 e046c301d23a13cba9ba0b33a3f36ef3b2739b3d 1	vllm/transformers_utils/config.py
+100644 1240478dfbc7c19e6c469ede180f83a05437df50 2	vllm/transformers_utils/config.py
+100644 42188f38ce541f9d2ca9c339b833294937c0d096 3	vllm/transformers_utils/config.py
+100644 2e52935ea66211b8df19f86b01015baed4c2d636 1	vllm/utils/numa_utils.py
+100644 9fefa8314fdc3377b409ebeeabdccfb5441160d5 2	vllm/utils/numa_utils.py
+100644 695f468eff94916543b6d13c790b0c5c9ffd23a9 3	vllm/utils/numa_utils.py
+100644 97de9ffa9ba203eece363663052f4aaeac62b0bf 1	vllm/v1/attention/backends/mla/indexer.py
+100644 cc545d8543780c6f0c1c8ae0485827af57a4ef6b 2	vllm/v1/attention/backends/mla/indexer.py
+100644 ae627047a2d812103c5bb62d82a0493623c98d45 3	vllm/v1/attention/backends/mla/indexer.py
+100644 cfc30204da94c98edf8747dadbba4224fb6baf7a 1	vllm/v1/attention/backends/mla/rocm_paged_mxfp4_indexer.py
+100644 43e3cccf11cf75aa337ae33aa3cb0cf3695f816e 2	vllm/v1/attention/backends/mla/rocm_paged_mxfp4_indexer.py
+100644 92c3b8f810a012d722238dec7bb7d5677ddf8dbe 3	vllm/v1/attention/backends/mla/rocm_paged_mxfp4_indexer.py
+100644 d8577b61f1c98102ec21b1db1e6c8941b10d597a 1	vllm/v1/attention/backends/triton_attn.py
+100644 9627db9fe588c829d0855b6d2603e8be16762963 2	vllm/v1/attention/backends/triton_attn.py
+100644 48d38787c821be3829933fdd2de4ec0b145aac19 3	vllm/v1/attention/backends/triton_attn.py
+100644 6a93d21511277f713b610da1f6deb4dac930b8cf 1	vllm/v1/attention/ops/rocm_aiter_mla_sparse.py
+100644 d26420d6280a63ee883e6fab4b8cdb89dc4d63b8 2	vllm/v1/attention/ops/rocm_aiter_mla_sparse.py
+100644 f07c709a7adc4ae17d578881f72e7c983cb6f77d 3	vllm/v1/attention/ops/rocm_aiter_mla_sparse.py
+100644 63a9cdc7f9562277b617f20d7a021ec0aa63c542 1	vllm/v1/attention/ops/triton_unified_attention.py
+100644 b6b726eebb7b2428160c2d65d6c9c428d33e7867 2	vllm/v1/attention/ops/triton_unified_attention.py
+100644 4e53414c435d1dd09e22e82af0b66314f42bf8ec 3	vllm/v1/attention/ops/triton_unified_attention.py
+100644 2603fa10a75ecf45daf69eb1cead774f5bc1b17e 1	vllm/v1/core/sched/scheduler.py
+100644 924c5cb9b7bf54b701549ad27e2c53e773a9c010 2	vllm/v1/core/sched/scheduler.py
+100644 e3b22274311342de2a150ba8d0f01d7b5152dd2b 3	vllm/v1/core/sched/scheduler.py
+100644 60588e0760976a6f8f93b9e7f6c9cf6c5a9a7a2e 1	vllm/v1/engine/async_llm.py
+100644 3090da8e7e52eb464eaa227f93bff1f11596cd03 2	vllm/v1/engine/async_llm.py
+100644 80cd26121b20f618f5a9b11fc881b277e8d47377 3	vllm/v1/engine/async_llm.py
+100644 263a28fb3901c9a07e81aec7551039e60a9360cd 1	vllm/v1/engine/output_processor.py
+100644 0d43943a73c63f873e2314df4018c91a19c3b459 2	vllm/v1/engine/output_processor.py
+100644 2b0e762ddc171da25194781a1166b1fd9ad0da88 3	vllm/v1/engine/output_processor.py
+100644 daa94ebc3af2b41484a29252b90eb6def5a71b62 1	vllm/v1/sample/ops/topk_topp_sampler.py
+100644 99108167184799864195c6e83a03ee9834248d82 2	vllm/v1/sample/ops/topk_topp_sampler.py
+100644 4c51766c49690a1e41ebbd5f05825cecacfd9e5d 3	vllm/v1/sample/ops/topk_topp_sampler.py
+100644 0d6481585e21b11d4cb6ad61a105de0648f94e7f 1	vllm/v1/worker/gpu/async_utils.py
+100644 9258ddce38959910037024496753e34e808b142c 2	vllm/v1/worker/gpu/async_utils.py
+100644 51c973c64734782e2d7ca7ff141a010a9c1b6aeb 3	vllm/v1/worker/gpu/async_utils.py
+
+Fusion automatique de benchmarks/kernels/benchmark_moe.py
+CONFLIT (contenu) : Conflit de fusion dans benchmarks/kernels/benchmark_moe.py
+Fusion automatique de csrc/custom_all_reduce.cuh
+Fusion automatique de csrc/custom_collective_common.cuh
+CONFLIT (modification/suppression) : csrc/libtorch_stable/ops.h supprimé dans upstream/main et modifié dans HEAD. Version HEAD de csrc/libtorch_stable/ops.h laissée dans l'arbre.
+CONFLIT (modification/suppression) : csrc/libtorch_stable/torch_bindings.cpp supprimé dans upstream/main et modifié dans HEAD. Version HEAD de csrc/libtorch_stable/torch_bindings.cpp laissée dans l'arbre.
+Fusion automatique de csrc/quantization/fused_kernels/fused_layernorm_dynamic_per_token_quant.cu
+Fusion automatique de csrc/quantization/fused_kernels/layernorm_utils.cuh
+Fusion automatique de docs/features/quantization/online.md
+CONFLIT (contenu) : Conflit de fusion dans docs/features/quantization/online.md
+Fusion automatique de rust/src/cmd/src/cli/unsupported.rs
+CONFLIT (contenu) : Conflit de fusion dans rust/src/cmd/src/cli/unsupported.rs
+Fusion automatique de setup.py
+Fusion automatique de tests/kernels/mhc/test_mhc_kernels.py
+CONFLIT (contenu) : Conflit de fusion dans tests/kernels/mhc/test_mhc_kernels.py
+Fusion automatique de tests/kernels/test_rocm_fp32_router_gemm.py
+CONFLIT (contenu) : Conflit de fusion dans tests/kernels/test_rocm_fp32_router_gemm.py
+Fusion automatique de tests/utils_/test_numa_utils.py
+CONFLIT (contenu) : Conflit de fusion dans tests/utils_/test_numa_utils.py
+Fusion automatique de tests/v1/attention/test_sparse_mla_backends.py
+Fusion automatique de tests/v1/engine/test_admission_control.py
+CONFLIT (contenu) : Conflit de fusion dans tests/v1/engine/test_admission_control.py
+Fusion automatique de vllm/_aiter_ops.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/_aiter_ops.py
+Fusion automatique de vllm/_custom_ops.py
+Fusion automatique de vllm/compilation/passes/fusion/act_quant_fusion.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/compilation/passes/fusion/act_quant_fusion.py
+Fusion automatique de vllm/compilation/passes/fusion/allreduce_rms_fusion.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/compilation/passes/fusion/allreduce_rms_fusion.py
+Fusion automatique de vllm/compilation/passes/fusion/matcher_utils.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/compilation/passes/fusion/matcher_utils.py
+Fusion automatique de vllm/compilation/passes/pass_manager.py
+Fusion automatique de vllm/compilation/passes/utility/noop_elimination.py
+Fusion automatique de vllm/compilation/passes/vllm_inductor_pass.py
+Fusion automatique de vllm/config/compilation.py
+Fusion automatique de vllm/config/kernel.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/config/kernel.py
+Fusion automatique de vllm/config/parallel.py
+Fusion automatique de vllm/config/quantization.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/config/quantization.py
+Fusion automatique de vllm/config/scheduler.py
+Fusion automatique de vllm/config/vllm.py
+Fusion automatique de vllm/distributed/device_communicators/custom_all_reduce.py
+Fusion automatique de vllm/distributed/device_communicators/quick_all_reduce.py
+Fusion automatique de vllm/engine/arg_utils.py
+Fusion automatique de vllm/entrypoints/generate/base/protocol.py
+Fusion automatique de vllm/entrypoints/generate/generative_scoring/api_router.py
+Fusion automatique de vllm/entrypoints/openai/chat_completion/api_router.py
+Fusion automatique de vllm/entrypoints/openai/chat_completion/protocol.py
+Fusion automatique de vllm/entrypoints/openai/chat_completion/serving.py
+Fusion automatique de vllm/entrypoints/openai/completion/api_router.py
+Fusion automatique de vllm/entrypoints/openai/completion/protocol.py
+Fusion automatique de vllm/entrypoints/openai/completion/serving.py
+Fusion automatique de vllm/entrypoints/openai/responses/api_router.py
+Fusion automatique de vllm/entrypoints/serve/engine/protocol.py
+Fusion automatique de vllm/entrypoints/serve/exception_handling/error_response.py
+Fusion automatique de vllm/envs.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/envs.py
+Fusion automatique de vllm/exceptions.py
+Fusion automatique de vllm/model_executor/kernels/linear/fp8/aiter.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/model_executor/kernels/linear/fp8/aiter.py
+CONFLIT (modification/suppression) : vllm/model_executor/kernels/linear/scaled_mm/cutlass.py supprimé dans upstream/main et modifié dans HEAD. Version HEAD de vllm/model_executor/kernels/linear/scaled_mm/cutlass.py laissée dans l'arbre.
+CONFLIT (modification/suppression) : vllm/model_executor/kernels/linear/scaled_mm/triton.py supprimé dans upstream/main et modifié dans HEAD. Version HEAD de vllm/model_executor/kernels/linear/scaled_mm/triton.py laissée dans l'arbre.
+Fusion automatique de vllm/model_executor/kernels/mhc/__init__.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/model_executor/kernels/mhc/__init__.py
+Fusion automatique de vllm/model_executor/layers/fused_moe/config.py
+Fusion automatique de vllm/model_executor/layers/fused_moe/experts/rocm_aiter_moe.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/model_executor/layers/fused_moe/experts/rocm_aiter_moe.py
+Fusion automatique de vllm/model_executor/layers/fused_moe/experts/triton_moe.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/model_executor/layers/fused_moe/experts/triton_moe.py
+Fusion automatique de vllm/model_executor/layers/fused_moe/fused_moe.py
+Fusion automatique de vllm/model_executor/layers/fused_moe/oracle/int8.py
+Fusion automatique de vllm/model_executor/layers/fused_moe/oracle/int_wna16.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/model_executor/layers/fused_moe/oracle/int_wna16.py
+Fusion automatique de vllm/model_executor/layers/fused_moe/oracle/unquantized.py
+Fusion automatique de vllm/model_executor/layers/fused_moe/router/aiter_shared_routed_fused_moe_router.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/model_executor/layers/fused_moe/router/aiter_shared_routed_fused_moe_router.py
+Fusion automatique de vllm/model_executor/layers/fused_moe/router/fused_topk_router.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/model_executor/layers/fused_moe/router/fused_topk_router.py
+Fusion automatique de vllm/model_executor/layers/fused_moe/router/gate_linear.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/model_executor/layers/fused_moe/router/gate_linear.py
+Fusion automatique de vllm/model_executor/layers/fused_moe/router/rocm_fp32_router_gemm.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/model_executor/layers/fused_moe/router/rocm_fp32_router_gemm.py
+Fusion automatique de vllm/model_executor/layers/fused_moe/runner/moe_runner.py
+Fusion automatique de vllm/model_executor/layers/fusion/fused_act_quant.py
+Fusion automatique de vllm/model_executor/layers/logits_processor.py
+Fusion automatique de vllm/model_executor/layers/mamba/gdn/qwen_gdn_linear_attn.py
+Fusion automatique de vllm/model_executor/layers/mhc.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/model_executor/layers/mhc.py
+Fusion automatique de vllm/model_executor/layers/quantization/compressed_tensors/schemes/compressed_tensors_w8a8_int8.py
+Fusion automatique de vllm/model_executor/layers/quantization/compressed_tensors/triton_scaled_mm.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/model_executor/layers/quantization/compressed_tensors/triton_scaled_mm.py
+Fusion automatique de vllm/model_executor/layers/quantization/mxfp4.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/model_executor/layers/quantization/mxfp4.py
+Fusion automatique de vllm/model_executor/layers/quantization/online/base.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/model_executor/layers/quantization/online/base.py
+Fusion automatique de vllm/model_executor/layers/quantization/online/int8.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/model_executor/layers/quantization/online/int8.py
+Fusion automatique de vllm/model_executor/layers/quantization/utils/int8_utils.py
+Fusion automatique de vllm/model_executor/layers/quantization/utils/quant_utils.py
+Fusion automatique de vllm/model_executor/layers/sparse_attn_indexer.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/model_executor/layers/sparse_attn_indexer.py
+Fusion automatique de vllm/model_executor/layers/utils.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/model_executor/layers/utils.py
+Fusion automatique de vllm/model_executor/models/config.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/model_executor/models/config.py
+Fusion automatique de vllm/model_executor/models/registry.py
+Fusion automatique de vllm/models/deepseek_v4/cpu/cpu_mla.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/models/deepseek_v4/cpu/cpu_mla.py
+Fusion automatique de vllm/models/deepseek_v41/amd/model.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/models/deepseek_v41/amd/model.py
+Fusion automatique de vllm/models/deepseek_v41/amd/rocm.py
+Fusion automatique de vllm/models/deepseek_v41/amd/vl_model.py
+Fusion automatique de vllm/models/deepseek_v41/common/engram.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/models/deepseek_v41/common/engram.py
+Fusion automatique de vllm/models/deepseek_v41/nvidia/model_state.py
+Fusion automatique de vllm/models/deepseek_v41/quant_config.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/models/deepseek_v41/quant_config.py
+Fusion automatique de vllm/models/glm5next/amd/sparse_indexer.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/models/glm5next/amd/sparse_indexer.py
+Fusion automatique de vllm/outputs.py
+Fusion automatique de vllm/platforms/rocm.py
+Fusion automatique de vllm/sampling_params.py
+Fusion automatique de vllm/third_party/flash_linear_attention/ops/fused_recurrent.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/third_party/flash_linear_attention/ops/fused_recurrent.py
+Fusion automatique de vllm/transformers_utils/config.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/transformers_utils/config.py
+Fusion automatique de vllm/utils/numa_utils.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/utils/numa_utils.py
+Fusion automatique de vllm/v1/attention/backends/mla/indexer.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/v1/attention/backends/mla/indexer.py
+Fusion automatique de vllm/v1/attention/backends/mla/rocm_paged_mxfp4_indexer.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/v1/attention/backends/mla/rocm_paged_mxfp4_indexer.py
+Fusion automatique de vllm/v1/attention/backends/triton_attn.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/v1/attention/backends/triton_attn.py
+Fusion automatique de vllm/v1/attention/ops/rocm_aiter_mla_sparse.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/v1/attention/ops/rocm_aiter_mla_sparse.py
+Fusion automatique de vllm/v1/attention/ops/triton_unified_attention.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/v1/attention/ops/triton_unified_attention.py
+Fusion automatique de vllm/v1/core/sched/scheduler.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/v1/core/sched/scheduler.py
+Fusion automatique de vllm/v1/engine/__init__.py
+Fusion automatique de vllm/v1/engine/async_llm.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/v1/engine/async_llm.py
+Fusion automatique de vllm/v1/engine/output_processor.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/v1/engine/output_processor.py
+Fusion automatique de vllm/v1/metrics/stats.py
+Fusion automatique de vllm/v1/sample/ops/topk_topp_sampler.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/v1/sample/ops/topk_topp_sampler.py
+Fusion automatique de vllm/v1/worker/gpu/async_utils.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/v1/worker/gpu/async_utils.py
+Fusion automatique de vllm/v1/worker/gpu/model_runner.py
