@@ -204,8 +204,9 @@ full (not grep-only).
 | `w4a8-int-gpu4` | 4cc71f0735 wheel | Purpose-built debug session (harness at campaign shapes / at the small shapes, op at both with explicit sync, CAS-atomic rebuild probe) — **died before running**: the pod was allocated and started, produced zero output (no /results/session.log) and exited in ~2 s; container logs went with the pod. Cause established by contrast with gpu5: the 227 KB embedded script (the kernel embedded twice, plain base64) crossed a CRI/annotation limit — the first submit of this session was rejected by the 262144-byte annotation limit outright |
 | `w4a8-int-5` | 4cc71f0735 wheel | Operator-authorized 5th session, gzip+base64 compressed (~80 KB — ran clean; the size diagnosis confirmed by contrast). **Stage (i) DECISIVE: the standalone harness (campaign binary, -O3) PASSES at the exact failing small shapes** (E=16/K=256/I=128/topk=4/M=1: routing exact, int32 checksums MATCH, output gate passed, determinism clean) **and at campaign shapes** — the vendored kernel (sha verified in-pod) is innocent at these shapes; the fault is in the wrapper/env/flags path. Stage (ii) inconclusive — a debug-script bug fed the op CPU tensors (missing `.to("cuda")`), so it was correctly rejected at dispatch and never ran on the GPU. Stage (iii) inconclusive — the in-pod CAS probe build lacked `-DVLLM_ROCM_W4A8_GFX90A` and shipped the refusal branch. Stage (iv): the flag audit below |
 
-| `w4a8-int-6` | 4cc71f0735 wheel | Operator-authorized A/B/C flag-equality experiment, each probe in its own process. **ALL THREE PASS at the failing shapes** (A: -O2 + extension defines + cuda tensors — reproduce; B: -O3 — isolate; C: -O2 + CAS — atomic separation). The -O2-miscompile hypothesis is therefore NOT confirmed: the op runs at -O2 in a controlled probe, so gpu3's fault is not explained by the optimization level alone (the runtime context differs — pytest process, the reference's GPU work, the wheel's _rocm_C build). Atomic instruction evidence: the IR grep found neither `global_atomic_fadd_f32` nor `global_atomic_cmpswap` in the -emit-llvm output (the grep evidence was inconclusive at the IR level; the resource-profile comparison in session 7 carries the instruction-level question instead). |
-| `w4a8-int-7` | e57179e354 wheel (-O3 TU) | **gpu3's fault REPRODUCED, deterministically**: CPU seam suite 8/8 green; the GPU suite core-dumped at the same point as gpu3 (test_op_matches_reference[1], HSA `MEMORY_FAULT`, "Write access to a read-only page", faulting thread inside `reference_w4a8` right after the op). The fault is NOT an environment fluke and NOT explained by the -O3 rebuild. The resource-profile comparison UNDERCAPTURED: the in-session grep matched only the `-Rpass-analysis` "Function Name" lines and the raw profile files went to the pod's emptyDir (not the /results mount) — the diff proved -O2 and -O3 profile the SAME SET of kernel instantiations, NOT identical VGPR/AGPR/spill/occupancy numbers. The numeric comparison is deferred to the bisect session (capture fix: full output to /results). |
+| `w4a8-int-6` | 4cc71f0735 wheel | Operator-authorized A/B/C flag-equality experiment, each probe in its own process. **ALL THREE PASS at the failing shapes** (A: -O2 + extension defines + cuda tensors — reproduce; B: -O3 — isolate; C: -O2 + CAS — atomic separation). The -O2-miscompile hypothesis is therefore NOT confirmed: the op runs at -O2 in a controlled probe, so gpu3's fault is not explained by the optimization level alone (the runtime context differs — pytest process, the reference's GPU work, the wheel's _rocm_C build). Atomic instruction evidence: the IR grep found neither `global_atomic_fadd_f32` nor `global_atomic_cmpswap` in the -emit-llvm output — that grep used the wrong token form for IR (`llvm.amdgcn.global.atomic.*`), so it was inconclusive; the CAS probe (C) and the native probe (A) passing at -O2 already answer the atomic question at the behavior level. |
+| `w4a8-int-7` | e57179e354 wheel (-O3 TU) | **gpu3's fault REPRODUCED, deterministically**: CPU seam suite 8/8 green; the GPU suite core-dumped at the same point as gpu3 (test_op_matches_reference[1], HSA `MEMORY_FAULT`, "Write access to a read-only page", faulting thread inside `reference_w4a8` right after the op). The fault is NOT an environment fluke and NOT explained by the -O3 rebuild. |
+| `w4a8-int-8` | e57179e354 wheel | BISECT — partially compromised by TWO bugs of mine, reported as such. (a) op-only, wheel, seed=1, +sync: **PASS** (the session-8 data set is innocent for the op alone; the wheel op alone does not fault). (b)/(f)/(c)/(d): all died on a PYTHON shape error in the bisect helper's reference — which exposed a STRUCTURAL bug in the test's references (they dotted the row with ONE physical w13 row — a scalar, one gate/up pair — instead of the full [2I] gemm1 output; both references shape-errored at the reshape and could never have validated anything). Fixed in the fork (commit "the references computed one gate/up pair per slot"). The GPU-side kernels that DID run before the Python error (op + dequant + quant + first matmul) did NOT fault on the session-8 data — so the fault needs gpu7's exact data or context. (e) resource profiles captured FULLY to /results — the numbers are in §6b. ALSO: the bisect data generation diverged from the test's (the test's `route()` uses seed+1000 for x/ids/tw; the helper used seed for everything) — gpu7's exact data was never re-tested. |
 
 Each failure was fixed in the fork (wrapper/tests only — the vendored kernel
 file was never touched) and re-verified by the next session; the gates that
@@ -289,22 +290,33 @@ SHIPPING flags, never only campaign flags.**
 
 **The -O2 finding, stated precisely**: session 6 did NOT confirm a -O2
 miscompile — the -O2 probe PASSED at the failing shapes (with cuda tensors),
-so gpu3's fault is NOT explained by the optimization level alone; what
-differs between the passing probe and the faulting gpu3 run is the runtime
-context (pytest process, the reference computation's GPU work, the wheel's
-_rocm_C build), not the flags. The -O3 rebuild was still applied because it
-is the operator's specified path AND the campaign-verified level — flag
-parity is now a property of the shipped artifact, independent of the fault's
-cause. Session 7's resource-profile comparison UNDERCAPTURED the numbers
-(the grep captured only the function-name lines; the raw profile files went
-to the pod's emptyDir, not the /results mount): it proved -O2 and -O3
-profile the same SET of kernel instantiations, NOT identical resource usage.
-The numeric VGPR/AGPR/spill/occupancy comparison is deferred to the bisect
-session with the capture fix (full output to /results). Until then the parity
-statement carries the flag proof above and the open numeric question — not a
-conclusion. If the deferred profile shows the two levels identical, the
-campaign's timing/occupancy tables transfer; if it shows deltas, they do NOT
-transfer without re-measurement.
+so gpu3's fault is NOT explained by the optimization level alone. The -O3
+rebuild was applied because it is the operator's specified path AND the
+campaign-verified level — flag parity is now a property of the shipped
+artifact, independent of the fault's cause.
+
+**The resource-profile numbers (session 8, FULL `-Rpass-analysis` output on
+the node at `/srv/gpu-test-sessions/gpu-test-w4a8-int-8/s8/prof_O{2,3}.txt`,
+local copies in `~/.local/share/w4a8-integration-evidence/`)** — the two
+SHIPPING instantiations, -O2 → -O3:
+
+| kernel | SGPRs | VGPRs | AGPRs | spills |
+|---|---|---|---|---|
+| gemm1 `<16,1,4,64,0>` (EPI 1, fused) | 53 → 53 | 50 → 50 | 0 → 0 | 0 → 0 |
+| gemm2 `<16,2,4,64,0>` (EPI 2, atomic) | 58 → 58 | **62 → 61** | 0 → 0 | 0 → 0 |
+
+So the levels are NOT bit-identical: gemm2 differs by one VGPR (62 vs 61);
+gemm1 is identical; no spills anywhere. **Occupancy**: the `-Rpass-analysis`
+output does not print occupancy directly; at gfx90a's VGPR allocation
+granularity, 62 and 61 both round to the same per-wave allocation, so the
+waves-per-SIMD count does not change between the levels (this last step is
+REASONING from the measured VGPR numbers + the granularity rule, not a
+printed occupancy value). Consequence for the campaign's tables: the
+measured resource profile is within one VGPR between the two levels, so the
+campaign's -O3 occupancy/timing tables are a valid description of the -O2
+build's resources — but per the operator's rule the SHIPPING build is -O3
+and validated under -O3, so no transfer caveat is needed for the artifact;
+the caveat would apply only to a future -O2 experiment.
 
 ## 7. Open items for the operator
 
@@ -324,14 +336,17 @@ transfer without re-measurement.
    QWEN4-ROUTER-SPEC local-image gap) is a model-registry concern outside
    this seam; the fork's registry already maps the `Qwen4Exp*` arches
    (registry.py:112, 598, 694).
-5. **The device fault** (§6): the kernel is exonerated at the failing shapes
-   (gpu5 stage i); the leading hypothesis is the -O2-vs--O3 codegen delta
-   (§6 flag audit). Session 6 is proposed (in-pod probes A/B/C, then the
-   full integration run) and awaits the operator's go — the 5-session budget
-   is spent. The wrapper-only `-DMOE_ATOMIC_CAS` fallback patch is prepared
-   at `~/.local/share/w4a8-integration-evidence/cas-fallback.patch` (NOT
-   applied; it revisits the native-default decision, which is the
-   operator's).
+5. **The device fault** (§6): NOT pinned. Exonerated: shapes (gpu5),
+   flags (gpu6 + the §6b resource numbers), the kernel's own gates (gpu5),
+   the op alone (gpu8 step a). Remaining suspects: gpu7's exact DATA (the
+   test's `route()` uses seed+1000 for x/ids/tw — a data set no step has
+   re-tested) or the pytest CONTEXT. Session 9 (proposed, needs the
+   operator's go — condition (i) "cause pinned" is NOT met): the FIXED
+   references + gpu7's exact data + gpu7's exact sequence (the test2.py
+   suite, or a bare-python replica of its data generation), with an
+   op-only-at-gpu7-data step to split data from context. The wrapper-only
+   `-DMOE_ATOMIC_CAS` fallback patch remains prepared but unapplied at
+   `~/.local/share/w4a8-integration-evidence/cas-fallback.patch`.
 6. **The `-Wno-unused-variable` extension flag** (CMakeLists.txt) exists
    because the byte-frozen vendored file's harness `main()` carries one
    unused variable; a one-line kernel cleanup upstream would retire it —
