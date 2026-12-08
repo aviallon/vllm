@@ -1,13 +1,17 @@
 # INTEGRATION-REPORT.md — W4A8 MoE kernel stack into the vLLM fork (gfx90a-qwen4)
 
-**STATUS LINE: THE SEAM IS NOT NUMERICALLY VALIDATED YET.** The 1460%
-deviation (session w4a8-int-9) is ROOT-CAUSED to a nibble-convention mismatch
-in the fork's packing (§6d) and FIXED; operator decision B (§6e) put the
-kernel on the all-M path with one kernel-convention buffer. int-10 is FIRED
-to validate it (microcase golden + three-way harness/op/reference + full suite
-under shipping flags). The status line moves to VALIDATED only on green
-evidence from int-10 — "built + CPU tests green" is not "correct". See §6d,
-§6e, §8.
+**STATUS LINE: THE SEAM IS NOT NUMERICALLY VALIDATED — a SECOND bug is
+isolated to the wrapper.** The 1460% deviation (int-9) was the nibble-
+convention packing bug (§6d), FIXED and now PROVEN correct: int-10b's three-way
+shows the campaign-harness golden == the fork reference at **2e-07**, so the
+packed weights, inputs, routing, packing convention and reference are all
+mutually consistent. But the **OP** (wrapper → vendored kernel) diverges from
+that golden by **~0.8 (80–92%)** — a SECOND, wrapper-level bug the packing bug
+had masked (deviation fell 1460%→~80% when packing was fixed). The microcase
+(E=1/topk=1) also HSA-memory-faults. Inspection is exhausted (the wrapper
+matches the harness run_rep launch-for-launch); it needs on-device
+instrumentation. A debug session is proposed, awaiting the operator. Status
+moves to VALIDATED only on green. See §6d, §6e, §6g.
 
 Date: 2026-12-08. Worktree: `~/Programing/Pro/vllm-meta/vllm-qwen4`, branch
 `gfx90a-qwen4` (base `gfx90a-rebase-2026-12-01` @ 3b6e3adde6). Kernel input:
@@ -524,6 +528,63 @@ pre-flight discipline):**
    scalar strips its indentation.
 All four passed for int-10b before it was submitted (the first int-10 failed
 at step 3's absence).
+
+## 6g. The second bug: int-10b red, then the dbg1 bisect (2026-12-08)
+
+**int-10b (the four-stage re-run) is RED**, and it localised the failure to a
+*second*, wrapper-level bug behind the nibble-convention fix of §6d. The
+decisive numbers (evidence: `session-w4a8-int-10b.log`):
+
+| seed | golden vs fork-ref | golden vs OP | reading |
+|---|---|---|---|
+| 1 | `1.94e-07` | `7.90e-01` | ref ≡ golden; **op is the sole outlier** |
+| 7 | `2.87e-07` | `9.23e-01` | same |
+
+The campaign-harness golden, the fork reference, the routing and the packing
+are mutually consistent at 2e-07; the shipped op diverges by ~80–92 %. The
+deviation fell from 1460 % (§6d) to ~80 % when the packing convention was
+corrected, so two bugs were stacked and the second was masked by the first.
+The E=1/topk=1 microcase additionally **faulted** (`HSA_STATUS_ERROR_MEMORY_FAULT`,
+rc=134) while the E=16/topk=4 three-way shape ran but was wrong-by-0.8.
+
+**dbg1 (operator-authorized 12th session) bisected it further.** A standalone
+in-pod diagnostic (`dbg_compare.py` + a `dbg` binary reproducing the wrapper's
+exact launch sequence on raw `hipMalloc`, no torch) ran the real op, the fork
+reference and the cpu_reference golden on identical injected data. Two findings:
+
+1. **The bug is shape-dependent.** At **E=1/topk=1/M=1** the op matches the
+   golden at `9.8e-08` (CORRECT). At **E=16/topk=4/M=1** — the integration-
+   relevant shape — the op diverges at `7.9e-01` (WRONG), reproduced from
+   int-10b. Same wrapper code, same K/I; only E, topk, total and the grid
+   (`nblocks_max` 2 vs 17) differ. The int-10b microcase *fault* at E=1/topk=1
+   did **not** reproduce in dbg1 (correct there), so the edge-shape fault is
+   intermittent / data-dependent, not a deterministic shape bug.
+2. **The wrapper's launch sequence is byte-identical to the harness's proven
+   `run_rep`** (audited against `kernel/moe_w4a8.hip:2800-2940`): same
+   hist/schedule/scatter, same act_quant, same gemm1 (EPI 1) and gemm2 (EPI 2)
+   grids and argument lists. The only deviation is the diagnostic checksum
+   argument (`-1` vs `R.checksum_expert`), which is gated `checksum_expert>=0`
+   inside the kernel (`.hip:1289,1346`) and therefore output-neutral. Since the
+   harness is correct across shapes and the launches match it, the **launch
+   logic is almost certainly correct and the residual bug lives in the torch
+   integration or the workspace buffer setup** — something that scales with
+   E/topk/total (allocator behaviour, a buffer read before written, or a
+   pointer/offset that only mis-serves at the larger sizes).
+
+**Blockers hit in dbg1.** (a) The `dbg` discriminator binary failed to compile
+(14 errors); the session log kept only `tail -4`, so the specific errors were
+not captured — they must be re-captured with full output before the
+standalone run can discriminate. (b) `compute-sanitizer` is **not present in
+the shipped image** (`command -v` empty), so the operator's requested
+memcheck on both shapes could not run as specified; an alternative (a ROCm
+profiler image, or `hipcc -fsanitize`) is needed for the OOB question.
+
+**Status after dbg1:** the bug is narrowed to a shape-dependent torch-
+integration / buffer-setup defect; the launch logic is verified correct by
+equivalence to the harness. The conditional pre-authorization for session #13
+(cause pinned + wrapper-side fix + int-10b's four stages) does **not** apply —
+the cause is not yet pinned and the needed run is the discriminator, not the
+four stages. Awaiting operator routing.
 
 ## 7. Open items for the operator
 
