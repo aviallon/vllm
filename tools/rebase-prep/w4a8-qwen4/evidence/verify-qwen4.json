@@ -1,0 +1,73 @@
+{
+  "checks": {
+    "config.has_quantization_config": true,
+    "config.format_int_quantized": {
+      "ok": true,
+      "detail": "int-quantized"
+    },
+    "config.weights_group128": true,
+    "config.weights_4bit": true,
+    "config.inputs_token_dynamic_int8": {
+      "ok": true,
+      "detail": {
+        "num_bits": 8,
+        "type": "int",
+        "strategy": "token",
+        "symmetric": true,
+        "dynamic": true
+      }
+    },
+    "index.covers_source": true,
+    "index.extra_are_scales": {
+      "ok": true,
+      "detail": 82
+    },
+    "headers.expert_dtype_shape": {
+      "ok": true,
+      "detail": []
+    },
+    "headers.expert_tensor_count": {
+      "ok": true,
+      "detail": [
+        82,
+        82
+      ]
+    },
+    "passthrough.byte_identical": {
+      "ok": true,
+      "detail": []
+    },
+    "dequant.within_half_scale": {
+      "ok": true,
+      "detail": [
+        {
+          "tensor": "model.language_model.layers.0.mlp.experts.down_proj",
+          "expert": 0,
+          "max_abs_err": 0.0606166273355484,
+          "worst_err_over_half_scale": 1.000000238418579,
+          "codes_in_range": true,
+          "scales_finite_positive": true
+        },
+        {
+          "tensor": "model.language_model.layers.0.mlp.experts.gate_up_proj",
+          "expert": 0,
+          "max_abs_err": 0.0412248894572258,
+          "worst_err_over_half_scale": 1.000000238418579,
+          "codes_in_range": true,
+          "scales_finite_positive": true
+        },
+        {
+          "tensor": "mtp.layers.0.mlp.experts.gate_up_proj",
+          "expert": 0,
+          "max_abs_err": 0.0489676371216774,
+          "worst_err_over_half_scale": 1.000000238418579,
+          "codes_in_range": true,
+          "scales_finite_positive": true
+        }
+      ]
+    }
+  },
+  "failures": [],
+  "disk_bytes": 81660971264,
+  "ok": true
+}

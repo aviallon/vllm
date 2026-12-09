@@ -1,0 +1,91 @@
+{
+  "group": 128,
+  "tensors": [
+    {
+      "tensor": "model.language_model.layers.0.mlp.experts.gate_up_proj",
+      "expert": 0,
+      "shape": [
+        1024,
+        2048
+      ],
+      "groups": 16,
+      "codes_in_range": true,
+      "kernel_decode_roundtrip": true,
+      "dequant_max_abs_err": 0.0412248894572258,
+      "dequant_mean_abs_err": 0.002966076135635376,
+      "worst_err_over_half_scale": 1.000000238418579,
+      "within_half_scale": true,
+      "scale_min": 0.0069405692629516125,
+      "scale_max": 0.0837053582072258,
+      "code_histogram_-8..7": [
+        0,
+        12760,
+        17317,
+        37860,
+        79011,
+        143662,
+        237103,
+        333357,
+        379631,
+        331372,
+        236569,
+        143088,
+        78472,
+        37373,
+        16950,
+        12627
+      ],
+      "w4a16_pack_is_xor8": true,
+      "w4a16_bytes_misread_by_kernel": true,
+      "interleave": {
+        "rows": 1024,
+        "internal_rows": 512,
+        "gate_row0_at_physical_0": true,
+        "up_row0_at_physical_1": true,
+        "permutation_is_bijective": true,
+        "physical_roundtrip_ok": true,
+        "permuted_scales_row0_is_gate": true
+      },
+      "matches_campaign_reference": true
+    },
+    {
+      "tensor": "model.language_model.layers.0.mlp.experts.down_proj",
+      "expert": 0,
+      "shape": [
+        2048,
+        512
+      ],
+      "groups": 4,
+      "codes_in_range": true,
+      "kernel_decode_roundtrip": true,
+      "dequant_max_abs_err": 0.0606166273355484,
+      "dequant_mean_abs_err": 0.0027009183540940285,
+      "worst_err_over_half_scale": 1.000000238418579,
+      "within_half_scale": true,
+      "scale_min": 0.005092076025903225,
+      "scale_max": 0.1216517835855484,
+      "code_histogram_-8..7": [
+        0,
+        6572,
+        9358,
+        20688,
+        42559,
+        75222,
+        119821,
+        160860,
+        179325,
+        160610,
+        119058,
+        75514,
+        42218,
+        20687,
+        9506,
+        6578
+      ],
+      "w4a16_pack_is_xor8": true,
+      "w4a16_bytes_misread_by_kernel": true,
+      "matches_campaign_reference": true
+    }
+  ],
+  "ok": true
+}
