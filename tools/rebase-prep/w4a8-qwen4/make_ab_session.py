@@ -7,9 +7,11 @@ different conditions and one session stays in reserve.
 
 The serve flag set is the operator-approved one and is spelled out in SERVE_ARGS
 below, flag by flag, with what is deliberately NOT passed. It is identical for
-both arms; only the checkpoint path differs.
+both arms except the tensor-parallel size: `--tp-bf16` / `--tp-w4a8` default to 2
+(the original both-arms-TP=2 A/B); the W4A8-vs-BF16 comparison that asks whether
+the quantised checkpoint serves on ONE card renders `--tp-w4a8 1 --tp-bf16 2`.
 
-Usage: make_speed_session.py [--image IMG] > session.toml
+Usage: make_ab_session.py [--image IMG] [--tp-bf16 N] [--tp-w4a8 N] > session.toml
 """
 
 from __future__ import annotations
@@ -31,7 +33,7 @@ AIPERF = "aiperf==0.14.0"
 # 1048576), --enforce-eager (disallowed), --quantization (from the checkpoint),
 # --moe-backend (auto), --kv-cache-dtype (separate future item).
 SERVE_ARGS = """\
-  --tensor-parallel-size 2 --trust-remote-code \\
+  --trust-remote-code \\
   --served-model-name qwen4-speed --port 8123 \\
   --max-num-seqs 128 --async-scheduling --enable-prefix-caching \\
   --seed 42 --generation-config=auto \\
@@ -189,11 +191,11 @@ stop_serve() {
 }
 
 start_serve() {
-  local model="$1" arm="$2" mode="$3"
-  echo "=== vllm serve arm=$arm mode=$mode ==="
-  echo "SERVE_ARGS {serve_args} --performance-mode $mode"
+  local model="$1" arm="$2" mode="$3" tp="$4"
+  echo "=== vllm serve arm=$arm mode=$mode tensor_parallel_size=$tp ==="
+  echo "SERVE_ARGS {serve_args} --tensor-parallel-size $tp --performance-mode $mode"
   # shellcheck disable=SC2086
-  vllm serve "$model" {serve_args} --performance-mode "$mode" \\
+  vllm serve "$model" {serve_args} --tensor-parallel-size "$tp" --performance-mode "$mode" \\
     > "/results/serve-$arm-$mode.log" 2>&1 &
   SERVE_PID=$!
   ok=0
@@ -203,13 +205,21 @@ start_serve() {
     sleep 2
   done
   echo "SERVE_HEALTH_OK=$ok"
-  if [ "$ok" != 1 ]; then
-    echo "FATAL: serve never became healthy for arm=$arm mode=$mode"
-    tail -80 "/results/serve-$arm-$mode.log"
-    kill "$SAMPLER" 2>/dev/null
-    exit 1
-  fi
   local log="/results/serve-$arm-$mode.log"
+  if [ "$ok" != 1 ]; then
+    # A failed load is a FINDING, not a reason to lose the other arm of the
+    # session: record everything about it and let the caller move on.
+    echo "ARM_SERVE_FAILED arm=$arm mode=$mode tp=$tp (full log kept: $log)"
+    echo "--- load-failure / OOM markers ---"
+    grep -nEi "out of memory|OutOfMemory|HIP error|RuntimeError|ValueError|not enough|GiB|Traceback" "$log" | tail -40 | cut -c1-300
+    echo "--- last 60 lines of $log ---"
+    tail -60 "$log"
+    echo "--- serve log line count: $(wc -l < "$log") ---"
+    kill "$SERVE_PID" 2>/dev/null
+    wait "$SERVE_PID" 2>/dev/null
+    rocm-smi --showmeminfo vram | tail -8
+    return 1
+  fi
   echo "--- engine config / max_model_len / KV cache (from $log) ---"
   grep -nE "Initializing a V1 LLM engine|GPU KV cache size|Maximum concurrency|Memory after warmup|Performance mode set to" "$log" | cut -c1-300
   echo "--- engram offload (must be cpu_offload=True) ---"
@@ -245,31 +255,39 @@ SRVEOF
 
 {f3_fn}
 run_arm() {
-  ARM="$1"; MODEL="$2"
-  echo "########## ARM $ARM ($MODEL) ##########"
+  ARM="$1"; MODEL="$2"; TP="$3"
+  echo "########## ARM $ARM ($MODEL, tensor_parallel_size=$TP) ##########"
   rocm-smi --showclocks --showtemp --showuse --showmeminfo vram > "/results/clocks-$ARM-before.txt" 2>&1
   cat "/results/clocks-$ARM-before.txt"
 
   if [ -n "{have_f12}" ]; then
-    start_serve "$MODEL" "$ARM" interactivity
-    smoke
+    if start_serve "$MODEL" "$ARM" interactivity "$TP"; then
+      smoke
 {forms_f12}
-    stop_serve || exit 1
+      stop_serve || return 1
+    else
+      echo "ARM_INTERACTIVITY_SKIPPED arm=$ARM"
+    fi
   fi
 
   if [ -n "{have_f3}" ]; then
-    start_serve "$MODEL" "$ARM" throughput
-    smoke
+    if start_serve "$MODEL" "$ARM" throughput "$TP"; then
+      smoke
 {forms_f3}
-    stop_serve || exit 1
+      stop_serve || return 1
+    else
+      echo "ARM_THROUGHPUT_SKIPPED arm=$ARM"
+    fi
   fi
 
   rocm-smi --showclocks --showtemp --showuse --showmeminfo vram > "/results/clocks-$ARM-after.txt" 2>&1
   echo "########## END ARM $ARM ##########"
 }
 
-run_arm bf16 "$BF16"
-run_arm w4a8 "$W4A8"
+# BF16 (the reference) first: a failed load on the other arm cannot then cost
+# the session its reference numbers.
+run_arm bf16 "$BF16" {tp_bf16}
+run_arm w4a8 "$W4A8" {tp_w4a8}
 
 echo "=== SUMMARY (parsed from each form's aiperf JSON export) ==="
 python3 - <<'SUMEOF'
@@ -374,6 +392,8 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--image", default=IMAGE)
     ap.add_argument("--forms", default="both", choices=["both", "f12", "f3"])
+    ap.add_argument("--tp-bf16", default=2, type=int)
+    ap.add_argument("--tp-w4a8", default=2, type=int)
     ap.add_argument("--f3-isl", default=131072, type=int)
     ap.add_argument("--f3-requests", default=4, type=int)
     ap.add_argument("--f3-fallback-isl", default=0, type=int)
@@ -390,12 +410,15 @@ def main() -> int:
         .replace("{f3_fn}", F3_FN.replace("{common}", AIPERF_COMMON))
         .replace("{have_f12}", "1" if a.forms != "f3" else "")
         .replace("{have_f3}", "1" if a.forms != "f12" else "")
+        .replace("{tp_bf16}", str(a.tp_bf16))
+        .replace("{tp_w4a8}", str(a.tp_w4a8))
         .replace("{f3_isl}", str(a.f3_isl))
         .replace("{f3_requests}", str(a.f3_requests))
         .replace("{f3_fallback_isl}", str(a.f3_fallback_isl))
         .replace("{f3_fallback_requests}", str(a.f3_fallback_requests))
     )
     assert "{forms_" not in out and "{common}" not in out, "unsubstituted placeholder"
+    assert "{tp_" not in out, "unsubstituted placeholder"
     sys.stdout.write(out)
     return 0
 

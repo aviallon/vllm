@@ -15,7 +15,11 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../../.." && pwd)"
-SESS="$REPO/tools/rebase-prep/evidence/qwen4-bf1-final"
+# The session harness lives in the infra repo (it owns the Job template and the
+# Kueue queue), not here; the path is overridable because it has moved once.
+HARNESS="${GPU_TEST_SESSION_SH:-$HOME/Programing/Pro/aragorn/scripts/gpu-test-session.sh}"
+# Where the rendered/patched manifests and the session spec are kept.
+SESS="${QWEN4_SESS_DIR:-$REPO/tools/rebase-prep/evidence/qwen4-bf1-final}"
 NS="microbench"
 export KUBECONFIG="$HOME/.kube/aragorn-16443.yaml"
 
@@ -32,7 +36,9 @@ kubectl -n "$NS" get job "gpu-test-$name" >/dev/null 2>&1 \
   && { echo "$SESS/gpu-test-sessions/$name.toml exists — name already used." >&2; exit 1; }
 
 ev="$SESS"
-"$ev/scripts/gpu-test-session.sh" render "$src" > "$ev/rendered-$name.yaml"
+mkdir -p "$ev/gpu-test-sessions"
+[ -x "$HARNESS" ] || { echo "no session harness at $HARNESS" >&2; exit 1; }
+"$HARNESS" render "$src" > "$ev/rendered-$name.yaml"
 uv run --no-project --with pyyaml python "$HERE/patch_models_mount.py" < "$ev/rendered-$name.yaml" > "$ev/patched-$name.yaml"
 
 grep -q "mountPath: /srv/models" "$ev/patched-$name.yaml" \
