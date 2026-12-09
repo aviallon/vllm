@@ -19,7 +19,13 @@ tally.
 # The seam's exit points, in the order the dispatch tries them. A new branch
 # must be named here: an unnamed one is refused rather than silently counted
 # under a neighbour.
-BRANCHES = ("fused_seam", "aiter_delayed", "tilelang", "native")
+BRANCHES = (
+    "fused_seam",
+    "aiter_fused_seam",
+    "aiter_delayed",
+    "tilelang",
+    "native",
+)
 
 # 40 layers x 2 seams: one backbone pass, i.e. one step's worth of dispatch.
 SEAMS_PER_STEP = 80

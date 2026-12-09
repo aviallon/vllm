@@ -1,0 +1,35 @@
+diff --git a/csrc/libtorch_stable/ops.h b/csrc/libtorch_stable/ops.h
+index 3266d28b1e..f596faebab 100644
+--- a/csrc/libtorch_stable/ops.h
++++ b/csrc/libtorch_stable/ops.h
+@@ -535,6 +535,8 @@ void mnnvl_multimem_reduce_scatter(fptr_t _fa, torch::stable::Tensor& inp,
+                                    int64_t stage_sz_bytes, int64_t block_limit);
+ void dispose(fptr_t _fa);
+ int64_t meta_size();
++int64_t gate0_ring_len(fptr_t _fa);
++void gate0_ar_stats(fptr_t _fa, torch::stable::Tensor& out);
+ void register_buffer(fptr_t _fa, const std::vector<int64_t>& fake_ipc_ptrs);
+ std::tuple<std::vector<int64_t>, std::vector<int64_t>>
+ get_graph_buffer_ipc_meta(fptr_t _fa);
+diff --git a/csrc/libtorch_stable/torch_bindings.cpp b/csrc/libtorch_stable/torch_bindings.cpp
+index 3d4f9ab273..f1f90b0e5c 100644
+--- a/csrc/libtorch_stable/torch_bindings.cpp
++++ b/csrc/libtorch_stable/torch_bindings.cpp
+@@ -1107,6 +1107,8 @@ STABLE_TORCH_LIBRARY_FRAGMENT(_C_custom_ar, custom_ar) {
+   custom_ar.def(
+       "register_graph_buffers(int fa, int[][] handles, int[][] offsets) -> ()");
+   custom_ar.def("allocate_shared_buffer_and_handle(int size) -> (int, Tensor)");
++  custom_ar.def("gate0_ring_len(int fa) -> int");
++  custom_ar.def("gate0_ar_stats(int fa, Tensor! out) -> ()");
+   custom_ar.def("open_mem_handle(Tensor mem_handle) -> int");
+   custom_ar.def("free_shared_buffer(int ptr) -> ()");
+ }
+@@ -1123,6 +1125,8 @@ STABLE_TORCH_LIBRARY_IMPL(_C_custom_ar, CPU, custom_ar) {
+ STABLE_TORCH_LIBRARY_IMPL(_C_custom_ar, CompositeExplicitAutograd, custom_ar) {
+   custom_ar.impl("dispose", TORCH_BOX(&dispose));
+   custom_ar.impl("meta_size", TORCH_BOX(&meta_size));
++  custom_ar.impl("gate0_ring_len", TORCH_BOX(&gate0_ring_len));
++  custom_ar.impl("gate0_ar_stats", TORCH_BOX(&gate0_ar_stats));
+   custom_ar.impl("register_buffer", TORCH_BOX(&register_buffer));
+   custom_ar.impl("get_graph_buffer_ipc_meta",
+                  TORCH_BOX(&get_graph_buffer_ipc_meta));

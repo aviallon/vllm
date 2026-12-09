@@ -1,0 +1,34 @@
+8a9,10
+>     azp_adj_ptr,
+>     azp_ptr,
+118a121,131
+>     # Asymmetric int8: subtract the zero-point term while the accumulator is
+>     # still exact int32, giving A_q @ B_q - azp * azp_adj. Without a per-token
+>     # azp, azp_adj already has the per-tensor azp folded in.
+>     if azp_adj_ptr is not None:
+>         azp_adj = tl.load(azp_adj_ptr + offsets_bn, mask=masks_bn, other=0)
+>         if azp_ptr is not None:
+>             azp = tl.load(azp_ptr + offsets_am, mask=masks_am, other=0)
+>             accumulator -= azp[:, None] * azp_adj[None, :]
+>         else:
+>             accumulator -= azp_adj[None, :]
+> 
+133,136c146
+<     # Convert to output format.
+<     c = accumulator.to(c_ptr.type.element_ty)
+< 
+<     # Add bias, it's already in output format, so add it after conversion.
+---
+>     # Add bias in accumulator dtype for less rounding error.
+142c152,155
+<         c += bias
+---
+>         accumulator += bias
+> 
+>     # Convert to output format.
+>     c = accumulator.to(c_ptr.type.element_ty)
+154a168,171
+> # input   - [M, K]
+> # weight - [K, N]
+> # azp_adj - [1, N] int32 weight column sums (azp folded in when azp is None)
+> # azp     - [M, 1] int32 per-token zero points, or None

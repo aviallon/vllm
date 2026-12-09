@@ -1,0 +1,20 @@
+Merge upstream/main into the gfx90a campaign prep branch
+
+Bring the campaign base (merge-base fe4df3df0e, 2026-10-12) onto current
+upstream/main (b624cae81f, 2026-12-08) by merging upstream INTO the prep
+branch, resolving the 53 collision files once per file rather than replaying
+151 commits across 4329 commits of drift.
+
+Campaign work is preserved area-by-area: the gfx90a indexer/router/attention
+tunings, the mHC fused seam, the megakernel and int8-fusion paths, the
+MXFP4->int4 and online-int8 requant, the gate-0 async-AR harness and the
+prompt-progress/retry-after admission features all survive alongside
+upstream's evolution. Where upstream renamed or split an API the campaign
+depends on (libtorch_stable -> csrc, scaled_mm -> fp8/int8), the campaign
+delta was ported to the new home rather than dropped.
+
+Qwen4-35B-A3B reachability re-passes on the merged tree; the Strategy-A glue
+is now a subset of upstream's #71659. Resolution decisions needing review are
+logged in REBASE-PREP-REPORT.md (MERGE-EXECUTED) and tools/rebase-prep/evidence.
+
+Assisted-by: qwen/qwen4-max

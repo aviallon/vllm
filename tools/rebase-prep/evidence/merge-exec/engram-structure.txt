@@ -1,0 +1,90 @@
+78:def _engram_lookup_thresholds(device: torch.device) -> tuple[int | None, int | None]:
+94:def _is_prime(n: int) -> bool:
+119:def find_next_prime(start: int, seen_primes: set[int]) -> int:
+127:def build_compressed_token_map(tokenizer) -> tuple[list[int], int]:
+178:def compute_hash_multipliers(
+200:class EngramLayout:
+209:    def __init__(self, config) -> None:
+254:    def from_config(cls, config) -> "EngramLayout | None":
+267:def _hash_ids_kernel(
+374:class NgramHashState(nn.Module):
+380:    def __init__(
+424:    def ensure_cache(self) -> bool:
+429:    def dummy_hashes(
+444:    def forward(
+500:def _engram_head_shard_weight_loader(
+550:def _engram_lookup_kernel(
+692:def engram_head_shard_rank() -> int:
+704:def engram_gathered_num_tokens() -> int:
+718:def gather_engram_hashes(
+740:<<<<<<< HEAD
+746:def _size_text(num_bytes: int) -> str:
+753:def _shm_usage(path: str = SHM_PATH) -> tuple[int, int] | None:
+762:def _cuda_error_text(status: object) -> str:
+772:def _shm_state(path: str = SHM_PATH) -> str:
+781:def _engram_shm_candidates(path: str = SHM_PATH) -> list[os.DirEntry]:
+796:def _committed_bytes(entry: os.DirEntry) -> int:
+804:def _shm_holders(entries: list[os.DirEntry]) -> set[tuple[int, int]] | None:
+864:def _engram_shm_leftovers(path: str = SHM_PATH) -> str:
+883:def _cleanup_engram_shm_leftovers(path: str = SHM_PATH) -> str:
+937:def _require_shm_room(
+964:def _prepare_shm(num_bytes: int, path: str = SHM_PATH) -> str:
+975:=======
+976:def describe_error(exc: Exception) -> str:
+980:def gather_errors(group: GroupCoordinator, error: str | None) -> str:
+989:def _shm_shortfall(num_bytes: int) -> str | None:
+1007:def _allow_any_numa_node(address: int, num_bytes: int) -> None:
+1030:>>>>>>> upstream/main
+1033:class DPSharedEngramStorage:
+1038:    def __init__(
+1052:        def split_table(table: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+1072:    def share_shm_file(
+1086:<<<<<<< HEAD
+1089:=======
+1090:>>>>>>> upstream/main
+1136:<<<<<<< HEAD
+1141:=======
+1146:>>>>>>> upstream/main
+1173:    def share_shm_table(
+1186:    def _unregister(mapping: mmap.mmap, pointer: int) -> None:
+1195:    def load_weight(
+1204:    def get_views(
+1215:def can_share_engram_tables(layout: EngramLayout, block_size: int = 32) -> bool:
+1228:<<<<<<< HEAD
+1241:=======
+1245:>>>>>>> upstream/main
+1254:def _allocate_huge_page_storage(num_bytes: int) -> torch.Tensor | None:
+1292:class ParallelEngramEmbedding(nn.Module):
+1309:    def __init__(
+1432:    def _get_shard_info(self) -> tuple[int, int]:
+1437:    def _allocate_weights(self) -> tuple[torch.Tensor, torch.Tensor]:
+1514:    def process_weights_after_loading(self) -> None:
+1523:    def collapse_huge_pages(self) -> None:
+1537:    def _uses_small_host_pages(self) -> bool:
+1543:    def _storage(self) -> tuple[torch.Tensor, torch.Tensor]:
+1558:    def lookup(
+1636:    def forward(self, indices: torch.Tensor) -> torch.Tensor:
+1656:def _fused_engram_post_wkv_kernel(
+1748:def _engram_select_rows_kernel(
+1769:def _engram_select_rows(
+1795:def _gather_engram_rows(staged: torch.Tensor, num_tokens: int) -> torch.Tensor:
+1815:def _engram_unpack_fp8_kernel(
+1861:class EngramBatch:
+1864:    def __init__(self, layers: list["Engram"], max_tokens: int) -> None:
+1908:    def create(cls, layers: list["Engram"], max_tokens: int) -> "EngramBatch | None":
+1924:    def prepare_embeddings(self, hashes: torch.Tensor) -> None:
+1934:    def _stage(self, hashes: torch.Tensor, slot: int, peer: bool) -> None:
+1970:    def wkv_input(self, layer: "Engram", num_tokens: int) -> QuantizedActivation:
+1982:class Engram(nn.Module):
+2000:    def __init__(
+2041:    def _create_wkv(
+2057:    def _create_embedding(
+2072:    def _init_staging(self, max_tokens: int, head_dim: int) -> None:
+2087:    def prepare_embeddings(self, hash_ids: torch.Tensor) -> None:
+2098:    def _start_prefetch(self, hash_ids: torch.Tensor, rows: torch.Tensor) -> None:
+2122:    def _finish_prefetch(self, event: torch.cuda.Event) -> None:
+2126:    def _ready_rows(self, num_tokens: int) -> torch.Tensor:
+2135:    def set_column_gather(self, gather: Callable[[torch.Tensor], torch.Tensor]) -> None:
+2145:    def embed(self, hash_ids: torch.Tensor) -> torch.Tensor:
+2171:    def forward(
+2200:    def _post_wkv(

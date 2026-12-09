@@ -1,0 +1,37 @@
+<<<<<<< HEAD
+from vllm.model_executor.layers.quantization.mxfp4_int4_requant import (
+    MXFP4_INT4_REQUANT_GROUPS,
+=======
+from vllm.model_executor.layers.quantization.input_hadamard import (
+    InputHadamardLinearMethod,
+>>>>>>> upstream/main
+<<<<<<< HEAD
+    Int8PtpcOnlineLinearMethod,
+=======
+    Int8PerChannelLMHeadMethod,
+    Int8PerGroup32LMHeadMethod,
+>>>>>>> upstream/main
+<<<<<<< HEAD
+=======
+    kInt4Static32,
+    kInt4Static32Asym,
+    kInt8Static32Sym,
+>>>>>>> upstream/main
+<<<<<<< HEAD
+    kInt8StaticChannelSym: Int8PtpcOnlineLinearMethod,
+=======
+    kNvfp4Static: Nvfp4WeightOnlyOnlineLinearMethod,
+    # lm_head only (`OnlineLMHeadMethodBase`).
+    kInt4Static32Asym: Int4PerGroup32AsymLMHeadMethod,
+    kInt8StaticChannelSym: Int8PerChannelLMHeadMethod,
+    kInt8Static32Sym: Int8PerGroup32LMHeadMethod,
+>>>>>>> upstream/main
+<<<<<<< HEAD
+        # Load-time MXFP4 -> int4 requant, not an online conversion: the
+        # checkpoint's own MoE method owns it (it must read the packed MXFP4
+        # weights, so the meta-device path here does not apply). The group size
+        # is part of the name, so every group resolves to None.
+        if spec.weight in MXFP4_INT4_REQUANT_GROUPS:
+            return None
+=======
+>>>>>>> upstream/main

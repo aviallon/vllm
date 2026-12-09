@@ -1,0 +1,6 @@
+b3aba14160 feat(research): gate-0 async-AR harness — per-step AR spin mutation + timing ring
+2ab7fc9dfc feat(kernels): wall-measured regime gate (fused at M<=32, chain above)
+36c7f0e9e7 fix(kernels): adversarial-review fixes (fallback contract, oracle test, gate)
+9f3fbe1de3 fix(kernels): guard-free shape logging (SymInt comparisons crashed the engine)
+6cb94c9ccd feat(kernels): fuse dynamic per-token int8 quant into the scaled_mm prologue
+077d5b0589 feat(compilation): wire INT8 dynamic per-token act_quant/norm_quant fusions

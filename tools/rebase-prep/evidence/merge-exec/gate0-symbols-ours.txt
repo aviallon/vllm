@@ -1,0 +1,6 @@
+HEAD:csrc/custom_all_reduce.cuh
+HEAD:csrc/libtorch_stable/custom_all_reduce.cu
+HEAD:csrc/libtorch_stable/ops.h
+HEAD:csrc/libtorch_stable/torch_bindings.cpp
+HEAD:vllm/_custom_ops.py
+HEAD:vllm/distributed/device_communicators/custom_all_reduce.py
