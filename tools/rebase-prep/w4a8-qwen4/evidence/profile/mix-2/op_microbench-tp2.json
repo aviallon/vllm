@@ -1,0 +1,83 @@
+{
+ "dims": {
+  "hidden": 2048,
+  "inter": 512,
+  "experts": 256,
+  "topk": 8
+ },
+ "tp": 2,
+ "rows": [
+  {
+   "M": 1,
+   "protocol": "amortized",
+   "reps": 300,
+   "ms_per_call": 0.0915,
+   "spread_ms": null,
+   "output_nonzero_finite": true
+  },
+  {
+   "M": 1,
+   "protocol": "sync_per_rep",
+   "reps": 300,
+   "ms_per_call": 0.1947,
+   "spread_ms": 0.273,
+   "output_nonzero_finite": true
+  },
+  {
+   "M": 1,
+   "protocol": "l2_flush",
+   "reps": 300,
+   "ms_per_call": 0.2858,
+   "spread_ms": null,
+   "output_nonzero_finite": true
+  },
+  {
+   "M": 8,
+   "protocol": "amortized",
+   "reps": 300,
+   "ms_per_call": 0.1863,
+   "spread_ms": null,
+   "output_nonzero_finite": true
+  },
+  {
+   "M": 8,
+   "protocol": "sync_per_rep",
+   "reps": 300,
+   "ms_per_call": 0.2366,
+   "spread_ms": 0.216,
+   "output_nonzero_finite": true
+  },
+  {
+   "M": 8,
+   "protocol": "l2_flush",
+   "reps": 300,
+   "ms_per_call": 0.381,
+   "spread_ms": null,
+   "output_nonzero_finite": true
+  },
+  {
+   "M": 32,
+   "protocol": "amortized",
+   "reps": 300,
+   "ms_per_call": 0.4684,
+   "spread_ms": null,
+   "output_nonzero_finite": true
+  },
+  {
+   "M": 32,
+   "protocol": "sync_per_rep",
+   "reps": 300,
+   "ms_per_call": 0.5076,
+   "spread_ms": 0.1408,
+   "output_nonzero_finite": true
+  },
+  {
+   "M": 32,
+   "protocol": "l2_flush",
+   "reps": 300,
+   "ms_per_call": 0.6709,
+   "spread_ms": null,
+   "output_nonzero_finite": true
+  }
+ ]
+}

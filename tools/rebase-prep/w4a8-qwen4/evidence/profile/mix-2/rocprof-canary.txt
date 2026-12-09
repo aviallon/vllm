@@ -1,0 +1,3 @@
+CANARY spec='-%p' rc=0 csv_files=0
+CANARY spec='' rc=0 csv_files=2
+PROF_PIDSPEC=''
