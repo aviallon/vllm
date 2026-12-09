@@ -1,0 +1,8 @@
+Document the executed Strategy-B merge (MERGE-EXECUTED)
+
+Record the merge commit, the per-file resolution log for all 53 conflicts,
+the verification results (reachability re-pass, campaign survival, syntax/lint),
+and the semantic decisions plus GPU gates the operator must review before
+integrating to a protected branch.
+
+Assisted-by: qwen/qwen4-max

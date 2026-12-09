@@ -2,8 +2,10 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 import functools
 import importlib
+import inspect
 import math
 from collections.abc import Callable
+from dataclasses import dataclass
 from importlib.util import find_spec
 
 import torch
@@ -11,25 +13,72 @@ import torch.nn.functional as F
 
 import vllm.envs as envs
 from vllm.compilation.breakable_cudagraph import eager_break_during_capture
-from vllm.config import CUDAGraphMode, get_current_vllm_config
+from vllm.config import CUDAGraphMode, VllmConfig, get_current_vllm_config
+from vllm.distributed import get_tp_group
+from vllm.distributed.parallel_state import get_pcp_group
 from vllm.forward_context import get_forward_context
 from vllm.logger import init_logger
+from vllm.model_executor.warmup.jit_warmup import VllmJitKernel
 from vllm.platforms import current_platform
 from vllm.triton_utils import tl, triton
-from vllm.utils.torch_utils import LayerNameType, direct_register_custom_op
-from vllm.v1.attention.backends.mla.indexer import DeepseekV32IndexerMetadata
+from vllm.utils.torch_utils import (
+    LayerNameType,
+    async_tensor_h2d,
+    direct_register_custom_op,
+)
+from vllm.v1.attention.backends.mla.indexer import (
+    DeepseekV32IndexerMetadata,
+    DeepseekV32IndexerPrefillMetadata,
+)
 from vllm.v1.attention.ops.common import pack_seq_triton, unpack_seq_triton
+from vllm.v1.attention.ops.dsv41_int8_wo_a_bmm import (
+    int8_wo_a_bmm,
+    wo_a_int8_row_major,
+)
+from vllm.v1.attention.ops.mxfp4_mla.read import load_mxfp4_rows
+from vllm.v1.attention.ops.pcp import maybe_gather_indexer_k
 from vllm.v1.worker.workspace import current_workspace_manager
 
 if current_platform.is_rocm():
-    from vllm.platforms.rocm import _ON_GFX942, _ON_GFX950
+    from vllm.platforms.rocm import (
+        _ON_GFX942,
+        _ON_GFX950,
+        _ON_GFX1151,
+        _ON_GFX1250,
+        _ON_RDNA,
+        get_cdna_version,
+    )
+    from vllm.platforms.rocm import on_gfx90a as _on_gfx90a
+
+    _ON_GFX90A = bool(_on_gfx90a())
 else:
     _ON_GFX942 = False
     _ON_GFX950 = False
+    _ON_GFX90A = False
+    _ON_GFX1151 = False
+    _ON_GFX1250 = False
+    _ON_RDNA = False
+
+    def get_cdna_version() -> int:
+        return 0
+
 
 logger = init_logger(__name__)
 
 FP8_DTYPE = current_platform.fp8_dtype()
+_USE_FUSED_PAGED_MQA_LOGITS = _ON_GFX942 or _ON_GFX950 or _ON_RDNA
+
+
+def _decode_logits_workspace(num_rows: int, max_model_len: int) -> torch.Tensor:
+    from vllm.model_executor.layers.indexer_topk import RADIX_TOPK_WORKSPACE_SIZE
+
+    # GLM-5-next's kpool indexer runs SparseIndexerTopk on these logits, which
+    # takes its top-k workspace from the start of the same buffer.
+    _, logits = current_workspace_manager().get_simultaneous(
+        ((RADIX_TOPK_WORKSPACE_SIZE,), torch.uint8),
+        ((num_rows, max_model_len), torch.float32),
+    )
+    return logits
 
 
 @functools.cache
@@ -49,11 +98,40 @@ def _get_aiter_sparse_prefill_opus() -> Callable[..., torch.Tensor] | None:
 # Conservative perf gate, not a correctness bound: OPUS is correct for any query
 # count, but Triton stays faster below this measured crossover.
 _GFX950_AITER_SPARSE_PREFILL_OPUS_MIN_QUERIES = 1024
+# gfx942 gate against the in-tree ragged prefill, not the gfx950 OPUS
+# crossover. MI325, H=16, D=512, bf16: from 512 rows AITER is ahead at
+# top-k 128, 512, and 2048. At 256 rows and top-k 128 the ratio is 1.04,
+# on a flat ~0.025 ms.
+_GFX942_AITER_PA_PREFILL_SPARSE_MIN_QUERIES = 512
+
+
+def _can_use_aiter_pa_prefill_sparse(q: torch.Tensor, kv: torch.Tensor) -> bool:
+    """Cheap gate. The AITER import runs only after this passes."""
+    from vllm._aiter_ops import rocm_aiter_ops
+
+    return (
+        get_cdna_version() == 3
+        and rocm_aiter_ops.is_mla_enabled()
+        and q.shape[0] >= _GFX942_AITER_PA_PREFILL_SPARSE_MIN_QUERIES
+        and q.dtype in (torch.bfloat16, torch.float16)
+        and kv.dtype == q.dtype
+    )
 
 
 def _indexer_k_is_c4a_block_flat(compress_ratio: int) -> bool:
     """V4.0 C4A is block-flat (NORMAL). Ratio 1 and 2 are 16×16 SHUFFLE."""
     return compress_ratio == 4
+
+
+def indexer_k_cache_is_shuffled(block_size: int) -> bool:
+    """Value layout of the ROCm FP8 indexer-K cache (ratio 1 / 2): 16x16 SHUFFLE
+    tiles when a block holds more than one token, flat rows otherwise.
+
+    The one rule shared by the insert, the prefill gather and the paged-logits
+    readers (and by fused writers, through their cache object), so a writer and
+    its readers cannot disagree on the layout.
+    """
+    return block_size > 1
 
 
 @triton.jit
@@ -181,6 +259,7 @@ def indexer_k_quant_and_cache_triton(
     scale_fmt,
     block_tile_size=16,
     head_tile_size=16,
+    cache_layout: str | None = None,
 ):
     num_blocks = kv_cache.shape[0]
     head_dim = k.shape[-1]
@@ -192,7 +271,10 @@ def indexer_k_quant_and_cache_triton(
     kv_cache_value = kv_cache[:, : block_size * head_dim].view(FP8_DTYPE)
     kv_cache_scale = kv_cache[:, block_size * head_dim :].view(torch.float32)
     head_tile_size = head_tile_size // kv_cache.element_size()
-    layout = "NORMAL" if block_size == 1 else "SHUFFLE"
+    if cache_layout is None:
+        layout = "SHUFFLE" if indexer_k_cache_is_shuffled(block_size) else "NORMAL"
+    else:
+        layout = cache_layout
     grid = (num_tokens,)
     _indexer_k_quant_and_cache_kernel[grid](
         k,
@@ -212,7 +294,9 @@ def indexer_k_quant_and_cache_triton(
     )
 
 
-@triton.jit
+# Token and batch counts change with every prefill chunk; specializing them
+# recompiles mid-serving.
+@triton.jit(do_not_specialize=["num_tokens", "num_batches"])
 def _cp_gather_indexer_quant_cache_kernel(
     kv_cache_ptr,  # [n_blks,blk_size//tile_blk,head_dim//16B,tile_blk,16B]
     # [n_blks, blk_size, head_dim]
@@ -399,7 +483,7 @@ def cp_gather_indexer_k_quant_cache_triton(
     grid = (num_tokens,)
     k_fp8_scale = k_fp8_scale.view(torch.float32)
     if cache_layout is None:
-        layout = "NORMAL" if block_size == 1 else "SHUFFLE"
+        layout = "SHUFFLE" if indexer_k_cache_is_shuffled(block_size) else "NORMAL"
     else:
         layout = cache_layout
     kernel_args = (
@@ -436,7 +520,18 @@ def cp_gather_indexer_k_quant_cache_triton(
         )
 
 
+def _unshuffle_indexer_k_values(
+    values: torch.Tensor, block_size: int, dim: int
+) -> torch.Tensor:
+    """`[..., block_size * dim]` FP8 bytes in 16x16 SHUFFLE tile order
+    ([blk/16, dim/16, 16, 16]) -> flat rows ([blk, dim])."""
+    lead = values.shape[:-1]
+    values = values.reshape(*lead, block_size // 16, dim // 16, 16, 16)
+    return values.transpose(-3, -2).reshape(*lead, block_size * dim)
+
+
 # Taken from https://github.com/deepseek-ai/DeepGEMM/blob/main/tests/test_attention.py#L156
+# ``shuffled``: the cache's value layout (indexer_k_cache_is_shuffled).
 def fp8_paged_mqa_logits_torch(
     q: torch.Tensor,
     kv_cache: torch.Tensor,
@@ -444,6 +539,7 @@ def fp8_paged_mqa_logits_torch(
     context_lens: torch.Tensor,
     block_tables: torch.Tensor,
     max_model_len: int,
+    shuffled: bool = False,
 ):
     from vllm.utils.math_utils import cdiv
 
@@ -469,9 +565,10 @@ def fp8_paged_mqa_logits_torch(
             pages = block_tables[i, :num_pages]
             cache = kv_cache_flat[pages]
             scale_offset = block_size * dim
-            cache_value = (
-                cache[..., :scale_offset].view(dtype=FP8_DTYPE).to(torch.float32)
-            )
+            cache_value = cache[..., :scale_offset]
+            if shuffled:
+                cache_value = _unshuffle_indexer_k_values(cache_value, block_size, dim)
+            cache_value = cache_value.view(dtype=FP8_DTYPE).to(torch.float32)
             cache_scale = (
                 cache[..., scale_offset:].view(dtype=torch.float32).contiguous()
             )
@@ -485,11 +582,17 @@ def fp8_paged_mqa_logits_torch(
             logits[i, :seq_len] = score[:seq_len]
         return logits
 
-    kv_cache, scale = kv_cache[..., :dim], kv_cache[..., dim:]
-    scale = scale.contiguous().view(torch.float)
+    # A block holds its block_size * dim values, then its block_size scales
+    # (not per-token [values | scale] rows).
+    num_block, block_size = kv_cache.shape[:2]
+    kv_cache_flat = kv_cache.reshape(num_block, -1)
+    values = kv_cache_flat[:, : block_size * dim]
+    if shuffled:
+        values = _unshuffle_indexer_k_values(values, block_size, dim)
+    scale = kv_cache_flat[:, block_size * dim :].contiguous().view(torch.float)
     q = q.float()
-    kv_cache = kv_cache.view(FP8_DTYPE).float() * scale
-    num_block, block_size, _, dim = kv_cache.size()
+    kv_cache = values.reshape(num_block, block_size, 1, dim).view(FP8_DTYPE).float()
+    kv_cache = kv_cache * scale.view(num_block, block_size, 1, 1)
     logits = torch.full(
         [batch_size * next_n, max_model_len],
         float("-inf"),
@@ -565,9 +668,18 @@ def _fp8_paged_mqa_logits_decode_kernel(
     N_SPLITS: tl.constexpr,  # KV-tile parallelism factor (grid dim 1)
     NEXT_N: tl.constexpr,  # query positions per batch (1 = decode; >1 = MTP verify)
     CTX_PER_ROW: tl.constexpr,  # ctx_lens is already per-(b, n)
+    TILED: tl.constexpr = False,  # values stored in the ROCm 16x16 tile layout
+    DOT_F16: tl.constexpr = False,  # no fp8 MFMA on this arch: upcast before the dot
 ):
     # scale_region_off = block_size*D//4 needs D % 4 == 0 (D=128).
     tl.static_assert(HEAD_SIZE % 4 == 0)
+    if TILED:
+        # The tiled reader reshapes a whole page in one go, so one program tile is
+        # exactly one page. Making this a compile-time requirement is what keeps the
+        # tiled branch from straddling two pages.
+        tl.static_assert(BLOCK_KV == BLOCK_SIZE)
+        tl.static_assert(BLOCK_SIZE % 16 == 0)
+        tl.static_assert(HEAD_SIZE % 16 == 0)
     # Grid (B*NEXT_N, N_SPLITS): disjoint KV tiles per program, no host sync.
     row = tl.program_id(0)
     split = tl.program_id(1)
@@ -585,6 +697,11 @@ def _fp8_paged_mqa_logits_decode_kernel(
     q = tl.load(
         q_ptr + b * stride_q_b + n * stride_q_n + h[:, None] * stride_q_h + d[None, :]
     )
+    if DOT_F16:
+        # CDNA2 (gfx90a) has no fp8 MFMA. fp8 e4m3 -> bf16 is exact (8 >= 3 mantissa
+        # bits), so upcasting costs a convert and changes no product; it buys the
+        # v_mfma_f32_16x16x16bf16 the card does have.
+        q = q.to(tl.bfloat16)
     w = tl.load(weights_ptr + row * stride_w_row + h).to(tl.float32)  # [H]
 
     kv_col = tl.arange(0, BLOCK_KV)
@@ -599,17 +716,54 @@ def _fp8_paged_mqa_logits_decode_kernel(
         ).to(tl.int64)
         pos_in_blk = pos - logical_blk * BLOCK_SIZE  # [BLOCK_KV] == pos % BLOCK_SIZE
 
-        # block-flat layout: values region, then scales region.
-        val_off = page * stride_kvblk_fp8 + pos_in_blk[:, None] * HEAD_SIZE + d[None, :]
-        kv = tl.load(
-            kv_val_ptr + val_off, mask=mask_pos[:, None], other=0.0
-        )  # [BLOCK_KV, D] fp8
+        if TILED:
+            # ROCm stores the indexer K values 16-positions x 16-dims tiled inside a
+            # page (writer: indexer_k_store.py; existing reader:
+            # _cp_gather_indexer_quant_cache_kernel):
+            #   off(pos, d) = (pos//16)*16*D + (pos%16)*16 + (d//16)*256 + (d%16)
+            # The offset expression below is written in exactly the writer's axis order
+            # -- (pt, pi, dt, di), i.e. already (position, dim) -- so the tile needs NO
+            # transposition after the load: a plain reshape to [BLOCK_KV, HEAD_SIZE]
+            # puts the bytes where the arithmetic expects them. Permuting here as well
+            # double-permutes while still compiling, which is how it cost a GPU session.
+            # BLOCK_KV == BLOCK_SIZE is asserted above, which is what makes a tile
+            # exactly one page and the offset expression exact.
+            pt = tl.arange(0, BLOCK_KV // 16)
+            pi = tl.arange(0, 16)
+            dt = tl.arange(0, HEAD_SIZE // 16)
+            di = tl.arange(0, 16)
+            tiled_off = (
+                pt[:, None, None, None] * (16 * HEAD_SIZE)
+                + dt[None, None, :, None] * 256
+                + pi[None, :, None, None] * 16
+                + di[None, None, None, :]
+            )
+            # Mask in the tile's own 4-D shape: tiled_off is (pt, pi, dt, di), so the
+            # position axis of the [BLOCK_KV] mask is (pt, pi) -- axes 0 and 1 here, not
+            # 0 and 2. The element type is fp8, whose only representable filler is a
+            # float literal, so `other` is 0.0 and not 0.
+            tile_mask = tl.reshape(mask_pos, (BLOCK_KV // 16, 16))
+            kv4 = tl.load(
+                kv_val_ptr + page * stride_kvblk_fp8 + tiled_off,
+                mask=tile_mask[:, :, None, None] & blk_ok,
+                other=0.0,
+            )
+            kv = tl.reshape(kv4, (BLOCK_KV, HEAD_SIZE))
+        else:
+            val_off = (
+                page * stride_kvblk_fp8 + pos_in_blk[:, None] * HEAD_SIZE + d[None, :]
+            )
+            kv = tl.load(
+                kv_val_ptr + val_off, mask=mask_pos[:, None], other=0.0
+            )  # [BLOCK_KV, D] fp8
         sc = tl.load(
             kv_scale_ptr + page * stride_kvblk_f32 + scale_region_off + pos_in_blk,
             mask=mask_pos,
             other=0.0,
         )  # [BLOCK_KV]
 
+        if DOT_F16:
+            kv = kv.to(tl.bfloat16)
         # fp8 upcasts exactly; bit-identical on gfx942, ~1e-5 rel on gfx950
         # (accum order), top-k unchanged.
         s = tl.dot(kv, tl.trans(q))  # [BLOCK_KV, H]
@@ -627,12 +781,19 @@ def rocm_fp8_paged_mqa_logits_triton(
     context_lens: torch.Tensor,
     block_tables: torch.Tensor,
     max_model_len: int,
+    *,
+    tiled: bool = False,
 ) -> torch.Tensor:
     """Triton paged MQA-logits for decode and MTP; matches the torch ref but
-    has no host sync, so it is safe to capture under a full CUDA graph."""
+    has no host sync, so it is safe to capture under a full CUDA graph.
+
+    ``tiled=True`` selects the ROCm 16x16 SHUFFLE value layout, which is what DeepSeek
+    V4.1 writes for ``compress_ratio`` 1 and 2 (see ``indexer_k_store.py``). With it the
+    kernel reads one whole page per program tile, so it needs ``block_size <= 256``.
+    """
     batch_size, next_n, num_heads, head_size = q_fp8.shape
     block_size = kv_cache_fp8.shape[1]
-    BLOCK_KV = 64
+    BLOCK_KV = block_size if tiled else 64
     assert block_size % BLOCK_KV == 0
 
     fp8_dtype = current_platform.fp8_dtype()
@@ -647,9 +808,7 @@ def rocm_fp8_paged_mqa_logits_triton(
     ctx_per_row = not (next_n > 1 and cl.numel() == batch_size)
 
     max_blocks = block_tables.shape[1]
-    (out_logits,) = current_workspace_manager().get_simultaneous(
-        ((batch_size * next_n, max_model_len), torch.float32),
-    )
+    out_logits = _decode_logits_workspace(batch_size * next_n, max_model_len)
 
     # Memory-bound over the KV range: split each row's keys across programs so
     # few-row / long-context launches still fill the GPU. Cap splits at the
@@ -684,10 +843,22 @@ def rocm_fp8_paged_mqa_logits_triton(
         N_SPLITS=N_SPLITS,
         NEXT_N=next_n,
         CTX_PER_ROW=ctx_per_row,
+        TILED=tiled,
+        DOT_F16=tiled and not (_ON_GFX942 or _ON_GFX950),
         num_warps=4,
         num_stages=2,
     )
     return out_logits
+
+
+def _indexer_k_uses_rocmaiter_tile(compress_ratio: int, block_size: int) -> bool:
+    """Whether the indexer K values are in the ROCm 16x16 SHUFFLE layout.
+
+    DeepSeek V4.1 (``compress_ratio`` 1 and 2) always writes it on ROCm
+    (``indexer_k_store.py``: ``shuffle = is_rocm() and block_size > 1``); V4.0's C4A is
+    block-flat instead.
+    """
+    return block_size > 1 and compress_ratio in (1, 2)
 
 
 @functools.lru_cache
@@ -701,10 +872,47 @@ def paged_mqa_logits_module():
     if paged_mqa_logits_module_path is not None:
         try:
             module = importlib.import_module(paged_mqa_logits_module_path)
-            return module
-        except ImportError:
+        except ImportError as error:
+            logger.warning_once(
+                "AITER paged-MQA logits module %s could not be imported: %s",
+                paged_mqa_logits_module_path,
+                str(error),
+            )
             return None
+        if _USE_FUSED_PAGED_MQA_LOGITS:
+            function_name = "deepgemm_fp8_paged_mqa_logits"
+            required_parameters = {
+                "Preshuffle",
+                "KVBlockSize",
+                "ChunkK",
+                "WavePerEU",
+            }
+        else:
+            function_name = "deepgemm_fp8_paged_mqa_logits_stage1"
+            required_parameters = {"ChunkQ"}
+        function = getattr(module, function_name, None)
+        if not callable(function) or not _accepts_parameters(
+            function, required_parameters
+        ):
+            logger.warning_once(
+                "AITER paged-MQA logits module %s lacks a compatible %s API.",
+                paged_mqa_logits_module_path,
+                function_name,
+            )
+            return None
+        return module
     return None
+
+
+def _accepts_parameters(function: Callable, required: set[str]) -> bool:
+    try:
+        parameters = inspect.signature(function).parameters
+    except (TypeError, ValueError):
+        return False
+    return required.issubset(parameters) or any(
+        parameter.kind == inspect.Parameter.VAR_KEYWORD
+        for parameter in parameters.values()
+    )
 
 
 def rocm_fp8_paged_mqa_logits(
@@ -717,6 +925,8 @@ def rocm_fp8_paged_mqa_logits(
     max_model_len: int,
     *,
     compress_ratio: int = 1,
+    cache_layout: str | None = None,
+    dcp_world_size: int = 1,
 ) -> torch.Tensor:
     """Compute FP8 MQA logits using paged KV-cache.
 
@@ -726,14 +936,18 @@ def rocm_fp8_paged_mqa_logits(
         kv_cache_fp8: Paged KV-cache in packed FP8+scale layout with shape
             [num_blocks, block_size, 1, D+4], dtype `torch.uint8`.
         weights: Tensor of shape [B * next_n, H], dtype `torch.float32`.
-        context_lens: Tensor of shape [B], dtype int32; effective context length
-            for each batch element.
+        context_lens: Tensor of shape [B] or [B, next_n], dtype int32; effective
+            context length for each batch element, or for each of its Q rows.
         block_tables: Tensor of shape [B, max_blocks], dtype int32; maps logical
             block indices to physical blocks in the paged cache.
         schedule_metadata: Returned by `get_paged_mqa_logits_metadata`;
             used to distribute work across SMs.
         max_model_len: Maximum sequence length used to size the logits output.
         compress_ratio: C4A (4) takes block-flat Triton; 1 and 2 stay on AITER.
+        cache_layout: Explicit cache layout override; "NORMAL" (block-flat)
+            also takes the Triton path.
+        dcp_world_size: DCP ranks; with next_n > 1 and DCP the per-row lengths
+            are localized per rank, so the call stays on Gluon (see below).
 
     Returns:
         Logits tensor of shape [B * next_n, max_model_len], dtype
@@ -745,15 +959,30 @@ def rocm_fp8_paged_mqa_logits(
     batch_size, next_n = q_fp8.shape[:2]
     block_size = kv_cache_fp8.shape[1]
 
-    # C4A only: Flash/DSv3.2 also skip insert but still write SHUFFLE.
+    # C4A (ratio 4) is block-flat; V4.1's ratio 1/2 are 16x16 SHUFFLE and take
+    # the same Triton kernel with tiled=True -- which is what makes this path
+    # exist on architectures AITER does not cover (gfx90a / CDNA2). Other
+    # block-flat (NORMAL) caches take it by explicit cache_layout.
+    c4a_block_flat = _indexer_k_is_c4a_block_flat(compress_ratio)
+    v41_tiled = _indexer_k_uses_rocmaiter_tile(compress_ratio, block_size)
     if (
-        (_ON_GFX950 or _ON_GFX942)
-        and _indexer_k_is_c4a_block_flat(compress_ratio)
+        (_ON_GFX950 or _ON_GFX942 or _ON_GFX90A)
         and block_size > 1
+        and (cache_layout == "NORMAL" or c4a_block_flat or v41_tiled)
     ):
-        if block_size % 64 == 0:
+        if c4a_block_flat and block_size % 64 == 0:
             return rocm_fp8_paged_mqa_logits_triton(
                 q_fp8, kv_cache_fp8, weights, context_lens, block_tables, max_model_len
+            )
+        if v41_tiled and block_size % 16 == 0 and block_size <= 256:
+            return rocm_fp8_paged_mqa_logits_triton(
+                q_fp8,
+                kv_cache_fp8,
+                weights,
+                context_lens,
+                block_tables,
+                max_model_len,
+                tiled=True,
             )
         # Non 64-aligned page size (not used in prod): eager torch ref.
         return fp8_paged_mqa_logits_torch(
@@ -766,15 +995,46 @@ def rocm_fp8_paged_mqa_logits(
         aiter_paged_mqa_logits_module = paged_mqa_logits_module()
 
     if aiter_paged_mqa_logits_module is not None:
-        if _ON_GFX942 or _ON_GFX950:
-            deepgemm_fp8_paged_mqa_logits = (
-                aiter_paged_mqa_logits_module.deepgemm_fp8_paged_mqa_logits
-            )
+        # gfx1250 needs a preshuffled indexer K cache when block_size > 1;
+        # C4A (DeepSeek-V4) is row-major, so it never takes this path.
+        if _USE_FUSED_PAGED_MQA_LOGITS or (
+            _ON_GFX1250 and not _indexer_k_is_c4a_block_flat(compress_ratio)
+        ):
             batch_size, next_n, heads, _ = q_fp8.shape
-            (out_logits,) = current_workspace_manager().get_simultaneous(
-                ((batch_size * next_n, max_model_len), torch.float32),
-            )
-            deepgemm_fp8_paged_mqa_logits(
+            out_logits = _decode_logits_workspace(batch_size * next_n, max_model_len)
+            preshuffle = indexer_k_cache_is_shuffled(block_size) and not _ON_RDNA
+            # gfx1250 stays on Gluon: aiter.paged_mqa_logits is not validated
+            # there.
+            if _ON_GFX1250 or (next_n > 1 and dcp_world_size > 1):
+                # Both kernels bound MTP row j by the last per-row length, and
+                # top-k reads each row's own length. DCP localizes those per
+                # rank, so two rows can share one length and top-k reads one
+                # column past the bound. Gluon writes -inf there; FlyDSL
+                # leaves it stale, so keep Gluon until AITER fills it.
+                logger.info_once(
+                    "Using AITER Gluon paged-MQA logits from %s.",
+                    aiter_paged_mqa_logits_module.__name__,
+                )
+                aiter_paged_mqa_logits_module.deepgemm_fp8_paged_mqa_logits(
+                    q_fp8,
+                    kv_cache_fp8,
+                    weights,
+                    out_logits,
+                    context_lens,
+                    block_tables,
+                    max_model_len,
+                    ChunkK=256,
+                    Preshuffle=preshuffle,
+                    KVBlockSize=block_size,
+                    WavePerEU=2,
+                )
+                return out_logits
+
+            # Picks the kernel and launch knobs per shape.
+            from aiter.paged_mqa_logits import paged_mqa_logits
+
+            logger.info_once("Using AITER paged-MQA logits (aiter.paged_mqa_logits).")
+            paged_mqa_logits(
                 q_fp8,
                 kv_cache_fp8,
                 weights,
@@ -782,10 +1042,8 @@ def rocm_fp8_paged_mqa_logits(
                 context_lens,
                 block_tables,
                 max_model_len,
-                ChunkK=256,
-                Preshuffle=block_size > 1,
+                Preshuffle=preshuffle,
                 KVBlockSize=block_size,
-                WavePerEU=2,
             )
             return out_logits
         deepgemm_fp8_paged_mqa_logits_stage1 = (
@@ -808,9 +1066,77 @@ def rocm_fp8_paged_mqa_logits(
         )
         return out_qk.sum(dim=0)
     else:
-        return fp8_paged_mqa_logits_torch(
-            q_fp8, kv_cache_fp8, weights, context_lens, block_tables, max_model_len
+        logger.warning_once(
+            "AITER paged-MQA logits is unavailable; using the PyTorch "
+            "fallback. Set VLLM_ROCM_USE_AITER=1 and ensure "
+            "aiter.ops.triton.attention.pa_mqa_logits is importable."
         )
+        return fp8_paged_mqa_logits_torch(
+            q_fp8,
+            kv_cache_fp8,
+            weights,
+            context_lens,
+            block_tables,
+            max_model_len,
+            shuffled=indexer_k_cache_is_shuffled(block_size),
+        )
+
+
+# One score element is live twice while `.float()` runs: as the bf16 contraction
+# output and as the fp32 tile it is cast to. Everything after the cast is in
+# place, so this is the whole per-element transient of a block.
+_LOGITS_BLOCK_BYTES_PER_ELEM = 6
+# Column granularity of a block. Rounding down to it keeps the matmul's N tile
+# from degenerating on the last few columns the budget happens to allow, and it
+# is also the floor: a budget narrower than one alignment unit is clamped
+# instead of honoured, so the knob cannot turn the loop into thousands of
+# one-column launches.
+_LOGITS_BLOCK_COL_ALIGN = 64
+
+
+def prefill_logits_block_budget_bytes() -> int:
+    """Bytes one block of the prefill indexer scorer may hold.
+
+    `VLLM_SPARSE_INDEXER_MAX_LOGITS_MB` bounds the ``[M, N]`` logits the caller
+    gets back; it says nothing about the ``[H, M, N]`` score tensor the torch
+    scorer materialises on the way there, which is `H` times larger. This knob
+    is that second budget, on the same policy: a named MB ceiling, converted to
+    an element count by the dtype that is actually live.
+    """
+    return envs.VLLM_ROCM_INDEXER_PREFILL_LOGITS_MB * 1024 * 1024
+
+
+def prefill_logits_block_peak_bytes(num_heads: int, num_rows: int, n_block: int) -> int:
+    """Peak of one block: the bf16 contraction output and its fp32 cast."""
+    return num_heads * num_rows * n_block * _LOGITS_BLOCK_BYTES_PER_ELEM
+
+
+def prefill_logits_block_cols(
+    num_heads: int,
+    num_rows: int,
+    num_kv: int,
+    budget_bytes: int | None = None,
+) -> int:
+    """KV columns to score per block, so one block's peak fits `budget_bytes`.
+
+    The peak of the scorer is `H * M * N` score elements, independent of how the
+    caller chunked its query rows: `M` is fixed by the prefill chunk plan and
+    `N` is the whole gathered context, so only the column axis can be cut
+    without re-planning the caller's chunks (and re-gathering their KV).
+
+    Returns `num_kv` -- i.e. one block, exactly today's monolithic shape --
+    whenever a single block already fits, so a short context is untouched and a
+    budget set above the monolithic peak splits nothing.
+    """
+    if num_kv <= 0 or num_rows <= 0 or num_heads <= 0:
+        return max(num_kv, 1)
+    if budget_bytes is None:
+        budget_bytes = prefill_logits_block_budget_bytes()
+    per_col = num_heads * num_rows * _LOGITS_BLOCK_BYTES_PER_ELEM
+    cols = max(_LOGITS_BLOCK_COL_ALIGN, budget_bytes // per_col)
+    if cols >= num_kv:
+        return num_kv
+    return (cols // _LOGITS_BLOCK_COL_ALIGN) * _LOGITS_BLOCK_COL_ALIGN
 
 
 # Take from https://github.com/deepseek-ai/DeepGEMM/blob/main/tests/test_attention.py#L84
@@ -839,29 +1165,64 @@ def fp8_mqa_logits_torch(
         Logits tensor of shape [M, N], dtype `torch.float32`.
 
     """
+    # The score tensor is `[H, M, N]`, and scoring it whole is what OOMs a long
+    # prefill: at `H=32, M=512, N=24576` the fp32 tile alone is 1.50 GiB, of
+    # which the prefill has none free. So the columns are scored in blocks sized
+    # by `prefill_logits_block_cols`, each block reducing over the heads before
+    # the next one starts. Same arithmetic, same output -- the block boundary
+    # only changes which tensors are live at once.
     k_fp8, scale = kv
     seq_len_kv = k_fp8.shape[0]
     k = k_fp8.to(torch.bfloat16)
     q = q.to(torch.bfloat16)
     device = q.device
 
-    mask_lo = (
-        torch.arange(0, seq_len_kv, device=device)[None, :] >= cu_seqlen_ks[:, None]
-    )
-    mask_hi = (
-        torch.arange(0, seq_len_kv, device=device)[None, :] < cu_seqlen_ke[:, None]
-    )
-    mask = mask_lo & mask_hi
+    num_rows, num_heads = q.shape[0], q.shape[1]
+    # ``weights.unsqueeze(-1).transpose(0, 1)`` is [H, M, 1], broadcast over the
+    # score tensor's last dim. Built once, outside the block loop.
+    weights_hm = weights.unsqueeze(-1).transpose(0, 1)
+    cols = torch.arange(0, seq_len_kv, device=device)
+    scale_flat = scale.reshape(-1)
 
-    # ``score`` is [H, M, N]; ``scale`` is the per-KV-token scale, which
-    # vLLM callers hand us as ``[N, 1]`` (a ``[N, 4]`` uint8 buffer cast
-    # to fp32). PyTorch right-aligns dimensions for broadcasting, so a
-    # naked ``score * scale`` would align ``scale``'s leading dim with
-    # ``score``'s M dim and raise a shape mismatch. Flatten to ``[N]`` so
-    # broadcasting lines up with the last dim of ``score``.
-    score = torch.einsum("mhd,nd->hmn", q, k).float() * scale.reshape(-1)
-    logits = (score.relu() * weights.unsqueeze(-1).transpose(0, 1)).sum(dim=0)
-    logits = logits.masked_fill(~mask, float("-inf"))
+    n_block = prefill_logits_block_cols(num_heads, num_rows, seq_len_kv)
+    if n_block < seq_len_kv:
+        logger.info_once(
+            "prefill indexer logits: scoring %d columns per block (%.0f MiB "
+            "peak, %d blocks at N=%d, H=%d, M=%d) to stay under "
+            "VLLM_ROCM_INDEXER_PREFILL_LOGITS_MB=%d",
+            n_block,
+            prefill_logits_block_peak_bytes(num_heads, num_rows, n_block) / 1024**2,
+            -(-seq_len_kv // n_block),
+            seq_len_kv,
+            num_heads,
+            num_rows,
+            envs.VLLM_ROCM_INDEXER_PREFILL_LOGITS_MB,
+        )
+
+    logits = torch.empty((num_rows, seq_len_kv), dtype=torch.float32, device=device)
+    for c0 in range(0, seq_len_kv, n_block):
+        c1 = min(c0 + n_block, seq_len_kv)
+        block_cols = cols[c0:c1]
+
+        # ``score`` is [H, M, block]; ``scale`` is the per-KV-token scale, which
+        # vLLM callers hand us as ``[N, 1]`` (a ``[N, 4]`` uint8 buffer cast
+        # to fp32). PyTorch right-aligns dimensions for broadcasting, so a
+        # naked ``score * scale`` would align ``scale``'s leading dim with
+        # ``score``'s M dim and raise a shape mismatch. Flatten to ``[N]`` so
+        # broadcasting lines up with the last dim of ``score``.
+        score = torch.einsum("mhd,nd->hmn", q, k[c0:c1]).float()
+        # In place: the monolithic form kept a second and a third fp32 copy of
+        # the block alive here. Same bytes moved, but three score tensors
+        # resident instead of one.
+        score *= scale_flat[c0:c1]
+        score.relu_()
+        score *= weights_hm
+        block = score.sum(dim=0)
+
+        mask_lo = block_cols[None, :] >= cu_seqlen_ks[:, None]
+        mask_hi = block_cols[None, :] < cu_seqlen_ke[:, None]
+        block.masked_fill_(~(mask_lo & mask_hi), float("-inf"))
+        logits[:, c0:c1] = block
 
     return logits
 
@@ -881,6 +1242,53 @@ def mqa_logits_module():
         except ImportError:
             return None
     return None
+
+
+def _aiter_prefill_logits_available() -> bool:
+    """Whether the prefill scorer runs an AITER logits kernel.
+
+    Those kernels reduce over the indexer heads inside the kernel, so they only
+    ever hold an ``[M, N]`` tile. `fp8_mqa_logits_torch`, the fallback used when
+    they are unavailable, instead materialises the whole ``[H, M, N]`` fp32
+    score tensor. Anything sizing memory for the prefill logits has to know
+    which of the two is in play -- see `prefill_logits_row_width`.
+    """
+    from vllm._aiter_ops import rocm_aiter_ops
+
+    if _ON_GFX942 and rocm_aiter_ops.is_enabled():
+        return True
+    if rocm_aiter_ops.is_enabled() or rocm_aiter_ops.is_rdna_aiter_enabled():
+        return mqa_logits_module() is not None
+    return False
+
+
+# Models whose indexer forwards to `rocm_aiter_sparse_attn_indexer`, and thus to
+# `rocm_fp8_mqa_logits`. GLM5-Next ships its own ROCm scorer
+# (`models/glm5next/amd/sparse_indexer.py`), which selects its top-k while
+# scoring, so it is deliberately not in this set.
+_DENSE_REFERENCE_MODEL_TYPES = frozenset({"deepseek_v4", "deepseek_v41"})
+
+
+def prefill_logits_row_width(vllm_config: VllmConfig) -> int:
+    """Logits rows the indexer's prefill scorer holds per query token.
+
+    This is the ceiling the prefill chunker may charge on top of ``M * N``, not
+    a flat multiplier: `_split_indexer_prefill_chunks` charges it only to a
+    chunk that would otherwise blow the budget, since a shorter context splits
+    identically either way and paying the factor there only costs chunks.
+    """
+    if not current_platform.is_rocm() or _aiter_prefill_logits_available():
+        return 1
+    hf_config = vllm_config.model_config.hf_text_config
+    if getattr(hf_config, "model_type", "") not in _DENSE_REFERENCE_MODEL_TYPES:
+        return 1
+    row_width = int(getattr(hf_config, "index_n_heads", 1) or 1)
+    logger.info_once(
+        "DSA indexer prefill: the dense logits reference charges %d rows per "
+        "query token to the chunking budget.",
+        row_width,
+    )
+    return max(1, row_width)
 
 
 def rocm_fp8_mqa_logits(
@@ -919,15 +1327,38 @@ def rocm_fp8_mqa_logits(
             q, k_fp8, scale, weights, cu_seqlen_ks, cu_seqlen_ke
         )
 
-    aiter_mqa_logits_module = None
-    if rocm_aiter_ops.is_enabled() or rocm_aiter_ops.is_rdna_aiter_enabled():
-        aiter_mqa_logits_module = mqa_logits_module()
+    if get_cdna_version() >= 4 and rocm_aiter_ops.is_enabled():
+        from aiter.mqa_logits import mqa_logits
+
+        return mqa_logits(
+            q, k_fp8, scale, weights, cu_seqlen_ks, cu_seqlen_ke, clean_logits=False
+        )
+
+    aiter_mqa_logits_module = (
+        mqa_logits_module() if _aiter_prefill_logits_available() else None
+    )
 
     if aiter_mqa_logits_module is not None:
         fp8_mqa_logits = aiter_mqa_logits_module.fp8_mqa_logits
-        return fp8_mqa_logits(q, k_fp8, scale, weights, cu_seqlen_ks, cu_seqlen_ke)
+        return fp8_mqa_logits(
+            q, k_fp8, scale, weights, cu_seqlen_ks, cu_seqlen_ke, clean_logits=False
+        )
     else:
         return fp8_mqa_logits_torch(q, kv, weights, cu_seqlen_ks, cu_seqlen_ke)
+
+
+def rocm_indexer_prefill_topk_streaming() -> bool:
+    """Whether the prefill indexer should select its top-k while scoring.
+
+    `fp8_mqa_logits_torch` materialises ``[H, M, N]`` fp32 -- 2 GiB at H=32,
+    M=512, N=32768 -- before anything is selected, and that single allocation is
+    what kills a long prefill (and, being pure traffic, what makes the fallback
+    slow). The streaming selector computes the same top-k with a peak that does
+    not grow with the context. gfx90a only: everywhere else AITER or DeepGEMM
+    already provides a kernel whose memory is bounded, so replacing it would
+    trade a working path for an unmeasured one.
+    """
+    return _ON_GFX90A and envs.VLLM_ROCM_INDEXER_PREFILL_TOPK
 
 
 # Programs along the column axis of the decode mask grid. The shared kernel in
@@ -986,6 +1417,113 @@ def _mask_candidates_strided_kernel(
         tile_start += step
 
 
+@triton.jit
+def _wait_global_stores(x):
+    # tl.debug_barrier only waits on LDS traffic on AMD; the flags live in
+    # global memory, so their stores must land before the barrier.
+    tl.inline_asm_elementwise(
+        "s_waitcnt vmcnt(0)", "=v,v", [x], dtype=tl.int32, is_pure=False, pack=1
+    )
+
+
+@triton.jit(do_not_specialize=["width", "nblocks"])
+def _mask_candidates_fused_kernel(
+    logits,
+    starts,
+    ends,
+    candidates,
+    flags,
+    stride_row,
+    stride_col,
+    stride_start,
+    stride_end,
+    stride_cand_row,
+    stride_cand_col,
+    width,
+    nblocks,
+    BLOCK_SIZE: tl.constexpr,
+    K: tl.constexpr,
+    HAS_STARTS: tl.constexpr,
+    ROW_REPEAT: tl.constexpr,
+    TILE: tl.constexpr,
+):
+    row = tl.program_id(0).to(tl.int64)
+    start = tl.load(starts + row // ROW_REPEAT * stride_start) if HAS_STARTS else 0
+    end = tl.minimum(tl.load(ends + row // ROW_REPEAT * stride_end), width)
+    pid = tl.program_id(1)
+    num_progs = tl.num_programs(1)
+    # As in _mask_candidates_strided_kernel, nothing at or past `end` is
+    # written; here the stores stop at `end` itself, not its tile boundary.
+    if HAS_STARTS:
+        head_end = tl.minimum(start, end)
+        head = pid * TILE
+        while head < head_end:
+            cols = head + tl.arange(0, TILE)
+            tl.store(
+                logits + row * stride_row + cols * stride_col,
+                -float("inf"),
+                cols < head_end,
+            )
+            head += num_progs * TILE
+
+    # Tiles are laid out in block space from `start` and dealt round-robin to
+    # the programs of a row. Each program owns the flags of its own tiles, so
+    # it clears them, scatters the candidates that land in them and reads them
+    # back across workgroup barriers: one launch, and no flags are touched
+    # past the live context.
+    BLOCK_P2: tl.constexpr = triton.next_power_of_2(BLOCK_SIZE)
+    TILE_BLOCKS: tl.constexpr = TILE // BLOCK_P2
+    live_blocks = tl.cdiv(end - start, BLOCK_SIZE)
+    first = pid * TILE_BLOCKS
+    step = num_progs * TILE_BLOCKS
+    if first < live_blocks:
+        row_flags = flags + row * nblocks
+        blocks = tl.arange(0, TILE_BLOCKS)
+        tile = first
+        while tile < live_blocks:
+            tl.store(row_flags + tile + blocks, 0, tile + blocks < live_blocks)
+            tile += step
+
+        k = tl.arange(0, triton.next_power_of_2(K))
+        cand = tl.load(
+            candidates + row * stride_cand_row + k * stride_cand_col,
+            k < K,
+            other=-1,
+        )
+        # Preserve the packed-column clamp for candidates beyond the logits
+        # width: any such candidate keeps the row's last column.
+        past = start + cand * BLOCK_SIZE >= width
+        edge = tl.max(past.to(tl.int32), axis=0)
+        owned = (
+            (cand >= 0)
+            & (cand < live_blocks)
+            & ((cand // TILE_BLOCKS) % num_progs == pid)
+        )
+        _wait_global_stores(pid)
+        tl.debug_barrier()
+        tl.store(row_flags + cand, 1, owned)
+        _wait_global_stores(pid)
+        tl.debug_barrier()
+
+        offsets = tl.arange(0, BLOCK_P2)
+        tile = first
+        while tile < live_blocks:
+            b = tile + blocks
+            # .cv skips L1: a neighbouring row's program may have pulled a
+            # line holding these flags into it before they were written.
+            keep = tl.load(
+                row_flags + b, b < live_blocks, other=0, cache_modifier=".cv"
+            )
+            cols = start + b[:, None] * BLOCK_SIZE + offsets[None, :]
+            keep = (keep[:, None] != 0) | ((cols == width - 1) & (edge != 0))
+            tl.store(
+                logits + row * stride_row + cols * stride_col,
+                -float("inf"),
+                (offsets[None, :] < BLOCK_SIZE) & (cols < end) & ~keep,
+            )
+            tile += step
+
+
 def _apply_candidate_mask_strided(
     logits: torch.Tensor,
     row_ks: torch.Tensor | None,
@@ -994,13 +1532,17 @@ def _apply_candidate_mask_strided(
     block_size: int,
     row_repeat: int = 1,
 ) -> None:
-    """ROCm decode variant of ``apply_candidate_mask``.
+    """ROCm decode variant of `apply_candidate_mask`.
 
-    Same masking semantics over ``[0, end)``, but the grid is sized by a fixed
+    Same masking semantics over `[0, end)`, but the grid is sized by a fixed
     program count rather than by the logits width. Only worth using where the
-    width is the ``max_model_len`` workspace and the live context is far
+    width is the `max_model_len` workspace and the live context is far
     shorter, i.e. the paged decode path below; the prefill chunks pass
     chunk-sized logits and stay on the shared kernel.
+
+    On gfx942 and gfx950 the candidate flags are built by the masking
+    programs themselves, each over only its own live tiles, so the whole mask
+    is a single launch and the flags past each row's end are never cleared.
     """
     from vllm.model_executor.kernels.attention.dsa.candidate_blocks import (
         _candidate_flags_kernel,
@@ -1010,8 +1552,41 @@ def _apply_candidate_mask_strided(
     if not rows or not width:
         return
     nblocks = triton.cdiv(width, block_size)
-    flags = torch.empty((rows, nblocks + 1), device=logits.device, dtype=torch.uint8)
     start_stride = row_ks.stride(0) if row_ks is not None else 0
+    tile = _MASK_TILE
+    if (_ON_GFX950 or _ON_GFX942) and rows >= 16:
+        # Every live tile of the fused kernel scans the row's candidate list,
+        # so wider tiles win once there are enough rows to fill the GPU
+        # without them. Measured on gfx950.
+        tile = 2048 if rows < 64 else 4096
+    # Derived from tensor shapes, so the grid stays static and a FULL cudagraph
+    # capture remains valid across replays; only the loop trip count inside
+    # the kernel is data-dependent. The min keeps narrow widths from launching
+    # programs that would only fall through.
+    grid_cols = min(_MASK_GRID_COLS, triton.cdiv(width, tile))
+    if _ON_GFX950 or _ON_GFX942:
+        flags = torch.empty((rows, nblocks), device=logits.device, dtype=torch.uint8)
+        _mask_candidates_fused_kernel[(rows, grid_cols)](
+            logits,
+            row_ks,
+            row_ke,
+            candidate_blocks,
+            flags,
+            *logits.stride(),
+            start_stride,
+            row_ke.stride(0),
+            *candidate_blocks.stride(),
+            width,
+            nblocks,
+            block_size,
+            candidate_blocks.shape[1],
+            row_ks is not None,
+            row_repeat,
+            tile,
+        )
+        return
+
+    flags = torch.empty((rows, nblocks + 1), device=logits.device, dtype=torch.uint8)
     _candidate_flags_kernel[(rows,)](
         candidate_blocks,
         row_ks,
@@ -1025,11 +1600,6 @@ def _apply_candidate_mask_strided(
         row_ks is not None,
         row_repeat,
     )
-    # Derived from width, which is a tensor shape, so the grid stays static and
-    # a FULL cudagraph capture remains valid across replays; only the loop trip
-    # count inside the kernel is data-dependent. The min keeps narrow widths
-    # from launching programs that would only fall through.
-    grid_cols = min(_MASK_GRID_COLS, triton.cdiv(width, _MASK_TILE))
     _mask_candidates_strided_kernel[(rows, grid_cols)](
         logits,
         row_ks,
@@ -1043,19 +1613,19 @@ def _apply_candidate_mask_strided(
         block_size,
         row_ks is not None,
         row_repeat,
-        _MASK_TILE,
+        tile,
     )
 
 
 def _max_decode_logits_rows(num_batched_tokens: int) -> int:
     """Upper bound on decode rows the paged-MQA logits buffer can ever hold.
 
-    ``rocm_fp8_paged_mqa_logits`` sizes its workspace as
-    ``(batch_size * next_n, max_model_len)``. ``batch_size`` is bounded by
-    ``max_num_seqs`` and ``next_n`` by ``1 + num_speculative_tokens``, which is
-    far tighter than ``max_num_batched_tokens`` -- 192 vs 16384 for a typical
+    `rocm_fp8_paged_mqa_logits` sizes its workspace as
+    `(batch_size * next_n, max_model_len)`. `batch_size` is bounded by
+    `max_num_seqs` and `next_n` by `1 + num_speculative_tokens`, which is
+    far tighter than `max_num_batched_tokens` -- 192 vs 16384 for a typical
     32-seq DSpark-5 deployment. The loose bound is harmless at short contexts
-    but scales with ``max_model_len``, so at the model's full context it asks
+    but scales with `max_model_len`, so at the model's full context it asks
     for tens of TiB and the engine cannot start. Take whichever valid bound is
     smaller; the workspace is locked after profiling, so it must not be under-
     estimated.
@@ -1071,6 +1641,110 @@ def _max_decode_logits_rows(num_batched_tokens: int) -> int:
     speculative_config = getattr(vllm_config, "speculative_config", None)
     num_spec = getattr(speculative_config, "num_speculative_tokens", 0) or 0
     return min(num_batched_tokens, max_num_seqs * (1 + num_spec))
+
+
+class Gfx942FlyDslDecodeTopKKernel(
+    VllmJitKernel["Gfx942FlyDslDecodeTopKKernel.CompileKey"]
+):
+    """Warm the FlyDSL decode top-k that MI300X/MI325X run for DSA decode.
+
+    Full decode graphs build it during capture. Any other decode step picks it
+    from the batch's context length, so without warmup the first one at 16K+
+    context builds it mid-step. AITER builds one module for few rows and one
+    for many, so one row and the most decode rows cover every batch.
+    """
+
+    @dataclass(frozen=True)
+    class CompileKey:
+        topk_tokens: int
+        width: int
+        num_rows: int
+
+    def get_warmup_keys(  # type: ignore[override]
+        self,
+        *,
+        topk_tokens: int,
+        compress_ratio: int,
+        width: int,
+        max_rows: int,
+    ) -> list[CompileKey]:
+        from vllm._aiter_ops import (
+            _GFX942_DSA_FLYDSL_MAX_DECODE_ROWS,
+            rocm_aiter_ops,
+        )
+
+        if not rocm_aiter_ops.is_gfx942_dsa_decode_top_k_enabled():
+            return []
+        max_rows = min(max_rows, _GFX942_DSA_FLYDSL_MAX_DECODE_ROWS)
+        return [
+            self.CompileKey(topk_tokens, width, num_rows)
+            for num_rows in sorted({1, max_rows})
+            if rocm_aiter_ops.is_indexer_top_k_supported(
+                is_prefill=False,
+                compress_ratio=compress_ratio,
+                num_rows=num_rows,
+                max_valid_seq_len=width,
+                topk_tokens=topk_tokens,
+            )
+        ]
+
+    def compile(self, compile_key: CompileKey) -> None:
+        from vllm._aiter_ops import rocm_aiter_ops
+
+        num_rows, width = compile_key.num_rows, compile_key.width
+        # Profiling reserved the decode logits buffer at this bound already.
+        logits = _decode_logits_workspace(num_rows, width).normal_()
+        seq_lens = torch.full(
+            (num_rows,), width, dtype=torch.int32, device=logits.device
+        )
+        indices = torch.empty(
+            (num_rows, compile_key.topk_tokens),
+            dtype=torch.int32,
+            device=logits.device,
+        )
+        # FlyDSL compiles on first launch; AITER has no compile-only entry for it.
+        rocm_aiter_ops.indexer_top_k_decode(
+            logits, 1, seq_lens, indices, compile_key.topk_tokens
+        )
+        torch.accelerator.synchronize()
+        self._compiled_cache[compile_key] = True
+
+
+_GFX942_FLYDSL_DECODE_TOP_K_KERNEL = Gfx942FlyDslDecodeTopKKernel()
+
+
+def _gathers_shardq_topk(k_cache_prefix: str) -> bool:
+    layer = get_forward_context().no_compile_layers.get(k_cache_prefix)
+    return getattr(layer, "gather_shardq_topk", False)
+
+
+def reserve_shardq_exchange(k_cache_prefix: str, *gathered: torch.Tensor) -> None:
+    """Profiling run: the layer's ShardQ gathers, live together."""
+    if _gathers_shardq_topk(k_cache_prefix):
+        _ = [torch.empty_like(t) for t in gathered]
+
+
+def exchange_shardq_topk(
+    k_cache_prefix: str,
+    prefill_metadata: DeepseekV32IndexerPrefillMetadata,
+    topk_buffer: torch.Tensor,
+    width: int,
+) -> None:
+    """Each TP rank scored only its ShardQ slice of the prefill tokens, written
+    compactly after the decode rows; for layers with `gather_shardq_topk`,
+    gather every rank's rows back into token order."""
+    split = prefill_metadata.shardq_split
+    if split is None or not _gathers_shardq_topk(k_cache_prefix):
+        return
+    start = split.num_decode_tokens
+    sizes = split.num_tokens_per_rank.tolist()
+    group = get_tp_group()
+    local = topk_buffer[start : start + sizes[group.rank_in_group], :width]
+    gathered = group.all_gatherv(local.contiguous(), dim=0, sizes=sizes)
+    if (rows := prefill_metadata.shardq_rows) is None:
+        rows = async_tensor_h2d(split.token_ids + start, device=topk_buffer.device)
+        prefill_metadata.shardq_rows = rows
+    topk_buffer[:, :width].index_copy_(0, rows, gathered)
 
 
 def rocm_aiter_sparse_attn_indexer_fake(
@@ -1092,6 +1766,12 @@ def rocm_aiter_sparse_attn_indexer_fake(
     candidate_blocks: torch.Tensor | None = None,
     candidate_block_size: int = 0,
     candidate_write: bool = False,
+    use_pcp: bool = False,
+    pcp_shard_decode_requests: bool = False,
+    cache_layout: str | None = None,
+    dcp_rank: int = 0,
+    dcp_world_size: int = 1,
+    cp_interleave: int = 1,
 ) -> torch.Tensor:
     return topk_indices_buffer
 
@@ -1116,8 +1796,28 @@ def rocm_aiter_sparse_attn_indexer(
     candidate_blocks: torch.Tensor | None = None,
     candidate_block_size: int = 0,
     candidate_write: bool = False,
+    use_pcp: bool = False,
+    pcp_shard_decode_requests: bool = False,
+    cache_layout: str | None = None,
+    dcp_rank: int = 0,
+    dcp_world_size: int = 1,
+    cp_interleave: int = 1,
 ) -> torch.Tensor:
     from vllm._aiter_ops import rocm_aiter_ops
+    from vllm.model_executor.layers.sparse_attn_indexer import (
+        _merge_dcp_topk_global,
+        dcp_decode_logits_width,
+    )
+
+    if dcp_world_size > 1 and (compress_ratio != 1 or candidate_blocks is not None):
+        raise NotImplementedError(
+            "ROCm DCP indexing requires uncompressed full candidates"
+        )
+
+    # Decode scores only this rank's keys; keep the bound valid for graph replay.
+    decode_max_model_len = dcp_decode_logits_width(
+        max_model_len, dcp_world_size, cp_interleave
+    )
 
     # careful! this will be None in dummy run
     forward_context = get_forward_context()
@@ -1143,14 +1843,12 @@ def rocm_aiter_sparse_attn_indexer(
 
         # Decode logits buffer, used by rocm_fp8_paged_mqa_logits.
         decode_rows = _max_decode_logits_rows(hidden_states.shape[0])
-        if _ON_GFX942 or _ON_GFX950:
-            workspace_manager.get_simultaneous(
-                ((decode_rows, max_model_len), torch.float32),
-            )
+        if _USE_FUSED_PAGED_MQA_LOGITS or _ON_GFX90A:
+            _decode_logits_workspace(decode_rows, decode_max_model_len)
         else:
             workspace_manager.get_simultaneous(
                 (
-                    (q_fp8.shape[1], decode_rows, max_model_len),
+                    (q_fp8.shape[1], decode_rows, decode_max_model_len),
                     torch.float32,
                 ),
             )
@@ -1163,6 +1861,8 @@ def rocm_aiter_sparse_attn_indexer(
         _ = torch.empty(
             max_logits_elems, dtype=torch.uint8, device=hidden_states.device
         )
+        if topk_indices_buffer is not None:
+            reserve_shardq_exchange(k_cache_prefix, q_fp8, weights, topk_indices_buffer)
 
         return rocm_aiter_sparse_attn_indexer_fake(
             hidden_states,
@@ -1183,6 +1883,9 @@ def rocm_aiter_sparse_attn_indexer(
             candidate_blocks,
             candidate_block_size,
             candidate_write,
+            use_pcp,
+            pcp_shard_decode_requests,
+            cache_layout=cache_layout,
         )
     layer_attn_metadata = attn_metadata[k_cache_prefix]
     assert isinstance(layer_attn_metadata, DeepseekV32IndexerMetadata)
@@ -1196,20 +1899,37 @@ def rocm_aiter_sparse_attn_indexer(
 
     # during speculative decoding, k may be padded to the CUDA graph batch
     # size while slot_mapping only covers actual tokens.
+    # Keep PCP padding so every rank contributes the same all-gather shape.
     num_tokens = slot_mapping.shape[0]
     if k is not None:
+        if use_pcp and num_tokens > k.shape[0]:
+            num_tokens //= get_pcp_group().world_size
         k = k[:num_tokens]
     elif not skip_k_cache_insert:
         raise ValueError("k must be provided when skip_k_cache_insert is False")
 
     if not skip_k_cache_insert:
+        k, slot_mapping = maybe_gather_indexer_k(
+            k,
+            slot_mapping,
+            num_decode_tokens,
+            use_pcp,
+            pcp_shard_decode_requests=pcp_shard_decode_requests,
+        )
         indexer_k_quant_and_cache_triton(
             k,
             kv_cache,
             slot_mapping,
             quant_block_size,
             scale_fmt,
+            cache_layout=cache_layout,
         )
+
+    # C4A caches are block-flat by ratio; other block-flat callers pass
+    # cache_layout="NORMAL" explicitly. The rest keep the auto-selected layout.
+    resolved_cache_layout = cache_layout
+    if resolved_cache_layout is None and _indexer_k_is_c4a_block_flat(compress_ratio):
+        resolved_cache_layout = "NORMAL"
 
     if has_prefill:
         prefill_metadata = layer_attn_metadata.prefill
@@ -1220,24 +1940,61 @@ def rocm_aiter_sparse_attn_indexer(
             ((total_seq_lens, head_dim), FP8_DTYPE),
             ((total_seq_lens, 4), torch.uint8),
         )
+        # Under ShardQ the chunks index the shardq_gather_indices tokens. The
+        # candidate source and consumers keep their rows in that order too.
+        prefill_q, prefill_weights = q_fp8, weights
+        if (indices := prefill_metadata.shardq_gather_indices) is not None:
+            prefill_q, prefill_weights = q_fp8[indices], weights[indices]
         for chunk in prefill_metadata.chunks:
-            k_fp8 = k_fp8_full[: chunk.total_seq_lens]
-            k_scale = k_scale_full[: chunk.total_seq_lens]
-            cp_gather_indexer_k_quant_cache_triton(
-                kv_cache,
-                k_fp8,
-                k_scale,
-                chunk.block_table,
-                chunk.cu_seq_lens,
-                token_to_seq=chunk.token_to_seq,
-                cache_layout=(
-                    "NORMAL" if _indexer_k_is_c4a_block_flat(compress_ratio) else None
-                ),
-            )
+            local_length = chunk.total_seq_lens
+            cu_lens, token_to_seq = chunk.cu_seq_lens, chunk.token_to_seq
+            if dcp_world_size > 1:
+                local_length = chunk.local_total_seq_lens
+                cu_lens = chunk.local_cu_seq_lens
+                token_to_seq = (
+                    torch.searchsorted(
+                        cu_lens,
+                        torch.arange(local_length, device=q_fp8.device),
+                        right=True,
+                    ).to(torch.int32)
+                    - 1
+                )
+                if local_length == 0:
+                    selected = topk_indices_buffer[
+                        chunk.token_start : chunk.token_end, :topk_tokens
+                    ]
+                    selected.fill_(-1)
+                    _merge_dcp_topk_global(
+                        torch.empty(
+                            (selected.shape[0], 0),
+                            dtype=torch.float32,
+                            device=q_fp8.device,
+                        ),
+                        selected,
+                        topk_tokens,
+                        dcp_rank,
+                        dcp_world_size,
+                        cp_interleave,
+                    )
+                    continue
+            k_fp8 = k_fp8_full[:local_length]
+            k_scale = k_scale_full[:local_length]
+            # Query-split sub-chunks of one request share the K workspace
+            # filled by the first sub-chunk.
+            if not chunk.skip_kv_gather:
+                cp_gather_indexer_k_quant_cache_triton(
+                    kv_cache,
+                    k_fp8,
+                    k_scale,
+                    chunk.block_table,
+                    cu_lens,
+                    token_to_seq=token_to_seq,
+                    cache_layout=resolved_cache_layout,
+                )
             logits = rocm_fp8_mqa_logits(
-                q_fp8[chunk.token_start : chunk.token_end],
+                prefill_q[chunk.token_start : chunk.token_end],
                 (k_fp8, k_scale.view(torch.float32)),
-                weights[chunk.token_start : chunk.token_end],
+                prefill_weights[chunk.token_start : chunk.token_end],
                 chunk.cu_seqlen_ks,
                 chunk.cu_seqlen_ke,
             )
@@ -1275,6 +2032,8 @@ def rocm_aiter_sparse_attn_indexer(
                 is_prefill=True,
                 compress_ratio=compress_ratio,
                 num_rows=num_rows,
+                max_valid_seq_len=chunk.max_seqlen_k,
+                topk_tokens=topk_tokens,
             ):
                 _launch_aiter_top_k_per_row_prefill(
                     logits,
@@ -1294,6 +2053,19 @@ def rocm_aiter_sparse_attn_indexer(
                     logits.stride(1),
                     topk_tokens,
                 )
+            _merge_dcp_topk_global(
+                logits,
+                topk_indices,
+                topk_tokens,
+                dcp_rank,
+                dcp_world_size,
+                cp_interleave,
+                chunk.cu_seqlen_ks,
+            )
+
+        exchange_shardq_topk(
+            k_cache_prefix, prefill_metadata, topk_indices_buffer, topk_tokens
+        )
 
     if has_decode:
         decode_metadata = layer_attn_metadata.decode
@@ -1327,8 +2099,10 @@ def rocm_aiter_sparse_attn_indexer(
             decode_metadata.seq_lens,
             decode_metadata.block_table,
             decode_metadata.schedule_metadata,
-            max_model_len=max_model_len,
+            max_model_len=decode_max_model_len,
             compress_ratio=compress_ratio,
+            cache_layout=cache_layout,
+            dcp_world_size=dcp_world_size,
         )
 
         if candidate_blocks is not None:
@@ -1337,28 +2111,31 @@ def rocm_aiter_sparse_attn_indexer(
             )
 
             num_rows = logits.shape[0]
+            # Decode rows start at column 0 and the kernels take int32 ends, so
+            # no starts tensor or dtype cast is needed. Rows sharing one
+            # seq_len (next_n > 1 with per-request lens) are expanded in-kernel.
             visible = decode_metadata.seq_lens.reshape(-1)
-            if visible.numel() != num_rows:
-                visible = visible.repeat_interleave(next_n)
-            visible = visible[:num_rows].to(torch.int64)
-            row_starts = torch.zeros_like(visible)
+            row_repeat = next_n if visible.numel() != num_rows else 1
+            visible = visible[:num_rows]
             decode_candidates = candidate_blocks[:num_rows]
             if candidate_write:
                 _select_candidate_blocks(
                     logits,
-                    row_starts,
+                    None,
                     visible,
                     decode_candidates.shape[1],
                     candidate_block_size,
                     decode_candidates,
+                    row_repeat,
                 )
             else:
                 _apply_candidate_mask_strided(
                     logits,
-                    row_starts,
+                    None,
                     visible,
                     decode_candidates,
                     candidate_block_size,
+                    row_repeat,
                 )
 
         topk_indices = topk_indices_buffer[:num_padded_tokens, :topk_tokens]
@@ -1367,7 +2144,7 @@ def rocm_aiter_sparse_attn_indexer(
         # FULL graphs are not keyed by context length, so use a replay-safe
         # upper bound when choosing the captured kernel.
         if forward_context.cudagraph_runtime_mode == CUDAGraphMode.FULL:
-            max_compressed_seq_len = max_model_len
+            max_compressed_seq_len = decode_max_model_len
         else:
             max_compressed_seq_len = layer_attn_metadata.max_seq_len // compress_ratio
         if rocm_aiter_ops.is_indexer_top_k_supported(
@@ -1375,6 +2152,7 @@ def rocm_aiter_sparse_attn_indexer(
             compress_ratio=compress_ratio,
             num_rows=num_rows,
             max_valid_seq_len=max_compressed_seq_len,
+            topk_tokens=topk_tokens,
         ) and not rocm_aiter_ops.dsv4_indexer_prefers_native_top_k(
             num_rows=num_rows,
             num_columns=logits.shape[1],
@@ -1399,6 +2177,14 @@ def rocm_aiter_sparse_attn_indexer(
                 topk_tokens,
             )
 
+        _merge_dcp_topk_global(
+            logits,
+            topk_indices,
+            topk_tokens,
+            dcp_rank,
+            dcp_world_size,
+            cp_interleave,
+        )
         if decode_metadata.requires_padding:
             # if padded, we need to unpack
             # the topk indices removing padded tokens
@@ -1459,7 +2245,7 @@ def _inverse_rope_gptj_kernel(
 ):
     """Fused inverse GPT-J RoPE on the trailing rope_dim of each (token, head).
 
-    Mirrors ``DeepseekV4ScalingRotaryEmbedding.forward_native(inverse=True)``
+    Mirrors `DeepseekV4ScalingRotaryEmbedding.forward_native(inverse=True)`
     for the GPT-J (non-neox) layout, writing bf16 directly. Replaces the
     clone + index_select + repeat_interleave + neg + stack + cat + cast chain
     (~10 small kernels) with a single launch.
@@ -1499,7 +2285,7 @@ def _fused_inverse_rope_gptj(
 ) -> torch.Tensor:
     """bf16 inverse GPT-J RoPE via a single fused Triton kernel.
 
-    ``out`` may alias ``o``: the rotation is a per-row bijection whose kernel
+    `out` may alias `o`: the rotation is a per-row bijection whose kernel
     reads both lanes of a pair before storing either.
     """
     assert o.dim() == 3 and o.stride(-1) == 1, (
@@ -1614,9 +2400,9 @@ def rocm_inverse_rope_mxfp8_rows(
 ) -> None:
     """Inverse-RoPE bf16 attention rows and MXFP8-quantize them for wo_a.
 
-    The counterpart of ``rocm_inverse_rope_rows_`` for layers whose attention
+    The counterpart of `rocm_inverse_rope_rows_` for layers whose attention
     output is MXFP8: rows the decode reduce did not emit (prefill) go through
-    here. ``o`` is [T, H, D]; ``out_data`` [T, H * D] e4m3 and ``out_scale``
+    here. `o` is [T, H, D]; `out_data` [T, H * D] e4m3 and `out_scale`
     [T, H * D // 32] E8M0, the layout the reduce epilogue writes.
     """
     num_tokens, num_heads, head_dim = o.shape
@@ -1654,12 +2440,27 @@ def _get_cached_wo_a_bf16(
 
     wo_a weights are static, so the fp8 -> fp32 -> (* block scale) -> bf16
     dequant only needs to run once. Recomputing it every decode step shows up
-    in the profile as the largest copy/mul kernels (``direct_copy float`` ~55us
-    and ``MulFunctor float`` ~31us per two layers). SGLang / ATOM keep wo_a in
+    in the profile as the largest copy/mul kernels (`direct_copy float` ~55us
+    and `MulFunctor float` ~31us per two layers). SGLang / ATOM keep wo_a in
     bf16 and feed a plain bf16 GEMM; this mirrors that.
     """
     cached = getattr(wo_a, "_dsv4_wo_a_bf16", None)
     if cached is not None:
+        return cached
+    if wo_a.weight.dtype is torch.int8:
+        # Online INT8 requant. This must be tested before the block-scale
+        # branch below: that one keys on `element_size() == 1`, which int8
+        # satisfies, and would expand a per-channel scale as if it were a
+        # 32x32 block scale -- a wrong result with no error.
+        weight2d, weight_scale1d = wo_a_int8_row_major(
+            wo_a.weight, wo_a.weight_scale, n_local_groups, o_lora_rank, hidden_dim
+        )
+        weight3d = weight2d.view(n_local_groups, o_lora_rank, hidden_dim)
+        weight_scale2d = weight_scale1d.view(n_local_groups, o_lora_rank)
+        cached = (weight3d.to(torch.float32) * weight_scale2d[..., None]).to(
+            torch.bfloat16
+        )
+        wo_a._dsv4_wo_a_bf16 = cached
         return cached
     from vllm.model_executor.layers.quantization.utils.fp8_utils import (
         get_fp8_block_weight_scale,
@@ -1706,7 +2507,7 @@ def rocm_inv_rope_einsum(
 
     Fuses the inverse GPT-J RoPE into one Triton kernel and caches the bf16
     wo_a weight so the per-step dequant disappears. Callers whose attention
-    already rotated every row pass ``inverse_rope=False``; that is a property
+    already rotated every row pass `inverse_rope=False`; that is a property
     of the attention backend, not of the batch, so it stays constant across
     steps and is safe to read from compiled code.
     """
@@ -1817,6 +2618,30 @@ def _mxfp8_wo_a_bmm_config(num_tokens: int, n_groups: int) -> tuple[int, ...]:
     return 128, 128, 128, 4, 2
 
 
+def _aiter_wo_a_bmm(a, a_scale, weight_preshuffled, weight_scale, n_groups, rank):
+    """wo_a on AITER's tuned batched GEMMs and the preshuffled weight; [T, G * R]."""
+    from aiter.ops.batched_gemm_op_a8w8 import batched_gemm_a8w8_mxscale_bpreshuffle
+
+    # Imported here to avoid an import cycle with the linear kernels package.
+    from vllm.model_executor.kernels.linear.mxfp8.rocm_block32_gemm import (
+        FLYDSL_MAX_BYTES,
+    )
+
+    t, k = a.shape[0], a.shape[1] // n_groups
+    w = weight_preshuffled.view(n_groups, rank, k)
+    w_scale = weight_scale.view(n_groups, rank // 32, k // 32)
+    a, a_scale = a.contiguous().view(t, n_groups, k), a_scale.contiguous()
+    a_scale = a_scale.view(t, n_groups, k // 32)
+    rows = FLYDSL_MAX_BYTES // max(n_groups * k, 2 * n_groups * rank)
+    outs = [
+        batched_gemm_a8w8_mxscale_bpreshuffle(
+            a[i : i + rows], w, a_scale[i : i + rows], w_scale, torch.bfloat16
+        ).view(-1, n_groups * rank)
+        for i in range(0, t, rows)
+    ]
+    return outs[0] if len(outs) == 1 else torch.cat(outs)
+
+
 def _rocm_mxfp8_wo_a_bmm_impl(
     a: torch.Tensor,
     a_scale: torch.Tensor,
@@ -1824,9 +2649,14 @@ def _rocm_mxfp8_wo_a_bmm_impl(
     weight_scale: torch.Tensor,
     n_groups: int,
     o_lora_rank: int,
+    weight_preshuffled: torch.Tensor | None = None,
 ) -> torch.Tensor:
     num_tokens = a.shape[0]
     group_dim = a.shape[1] // n_groups
+    if num_tokens > 0 and weight_preshuffled is not None:
+        return _aiter_wo_a_bmm(
+            a, a_scale, weight_preshuffled, weight_scale, n_groups, o_lora_rank
+        )
     out = torch.empty(
         (num_tokens, n_groups * o_lora_rank), dtype=torch.bfloat16, device=a.device
     )
@@ -1867,6 +2697,7 @@ def _rocm_mxfp8_wo_a_bmm_fake(
     weight_scale: torch.Tensor,
     n_groups: int,
     o_lora_rank: int,
+    weight_preshuffled: torch.Tensor | None = None,
 ) -> torch.Tensor:
     return a.new_empty((a.shape[0], n_groups * o_lora_rank), dtype=torch.bfloat16)
 
@@ -1887,17 +2718,86 @@ def rocm_mxfp8_wo_a_bmm(
     n_groups: int,
     o_lora_rank: int,
 ) -> torch.Tensor:
-    """Grouped MXFP8 wo_a: ``out[t, g, :] = a[t, g, :] @ W[g].T``, bf16 out.
+    """Grouped MXFP8 wo_a: `out[t, g, :] = a[t, g, :] @ W[g].T`, bf16 out.
 
-    ``a`` is the [T, G * K] e4m3 attention output and ``a_scale`` its
+    `a` is the [T, G * K] e4m3 attention output and `a_scale` its
     [T, G * K // 32] E8M0 scales, as the sparse decode reduce writes them.
-    The weight is the checkpoint's MXFP8 ``wo_a`` as loaded, [G * R, K] with
+    The weight is the checkpoint's MXFP8 `wo_a` as loaded, [G * R, K] with
     either [G * R // 32, K // 32] block scales or [G * R, K // 32] per-row
-    scales, so there is no dequantized copy to keep.
+    scales, so there is no dequantized copy to keep. A `weight_preshuffled`
+    the linear kernel set (possibly the weight itself) runs AITER's GEMMs.
     Returns [T, G * R].
     """
     return torch.ops.vllm.rocm_dsv41_mxfp8_wo_a_bmm(
-        a, a_scale, wo_a.weight, wo_a.weight_scale, n_groups, o_lora_rank
+        a,
+        a_scale,
+        wo_a.weight,
+        wo_a.weight_scale,
+        n_groups,
+        o_lora_rank,
+        getattr(wo_a, "weight_preshuffled", None),
+    )
+
+
+def _rocm_int8_wo_a_bmm_impl(
+    a: torch.Tensor,
+    a_scale: torch.Tensor,
+    weight: torch.Tensor,
+    weight_scale: torch.Tensor,
+    n_groups: int,
+    o_lora_rank: int,
+) -> torch.Tensor:
+    return int8_wo_a_bmm(a, a_scale, weight, weight_scale, n_groups, o_lora_rank)
+
+
+def _rocm_int8_wo_a_bmm_fake(
+    a: torch.Tensor,
+    a_scale: torch.Tensor,
+    weight: torch.Tensor,
+    weight_scale: torch.Tensor,
+    n_groups: int,
+    o_lora_rank: int,
+) -> torch.Tensor:
+    return a.new_empty((a.shape[0], n_groups * o_lora_rank), dtype=torch.bfloat16)
+
+
+# Opaque for the same reason as the MXFP8 variant: the tile choice branches on
+# the token count, which the compiled o_proj must not freeze at trace time.
+direct_register_custom_op(
+    op_name="rocm_dsv41_int8_wo_a_bmm",
+    op_func=_rocm_int8_wo_a_bmm_impl,
+    fake_impl=_rocm_int8_wo_a_bmm_fake,
+)
+
+
+def rocm_int8_wo_a_bmm(
+    a: torch.Tensor,
+    wo_a: torch.nn.Module,
+    n_groups: int,
+    o_lora_rank: int,
+) -> torch.Tensor:
+    """Grouped INT8 wo_a: ``out[t, g, :] = a[t, g, :] @ W[g].T``, bf16 out.
+
+    ``a`` is the [T, H, D] bf16 attention output; it is reshaped to [T, G * K]
+    and quantized per (token, group) row, which is the same symmetric dynamic
+    activation quantization the int8 scaled_mm layers use. The weight is the
+    layer's int8 parameter in the scaled_mm layout, read as [G * R, K] without
+    a copy (see `wo_a_int8_row_major`). Returns [T, G * R].
+    """
+    from vllm import _custom_ops as ops
+
+    num_tokens = a.shape[0]
+    group_dim = (a.shape[1] * a.shape[2]) // n_groups
+    a_q, a_s = ops.scaled_int8_quant(
+        a.reshape(num_tokens * n_groups, group_dim), None, None, symmetric=True
+    )
+    return torch.ops.vllm.rocm_dsv41_int8_wo_a_bmm(
+        a_q.view(num_tokens, n_groups * group_dim),
+        a_s.reshape(num_tokens, n_groups),
+        wo_a.weight,
+        wo_a.weight_scale,
+        n_groups,
+        o_lora_rank,
     )
 
 
@@ -2113,6 +3013,7 @@ def _sparse_attn_prefill_ragged_kernel(
     num_kv,
     scale,
     HAS_ATTN_SINK: tl.constexpr,
+    IS_MXFP4: tl.constexpr,
     OUT_DV: tl.constexpr,
     BLOCK_H: tl.constexpr,
     BLOCK_D: tl.constexpr,
@@ -2154,13 +3055,19 @@ def _sparse_attn_prefill_ragged_kernel(
         valid = in_range & (slot >= 0) & (slot < num_kv)
         safe_slot = tl.where(valid, slot, 0)
 
-        kv = tl.load(
-            kv_ptr
-            + _sparse_kv_row_offset(safe_slot[:, None], kv_stride_n)
-            + dim_offsets[None, :] * kv_stride_d,
-            mask=valid[:, None] & dim_mask[None, :],
-            other=0.0,
-        )
+        if IS_MXFP4:
+            # mxfp4_mla: kv_stride_n is the packed row pitch in bytes.
+            kv = load_mxfp4_rows(
+                kv_ptr, safe_slot, valid, kv_stride_n, BLOCK_K, BLOCK_D
+            ).to(q.dtype)
+        else:
+            kv = tl.load(
+                kv_ptr
+                + _sparse_kv_row_offset(safe_slot[:, None], kv_stride_n)
+                + dim_offsets[None, :] * kv_stride_d,
+                mask=valid[:, None] & dim_mask[None, :],
+                other=0.0,
+            )
 
         next_k_pos = k_start + BLOCK_K + k_offsets
         slot = tl.load(
@@ -2209,6 +3116,126 @@ def _sparse_attn_prefill_ragged_kernel(
 
 
 @triton.jit
+def _sparse_attn_decode_ragged_bf16_partial_kernel(
+    q_ptr,
+    kv_ptr,
+    kv_indices_ptr,
+    kv_indptr_ptr,
+    part_m_ptr,
+    part_l_ptr,
+    part_acc_ptr,
+    q_stride_t,
+    q_stride_h,
+    q_stride_d,
+    kv_stride_n,
+    kv_stride_d,
+    pm_stride0,
+    pm_stride_s,
+    pa_stride0,
+    pa_stride_s,
+    pa_stride_h,
+    num_heads,
+    head_dim,
+    num_kv,
+    scale,
+    IS_MXFP4: tl.constexpr,
+    BLOCK_H: tl.constexpr,
+    BLOCK_D: tl.constexpr,
+    BLOCK_K: tl.constexpr,
+    NUM_SPLITS: tl.constexpr,
+):
+    query_idx = tl.program_id(0)
+    split_id = tl.program_id(1)
+    pid_h = tl.program_id(2)
+
+    head_offsets = pid_h * BLOCK_H + tl.arange(0, BLOCK_H)
+    dim_offsets = tl.arange(0, BLOCK_D)
+    head_mask = head_offsets < num_heads
+    dim_mask = dim_offsets < head_dim
+
+    q = tl.load(
+        q_ptr
+        + query_idx * q_stride_t
+        + head_offsets[:, None] * q_stride_h
+        + dim_offsets[None, :] * q_stride_d,
+        mask=head_mask[:, None] & dim_mask[None, :],
+        other=0.0,
+    )
+
+    neg_large = -3.4028234663852886e38
+    m_i = tl.full((BLOCK_H,), neg_large, dtype=tl.float32)
+    l_i = tl.zeros((BLOCK_H,), dtype=tl.float32)
+    acc = tl.zeros((BLOCK_H, BLOCK_D), dtype=tl.float32)
+
+    kv_start = tl.load(kv_indptr_ptr + query_idx)
+    kv_end = tl.load(kv_indptr_ptr + query_idx + 1)
+    kv_len = kv_end - kv_start
+    chunk = (kv_len + NUM_SPLITS - 1) // NUM_SPLITS
+    kv_lo = split_id * chunk
+    kv_hi = tl.minimum(kv_lo + chunk, kv_len)
+
+    k_offsets = tl.arange(0, BLOCK_K)
+    slot = tl.load(
+        kv_indices_ptr + kv_start + kv_lo + k_offsets,
+        mask=kv_lo + k_offsets < kv_hi,
+        other=-1,
+    )
+    for k_start in tl.range(kv_lo, kv_hi, BLOCK_K):
+        k_pos = k_start + k_offsets
+        in_range = k_pos < kv_hi
+        valid = in_range & (slot >= 0) & (slot < num_kv)
+        safe_slot = tl.where(valid, slot, 0)
+
+        if IS_MXFP4:
+            # mxfp4_mla: kv_stride_n is the packed row pitch in bytes.
+            kv = load_mxfp4_rows(
+                kv_ptr, safe_slot, valid, kv_stride_n, BLOCK_K, BLOCK_D
+            ).to(q.dtype)
+        else:
+            kv = tl.load(
+                kv_ptr
+                + _sparse_kv_row_offset(safe_slot[:, None], kv_stride_n)
+                + dim_offsets[None, :] * kv_stride_d,
+                mask=valid[:, None] & dim_mask[None, :],
+                other=0.0,
+            )
+
+        next_k_pos = k_start + BLOCK_K + k_offsets
+        slot = tl.load(
+            kv_indices_ptr + kv_start + next_k_pos, mask=next_k_pos < kv_hi, other=-1
+        )
+
+        scores = tl.dot(q, tl.trans(kv)) * scale
+        scores = tl.where(head_mask[:, None] & valid[None, :], scores, neg_large)
+
+        m_block = tl.max(scores, axis=1)
+        m_new = tl.maximum(m_i, m_block)
+        alpha = tl.exp(m_i - m_new)
+        p = tl.exp(scores - m_new[:, None])
+        p = tl.where(head_mask[:, None] & valid[None, :], p, 0.0)
+        l_new = l_i * alpha + tl.sum(p, axis=1)
+
+        acc = acc * alpha[:, None] + tl.dot(p.to(kv.dtype), kv)
+        m_i = m_new
+        l_i = l_new
+
+    # Every launched slot is written; empty splits store the (neg_large, 0.0)
+    # sentinel the reduce combines to nothing.
+    pm_base = query_idx * pm_stride0 + split_id * pm_stride_s + head_offsets
+    tl.store(part_m_ptr + pm_base, m_i, mask=head_mask)
+    tl.store(part_l_ptr + pm_base, l_i, mask=head_mask)
+    tl.store(
+        part_acc_ptr
+        + query_idx * pa_stride0
+        + split_id * pa_stride_s
+        + head_offsets[:, None] * pa_stride_h
+        + dim_offsets[None, :],
+        acc,
+        mask=head_mask[:, None] & dim_mask[None, :],
+    )
+
+
+@triton.jit
 def _decode_e8m0_scales_triton(encoded_scales):
     scale_bits = encoded_scales.to(tl.int32) << 23
     scale_bits = tl.where(encoded_scales == 0, 1 << 22, scale_bits)
@@ -2216,7 +3243,7 @@ def _decode_e8m0_scales_triton(encoded_scales):
 
 
 @triton.jit
-def _load_fp8_ds_mla_gfx950_nope_exact_chunk(
+def _load_fp8_ds_mla_nope_exact_chunk(
     token_data_ptr,
     token_scale_ptr,
     valid,
@@ -2250,7 +3277,7 @@ def _load_fp8_ds_mla_gfx950_nope_exact_chunk(
 
 
 @triton.jit
-def _load_fp8_ds_mla_gfx950_tail128(
+def _load_fp8_ds_mla_tail128(
     token_data_ptr,
     token_scale_ptr,
     valid,
@@ -2767,7 +3794,7 @@ def _sparse_attn_decode_partial_kernel(
 
 
 @triton.jit
-def _sparse_attn_decode_gfx950_partial_loaded_tile(
+def _sparse_attn_decode_chunked_partial_loaded_tile(
     q_combined,
     cache_ptr,
     slot,
@@ -2793,7 +3820,7 @@ def _sparse_attn_decode_gfx950_partial_loaded_tile(
     cache_block_ptr = cache_ptr + block_idx.to(tl.int64) * cache_stride0
     token_data_ptr = cache_block_ptr + pos_in_block * 576
     token_scale_ptr = cache_block_ptr + BLOCK_SIZE * 576 + pos_in_block * 8
-    k_nope_0a = _load_fp8_ds_mla_gfx950_nope_exact_chunk(
+    k_nope_0a = _load_fp8_ds_mla_nope_exact_chunk(
         token_data_ptr,
         token_scale_ptr,
         valid,
@@ -2802,7 +3829,7 @@ def _sparse_attn_decode_gfx950_partial_loaded_tile(
         BLOCK_K,
         IS_FNUZ,
     )
-    k_nope_0b = _load_fp8_ds_mla_gfx950_nope_exact_chunk(
+    k_nope_0b = _load_fp8_ds_mla_nope_exact_chunk(
         token_data_ptr,
         token_scale_ptr,
         valid,
@@ -2811,7 +3838,7 @@ def _sparse_attn_decode_gfx950_partial_loaded_tile(
         BLOCK_K,
         IS_FNUZ,
     )
-    k_nope_1 = _load_fp8_ds_mla_gfx950_nope_exact_chunk(
+    k_nope_1 = _load_fp8_ds_mla_nope_exact_chunk(
         token_data_ptr,
         token_scale_ptr,
         valid,
@@ -2820,7 +3847,7 @@ def _sparse_attn_decode_gfx950_partial_loaded_tile(
         BLOCK_K,
         IS_FNUZ,
     )
-    k_tail = _load_fp8_ds_mla_gfx950_tail128(
+    k_tail = _load_fp8_ds_mla_tail128(
         token_data_ptr,
         token_scale_ptr,
         valid,
@@ -2867,7 +3894,7 @@ def _sparse_attn_decode_gfx950_partial_loaded_tile(
 
 
 @triton.jit
-def _sparse_attn_decode_gfx950_partial_kernel(
+def _sparse_attn_decode_chunked_partial_kernel(
     q_ptr,
     main_cache_ptr,
     main_indices_ptr,
@@ -2998,7 +4025,7 @@ def _sparse_attn_decode_gfx950_partial_kernel(
             acc_nope_0b,
             acc_nope_1,
             acc_tail,
-        ) = _sparse_attn_decode_gfx950_partial_loaded_tile(
+        ) = _sparse_attn_decode_chunked_partial_loaded_tile(
             q_combined,
             main_cache_ptr,
             slot,
@@ -3052,7 +4079,7 @@ def _sparse_attn_decode_gfx950_partial_kernel(
                 acc_nope_0b,
                 acc_nope_1,
                 acc_tail,
-            ) = _sparse_attn_decode_gfx950_partial_loaded_tile(
+            ) = _sparse_attn_decode_chunked_partial_loaded_tile(
                 q_combined,
                 extra_cache_ptr,
                 slot_lo,
@@ -3079,7 +4106,7 @@ def _sparse_attn_decode_gfx950_partial_kernel(
                 acc_nope_0b,
                 acc_nope_1,
                 acc_tail,
-            ) = _sparse_attn_decode_gfx950_partial_loaded_tile(
+            ) = _sparse_attn_decode_chunked_partial_loaded_tile(
                 q_combined,
                 extra_cache_ptr,
                 slot_hi,
@@ -3117,7 +4144,7 @@ def _sparse_attn_decode_gfx950_partial_kernel(
                     acc_nope_0b,
                     acc_nope_1,
                     acc_tail,
-                ) = _sparse_attn_decode_gfx950_partial_loaded_tile(
+                ) = _sparse_attn_decode_chunked_partial_loaded_tile(
                     q_combined,
                     extra_cache_ptr,
                     slot,
@@ -3169,9 +4196,9 @@ def _sparse_attn_decode_gfx950_partial_kernel(
 
 @triton.jit
 def _mxfp8_scale_bits(amax):
-    """Biased E8M0 exponent that puts ``amax`` at the top of the e4m3 range.
+    """Biased E8M0 exponent that puts `amax` at the top of the e4m3 range.
 
-    Same rounding as ``mxfp8_e4m3_quantize``, so the output is bit-identical to
+    Same rounding as `mxfp8_e4m3_quantize`, so the output is bit-identical to
     quantizing the tensor there.
     """
     amax = tl.maximum(amax, 1.1754943508222875e-38)
@@ -3181,7 +4208,7 @@ def _mxfp8_scale_bits(amax):
 
 @triton.jit
 def _mxfp8_quantize_rows(x, ROWS: tl.constexpr, COLS: tl.constexpr):
-    """MXFP8-quantize ``x`` [ROWS, COLS] in registers, one scale per 32 lanes.
+    """MXFP8-quantize `x` [ROWS, COLS] in registers, one scale per 32 lanes.
 
     Returns the rescaled fp32 values (to be cast to e4m3 on store) and the
     [ROWS, COLS // 32] biased E8M0 exponents.
@@ -3367,6 +4394,7 @@ def _rocm_sparse_attn_prefill_ragged_triton(
     nope_head_dim: int,
     rope_head_dim: int,
     out: torch.Tensor | None = None,
+    is_mxfp4: bool = False,
 ) -> torch.Tensor:
     assert q.ndim == 3, f"expected q=[sq,h,d], got {q.shape}"
     assert kv.ndim == 2, f"expected kv=[skv,d], got {kv.shape}"
@@ -3426,6 +4454,7 @@ def _rocm_sparse_attn_prefill_ragged_triton(
         kv.shape[0],
         float(scale),
         HAS_ATTN_SINK=has_attn_sink,
+        IS_MXFP4=is_mxfp4,
         OUT_DV=out.shape[-1],
         BLOCK_H=block_h,
         BLOCK_D=block_d,
@@ -3445,6 +4474,7 @@ def _rocm_sparse_attn_prefill_triton(
     rope_head_dim: int,
     topk_length: torch.Tensor | None = None,
     out: torch.Tensor | None = None,
+    is_mxfp4: bool = False,
 ) -> torch.Tensor:
     ragged_indices, ragged_indptr = build_ragged_indices_from_dense(
         indices,
@@ -3463,6 +4493,7 @@ def _rocm_sparse_attn_prefill_triton(
         nope_head_dim=nope_head_dim,
         rope_head_dim=rope_head_dim,
         out=out,
+        is_mxfp4=is_mxfp4,
     )
 
 
@@ -3526,6 +4557,39 @@ def _rocm_sparse_attn_prefill_ragged_aiter_opus(
     return True
 
 
+def _rocm_sparse_attn_prefill_aiter(
+    pa_prefill_sparse: Callable[..., torch.Tensor],
+    q: torch.Tensor,
+    kv: torch.Tensor,
+    indices: torch.Tensor,
+    indptr: torch.Tensor,
+    scale: float,
+    attn_sink: torch.Tensor | None,
+    output: torch.Tensor,
+) -> None:
+    """gfx942 path. One KV pool; the extend sources stay unset."""
+    logger.info_once("Using AITER pa_prefill_sparse for sparse MLA prefill on gfx942")
+    indices = _as_int32_contiguous_1d(indices)
+    indptr = _as_int32_contiguous_1d(indptr)
+    inplace = (
+        output.shape == q.shape and output.dtype == q.dtype and output.is_contiguous()
+    )
+    written = pa_prefill_sparse(
+        q,
+        kv,
+        indices,
+        indptr,
+        None,
+        None,
+        None,
+        attn_sink,
+        float(scale),
+        out=output if inplace else None,
+    )
+    if written.data_ptr() != output.data_ptr():
+        output.copy_(written[..., : output.shape[-1]])
+
+
 @functools.lru_cache
 def _decode_cu_count() -> int:
     try:
@@ -3537,10 +4601,10 @@ def _decode_cu_count() -> int:
 def _decode_partial_iters(
     avg_main_len: float, avg_extra_len: float, splits: int, block_k: int
 ) -> int:
-    """BLOCK_K iterations one partial workgroup walks for ``splits`` splits.
+    """BLOCK_K iterations one partial workgroup walks for `splits` splits.
 
-    Each split processes ``ceil(seg_len / splits)`` tokens of a segment, walked
-    ``BLOCK_K`` at a time, and the main/extra segments are handled separately.
+    Each split processes `ceil(seg_len / splits)` tokens of a segment, walked
+    `BLOCK_K` at a time, and the main/extra segments are handled separately.
     """
     main_iters = (
         math.ceil(math.ceil(avg_main_len / splits) / block_k) if avg_main_len > 0 else 0
@@ -3562,23 +4626,23 @@ def _decode_num_splits(
 ) -> int:
     """Pick a flash-decode split count to keep the GPU busy across batch sizes.
 
-    Decode launches only ``num_queries * heads_blocks`` workgroups otherwise,
+    Decode launches only `num_queries * heads_blocks` workgroups otherwise,
     which severely under-fills the device for the low-concurrency regime that
     dominates latency. Splitting the KV sequence adds parallelism.
 
-    We model the relative partial-kernel latency for a given split count ``s``
-    as ``waves * (1/s + mu)`` where ``waves = ceil(base * s / CU)`` and ``mu``
+    We model the relative partial-kernel latency for a given split count `s`
+    as `waves * (1/s + mu)` where `waves = ceil(base * s / CU)` and `mu`
     is a small per-wave overhead penalty:
 
-      - ``waves / s`` captures the partial compute: each wave walks roughly
-        ``total_tokens / s`` tokens and there are ``waves`` of them, so dividing
-        by ``s`` makes more splits cheaper *until* they spill into extra waves.
-      - ``mu * waves`` charges per-wave launch/tail overhead so we do not
+      - `waves / s` captures the partial compute: each wave walks roughly
+        `total_tokens / s` tokens and there are `waves` of them, so dividing
+        by `s` makes more splits cheaper *until* they spill into extra waves.
+      - `mu * waves` charges per-wave launch/tail overhead so we do not
         over-split into many mostly-idle waves (e.g. batch 224 on 256 CUs is
         best left at 1 split rather than 8 splits across 7 waves).
 
     The minimiser naturally prefers split counts that pack the device into full
-    waves (``base * s`` near a multiple of ``CU``) and falls back to 1 split
+    waves (`base * s` near a multiple of `CU`) and falls back to 1 split
     once the batch already fills the device. Ties favour the smaller split
     count (less reduce work).
 
@@ -3664,6 +4728,210 @@ def _decode_gfx950_num_splits(
     return num_splits
 
 
+# Empirically single-pass bf16 decode is faster than split-K below this number of
+# selected slots per query, so we do not split.
+_SPARSE_DECODE_BF16_MIN_SPLIT_LEN = 512
+_SPARSE_DECODE_BF16_BLOCK_H = 16
+_SPARSE_DECODE_BF16_BLOCK_K = 32
+
+
+_DECODE_SPLIT_LOGGED: set[tuple[int, int]] = set()
+
+
+def _log_decode_split_once(base: int, heads_blocks: int, num_splits: int) -> None:
+    """Log each (base, splits) the split-K path really launches, once.
+
+    The split count is a heuristic whose input ``base = num_queries *
+    heads_blocks`` is otherwise invisible in a trace, so a run proves nothing
+    about whether split-K was engaged: ``s=1`` and a dead gate look identical.
+    Logging once per distinct (base, splits) keeps the line out of the hot loop
+    (graph capture replays the same shapes) while still naming the decision.
+    """
+    key = (base, num_splits)
+    if key in _DECODE_SPLIT_LOGGED:
+        return
+    _DECODE_SPLIT_LOGGED.add(key)
+    logger.info(
+        "rocm sparse MLA decode split-K: base=%d heads_blocks=%d num_splits=%d "
+        "-> partial+reduce path",
+        base,
+        heads_blocks,
+        num_splits,
+    )
+
+
+def rocm_sparse_decode_bf16_num_splits(
+    num_queries: int, num_heads: int, sparse_len: int
+) -> int:
+    """Number or kv splits in splitK for the sparse bf16 decode, or 1 for single-pass.
+
+    Args:
+        num_queries: Decode rows in the batch.
+        num_heads: Query heads per row.
+        sparse_len: Longest selected KV run any decode row can walk.
+
+    Returns:
+        The split count, or 1 when the caller should use the single-pass kernel.
+
+    """
+    if sparse_len < _SPARSE_DECODE_BF16_MIN_SPLIT_LEN:
+        return 1
+    block_k = _SPARSE_DECODE_BF16_BLOCK_K
+    heads_blocks = triton.cdiv(num_heads, _SPARSE_DECODE_BF16_BLOCK_H)
+    select = _decode_gfx950_num_splits if _ON_GFX950 else _decode_num_splits
+    num_splits = select(num_queries, heads_blocks, sparse_len, 0.0, block_k)
+    # Number of splits cannot exceed the available k tiles
+    return max(1, min(num_splits, math.ceil(sparse_len / block_k)))
+
+
+def _rocm_sparse_attn_decode_ragged_bf16_triton(
+    q: torch.Tensor,
+    kv: torch.Tensor,
+    indices: torch.Tensor,
+    indptr: torch.Tensor,
+    scale: float,
+    attn_sink: torch.Tensor | None,
+    nope_head_dim: int,
+    rope_head_dim: int,
+    num_splits: int,
+    out: torch.Tensor | None = None,
+    is_mxfp4: bool = False,
+) -> torch.Tensor:
+    """Split-K decode over an bf16 ragged KV cache.
+
+    Partitions each query's selected tokens across different workgroups and combines
+    the partials through reduction.
+
+    Args:
+        q: Queries laid out as `[sq, h, d]`.
+        kv: Unquantized KV rows laid out as `[skv, d]`.
+        indices: Flattened per-query KV slots.
+        indptr: Segment offsets into `indices`, `[sq + 1]`.
+        scale: Softmax scale.
+        attn_sink: Optional per-head sink logits.
+        nope_head_dim: NoPE width of `d`.
+        rope_head_dim: RoPE width of `d`.
+        num_splits: Number of KV splits per query.
+        out: Optional destination with `d` trailing elements.
+        is_mxfp4: `kv` holds packed `mxfp4_mla` rows instead of bf16.
+
+    Returns:
+        The attention output, `out` when provided.
+
+    """
+    assert q.ndim == 3, f"expected q=[sq,h,d], got {q.shape}"
+    assert kv.ndim == 2, f"expected kv=[skv,d], got {kv.shape}"
+    assert indices.ndim == 1, f"expected indices=[nnz], got {indices.shape}"
+    assert indptr.ndim == 1, f"expected indptr=[sq+1], got {indptr.shape}"
+    assert not q.is_cpu and not kv.is_cpu and not indices.is_cpu and not indptr.is_cpu
+
+    indices = _as_int32_contiguous_1d(indices)
+    indptr = _as_int32_contiguous_1d(indptr)
+    has_attn_sink = attn_sink is not None
+    if attn_sink is None:
+        attn_sink = torch.empty(1, device=q.device, dtype=torch.float32)
+    else:
+        attn_sink = attn_sink.contiguous()
+
+    num_queries, num_heads, head_dim = q.shape
+    assert indptr.numel() == num_queries + 1, (
+        f"expected indptr shape [{num_queries + 1}], got {indptr.shape}"
+    )
+    _validate_sparse_dims(
+        head_dim,
+        nope_head_dim,
+        rope_head_dim,
+        "_rocm_sparse_attn_decode_ragged_bf16_triton",
+    )
+    if out is None:
+        out = torch.empty_like(q)
+    assert out.shape[-1] == head_dim, (
+        f"expected out trailing dim {head_dim}, got {out.shape[-1]}"
+    )
+
+    block_h = _SPARSE_DECODE_BF16_BLOCK_H
+    block_d = triton.next_power_of_2(head_dim)
+    block_k = _SPARSE_DECODE_BF16_BLOCK_K
+    heads_blocks = triton.cdiv(num_heads, block_h)
+    comb_dim = nope_head_dim + rope_head_dim
+
+    part_m = torch.empty(
+        (num_queries, num_splits, num_heads), dtype=torch.float32, device=q.device
+    )
+    part_l = torch.empty_like(part_m)
+    part_acc = torch.empty(
+        (num_queries, num_splits, num_heads, comb_dim),
+        dtype=torch.float32,
+        device=q.device,
+    )
+
+    _sparse_attn_decode_ragged_bf16_partial_kernel[
+        (num_queries, num_splits, heads_blocks)
+    ](
+        q,
+        kv,
+        indices,
+        indptr,
+        part_m,
+        part_l,
+        part_acc,
+        q.stride(0),
+        q.stride(1),
+        q.stride(2),
+        kv.stride(0),
+        kv.stride(1),
+        part_m.stride(0),
+        part_m.stride(1),
+        part_acc.stride(0),
+        part_acc.stride(1),
+        part_acc.stride(2),
+        num_heads,
+        head_dim,
+        kv.shape[0],
+        float(scale),
+        IS_MXFP4=is_mxfp4,
+        BLOCK_H=block_h,
+        BLOCK_D=block_d,
+        BLOCK_K=block_k,
+        NUM_SPLITS=num_splits,
+        num_warps=4,
+    )
+
+    _sparse_attn_decode_reduce_kernel[(num_queries, num_heads)](
+        part_m,
+        part_l,
+        part_acc,
+        attn_sink,
+        out,
+        None,
+        None,
+        None,
+        out.stride(0),
+        out.stride(1),
+        0,
+        head_dim // 32,
+        part_m.stride(0),
+        part_m.stride(1),
+        part_acc.stride(0),
+        part_acc.stride(1),
+        part_acc.stride(2),
+        0,
+        num_heads,
+        HAS_ATTN_SINK=has_attn_sink,
+        ADAPTIVE_SPLITS=False,
+        COMB_DIM=comb_dim,
+        BLOCK_H=1,
+        NUM_SPLITS=num_splits,
+        SPLITS_PAD=triton.next_power_of_2(num_splits),
+        FUSE_INV_ROPE=False,
+        NOPE=nope_head_dim,
+        HALF=rope_head_dim // 2,
+        QUANT_OUT=False,
+        num_warps=4,
+    )
+    return out
+
+
 def _rocm_sparse_attn_decode_ragged_triton(
     q: torch.Tensor,
     main_cache: torch.Tensor,
@@ -3685,9 +4953,9 @@ def _rocm_sparse_attn_decode_ragged_triton(
 ) -> torch.Tensor:
     """Split-K sparse decode; returns the attention output.
 
-    With ``out_mxfp8 = (data, scale)`` the reduce writes MXFP8 instead of
-    bf16: ``data`` is [b, h * d] e4m3 and ``scale`` [b, h * d // 32] E8M0, and
-    ``data`` viewed as [b, h, d] is returned.
+    With `out_mxfp8 = (data, scale)` the reduce writes MXFP8 instead of
+    bf16: `data` is [b, h * d] e4m3 and `scale` [b, h * d // 32] E8M0, and
+    `data` viewed as [b, h, d] is returned.
     """
     assert q.ndim == 3, f"expected q=[b,h,d], got {q.shape}"
     assert main_cache.ndim == 3, (
@@ -3752,7 +5020,6 @@ def _rocm_sparse_attn_decode_ragged_triton(
         extra_indices = torch.empty(0, device=q.device, dtype=torch.int32)
         extra_indptr = torch.zeros(num_queries + 1, device=q.device, dtype=torch.int32)
 
-    block_h = 16
     out_scale = None
     if out_mxfp8 is not None:
         assert out is None, "out and out_mxfp8 are mutually exclusive"
@@ -3784,12 +5051,22 @@ def _rocm_sparse_attn_decode_ragged_triton(
         assert out.dtype == torch.bfloat16, (
             f"expected out dtype {torch.bfloat16}, got {out.dtype}"
         )
+    # On gfx942 one workgroup covers 32 heads when the head count allows, so a
+    # KV tile is loaded once, not once per 16 heads.
+    gfx942_packed = _ON_GFX942 and num_heads % 32 == 0
+    if gfx942_packed:
+        block_h = 32
+        block_k = 16
+    else:
+        block_h = 16
+        block_k = 32  # KV tokens walked per split-K iteration. Tuned on gfx950.
     heads_blocks = triton.cdiv(num_heads, block_h)
     nope_block = triton.next_power_of_2(nope_head_dim)
     comb_dim = nope_head_dim + rope_head_dim
     is_fnuz = current_platform.is_fp8_fnuz()
 
-    if not (_ON_GFX942 or _ON_GFX950):  # Fallback path for un-tuned architectures.
+    if not (_ON_GFX90A or _ON_GFX942 or _ON_GFX950):
+        # Fallback path for un-tuned architectures.
         block_k = 16 if head_dim >= 256 else 32
         _sparse_attn_decode_ragged_kernel[(num_queries, heads_blocks)](
             q,
@@ -3826,7 +5103,6 @@ def _rocm_sparse_attn_decode_ragged_triton(
         )
         return out
 
-    block_k = 32  # KV tokens walked per split-K iteration. Tuned on gfx950.
     if _ON_GFX950:
         inv_q = 1.0 / max(1, num_queries)
         avg_main_len = main_indices.numel() * inv_q
@@ -3868,8 +5144,8 @@ def _rocm_sparse_attn_decode_ragged_triton(
         device=q.device,
     )
 
-    if _ON_GFX950:
-        _sparse_attn_decode_gfx950_partial_kernel[
+    if _ON_GFX950 or gfx942_packed:
+        _sparse_attn_decode_chunked_partial_kernel[
             (num_queries, num_splits, heads_blocks)
         ](
             q,
@@ -3904,7 +5180,7 @@ def _rocm_sparse_attn_decode_ragged_triton(
             BLOCK_K=block_k,
             NUM_SPLITS=num_splits,
             NUM_STAGES=1,
-            num_warps=4,
+            num_warps=8 if gfx942_packed else 4,
             waves_per_eu=0,
         )
     else:
@@ -3996,6 +5272,7 @@ def _rocm_sparse_attn_decode_ragged_triton(
         QUANT_OUT=out_scale is not None,
         num_warps=4,
     )
+    _log_decode_split_once(base_workgroups, heads_blocks, num_splits)
     return out
 
 
@@ -4078,6 +5355,7 @@ def rocm_sparse_attn_prefill(
     output: torch.Tensor,
     ragged_indices: torch.Tensor | None = None,
     ragged_indptr: torch.Tensor | None = None,
+    kv_cache_dtype: str = "auto",
 ) -> None:
     assert kv.ndim == 3 and kv.shape[1] == 1, (
         f"ROCm Triton sparse prefill expects kv=[skv,1,d], got {kv.shape}"
@@ -4115,6 +5393,31 @@ def rocm_sparse_attn_prefill(
         ):
             return
 
+    if _can_use_aiter_pa_prefill_sparse(q, kv):
+        from aiter.ops.triton.attention.pa_prefill_sparse import pa_prefill_sparse
+
+        if ragged_indices is None or ragged_indptr is None:
+            assert indices is not None
+            indices_2d = indices.reshape(indices.shape[0], -1)
+            ragged_indices, ragged_indptr = build_ragged_indices_from_dense(
+                indices_2d,
+                topk_length
+                if topk_length is not None
+                else (indices_2d >= 0).sum(dim=-1, dtype=torch.int32),
+                num_rows=kv.shape[0],
+            )
+        _rocm_sparse_attn_prefill_aiter(
+            pa_prefill_sparse,
+            q=q,
+            kv=kv.squeeze(1),
+            indices=ragged_indices,
+            indptr=ragged_indptr,
+            scale=scale,
+            attn_sink=opus_attn_sink,
+            output=output,
+        )
+        return
+
     if ragged_indices is not None and ragged_indptr is not None:
         _rocm_sparse_attn_prefill_ragged_triton(
             q=q,
@@ -4126,6 +5429,7 @@ def rocm_sparse_attn_prefill(
             nope_head_dim=nope_head_dim,
             rope_head_dim=rope_head_dim,
             out=output,
+            is_mxfp4=kv_cache_dtype == "mxfp4_mla",
         )
     else:
         assert indices is not None
@@ -4140,7 +5444,77 @@ def rocm_sparse_attn_prefill(
             rope_head_dim=rope_head_dim,
             topk_length=topk_length,
             out=output,
+            is_mxfp4=kv_cache_dtype == "mxfp4_mla",
         )
+
+
+def rocm_sparse_attn_decode_bf16(
+    q: torch.Tensor,
+    kv: torch.Tensor,
+    scale: float,
+    head_dim: int,
+    nope_head_dim: int,
+    rope_head_dim: int,
+    attn_sink: torch.Tensor | None,
+    output: torch.Tensor,
+    ragged_indices: torch.Tensor,
+    ragged_indptr: torch.Tensor,
+    num_splits: int,
+    kv_cache_dtype: str = "auto",
+) -> None:
+    """Run split-K sparse attention over decode rows using an unquantized KV cache.
+
+    Args:
+        q: Decode queries laid out as `[sq, h, d]`.
+        kv: KV cache laid out as `[skv, 1, d]`.
+        scale: Softmax scale.
+        head_dim: Post-absorption head width.
+        nope_head_dim: NoPE width of `head_dim`.
+        rope_head_dim: RoPE width of `head_dim`.
+        attn_sink: Optional per-head sink logits.
+        output: Destination, written in place.
+        ragged_indices: Flattened per-query KV slots.
+        ragged_indptr: Segment offsets into `ragged_indices`, `[sq + 1]`.
+        num_splits: KV splits per query, from
+            `rocm_sparse_decode_bf16_num_splits`.
+        kv_cache_dtype: `"mxfp4_mla"` reads `kv` as packed rows.
+
+    """
+    assert kv.ndim == 3 and kv.shape[1] == 1, (
+        f"ROCm Triton sparse decode expects kv=[skv,1,d], got {kv.shape}"
+    )
+    _validate_sparse_dims(
+        head_dim,
+        nope_head_dim,
+        rope_head_dim,
+        "rocm_sparse_attn_decode_bf16",
+    )
+    num_queries, num_heads = q.shape[0], q.shape[1]
+    direct = output.shape[-1] == head_dim
+    out = (
+        output
+        if direct
+        else torch.empty(
+            (num_queries, num_heads, head_dim),
+            dtype=output.dtype,
+            device=output.device,
+        )
+    )
+    _rocm_sparse_attn_decode_ragged_bf16_triton(
+        q=q,
+        kv=kv.squeeze(1),
+        indices=ragged_indices,
+        indptr=ragged_indptr,
+        scale=scale,
+        attn_sink=None if attn_sink is None else attn_sink[: q.shape[1]],
+        nope_head_dim=nope_head_dim,
+        rope_head_dim=rope_head_dim,
+        num_splits=num_splits,
+        out=out,
+        is_mxfp4=kv_cache_dtype == "mxfp4_mla",
+    )
+    if not direct:
+        output.copy_(out[..., : output.shape[-1]])
 
 
 def rocm_sparse_attn_decode(
@@ -4168,16 +5542,16 @@ def rocm_sparse_attn_decode(
     inv_rope_cos_sin_cache: torch.Tensor | None = None,
     output_mxfp8: tuple[torch.Tensor, torch.Tensor] | None = None,
 ) -> int:
-    """Run sparse MLA decode into ``output``.
+    """Run sparse MLA decode into `output`.
 
-    Passing ``inv_rope_positions`` folds the inverse RoPE into the reduce
-    epilogue. Returns how many leading rows of ``output`` came back rotated,
+    Passing `inv_rope_positions` folds the inverse RoPE into the reduce
+    epilogue. Returns how many leading rows of `output` came back rotated,
     so a caller mixing in a decode path that does not fuse still knows what it
     owes the standalone pass. Read it from the eager attention segment only.
 
-    ``output_mxfp8 = (data, scale)`` replaces ``output``: the reduce also
+    `output_mxfp8 = (data, scale)` replaces `output`: the reduce also
     MXFP8-quantizes the rotated rows for the FP8 wo_a (see
-    ``_rocm_sparse_attn_decode_ragged_triton``). It needs gfx950 and the fused
+    `_rocm_sparse_attn_decode_ragged_triton`). It needs gfx950 and the fused
     inverse RoPE, and always covers every row.
     """
     assert swa_k_cache.dtype == torch.uint8, (
@@ -4306,10 +5680,10 @@ def build_prefill_topk_ragged_indices(
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Map prefill top-k rows to a ragged stream of compressed-cache slots.
 
-    ``topk_indices`` holds local compressed positions for the prefill tokens,
-    which sit at ``token_offset`` in the batch; ``token_to_req_indices``,
-    ``query_start_loc``, ``seq_lens`` and ``block_table`` are batch-wide.
-    ``block_size`` is the compressed cache's, i.e. already divided by the ratio.
+    `topk_indices` holds local compressed positions for the prefill tokens,
+    which sit at `token_offset` in the batch; `token_to_req_indices`,
+    `query_start_loc`, `seq_lens` and `block_table` are batch-wide.
+    `block_size` is the compressed cache's, i.e. already divided by the ratio.
     """
     topk_indices = topk_indices.reshape(topk_indices.shape[0], -1)
     num_tokens, width = topk_indices.shape

@@ -56,6 +56,7 @@ class SpeculatorCudaGraphManager(CudaGraphManager):
         kv_cache_config: KVCacheConfig,
         progress_bar_desc: str = "Capturing CUDA graphs",
         specialize_spec_tokens: bool = False,
+        slot_mappings_buffer: torch.Tensor | None = None,
     ) -> None:
         if specialize_spec_tokens:
             speculative_config = self.vllm_config.speculative_config
@@ -76,7 +77,6 @@ class SpeculatorCudaGraphManager(CudaGraphManager):
 
         def create_forward_fn(
             desc: BatchExecutionDescriptor,
-            warmup: bool,
         ) -> Callable[[CUDAGraphMode], None]:
             num_tokens = desc.num_tokens
             num_reqs = desc.num_reqs or min(num_tokens, self.max_num_reqs)
@@ -95,10 +95,16 @@ class SpeculatorCudaGraphManager(CudaGraphManager):
                 kv_cache_config,
                 full_cudagraph=desc.cg_mode == CUDAGraphMode.FULL,
                 max_query_len=desc.max_query_len or desc.uniform_token_count,
+                slot_mappings_buffer=slot_mappings_buffer,
             )
 
             forward_kwargs = {}
-            if self.decode_query_len == 1:
+            # Only draft decode takes num_speculative_steps. Draft prefill can also
+            # have query length 1 when verification is disabled.
+            if (
+                self.decode_query_len == 1
+                and self.vllm_config.num_spec_tokens_for_verification > 0
+            ):
                 forward_kwargs["num_speculative_steps"] = (
                     desc.num_speculative_tokens
                     if isinstance(desc, SpeculatorBatchDescriptor)

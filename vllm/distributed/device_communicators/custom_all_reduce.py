@@ -16,7 +16,10 @@ from vllm.distributed.device_communicators.all_reduce_utils import (
     CUSTOM_ALL_REDUCE_MAX_SIZES,
     gpu_p2p_access_check,
 )
-from vllm.distributed.parallel_state import in_the_same_node_as
+from vllm.distributed.device_communicators.nvlink_fabric import (
+    SymmetricMemoryTopology,
+    get_symmetric_memory_topology,
+)
 from vllm.logger import init_logger
 from vllm.platforms import current_platform
 
@@ -72,9 +75,9 @@ def _group_can_attempt_mnnvl(
 
     MNNVL is available only on Blackwell-class GPUs. Local multicast support
     is necessary but does not establish that the process group spans an MNNVL
-    domain; the symmetric-memory rendezvous below performs that group-level
-    check. The CPU all-reduce keeps every rank on the same control-flow path
-    when a heterogeneous or partially configured group is encountered.
+    domain; the caller performs that group-level topology check before this
+    local capability probe. The CPU all-reduce keeps every rank on the same
+    control-flow path for heterogeneous or partially configured groups.
     """
     device_index = device.index
     local_support = (
@@ -108,15 +111,27 @@ def _supports_mnnvl_multimem_reduce_scatter(
     return (
         world_size in _MNNVL_MULTIMEM_REDUCE_SCATTER_WORLD_SIZES
         and device.index is not None
-        and (
-            current_platform.is_device_capability((10, 0), device.index)
-            or current_platform.is_device_capability((10, 3), device.index)
-        )
+        and current_platform.is_device_capability_family(100, device.index)
         and _has_local_multicast_support(device)
     )
 
 
 from vllm.distributed.utils import is_weak_contiguous  # noqa: E402
+
+
+def _two_stage_all_reduce_requested() -> bool:
+    """Whether VLLM_CUSTOM_ALLREDUCE_ALGO pins the two-shot kernel explicitly.
+
+    The two-shot kernel needs no fully connected fabric: the C++ dispatch
+    already honours this variable and tests force_2stage ahead of
+    fully_connected_ (csrc/custom_all_reduce.cuh:433-455), so a group of GPUs
+    linked only by PCIe is a supported configuration when the operator asks for
+    it. The gates below used to refuse such a group before that dispatch was
+    ever reached, which made the variable a no-op from Python.
+
+    Unset keeps the fully-connected requirement exactly as it was.
+    """
+    return envs.VLLM_CUSTOM_ALLREDUCE_ALGO in ("2stage", "twoshot")
 
 
 class CustomAllreduce:
@@ -159,14 +174,16 @@ class CustomAllreduce:
                 it will be bound to f"cuda:{local_rank}".
             register_graph_buffers: whether graph capture IPC-registers its buffers.
         It is the caller's responsibility to make sure each communicator
-        is bind to a unique device, and all communicators in this group
-        are in the same node.
+        is bound to a unique device. CUDA IPC collectives require all ranks
+        to be on the same node; cross-node groups only support MNNVL
+        all-gather and reduce-scatter.
 
         """
         self._IS_CAPTURING = False
         self._capture_registered = register_graph_buffers
         self._ptr = 0
         self.disabled = True
+        self._forced_two_stage = _two_stage_all_reduce_requested()
         self.mnnvl_buffer = None
         self.mnnvl_handle = None
         self.mnnvl_peer_buffers: list[torch.Tensor] | None = None
@@ -203,7 +220,8 @@ class CustomAllreduce:
             "CustomAllreduce should be attached to a non-NCCL group."
         )
 
-        same_node = all(in_the_same_node_as(group, source_rank=0))
+        topology = get_symmetric_memory_topology(group)
+        same_node = topology is SymmetricMemoryTopology.INTRA_NODE
         self.mnnvl_only = not same_node
 
         rank = dist.get_rank(group=self.group)
@@ -220,6 +238,13 @@ class CustomAllreduce:
                 "warning, specify disable_custom_all_reduce=True explicitly.",
                 world_size,
                 str(CustomAllreduce._SUPPORTED_WORLD_SIZES),
+            )
+            return
+
+        if topology is SymmetricMemoryTopology.UNSUPPORTED:
+            logger.warning(
+                "Custom collectives are disabled because this multi-node "
+                "group does not share an NVLink fabric."
             )
             return
 
@@ -269,13 +294,26 @@ class CustomAllreduce:
             physical_device_ids = [t.item() for t in gather_list]
             assert current_platform.is_cuda_alike()
             fully_connected = current_platform.is_fully_connected(physical_device_ids)
-        if same_node and world_size > 2 and not fully_connected:
+        if (
+            same_node
+            and world_size > 2
+            and not fully_connected
+            and not self._forced_two_stage
+        ):
             logger.warning(
                 "Custom allreduce is disabled because it's not supported on"
                 " more than two PCIe-only GPUs. To silence this warning, "
                 "specify disable_custom_all_reduce=True explicitly."
             )
             return
+        if same_node and not fully_connected:
+            logger.info(
+                "Custom allreduce uses the two-shot kernel across %d GPUs that"
+                " are not fully connected, as requested by"
+                " VLLM_CUSTOM_ALLREDUCE_ALGO=%s.",
+                world_size,
+                envs.VLLM_CUSTOM_ALLREDUCE_ALGO,
+            )
         # test P2P capability, this checks software/cudaruntime support
         # this is expensive to compute at the first time
         # then we cache the result
@@ -507,6 +545,9 @@ class CustomAllreduce:
                 self.register_graph_buffers()
 
     def register_graph_buffers(self):
+        if self.mnnvl_only:
+            # MNNVL collectives use pre-registered symmetric memory, not CUDA IPC.
+            return
         handle, offset = ops.get_graph_buffer_ipc_meta(self._ptr)
         logger.debug("Registering %d cuda graph addresses", len(offset))
         # We cannot directly use `dist.all_gather_object` here
@@ -526,7 +567,7 @@ class CustomAllreduce:
         ops.register_graph_buffers(self._ptr, handles, offsets)
 
     def should_custom_ar(self, inp: torch.Tensor):
-        if self.disabled or self.world_size > 8:
+        if self.disabled or self.mnnvl_only or self.world_size > 8:
             return False
         if inp.dtype not in (torch.float32, torch.float16, torch.bfloat16):
             return False
@@ -537,8 +578,13 @@ class CustomAllreduce:
         if not is_weak_contiguous(inp):
             return False
         # for 4 or more non NVLink-capable GPUs, custom allreduce provides
-        # little performance improvement over NCCL.
-        if self.world_size == 2 or self.fully_connected:
+        # little performance improvement over NCCL unless the two-shot kernel
+        # is pinned, which is what makes a PCIe-only group usable at all.
+        if (
+            self.world_size == 2
+            or self.fully_connected
+            or self._forced_two_stage
+        ):
             return self.batch_invariant or inp_size < self.max_size
         return False
 
@@ -862,7 +908,7 @@ class CustomAllreduce:
         pointers: list[int] = []
         for i, h in enumerate(handles):
             if i == rank:
-                pointers.append(pointer)  # type: ignore
+                pointers.append(pointer)
             else:
                 pointers.append(ops.open_mem_handle(h))
         return pointers

@@ -1,0 +1,279 @@
+diff --git a/vllm/envs.py b/vllm/envs.py
+index 14489a3f25..ce3553c79b 100755
+--- a/vllm/envs.py
++++ b/vllm/envs.py
+@@ -93,6 +93,19 @@ if TYPE_CHECKING:
+     VLLM_FLOAT32_MATMUL_PRECISION: Literal["highest", "high", "medium"] = "highest"
+     VLLM_BATCH_INVARIANT: bool = False
+     VLLM_TRITON_USE_TD: bool | None = None
++    VLLM_SCALED_MM_FUSED_QUANT: bool = False
++    VLLM_MOE_MEGAKERNEL: bool = False
++    VLLM_MOE_MEGAKERNEL_STRATEGY: str = "pair"
++    VLLM_MOE_MEGAKERNEL_INT8_OUT: bool = False
++    VLLM_MOE_MEGAKERNEL_MAX_TOKENS: int = 8
++    VLLM_MOE_MEGAKERNEL_ROUTING: bool = False
++    VLLM_MOE_MEGAKERNEL_NORM: bool = False
++    VLLM_MOE_MEGAKERNEL_AR: bool = False
++    VLLM_MOE_MEGAKERNEL_AR_MAX_CTAS: int = 96
++    VLLM_MOE_MEGAKERNEL_TREE_TABLE: bool = True
++    VLLM_ROCM_INT8_SKINNY_N_TILES: bool = False
++    VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION: bool = False
++    VLLM_ROCM_FLA_PACKED_DECODE_NUM_WARPS: int = 1
+     VLLM_GPU_SYNC_CHECK: Literal["warn", "error"] | None = None
+     MAX_JOBS: str | None = None
+     NVCC_THREADS: str | None = None
+@@ -142,7 +155,12 @@ if TYPE_CHECKING:
+     VLLM_ROCM_USE_AITER_MOE: bool = True
+     VLLM_ROCM_AITER_MOE_DISPATCH_POLICY: int = 0
+     VLLM_ROCM_USE_AITER_MOE_A4W4_DSV4: bool | None = None
++    VLLM_ROCM_INDEXER_PREFILL_TOPK: bool = True
++    VLLM_ROCM_INDEXER_PREFILL_LOGITS_MB: int = 256
++    VLLM_DSV41_INT8_DENSE: str = ""
++    VLLM_MHC_FUSED_SEAM: str = ""
+     VLLM_ROCM_USE_AITER_MOE_SITUV2: Literal["auto", "a4w4", "a8w4", "a16w4"] = "auto"
++    VLLM_ROCM_USE_AITER_NATIVE_MOE: bool = False
+     VLLM_ROCM_USE_AITER_RMSNORM: bool = True
+     VLLM_ROCM_USE_AITER_MLA: bool = True
+     VLLM_ROCM_AITER_MLA_ASM_PADDING: Literal["auto", "gluon", "asm"] = "auto"
+@@ -161,6 +179,7 @@ if TYPE_CHECKING:
+     VLLM_ROCM_FP8_PADDING: bool = True
+     VLLM_ROCM_MOE_PADDING: bool = True
+     VLLM_ROCM_SHUFFLE_KV_CACHE_LAYOUT: bool = False
++    VLLM_ROCM_TRITON_ATTN_BLOCK_M: int = 0
+     VLLM_ENABLE_V1_MULTIPROCESSING: bool = True
+     VLLM_LOG_BATCHSIZE_INTERVAL: float = -1
+     VLLM_DISABLE_COMPILE_CACHE: bool = False
+@@ -308,6 +327,33 @@ if TYPE_CHECKING:
+     VLLM_MULTI_STREAM_GEMM_TOKEN_THRESHOLD: int = 1024
+     VLLM_COMPILE_CACHE_SAVE_FORMAT: Literal["binary", "unpacked"] = "binary"
+     VLLM_USE_V2_MODEL_RUNNER: bool | None = None
++    # Gate-0 async-AR research harness (research/gate0-async-ar-*): per-call
++    # timing ring + optional per-step artificial spin in the custom one-shot
++    # all-reduce (csrc/custom_all_reduce.cuh). Read by the C++ side directly.
++    VLLM_AR_SPIN_TEST: bool = False
++    VLLM_AR_SPIN_TEST_TICKS: int = 0
++    VLLM_AR_SPIN_TEST_EVERY: int = 81
++    VLLM_AR_SPIN_TEST_RING: int = 4096
++    # AR retraction gates (research/async-ar-retrait-2026-10-25) -- falsifiable
++    # RETRAIT probe of the custom one-shot all-reduce (csrc/custom_all_reduce.
++    # cuh). Read by the C++ side directly. Defaults = shipped behaviour.
++    # VLLM_AR_WAITB_SPIN=0 keeps the END-flag write of barrier_at_end but drops
++    # its spin (buffer-reuse guard retraction); VLLM_AR_NOSYNC=1 drops BOTH
++    # barriers (ceiling probe of any async scheme -- outputs wrong, wall only).
++    VLLM_AR_WAITB_SPIN: bool = True
++    VLLM_AR_NOSYNC: bool = False
++    # AR count/volume reduction probe (research/ar-vol-count-2026-10-25).
++    # Empty = shipped behaviour. "probe_skip_gather" = WALL PROBE ONLY: the
++    # logits all-gather is skipped and the sampler runs on the local vocab
++    # shard, so the sampled tokens are WRONG by construction (like
++    # VLLM_AR_NOSYNC, a ceiling probe -- never a deliverable). It measures
++    # what eliminating the NCCL gather + the full-vocab sampler work is worth.
++    VLLM_AR_VOL_MODE: str = ""
++    # Dump interval (s) of the gate-0 timing ring (longer on prod: each dump
++    # synchronizes the device once).
++    VLLM_AR_SPIN_TEST_DUMP_S: int = 10
++    # Log per-step GPU forward time (StepTimingCollector) for duty accounting.
++    VLLM_GATE0_STEP_TIMING: bool = False
+     VLLM_LOG_MODEL_INSPECTION: bool = False
+     VLLM_DEBUG_MFU_METRICS: bool = False
+     VLLM_WEIGHT_OFFLOADING_DISABLE_PIN_MEMORY: bool = False
+@@ -646,6 +692,81 @@ environment_variables: dict[str, Callable[[], Any]] = {
+     "VLLM_TRITON_USE_TD": lambda: {"1": True, "0": False}.get(
+         os.getenv("VLLM_TRITON_USE_TD", "").strip()
+     ),
++    # Fuse the dynamic per-token int8 activation quantization into the prologue
++    # of the Triton W8A8 scaled_mm kernel (megakernel campaign 2026-10-23).
++    # Default OFF = the shipped two-kernel chain
++    # (`_C::dynamic_scaled_int8_quant` -> `triton_scaled_mm`), byte-identical
++    # fallback.  Bit-exact when on: same absmax (fp32 max), same scale
++    # expressions, same nearbyint rounding+saturation as
++    # csrc/quantization/w8a8/int8/scaled_quant.cu, same epilogue order.
++    "VLLM_SCALED_MM_FUSED_QUANT": lambda: bool(
++        int(os.getenv("VLLM_SCALED_MM_FUSED_QUANT", "0") or 0)
++    ),
++    # Qwen3MoEMegakernel (campagne MoE int8 2026-10-27) : forward pass du
++    # bloc MoE route en UN kernel (intermediaires registres, somme ponderee
++    # atomique). Default OFF = la chain livree verbatim.
++    "VLLM_MOE_MEGAKERNEL": lambda: bool(
++        int(os.getenv("VLLM_MOE_MEGAKERNEL", "0") or 0)
++    ),
++    "VLLM_MOE_MEGAKERNEL_STRATEGY": lambda: os.getenv(
++        "VLLM_MOE_MEGAKERNEL_STRATEGY", "pair"
++    ),
++    "VLLM_MOE_MEGAKERNEL_INT8_OUT": lambda: bool(
++        int(os.getenv("VLLM_MOE_MEGAKERNEL_INT8_OUT", "0") or 0)
++    ),
++    "VLLM_MOE_MEGAKERNEL_MAX_TOKENS": lambda: int(
++        os.getenv("VLLM_MOE_MEGAKERNEL_MAX_TOKENS", "8") or 8
++    ),
++    # Tour 2 (incréments 2+3) : gates empilées du prologue — ROUTING
++    # (router+topk in-kernel, alias de STRATEGY=routing), NORM (norm+quant
++    # v2), AR (all-reduce 2 rangs in-kernel, exige NORM). Défaut OFF =
++    # repli sur le chemin livré verbatim.
++    "VLLM_MOE_MEGAKERNEL_ROUTING": lambda: bool(
++        int(os.getenv("VLLM_MOE_MEGAKERNEL_ROUTING", "0") or 0)
++    ),
++    "VLLM_MOE_MEGAKERNEL_NORM": lambda: bool(
++        int(os.getenv("VLLM_MOE_MEGAKERNEL_NORM", "0") or 0)
++    ),
++    "VLLM_MOE_MEGAKERNEL_AR": lambda: bool(
++        int(os.getenv("VLLM_MOE_MEGAKERNEL_AR", "0") or 0)
++    ),
++    "VLLM_MOE_MEGAKERNEL_AR_MAX_CTAS": lambda: int(
++        os.getenv("VLLM_MOE_MEGAKERNEL_AR_MAX_CTAS", "96") or 96
++    ),
++    # Table indexée par M des configs de lancement `tree` (2026-10-30).
++    # Défaut ON : la table est consommée dès qu'un fichier existe pour la
++    # forme locale des poids (repli = config r10 sinon).  "0" = repli
++    # explicite sur la config r10 (levier A/B wall + rollback).
++    # Parser tolérant (mimo 2026-10-30) : aligné sur `_env_flag` —
++    # "1"/"true" = ON, tout le reste = OFF, jamais d'exception.
++    "VLLM_MOE_MEGAKERNEL_TREE_TABLE": lambda: (
++        os.getenv("VLLM_MOE_MEGAKERNEL_TREE_TABLE", "1") or "1"
++    ).strip().lower() in ("1", "true"),
++    # N-aware tile selection for the Triton INT8 W8A8 scaled_mm at N<=32
++    # (decode GDN in_proj_ba, 32 columns per GPU shard). Default OFF = the
++    # M-only heuristic (BN>N pads the tile and collapses the grid to 1-2
++    # programs). BIT-EXACT when on: same BK, same ascending-K accumulation.
++    # Measured [128,2048]x[2048,32]: 39.6us -> 14.1us (MI210, graph replay).
++    # See research/gdn-bf16-optim-2026-10-24.
++    "VLLM_ROCM_INT8_SKINNY_N_TILES": lambda: bool(
++        int(os.getenv("VLLM_ROCM_INT8_SKINNY_N_TILES", "0") or 0)
++    ),
++    # Compute unquantized GEMMs with a single output feature (weight [1, K],
++    # e.g. qwen3.5's shared_expert_gate) as an fp32 dot reduction instead of a
++    # hipBLASLt GEMM (which runs 2 workgroups there). Default OFF = the
++    # shipped tgemm/hipBLASLt path. NOT bit-exact: only the K summation order
++    # differs (bf16 operands, fp32 products and accumulator kept).
++    "VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION": lambda: bool(
++        int(os.getenv("VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION", "0") or 0)
++    ),
++    # num_warps of the FLA packed-decode GDN kernel (fused_recurrent.py:443).
++    # Default 1 = shipped value; 2 doubles the in-flight loads (register
++    # footprint halves: waves/SIMD 3 -> 7 on gfx90a) and measures -9% at
++    # B=32/64, -1.7% at B=128 (HBM ceiling). Kept an int so A/B arms can carry
++    # a dose; the coherence battery arbitrates.
++    "VLLM_ROCM_FLA_PACKED_DECODE_NUM_WARPS": lambda: int(
++        os.getenv("VLLM_ROCM_FLA_PACKED_DECODE_NUM_WARPS", "1") or 1
++    ),
+     # If set, enable GPU<->CPU synchronization checking around the worker's
+     # `execute_model` and `sample_tokens` calls, via PyTorch's sync debug mode
+     # plus wrappers flagging `non_blocking` CPU<->CUDA copies that silently
+@@ -1303,6 +1424,42 @@ environment_variables: dict[str, Callable[[], Any]] = {
+     "VLLM_ROCM_USE_AITER_MOE_A4W4_DSV4": lambda: maybe_convert_bool(
+         os.getenv("VLLM_ROCM_USE_AITER_MOE_A4W4_DSV4")
+     ),
++    # Select the prefill indexer's top-k while scoring, instead of scoring into
++    # a dense [H, M, N] fp32 tensor first. The dense tensor is 2 GiB at
++    # H=32/M=512/N=32768 and is what OOMs a long prefill; the streaming form
++    # computes the same selection with a peak that does not grow with N.
++    # Set to 0 to A/B against the dense path.
++    "VLLM_ROCM_INDEXER_PREFILL_TOPK": lambda: (
++        os.getenv("VLLM_ROCM_INDEXER_PREFILL_TOPK", "True").lower() in ("true", "1")
++    ),
++    # Peak memory (in MB) of one block of the DSV4.1 prefill indexer's torch
++    # scorer. That scorer materialises `[H, M, N]` score tiles, so at
++    # H=32, M=512, N=24576 it holds 1.50 GiB of fp32 and OOMs a long prefill;
++    # the columns are scored in blocks sized to stay under this ceiling. This is
++    # a different budget from VLLM_SPARSE_INDEXER_MAX_LOGITS_MB, which bounds the
++    # `[M, N]` logits returned to the caller. Raise it above the monolithic peak
++    # and the blocking disappears. Default: 256 MB
++    "VLLM_ROCM_INDEXER_PREFILL_LOGITS_MB": lambda: int(
++        os.getenv("VLLM_ROCM_INDEXER_PREFILL_LOGITS_MB", "256")
++    ),
++    # Which DeepSeek-V4.1 dense linears are requantized from the checkpoint's
++    # FP8/MXFP8 to INT8 at load time. Empty (the default) selects all of them,
++    # because the requant is the compiled default -- the empty string means "no
++    # preference", not "disabled", and the mapping lives in the model's
++    # quant_config, not here. `none` (or `0`/`off`/`false`) is the explicit
++    # opt-out, i.e. the checkpoint's own path; `all` (or `1`) says the same thing
++    # as empty; a comma-separated subset of
++    # wo_a,wo_b,wq_b,fused_wqa_wkv,indexer_wq_b,shared_up,shared_down selects
++    # those. This is the A/B switch: no image changes, so the two arms differ by
++    # this variable and nothing else. Default: empty
++    "VLLM_DSV41_INT8_DENSE": lambda: os.getenv("VLLM_DSV41_INT8_DENSE", ""),
++    # Fuse the delayed mHC seam (post + pre + the collapse's RMSNorm) into two
++    # Triton launches instead of the four aiter kernels plus a separate RMSNorm.
++    #    "" (default) = on for ROCm when the shape allows
++    #    "1"          = force on
++    #    "0"          = force off, i.e. the previous path: an A/B switch, so the
++    #                   two arms differ by this variable and nothing else
++    "VLLM_MHC_FUSED_SEAM": lambda: os.getenv("VLLM_MHC_FUSED_SEAM", ""),
+     # MoE sorting dispatch policy for AITER fused MoE kernels.
+     #   0 = auto (default): single-pass for small batches, multi-pass
+     #       for large batches
+@@ -1314,6 +1471,13 @@ environment_variables: dict[str, Callable[[], Any]] = {
+     "VLLM_ROCM_AITER_MOE_DISPATCH_POLICY": lambda: int(
+         os.getenv("VLLM_ROCM_AITER_MOE_DISPATCH_POLICY", "0")
+     ),
++    # Whether to use native aiter fused_moe instead of vLLM's gfx90a Triton E2E
++    # fast path for unquantized SiLU MoE.
++    # By default is disabled.
++    "VLLM_ROCM_USE_AITER_NATIVE_MOE": lambda: (
++        os.getenv("VLLM_ROCM_USE_AITER_NATIVE_MOE", "False").lower()
++        in ("true", "1")
++    ),
+     # use aiter rms norm op if aiter ops are enabled.
+     "VLLM_ROCM_USE_AITER_RMSNORM": lambda: (
+         os.getenv("VLLM_ROCM_USE_AITER_RMSNORM", "True").lower() in ("true", "1")
+@@ -1406,6 +1570,13 @@ environment_variables: dict[str, Callable[[], Any]] = {
+     "VLLM_ROCM_USE_SKINNY_GEMM": lambda: (
+         os.getenv("VLLM_ROCM_USE_SKINNY_GEMM", "True").lower() in ("true", "1")
+     ),
++    # BLOCK_M override for the int8 KV prefill reader (0 = auto/C3).  The
++    # KV read amplification is in 1/BLOCK_Q = 8/BLOCK_M, so 64 halves the
++    # reader's HBM traffic vs the shipping 32.  Values other than 16/32/64
++    # are ignored (the wrapper keeps its own choice).
++    "VLLM_ROCM_TRITON_ATTN_BLOCK_M": lambda: int(
++        os.getenv("VLLM_ROCM_TRITON_ATTN_BLOCK_M", "0") or 0
++    ),
+     # Pad the fp8 weights to 256 bytes for ROCm
+     "VLLM_ROCM_FP8_PADDING": lambda: bool(int(os.getenv("VLLM_ROCM_FP8_PADDING", "1"))),
+     # Pad the weights for the moe kernel
+@@ -1504,6 +1675,14 @@ environment_variables: dict[str, Callable[[], Any]] = {
+     # In some system, find_loaded_library() may not work. So we allow users to
+     # specify the path through environment variable VLLM_CUDART_SO_PATH.
+     "VLLM_CUDART_SO_PATH": lambda: os.getenv("VLLM_CUDART_SO_PATH", None),
++    # Pin the custom all-reduce kernel: 1stage/oneshot or 2stage/twoshot. The
++    # C++ dispatch reads the variable directly (csrc/custom_all_reduce.cuh:433)
++    # and this accessor is what lets the Python gates agree with it, so that a
++    # two-shot all-reduce across PCIe-only GPUs is not refused before dispatch.
++    # Unset keeps every existing default unchanged.
++    "VLLM_CUSTOM_ALLREDUCE_ALGO": lambda: os.getenv(
++        "VLLM_CUSTOM_ALLREDUCE_ALGO", ""
++    ),
+     # Rank of the process in the data parallel setting
+     "VLLM_DP_RANK": lambda: int(os.getenv("VLLM_DP_RANK", "0")),
+     # Rank of the process in the data parallel setting.
+@@ -2144,6 +2323,31 @@ environment_variables: dict[str, Callable[[], Any]] = {
+     "VLLM_USE_V2_MODEL_RUNNER": lambda: maybe_convert_bool(
+         os.getenv("VLLM_USE_V2_MODEL_RUNNER", None)
+     ),
++    "VLLM_AR_SPIN_TEST": lambda: maybe_convert_bool(
++        os.getenv("VLLM_AR_SPIN_TEST", None)
++    ),
++    "VLLM_AR_SPIN_TEST_TICKS": lambda: int(
++        os.getenv("VLLM_AR_SPIN_TEST_TICKS", "0") or 0
++    ),
++    "VLLM_AR_SPIN_TEST_EVERY": lambda: int(
++        os.getenv("VLLM_AR_SPIN_TEST_EVERY", "81") or 81
++    ),
++    "VLLM_AR_SPIN_TEST_RING": lambda: int(
++        os.getenv("VLLM_AR_SPIN_TEST_RING", "4096") or 4096
++    ),
++    "VLLM_AR_WAITB_SPIN": lambda: maybe_convert_bool(
++        os.getenv("VLLM_AR_WAITB_SPIN", "1")
++    ),
++    "VLLM_AR_NOSYNC": lambda: maybe_convert_bool(
++        os.getenv("VLLM_AR_NOSYNC", "0")
++    ),
++    "VLLM_AR_VOL_MODE": lambda: os.getenv("VLLM_AR_VOL_MODE", "") or "",
++    "VLLM_AR_SPIN_TEST_DUMP_S": lambda: int(
++        os.getenv("VLLM_AR_SPIN_TEST_DUMP_S", "10") or 10
++    ),
++    "VLLM_GATE0_STEP_TIMING": lambda: maybe_convert_bool(
++        os.getenv("VLLM_GATE0_STEP_TIMING", None)
++    ),
+     # Log model inspection after loading.
+     # If enabled, logs a transformers-style hierarchical view of the model
+     # with quantization methods and attention backends.

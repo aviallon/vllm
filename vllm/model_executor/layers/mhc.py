@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 import inspect
+from functools import cache
 
 import torch
 
@@ -8,9 +9,13 @@ import torch
 # import vllm.model_executor.kernels.mhc  # noqa: F401
 import vllm.model_executor.kernels.mhc as mhc_kernels
 from vllm._aiter_ops import is_aiter_found_and_supported
+from vllm.logger import init_logger
 from vllm.model_executor.custom_op import CustomOp
+from vllm.model_executor.kernels.mhc import branch_stats
 from vllm.platforms import current_platform
 from vllm.utils.import_utils import has_tilelang
+
+logger = init_logger(__name__)
 
 
 def _has_tilelang_mhc() -> bool:
@@ -31,6 +36,7 @@ HAS_TILELANG_MHC = _has_tilelang_mhc()
 HAS_AITER_MHC = is_aiter_found_and_supported()
 
 
+@cache
 def _has_aiter_mhc_fused() -> bool:
     if not HAS_AITER_MHC:
         return False
@@ -41,6 +47,7 @@ def _has_aiter_mhc_fused() -> bool:
     return callable(mhc_fused_post_pre)
 
 
+@cache
 def _aiter_mhc_op_accepts_norm(op_name: str) -> bool:
     if not HAS_AITER_MHC:
         return False
@@ -59,6 +66,21 @@ def _aiter_mhc_op_accepts_norm(op_name: str) -> bool:
     return False
 
 
+def _has_mhc_fused_seam_norm() -> bool:
+    """Whether the delayed seam may fold its collapse's RMSNorm in.
+
+    The Triton kernels carry no arch-specific primitive, so nothing about the
+    hardware blocks this on CDNA2: the gate is ``VLLM_MHC_FUSED_SEAM`` alone.
+    Empty (the default) enables it on ROCm, ``0`` keeps the previous path -- the
+    four aiter kernels plus a separate RMSNorm -- and that is the A/B switch.
+    """
+    from vllm import envs
+
+    if envs.VLLM_MHC_FUSED_SEAM == "0":
+        return False
+    return current_platform.is_rocm()
+
+
 def _has_aiter_mhc_fused_post_pre_delayed_rms_norm() -> bool:
     if not HAS_AITER_MHC:
         return False
@@ -71,9 +93,23 @@ def _has_aiter_mhc_fused_post_pre_delayed_rms_norm() -> bool:
 HAS_AITER_MHC_FUSED = _has_aiter_mhc_fused()
 HAS_AITER_MHC_PRE_NORM = _aiter_mhc_op_accepts_norm("mhc_pre")
 HAS_AITER_MHC_FUSED_NORM = _aiter_mhc_op_accepts_norm("mhc_fused_post_pre")
+HAS_MHC_FUSED_SEAM_NORM = _has_mhc_fused_seam_norm()
 HAS_AITER_MHC_FUSED_POST_PRE_DELAYED_RMS_NORM = (
     _has_aiter_mhc_fused_post_pre_delayed_rms_norm()
 )
+
+
+def _record_seam_branch(branch: str) -> None:
+    """Count the branch this seam call takes, and log the tally once.
+
+    The seam is dispatched 80 times per pass (40 layers x 2 sublayers) by shape
+    predicates, so which branch each call takes is otherwise only inferable
+    from a profile. One line per process is the evidence; a line per call would
+    flood the log and pay its own cost inside the step it measures.
+    """
+    summary = branch_stats.record(branch)
+    if summary is not None:
+        logger.info("%s", summary)
 
 
 def _aiter_mhc_supported(
@@ -118,6 +154,10 @@ class MHCPreOp(CustomOp):
     @classmethod
     def enabled(cls) -> bool:
         return True
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._aiter_supports_norm = _aiter_mhc_op_accepts_norm("mhc_pre")
 
     def forward_cuda(
         self,
@@ -167,7 +207,7 @@ class MHCPreOp(CustomOp):
         if _aiter_mhc_supported(
             residual,
             norm_weight,
-            supports_norm=HAS_AITER_MHC_PRE_NORM,
+            supports_norm=self._aiter_supports_norm,
         ):
             return torch.ops.vllm.mhc_pre_aiter(
                 residual,
@@ -309,15 +349,17 @@ class MHCPreOp(CustomOp):
 class MHCPreDelayedOp(CustomOp):
     """MHC pre block using the pre-mix carried from the previous sublayer.
 
-    Same gates as :class:`MHCPreOp`, but the stream collapse applies the
-    caller's ``pre_mix`` and this sublayer's pre-mix is returned for the next
+    Same gates as `MHCPreOp`, but the stream collapse applies the
+    caller's `pre_mix` and this sublayer's pre-mix is returned for the next
     sublayer seam.
 
-    Passing ``sublayer_out`` / ``post_layer_mix`` / ``comb_res_mix`` also
+    Passing `sublayer_out` / `post_layer_mix` / `comb_res_mix` also
     applies the preceding post block, which lets AITER fold it into the pre
     projection and saves a launch. Returns residual, post_mix, comb_mix,
-    layer_input, next_pre_mix; ``residual`` is the caller's own tensor when
-    no post is requested.
+    layer_input, next_pre_mix; `residual` is the caller's own tensor when
+    no post is requested. `fn_packed`, `fn` packed by
+    `rocm_aiter_ops.mega_mhc_pack_fn`, runs the fused ROCm seam as one
+    Mega-MHC launch; other paths ignore it.
     """
 
     # --8<-- [end:mhc_pre_delayed]
@@ -361,6 +403,7 @@ class MHCPreDelayedOp(CustomOp):
         sublayer_out: torch.Tensor | None = None,
         post_layer_mix: torch.Tensor | None = None,
         comb_res_mix: torch.Tensor | None = None,
+        fn_packed: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         residual = self._maybe_post(
             residual, sublayer_out, post_layer_mix, comb_res_mix
@@ -399,20 +442,20 @@ class MHCPreDelayedOp(CustomOp):
         sublayer_out: torch.Tensor | None = None,
         post_layer_mix: torch.Tensor | None = None,
         comb_res_mix: torch.Tensor | None = None,
+        fn_packed: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-        # aiter's fused delayed seam: post-mix, gate projection, and the
-        # collapse with the carried pre-mix and its RMSNorm. It always applies
-        # the norm and projects `residual` itself.
+        # The fused delayed seam: post-mix, gate projection, and the collapse
+        # with the carried pre-mix and its RMSNorm, in two Triton launches. It
+        # always applies the norm and projects `residual` itself.
         if (
-            HAS_AITER_MHC_FUSED_POST_PRE_DELAYED_RMS_NORM
+            HAS_MHC_FUSED_SEAM_NORM
             and x is None
-            and norm_weight is not None
-            and _aiter_mhc_supported(residual, norm_weight, supports_norm=True)
+            and mhc_kernels.mhc_fused_seam_supports(residual, norm_weight)
         ):
             residual_out = (
                 torch.empty_like(residual) if sublayer_out is not None else None
             )
-            rest = torch.ops.vllm.mhc_fused_post_pre_delayed_rms_norm_aiter(
+            rest = torch.ops.vllm.mhc_fused_seam_triton(
                 residual,
                 fn,
                 hc_scale,
@@ -430,6 +473,52 @@ class MHCPreDelayedOp(CustomOp):
                 norm_eps,
                 residual_out,
             )
+            _record_seam_branch("fused_seam")
+            return (residual if residual_out is None else residual_out), *rest
+        # aiter's fused delayed seam (gfx950): the same collapse driven by the
+        # aiter op, or by the mega kernel from packed fn weights when the model
+        # prepared them. Reached when the Triton seam above is disabled
+        # (VLLM_MHC_FUSED_SEAM=0) or does not cover the shape.
+        if (
+            HAS_AITER_MHC_FUSED_POST_PRE_DELAYED_RMS_NORM
+            and x is None
+            and norm_weight is not None
+            and _aiter_mhc_supported(residual, norm_weight, supports_norm=True)
+        ):
+            residual_out = (
+                torch.empty_like(residual) if sublayer_out is not None else None
+            )
+            if fn_packed is not None and norm_weight.dtype == torch.bfloat16:
+                from vllm._aiter_ops import rocm_aiter_ops
+
+                seam, weight = (
+                    rocm_aiter_ops.mhc_mega_post_pre_delayed_rms_norm,
+                    fn_packed,
+                )
+            else:
+                seam, weight = (
+                    torch.ops.vllm.mhc_fused_post_pre_delayed_rms_norm_aiter,
+                    fn,
+                )
+            rest = seam(
+                residual,
+                weight,
+                hc_scale,
+                hc_base,
+                rms_eps,
+                hc_pre_eps,
+                hc_sinkhorn_eps,
+                hc_post_mult_value,
+                sinkhorn_repeat,
+                pre_mix,
+                sublayer_out,
+                post_layer_mix,
+                comb_res_mix,
+                norm_weight,
+                norm_eps,
+                residual_out,
+            )
+            _record_seam_branch("aiter_fused_seam")
             return (residual if residual_out is None else residual_out), *rest
         # The unfused AITER delayed path drives mhc_pre_gemm_sqrsum against
         # `residual` and folds no RMSNorm, so it cannot serve the model-entry
@@ -476,12 +565,13 @@ class MHCPreDelayedOp(CustomOp):
                 comb_res_mix,
                 residual_out,
             )
+            _record_seam_branch("aiter_delayed")
             return (residual if residual_out is None else residual_out), *rest
         residual = self._maybe_post(
             residual, sublayer_out, post_layer_mix, comb_res_mix
         )
         if HAS_TILELANG_MHC:
-            return residual, *torch.ops.vllm.mhc_pre_delayed_tilelang(
+            out = torch.ops.vllm.mhc_pre_delayed_tilelang(
                 residual,
                 fn,
                 hc_scale,
@@ -496,7 +586,10 @@ class MHCPreDelayedOp(CustomOp):
                 norm_weight,
                 norm_eps,
             )
+            _record_seam_branch("tilelang")
+            return residual, *out
         # The post is already applied, so it must not be requested again.
+        _record_seam_branch("native")
         return self.forward_native(
             residual,
             fn,
@@ -531,6 +624,7 @@ class MHCPreDelayedOp(CustomOp):
         sublayer_out: torch.Tensor | None = None,
         post_layer_mix: torch.Tensor | None = None,
         comb_res_mix: torch.Tensor | None = None,
+        fn_packed: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         residual = self._maybe_post(
             residual, sublayer_out, post_layer_mix, comb_res_mix
@@ -779,6 +873,11 @@ class MHCFusedPostPreOp(CustomOp):
     def enabled(cls) -> bool:
         return True
 
+    def __init__(self) -> None:
+        super().__init__()
+        self._use_aiter = _has_aiter_mhc_fused()
+        self._aiter_supports_norm = _aiter_mhc_op_accepts_norm("mhc_fused_post_pre")
+
     def forward_cuda(
         self,
         x: torch.Tensor,
@@ -836,10 +935,10 @@ class MHCFusedPostPreOp(CustomOp):
         norm_weight: torch.Tensor | None = None,
         norm_eps: float = 0.0,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-        if HAS_AITER_MHC_FUSED and _aiter_mhc_supported(
+        if self._use_aiter and _aiter_mhc_supported(
             residual,
             norm_weight,
-            supports_norm=HAS_AITER_MHC_FUSED_NORM,
+            supports_norm=self._aiter_supports_norm,
         ):
             return torch.ops.vllm.mhc_fused_post_pre_aiter(
                 x,

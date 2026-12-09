@@ -1,0 +1,62 @@
+[1/2] STEP 1/12: FROM docker.io/vllm/vllm-openai-rocm@sha256:94e39a6e8237e21877efb70c8a33485557c051eac892cdee425483a7f5c0257f AS builder
+[1/2] STEP 2/12: ARG VLLM_VERSION=0.31.1rc0+SHA10PLACEHOLDER
+--> Using cache a30a4ce30f04c8518ef1c202ebcfc647640a65b9d5352c63139896bc7ff31ade
+--> a30a4ce30f04
+[1/2] STEP 3/12: ENV VLLM_VERSION_OVERRIDE=${VLLM_VERSION}
+--> Using cache af0340f68ba83cc0bf5226b67b7407caf5ed2ce1067c2ca8b6f34404a0222dca
+--> af0340f68ba8
+[1/2] STEP 4/12: ENV PYTORCH_ROCM_ARCH=gfx90a
+--> Using cache f2bfd8462963b676e480f508bf8d75e2f1c8f6c023b44d47c781563a0c674683
+--> f2bfd8462963
+[1/2] STEP 5/12: ARG MAX_JOBS=8
+--> Using cache 0124654e30a60ea8c28c0f2dbc0b72f6762d02408534a496012f1f6d67927655
+--> 0124654e30a6
+[1/2] STEP 6/12: ENV MAX_JOBS=${MAX_JOBS}
+--> Using cache 52b5dd58b8f0b94bfe2d9af00ef8b2f3ef9d2a7b8a7594bf2f283205943a1612
+--> 52b5dd58b8f0
+[1/2] STEP 7/12: ARG ROCM_TRITON_KERNELS_COMMIT=3ef5021860f07f76820cce2e4c8e92d5e834bf39
+--> Using cache 59172373510bc1201b3dd813e106f4cc9a69e11040ed83e74947211544713cf5
+--> 59172373510b
+[1/2] STEP 8/12: ENV TRITON_KERNELS_SRC_DIR=/opt/rocm-triton-kernels
+--> Using cache 956f75e8c904de120559b721262acb1565896f848b41d16c028923c02c69424b
+--> 956f75e8c904
+[1/2] STEP 9/12: RUN curl -fsSL --retry 3       "https://codeload.github.com/ROCm/triton/tar.gz/${ROCM_TRITON_KERNELS_COMMIT}"       -o /tmp/rocm-triton.tar.gz  && mkdir -p "${TRITON_KERNELS_SRC_DIR}"  && tar -xzf /tmp/rocm-triton.tar.gz -C "${TRITON_KERNELS_SRC_DIR}" --strip-components=4       "triton-${ROCM_TRITON_KERNELS_COMMIT}/python/triton_kernels/triton_kernels"  && test -f "${TRITON_KERNELS_SRC_DIR}/__init__.py"  && rm -f /tmp/rocm-triton.tar.gz
+--> Using cache 642758dd099c6ac01d2b43837777cfa6fce833e2f9dec1b926ee913060e341df
+--> 642758dd099c
+[1/2] STEP 10/12: COPY vllm/ /src/vllm/
+--> Using cache ead25436b2ebf09e4ece2fda090ac49ccbf08f186ccc690467475b8ba81f45e7
+--> ead25436b2eb
+[1/2] STEP 11/12: RUN test -f /src/vllm/vllm/compilation/passes/fusion/ar_norm_quant_fusion.py  && grep -q 'for gfx in \["gfx90a", "gfx94", "gfx95"\]' /src/vllm/vllm/platforms/rocm.py  && grep -q 'defined(__gfx942__) || defined(__gfx90a__)' /src/vllm/csrc/rocm/quickreduce/base.h  && grep -q '_ON_GFX90A = bool(_on_gfx90a())'       /src/vllm/vllm/v1/attention/ops/rocm_aiter_mla_sparse.py  && grep -q 'if not tokens:' /src/vllm/vllm/models/deepseek_v41/quant_config.py  && grep -q '"utils/numa_wrapper.sh",' /src/vllm/setup.py  && test -f /src/vllm/vllm/model_executor/layers/mhc.py  && test -f /src/vllm/vllm/model_executor/kernels/mhc/fused_seam.py  && test -f /src/vllm/vllm/models/deepseek_v41/amd/model.py  && test -d /src/vllm/vllm/models/qwen4_exp  && grep -q '"DeepseekV41ForCausalLM"' /src/vllm/vllm/model_executor/models/registry.py  && grep -q '"Qwen4MoeForConditionalGeneration"' /src/vllm/vllm/model_executor/models/registry.py  && echo "content gates OK (merge lineage: campaign seams + registrations present)"
+--> Using cache 4c2103f73e6edcab64476cd2b569e14c84f948ce2c4eba280872af943e9d02af
+--> 4c2103f73e6e
+[1/2] STEP 12/12: RUN mkdir -p /out/wheels && cd /src/vllm  && python3 setup.py bdist_wheel --dist-dir /out/wheels  && ls -la /out/wheels
+--> Using cache 9655fea7dccf3f6e1a3ecad91cfe71ccf6e71e599dcf166495a5a77f50c5598b
+--> 9655fea7dccf
+[2/2] STEP 1/7: FROM docker.io/vllm/vllm-openai-rocm@sha256:94e39a6e8237e21877efb70c8a33485557c051eac892cdee425483a7f5c0257f AS final
+[2/2] STEP 2/7: ARG VLLM_VERSION=0.31.1rc0+SHA10PLACEHOLDER
+--> Using cache a30a4ce30f04c8518ef1c202ebcfc647640a65b9d5352c63139896bc7ff31ade
+--> a30a4ce30f04
+[2/2] STEP 3/7: RUN apt-get update -qq  && apt-get install -y --no-install-recommends numactl  && apt-get clean  && rm -rf /var/lib/apt/lists/*  && command -v numactl
+--> Using cache 74c04a3ed14fce2c9009cb51cbc7fff8b951a15b2c939d9539c440de25107460
+--> 74c04a3ed14f
+[2/2] STEP 4/7: COPY --from=builder /out/wheels/ /tmp/wheels/
+--> Using cache 67b0876f138a6bb11db2272858d96d19cacc4e383a14eaa937d036f9328e2211
+--> 67b0876f138a
+[2/2] STEP 5/7: RUN python3 -m pip uninstall -y vllm  && python3 -m pip install --no-deps --no-cache-dir /tmp/wheels/*.whl  && rm -rf /tmp/wheels /root/.cache/pip
+--> Using cache 81988667e7208c074c3cca1e88bddf1968c144775caf796b4c0585f1f80b6f41
+--> 81988667e720
+[2/2] STEP 6/7: COPY verify_merged_identity.py /opt/overlay/verify_merged_identity.py
+time="2026-12-09T09:08:38+01:00" level=warning msg="SHELL is not supported for OCI image format, [/bin/bash -c] will be ignored. Must use `docker` format"
+--> 5aad9332f46e
+[2/2] STEP 7/7: RUN HIP_VISIBLE_DEVICES= ROCR_VISIBLE_DEVICES=       python3 /opt/overlay/verify_merged_identity.py "${VLLM_VERSION}"
+vllm version OK: 0.31.1rc0+3c66771cd6
+fused_seam import OK: /usr/local/lib/python3.12/dist-packages/vllm/model_executor/kernels/mhc/fused_seam.py
+layers/mhc.py present OK: /usr/local/lib/python3.12/dist-packages/vllm/model_executor/layers/mhc.py
+registrations OK: Qwen4ExpForCausalLM, DeepseekV41ForCausalLM, Qwen4ExpForConditionalGeneration, Qwen4MoeForConditionalGeneration, Qwen4ExpMTP
+numa_wrapper.sh packaged OK: /usr/local/lib/python3.12/dist-packages/vllm/utils/numa_wrapper.sh
+device probe: get_device_properties stubbed to gfx90a for the GPU-less import
+[2/2] COMMIT vllm-gfx90a:merged-3c66771cd6-wheel
+time="2026-12-09T09:08:44+01:00" level=warning msg="SHELL is not supported for OCI image format, [/bin/bash -c] will be ignored. Must use `docker` format"
+--> d1bd3119b0ba
+Successfully tagged localhost/vllm-gfx90a:merged-3c66771cd6-wheel
+d1bd3119b0ba388278d9c354bfc306c49fcf4904c068da03dbec021949c73e63

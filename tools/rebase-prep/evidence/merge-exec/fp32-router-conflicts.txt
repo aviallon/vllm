@@ -1,0 +1,186 @@
+<<<<<<< HEAD
+"""Low-token FP32 router GEMM for gfx950 and gfx90a.
+
+The FP32 in the name is the ACCUMULATION AND OUTPUT domain, not the weight's: the
+weight may be bf16 or fp32, and a bf16 weight is widened to fp32 in the kernel, on
+the tile it loads (``tl.load(...).to(tl.float32)``). Widening per tile rather than
+once at load time is what keeps the router weight from being duplicated: an fp32
+copy of the (5120, 384) gate costs 7.5 MiB per layer per rank, 300 MiB per rank over
+40 layers, which is activation headroom the prefill cannot spare.
+
+bf16 is exact in fp32 (same exponent field), so widening changes no logit bit; a
+bf16 weight and its fp32 copy give bit-identical products here. fp16 would not: its
+denormal floor (~6e-8) and its 65 504 ceiling would round logits that separate
+experts at 1e-4.
+=======
+"""Router GEMM with FP32 output on ROCm.
+
+gfx950: low-token native kernel (FP32 or BF16 weights).
+gfx1250: aiter tuned GEMM for BF16 weights at any token count.
+>>>>>>> upstream/main
+<<<<<<< HEAD
+from vllm.triton_utils import tl, triton
+
+_MAX_TOKENS = 32
+ROCM_FP32_ROUTER_GEMM_SUPPORTED_SHAPES = frozenset(
+    {
+        (3072, 256),
+        (4096, 8),
+        (4096, 192),
+        (5120, 384),
+        (6144, 128),
+        (6144, 256),
+    }
+)
+=======
+from vllm.platforms.rocm import get_cdna_version
+from vllm.triton_utils import tl, triton
+
+_MAX_TOKENS = 32
+# From this many multiply-adds on, F.linear wins on MI355.
+_MAX_MACS = 1 << 27
+# Above this num_tokens * num_experts, hipBLASLt wins for BF16 weights.
+_MAX_BF16_TOKEN_EXPERTS = 8192
+>>>>>>> upstream/main
+<<<<<<< HEAD
+        hidden_states = tl.load(
+            hidden_states_ptr + offsets_m[:, None] * K + offsets_k_block[None, :],
+            mask=offsets_m[:, None] < M,
+            other=0.0,
+        ).to(tl.float32)
+        # Widened here, per tile, so the layer never has to hold an fp32 copy of
+        # the weight. A no-op when the weight already is fp32.
+        router_weight = tl.load(
+            router_weight_ptr + pid_n * K + offsets_k_block
+        ).to(tl.float32)
+=======
+        if EVEN_K:
+            hidden_states = tl.load(
+                hidden_states_ptr + offsets_m[:, None] * K + offsets_k_block[None, :],
+                mask=offsets_m[:, None] < M,
+                other=0.0,
+            ).to(tl.float32)
+            router_weight = tl.load(router_weight_ptr + pid_n * K + offsets_k_block).to(
+                tl.float32
+            )
+        else:
+            k_mask = offsets_k_block < K
+            hidden_states = tl.load(
+                hidden_states_ptr + offsets_m[:, None] * K + offsets_k_block[None, :],
+                mask=(offsets_m[:, None] < M) & k_mask[None, :],
+                other=0.0,
+            ).to(tl.float32)
+            router_weight = tl.load(
+                router_weight_ptr + pid_n * K + offsets_k_block,
+                mask=k_mask,
+                other=0.0,
+            ).to(tl.float32)
+>>>>>>> upstream/main
+<<<<<<< HEAD
+    block_m, block_k, num_warps = _pick_launch_config(
+        hidden_size, num_experts, num_tokens
+    )
+    # The kernel's weight load is unmasked, so a BLOCK_K that does not divide K
+    # reads past the row. 5120 is not a multiple of 2048, which is exactly the
+    # case that made this check necessary.
+    if hidden_size % block_k:
+        raise ValueError(
+            f"BLOCK_K={block_k} does not tile K={hidden_size} exactly "
+            f"for shape ({hidden_size}, {num_experts})"
+        )
+    return block_m, block_k, num_warps
+
+
+def _pick_launch_config(
+    hidden_size: int,
+    num_experts: int,
+    num_tokens: int,
+) -> tuple[int, int, int]:
+    if (hidden_size, num_experts) == (4096, 8):
+        return 1, 1024, 4
+
+    if (hidden_size, num_experts) == (5120, 384):
+        # One m-block covers a whole decode step, so each program reads its
+        # weight row once: the traffic stays flat from M=1 to M=8 instead of
+        # paying cdiv(M, BLOCK_M) passes over the weight.
+        return 8, 1024, 8
+
+=======
+    """Return (BLOCK_M, BLOCK_K, num_warps), swept on MI355 for M<=32.
+
+    One program computes BLOCK_M tokens for one expert, so narrow routers keep
+    BLOCK_M=1 to fill the GPU and wide routers grow BLOCK_M to reuse weights.
+    """
+    if bf16_weight:
+        return (1 if num_tokens <= 4 else 2), 1024, 2
+    if num_experts < 64:
+        return 1, 1024, 4
+    wide = num_experts > 256
+    if num_tokens <= 2:
+        return 1, 512, 2
+>>>>>>> upstream/main
+<<<<<<< HEAD
+    """Return whether the tensors match the tuned gfx90a/gfx950 fast path."""
+=======
+    """Return whether the tensors can use the gfx950 / gfx1250 fast path."""
+>>>>>>> upstream/main
+<<<<<<< HEAD
+    if not platform_supported():
+        raise RuntimeError("rocm_fp32_router_gemm requires ROCm gfx90a or gfx950")
+=======
+    if not current_platform.is_rocm() or not (get_cdna_version() >= 4):
+        raise RuntimeError("rocm_fp32_router_gemm requires ROCm gfx950 or gfx1250")
+    if get_cdna_version() >= 5:
+        # gfx1250 runs aiter tgemm, so it needs aiter; without it the caller
+        # falls back to torch.mm.
+        from vllm._aiter_ops import is_aiter_found_and_supported
+
+        if not is_aiter_found_and_supported():
+            raise RuntimeError("the gfx1250 router GEMM needs aiter")
+>>>>>>> upstream/main
+<<<<<<< HEAD
+    # bf16 is the checkpoint dtype of this router; fp32 is what gfx950's tier 2 and
+    # the bf16x3 path hand over. Both are accepted because the kernel widens the
+    # tile it loads either way.
+    if router_weight.dtype not in (torch.bfloat16, torch.float32):
+        raise ValueError("router_weight must have dtype bfloat16 or float32")
+=======
+    if router_weight.dtype not in (torch.float32, torch.bfloat16):
+        raise ValueError("router_weight must have dtype float32 or bfloat16")
+>>>>>>> upstream/main
+<<<<<<< HEAD
+    shape = (hidden_states.shape[1], router_weight.shape[0])
+    if (
+        shape not in ROCM_FP32_ROUTER_GEMM_SUPPORTED_SHAPES
+        or router_weight.shape[1] != shape[0]
+    ):
+        raise ValueError(
+            "supported (hidden_size, num_experts) shape pairs are "
+            + ", ".join(
+                f"({hidden_size}, {num_experts})"
+                for hidden_size, num_experts in sorted(
+                    ROCM_FP32_ROUTER_GEMM_SUPPORTED_SHAPES
+                )
+            )
+        )
+=======
+    if router_weight.shape[1] != hidden_states.shape[1]:
+        raise ValueError("router_weight and hidden_states hidden sizes differ")
+    if get_cdna_version() >= 5:
+        # aiter tgemm has no token limit; its Gluon a16w16 path needs BF16.
+        if (
+            hidden_states.dtype != torch.bfloat16
+            or router_weight.dtype != torch.bfloat16
+        ):
+            raise ValueError("gfx1250 router GEMM needs BF16 inputs and weights")
+        return
+>>>>>>> upstream/main
+<<<<<<< HEAD
+    """Compute ``hidden_states @ router_weight.T`` with FP32 accumulation.
+
+    ``router_weight`` may be bf16 (used as-is, widened to fp32 in the kernel) or
+    fp32. The output is always fp32, whatever the input dtypes.
+    """
+=======
+    """Compute `hidden_states @ router_weight.T` with FP32 accumulation."""
+>>>>>>> upstream/main

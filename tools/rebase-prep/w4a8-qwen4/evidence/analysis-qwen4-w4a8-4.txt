@@ -1,0 +1,23 @@
+rank0: layers=40 experts=Gfx90aW4A8Int8Experts backend=W4A8Int8MoeBackend.GFX90A_HIP w1_scale=torch.float32/[256, 512, 16] w2_scale=torch.float32/[256, 2048, 2]
+rank1: layers=40 experts=Gfx90aW4A8Int8Experts backend=W4A8Int8MoeBackend.GFX90A_HIP w1_scale=torch.float32/[256, 512, 16] w2_scale=torch.float32/[256, 2048, 2]
+PASS landmine/w1_scale/rank0/e0 max_rel_diff=0.0
+PASS landmine/w1_scale/rank0/e17 max_rel_diff=0.0
+PASS landmine/w1_scale/rank1/e0 max_rel_diff=0.0
+PASS landmine/w1_scale/rank1/e17 max_rel_diff=0.0
+PASS landmine/w2_scale/rank0/e0 max_rel_diff=0.0
+PASS landmine/w2_scale/rank0/e17 max_rel_diff=0.0
+PASS landmine/w2_scale/rank1/e0 max_rel_diff=0.0
+PASS landmine/w2_scale/rank1/e17 max_rel_diff=0.0
+PASS negative_control/other_rank_groups_w2/rank0/e0 (value=True)
+PASS negative_control/other_rank_groups_w2/rank0/e17 (value=True)
+PASS negative_control/other_rank_groups_w2/rank1/e0 (value=True)
+PASS negative_control/other_rank_groups_w2/rank1/e17 (value=True)
+PASS negative_control/unpermuted_w1/rank0/e0 (value=True)
+PASS negative_control/unpermuted_w1/rank0/e17 (value=True)
+PASS negative_control/unpermuted_w1/rank1/e0 (value=True)
+PASS negative_control/unpermuted_w1/rank1/e17 (value=True)
+PASS packed/w13_bytes/rank0/e0 max_rel_diff=None
+PASS packed/w13_bytes/rank1/e0 max_rel_diff=None
+PASS packed/w2_bytes/rank0/e0 max_rel_diff=None
+PASS packed/w2_bytes/rank1/e0 max_rel_diff=None
+ANALYSIS_OK

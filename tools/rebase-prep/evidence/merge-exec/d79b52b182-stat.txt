@@ -1,0 +1,246 @@
+d79b52b18219ecbaba780f72ae0a4aa0546ac00f (7cd51520d1) Misha Goin (GitHub) E - il y a 8 semaines  
+    [Misc] Consolidate csrc shared headers and prune dead code (#60721)
+
+ .buildkite/test-amd.yaml                           |   46 +-
+ .buildkite/test_areas/distributed.yaml             |    4 +-
+ .buildkite/test_areas/kernels.yaml                 |   35 +-
+ .buildkite/test_areas/lm_eval.yaml                 |    8 +-
+ .buildkite/test_areas/models_basic.yaml            |    2 +-
+ .gitignore                                         |    3 -
+ .pre-commit-config.yaml                            |    2 +-
+ CMakeLists.txt                                     |  235 ++--
+ cmake/cpu_extension.cmake                          |    6 +-
+ cmake/hipify.py                                    |    2 +-
+ csrc/{libtorch_stable => }/activation_kernels.cu   |    2 +-
+ csrc/{libtorch_stable => }/async_util.cuh          |    0
+ .../dcp_utils/dcp_direct_a2a_lse_reduce.cu         |    0
+ .../attention/dcp_utils/dcp_direct_common.cuh      |    0
+ .../attention/dcp_utils/dcp_direct_kv_gather.cu    |    0
+ .../attention/dcp_utils/dcp_direct_q_gather.cu     |    0
+ .../attention/merge_attn_states.cu                 |    5 +-
+ .../mla/cutlass_sm100_mla/device/sm100_mla.hpp     |    0
+ .../kernel/sm100_fmha_mla_reduction.hpp            |    0
+ .../kernel/sm100_fmha_mla_tma_warpspecialized.hpp  |    0
+ .../kernel/sm100_mla_tile_scheduler.hpp            |    0
+ .../attention/mla/sm100_cutlass_mla_kernel.cu      |    2 +-
+ csrc/cache.h                                       |   93 --
+ csrc/{libtorch_stable => }/cache_kernels.cu        |   22 +-
+ csrc/{libtorch_stable => }/cache_kernels_fused.cu  |    8 +-
+ csrc/{libtorch_stable => }/concat_mla_q.cuh        |    0
+ csrc/{libtorch_stable => }/cooperative_topk.cu     |    0
+ csrc/{libtorch_stable => }/cooperative_topk.cuh    |    0
+ csrc/core/batch_invariant.hpp                      |   18 -
+ csrc/{ => core}/cuda_compat.h                      |    6 -
+ csrc/core/exception.hpp                            |    3 -
+ csrc/core/registration.h                           |    5 -
+ .../core/math.hpp => core/utils.hpp}               |   16 +-
+ .../vec_dtypes}/dtype_bfloat16.cuh                 |    2 +-
+ .../vec_dtypes}/dtype_float16.cuh                  |    2 +-
+ .../vec_dtypes}/dtype_float32.cuh                  |    2 +-
+ csrc/{attention => core/vec_dtypes}/dtype_fp8.cuh  |    7 +-
+ .../vec_dtypes/dtype_generic.cuh}                  |    0
+ .../vec_dtypes/vec_dtypes.h}                       |    2 +-
+ csrc/cpu/cpu_attn_impl.hpp                         |    2 +-
+ csrc/{moe => cpu}/dynamic_4bit_int_moe_cpu.cpp     |    0
+ csrc/cpu/ops.h                                     |   46 +
+ csrc/cpu/torch_bindings.cpp                        |    2 +-
+ csrc/{libtorch_stable => }/cub_helpers.h           |    0
+ csrc/cuda_utils.h                                  |   25 +-
+ csrc/{libtorch_stable => }/cuda_utils_kernels.cu   |    0
+ csrc/{libtorch_stable => }/cuda_vec_utils.cuh      |    0
+ csrc/{libtorch_stable => }/cuda_view.cu            |    0
+ .../custom_all_gather_reduce_scatter.cu            |    0
+ .../custom_all_gather_reduce_scatter_ops.cpp       |    0
+ csrc/{libtorch_stable => }/custom_all_reduce.cu    |    0
+ csrc/custom_collective_common.cuh                  |   31 -
+ .../cutlass_extensions/common.hpp                  |   25 +-
+ .../epilogue/broadcast_load_epilogue_c2x.hpp       |    0
+ .../epilogue/scaled_mm_epilogues_c2x.hpp           |    0
+ .../epilogue/scaled_mm_epilogues_c3x.hpp           |   40 +-
+ .../cutlass_extensions/torch_utils.hpp             |   47 +-
+ .../cutlass_extensions/vllm_collective_builder.cuh |    0
+ .../cutlass_extensions/vllm_numeric_conversion.cuh |    6 +-
+ csrc/cutlass_extensions/vllm_type_utils.cuh        |    2 +-
+ csrc/dispatch_utils.h                              |  288 ++---
+ csrc/{libtorch_stable => }/dsv3_fused_a_gemm.cu    |    2 +-
+ csrc/{libtorch_stable => }/fp32_router_gemm.cu     |    0
+ .../fp32_router_gemm_entry.cu                      |    2 +-
+ ...used_deepseek_v4_qnorm_rope_kv_insert_kernel.cu |    2 +-
+ ...fused_kimi_k3_mla_key_concat_kv_cache_kernel.cu |    8 +-
+ ...used_minimax_m3_qknorm_rope_kv_insert_kernel.cu |    8 +-
+ .../fused_qknorm_rope_kernel.cu                    |    2 +-
+ .../gdn/fused_gdn_decode_kernel.cu                 |    2 +-
+ csrc/{libtorch_stable => }/hisparse_kernels.cu     |    1 -
+ .../kimi_k3/attn_res_kernel.cu                     |    0
+ .../kimi_k3/fused_kda_chunk_kernel_rocm.cu         |    0
+ .../kimi_k3/fused_kda_decode_kernel.cu             |    2 +-
+ .../kimi_k3/fused_kda_decode_kernel_rocm.cu        |    0
+ csrc/{libtorch_stable => }/launch_bounds_utils.h   |    0
+ csrc/{libtorch_stable => }/layernorm_kernels.cu    |    2 +-
+ .../layernorm_quant_kernels.cu                     |    4 +-
+ csrc/libtorch_stable/attention/attention_utils.cuh |   57 -
+ csrc/libtorch_stable/cutlass_extensions/common.cpp |   11 -
+ csrc/libtorch_stable/dispatch_utils.h              |  188 ---
+ csrc/libtorch_stable/mamba/static_switch.h         |   28 -
+ .../moe/marlin_moe_wna16/generate_kernels.py       |  315 ------
+ csrc/libtorch_stable/ops.h                         |  822 --------------
+ .../w8a8/int8/per_token_group_quant.cu             |   12 -
+ .../quantization/w8a8/per_token_group_quant_8bit.h |   20 -
+ csrc/libtorch_stable/torch_bindings.cpp            | 1171 -------------------
+ csrc/libtorch_stable/torch_utils.h                 |   88 --
+ csrc/{libtorch_stable => }/mamba/selective_scan.h  |    0
+ .../mamba/selective_scan_fwd.cu                    |    8 +-
+ .../minimax_reduce_rms_kernel.cu                   |    2 +-
+ .../minimax_reduce_rms_kernel.h                    |    0
+ .../moe/grouped_topk_kernels.cu                    |    2 +-
+ .../moe/marlin_moe_wna16/.gitignore                |    1 -
+ .../moe/marlin_moe_wna16/kernel.h                  |    4 +-
+ .../moe/marlin_moe_wna16/marlin_template.h         |    8 +-
+ .../moe/marlin_moe_wna16/ops.cu                    |    2 +-
+ csrc/{libtorch_stable => }/moe/moeTopKFuncs.cuh    |    0
+ .../moe/moe_align_sum_kernels.cu                   |   10 +-
+ csrc/{libtorch_stable => }/moe/moe_ops.h           |    0
+ .../moe/moe_permute_unpermute_op.cu                |    4 +-
+ csrc/{libtorch_stable => }/moe/moe_wna16.cu        |    2 +-
+ csrc/{libtorch_stable => }/moe/moe_wna16_utils.h   |    0
+ .../moe/permute_unpermute_kernels/dispatch.h       |    0
+ .../moe_permute_unpermute_kernel.cu                |    2 +-
+ .../moe_permute_unpermute_kernel.h                 |    2 +-
+ .../moe_permute_unpermute_kernel.inl               |    0
+ .../moe/topk_softmax_kernels.cu                    |    4 +-
+ .../moe/topk_softplus_sqrt_kernels.cu              |    4 +-
+ csrc/{libtorch_stable => }/moe/torch_bindings.cpp  |    0
+ .../ngram_embedding_kernels.cu                     |    0
+ csrc/{libtorch_stable => }/nvfp4_ds_mla_cache.h    |    0
+ .../nvfp4_ds_mla_cache_kernels.cu                  |    0
+ .../nvfp4_kv_cache_kernels.cu                      |    6 +-
+ csrc/ops.h                                         |  850 +++++++++++++-
+ csrc/{libtorch_stable => }/persistent_topk.cuh     |    0
+ csrc/{libtorch_stable => }/pos_encoding_kernels.cu |    2 +-
+ .../quantization/activation_kernels.cu             |    8 +-
+ .../quantization/awq/dequantize.cuh                |    0
+ .../quantization/awq/gemm_kernels.cu               |    4 +-
+ .../quantization/cutlass_w4a8/get_group_starts.cuh |    2 +-
+ .../cutlass_w4a8/w4a8_grouped_mm_entry.cu          |    8 +-
+ .../quantization/cutlass_w4a8/w4a8_mm_entry.cu     |    8 +-
+ .../quantization/cutlass_w4a8/w4a8_utils.cu        |    0
+ .../quantization/cutlass_w4a8/w4a8_utils.cuh       |    0
+ .../fp4/activation_nvfp4_quant_fusion_kernels.cu   |    6 +-
+ .../quantization/fp4/mxfp4_blockwise_moe_kernel.cu |    4 +-
+ .../quantization/fp4/mxfp4_experts_quant.cu        |    8 +-
+ .../quantization/fp4/nvfp4_blockwise_moe_kernel.cu |    4 +-
+ .../quantization/fp4/nvfp4_experts_quant.cu        |    6 +-
+ .../quantization/fp4/nvfp4_quant_entry.cu          |    4 +-
+ .../quantization/fp4/nvfp4_quant_kernels.cu        |    6 +-
+ .../quantization/fp4/nvfp4_scaled_mm_entry.cu      |    4 +-
+ .../quantization/fp4/nvfp4_scaled_mm_kernels.cu    |    7 +-
+ .../fp4/nvfp4_scaled_mm_sm120_kernels.cu           |    7 +-
+ .../quantization/fp4/nvfp4_utils.cuh               |    0
+ .../fused_layernorm_dynamic_per_token_quant.cu     |    2 +-
+ .../fused_kernels/fused_silu_mul_block_quant.cu    |    0
+ .../quantization/fused_kernels/layernorm_utils.cuh |    4 +-
+ .../fused_kernels/quant_conversions.cuh            |    4 +-
+ .../quantization/gptq/compat.cuh                   |    0
+ .../quantization/gptq/matrix_view.cuh              |    0
+ .../quantization/gptq/q_gemm.cu                    |    0
+ .../quantization/gptq/qdq_2.cuh                    |    0
+ .../quantization/gptq/qdq_3.cuh                    |    0
+ .../quantization/gptq/qdq_4.cuh                    |    0
+ .../quantization/gptq/qdq_8.cuh                    |    0
+ .../quantization/gptq/qdq_util.cuh                 |    0
+ .../hadamard/hadacore/hadamard_transform_cuda.cu   |    4 +-
+ .../quantization/machete/Readme.md                 |    0
+ .../quantization/machete/generate.py               |    3 +-
+ .../machete/machete_collective_builder.cuh         |    2 +-
+ .../machete/machete_interleaving_utils.cuh         |    0
+ .../quantization/machete/machete_mainloop.cuh      |    5 +-
+ .../quantization/machete/machete_mm_kernel.cuh     |    6 +-
+ .../quantization/machete/machete_mm_launcher.cuh   |    4 +-
+ .../machete/machete_prepack_kernel.cuh             |    2 +-
+ .../machete/machete_prepack_launcher.cuh           |    4 +-
+ .../machete/machete_prepacked_layout.cuh           |    0
+ .../quantization/machete/machete_pytorch.cu        |    0
+ .../quantization/marlin/.gitignore                 |    1 -
+ .../quantization/marlin/awq_marlin_repack.cu       |    2 +-
+ .../quantization/marlin/dequant.h                  |    0
+ .../quantization/marlin/generate_kernels.py        |   11 +-
+ .../quantization/marlin/gptq_marlin_repack.cu      |    2 +-
+ .../quantization/marlin/kernel.h                   |    0
+ .../quantization/marlin/marlin.cu                  |    2 +-
+ .../quantization/marlin/marlin.cuh                 |    0
+ .../quantization/marlin/marlin_dtypes.cuh          |    0
+ .../marlin/marlin_int4_fp8_preprocess.cu           |    2 +-
+ .../quantization/marlin/marlin_mma.h               |    0
+ .../quantization/marlin/marlin_template.h          |    0
+ .../quantization/vectorization.cuh                 |    0
+ .../quantization/vectorization_utils.cuh           |    0
+ .../w8a8/cutlass/c3x/cutlass_gemm_caller.cuh       |    6 +-
+ .../quantization/w8a8/cutlass/c3x/scaled_mm.cuh    |    4 +-
+ .../w8a8/cutlass/c3x/scaled_mm_azp_sm90_int8.cu    |    2 +-
+ .../cutlass/c3x/scaled_mm_blockwise_sm100_fp8.cu   |    2 +-
+ .../c3x/scaled_mm_blockwise_sm100_fp8_dispatch.cuh |    6 +-
+ .../cutlass/c3x/scaled_mm_blockwise_sm120_fp8.cu   |    2 +-
+ .../c3x/scaled_mm_blockwise_sm120_fp8_dispatch.cuh |    1 -
+ .../cutlass/c3x/scaled_mm_blockwise_sm90_fp8.cu    |    2 +-
+ .../c3x/scaled_mm_blockwise_sm90_fp8_dispatch.cuh  |    0
+ .../w8a8/cutlass/c3x/scaled_mm_helper.hpp          |   18 +-
+ .../w8a8/cutlass/c3x/scaled_mm_kernels.hpp         |    0
+ .../w8a8/cutlass/c3x/scaled_mm_sm100_fp8.cu        |    2 +-
+ .../cutlass/c3x/scaled_mm_sm100_fp8_dispatch.cuh   |    2 +-
+ .../w8a8/cutlass/c3x/scaled_mm_sm120_fp8.cu        |    4 +-
+ .../cutlass/c3x/scaled_mm_sm120_fp8_dispatch.cuh   |    0
+ .../w8a8/cutlass/c3x/scaled_mm_sm90_fp8.cu         |    2 +-
+ .../cutlass/c3x/scaled_mm_sm90_fp8_dispatch.cuh    |    2 +-
+ .../w8a8/cutlass/c3x/scaled_mm_sm90_int8.cu        |    2 +-
+ .../cutlass/c3x/scaled_mm_sm90_int8_dispatch.cuh   |    0
+ .../w8a8/cutlass/moe/get_group_starts.cuh          |    2 +-
+ .../w8a8/cutlass/moe/grouped_mm_c3x.cuh            |    6 +-
+ .../w8a8/cutlass/moe/grouped_mm_c3x_sm100.cu       |    2 +-
+ .../w8a8/cutlass/moe/grouped_mm_c3x_sm90.cu        |    2 +-
+ .../quantization/w8a8/cutlass/moe/moe_data.cu      |    4 +-
+ .../quantization/w8a8/cutlass/scaled_mm_c2x.cu     |    4 +-
+ .../quantization/w8a8/cutlass/scaled_mm_c2x.cuh    |    6 +-
+ .../w8a8/cutlass/scaled_mm_c2x_sm75_dispatch.cuh   |    0
+ .../w8a8/cutlass/scaled_mm_c2x_sm80_dispatch.cuh   |    0
+ .../cutlass/scaled_mm_c2x_sm89_fp8_dispatch.cuh    |    0
+ .../cutlass/scaled_mm_c2x_sm89_int8_dispatch.cuh   |    0
+ .../w8a8/cutlass/scaled_mm_c3x_sm100.cu            |    0
+ .../w8a8/cutlass/scaled_mm_c3x_sm120.cu            |    0
+ .../w8a8/cutlass/scaled_mm_c3x_sm90.cu             |    0
+ .../quantization/w8a8/cutlass/scaled_mm_entry.cu   |    4 +-
+ csrc/quantization/w8a8/fp8/amd/quant_utils.cuh     |    2 +-
+ .../quantization/w8a8/fp8/common.cu                |    4 +-
+ csrc/quantization/w8a8/fp8/common.cuh              |   16 +-
+ csrc/quantization/w8a8/fp8/nvidia/quant_utils.cuh  |    4 +-
+ .../quantization/w8a8/fp8/per_token_group_quant.cu |   31 +-
+ .../quantization/w8a8/int8/scaled_quant.cu         |    0
+ csrc/rocm/attention.cu                             |    6 +-
+ csrc/rocm/dispatch_utils.h                         |   24 +
+ csrc/rocm/q_gemm_rdna3.cu                          |    3 +-
+ csrc/{ => rocm}/quickreduce/base.h                 |    0
+ csrc/{ => rocm/quickreduce}/custom_quickreduce.cu  |    2 +-
+ csrc/{ => rocm}/quickreduce/quick_reduce.h         |    0
+ csrc/{ => rocm}/quickreduce/quick_reduce_impl.cuh  |    0
+ csrc/rocm/quickreduce/torch_bindings.cpp           |   51 +
+ csrc/rocm/skinny_gemms.cu                          |    4 +-
+ csrc/rocm/skinny_gemms_int4.cu                     |    3 +-
+ csrc/{libtorch_stable => }/sampled_topk.cuh        |    0
+ csrc/{libtorch_stable => }/sampler.cu              |    2 +-
+ csrc/{libtorch_stable => }/topk.cu                 |    0
+ csrc/{libtorch_stable => }/topk_histogram_4096.cuh |    0
+ csrc/torch_bindings.cpp                            | 1192 +++++++++++++++++++-
+ csrc/torch_utils.h                                 |   99 +-
+ csrc/{libtorch_stable => }/type_convert.cuh        |    0
+ .../vocab_parallel_embedding_kernels.cu            |    0
+ docs/design/fusions.md                             |    4 +-
+ tests/kernels/test_bf16_skinny_gemm.py             |    5 +-
+ tools/ci/kernel_symbol_map.py                      |    6 +-
+ .../device_communicators/quick_all_reduce.py       |    2 +-
+ .../kernels/linear/scaled_mm/cutlass.py            |    3 +-
+ vllm/models/common/ops/fused_qk_rmsnorm.py         |    3 +-
+ vllm/models/kimi_k3/amd/ops/kda_chunk.py           |    2 +-
+ vllm/models/kimi_k3/amd/ops/kda_decode.py          |    2 +-
+ .../nvidia/ops/fused_mla_key_concat_kv_cache.py    |    2 +-
+ vllm/v1/attention/backends/mla/flashmla_sparse.py  |    2 +-
+ vllm/v1/hisparse/runtime.py                        |    2 +-
+ 242 files changed, 2783 insertions(+), 3638 deletions(-)

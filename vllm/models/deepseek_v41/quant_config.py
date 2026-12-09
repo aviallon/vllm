@@ -4,29 +4,162 @@
 
 from __future__ import annotations
 
+import fnmatch
+import functools
 from typing import TYPE_CHECKING, cast
 
+import regex as re
+
+import vllm.envs as envs
 from vllm.config import get_current_vllm_config
 from vllm.config.quantization import QuantSpec
+from vllm.logger import init_logger
 from vllm.model_executor.layers.fused_moe import (
+    FusedMoEConfig,
     RoutedExperts,
     UnquantizedFusedMoEMethod,
+)
+from vllm.model_executor.layers.fused_moe.oracle.mxfp4 import (
+    resolve_default_moe_activation_key,
 )
 from vllm.model_executor.layers.linear import LinearBase, UnquantizedLinearMethod
 from vllm.model_executor.layers.quantization import QuantizationMethods
 from vllm.model_executor.layers.quantization.fp8 import Fp8Config
 from vllm.model_executor.layers.quantization.mxfp4 import Mxfp4MoEMethod
+from vllm.model_executor.layers.quantization.mxfp4_int4_requant import (
+    build_mxfp4_int4_requant_moe_method,
+    requested_int4_requant_group,
+)
 from vllm.model_executor.layers.quantization.utils.quant_utils import (
     is_layer_skipped,
     kMxfp8Dynamic,
     kMxfp8Static,
 )
+from vllm.platforms import current_platform
 
 _DEEPSEEK_V4_EXPERT_DTYPES = ("fp4", "fp8")
+_EXPERTS_LAYER_RE = re.compile(r"(?:^|\.)layers\.(\d+)\.ffn\.experts$")
 
 if TYPE_CHECKING:
     from vllm.model_executor.layers.quantization.modelopt import (
+        ModelOptLinearMethod,
         ModelOptNvFp4Config,
+    )
+
+# The dense linears the decode profile puts in the hot loop, with the pattern
+# that selects each one. Every one of them is served from FP8/MXFP8 checkpoint
+# weights that gfx90a has no unit for; INT8 it does
+# (`v_mfma_i32_16x16x16i8`), and the GEMM is bound by the bytes it reads.
+#
+# This table is the whole of the MXFP8 compute path on gfx90a: a layer left out
+# of it keeps the checkpoint method (`ModelOptLinearMethod` ->
+# `EmulationMxfp8LinearKernel`), which dequantizes its weight to bf16 at load, so
+# the step reads twice the checkpoint's bytes for a GEMM with no fp8 unit to run
+# on. The requant buys back that emulation, not a smaller format: per-channel
+# INT8 with a bf16 scale is 8.125 bits/param against the checkpoint's 8.00.
+#
+# The patterns stay anchored on `self_attn.` (and on `shared_experts.`) so that
+# each names exactly one layer: the indexer owns its own `wq_b`
+# (`<...>.self_attn.indexer.wq_b`), which is a separate entry below rather than a
+# looser `wq_b` pattern.
+#
+# Deliberately absent: `engram.wkv`. It is the one remaining MXFP8 GEMM whose
+# *activation* is also MXFP8 (built by the gather, `EngramBatch.wkv_input`), so
+# taking it would mean changing the gather's output format, not adding a pattern.
+# It is excluded by decision, not by impossibility.
+_DENSE_INT8_PATTERNS: dict[str, str] = {
+    "wo_a": r"(?:^|\.)self_attn\.wo_a$",
+    "wo_b": r"(?:^|\.)self_attn\.wo_b$",
+    "wq_b": r"(?:^|\.)self_attn\.wq_b$",
+    "fused_wqa_wkv": r"(?:^|\.)self_attn\.fused_wqa_wkv$",
+    "indexer_wq_b": r"(?:^|\.)self_attn\.indexer\.wq_b$",
+    "shared_up": r"(?:^|\.)shared_experts\.gate_up_proj$",
+    "shared_down": r"(?:^|\.)shared_experts\.down_proj$",
+}
+_DENSE_INT8_OFF = frozenset(("0", "off", "none", "false"))
+_DENSE_INT8_ALL = frozenset(("1", "on", "true", "all"))
+
+logger = init_logger(__name__)
+
+
+def dense_int8_kind(prefix: str) -> str | None:
+    """The requantized dense linear this layer name is, or None."""
+    for kind, pattern in _DENSE_INT8_PATTERNS.items():
+        if re.search(pattern, prefix):
+            return kind
+    return None
+
+
+def dense_int8_selected(prefix: str) -> bool:
+    """Whether the operator's switch selects this layer for the INT8 requant."""
+    kind = dense_int8_kind(prefix)
+    return kind is not None and kind in requested_dense_int8_kinds()
+
+
+@functools.cache
+def requested_dense_int8_kinds() -> frozenset[str]:
+    """Which dense linears `VLLM_DSV41_INT8_DENSE` selects.
+
+    **INT8 is the compiled default: nothing requested selects every pattern.**
+    Defaulting the environment variable to `all` instead would leave the served
+    path dependent on a value someone else sets, so an image whose chart omits
+    it would silently run the emulation again. The empty string therefore means
+    "no preference" here, and `none` (or `0`/`off`/`false`) is the explicit
+    opt-out.
+
+    What the variable is for is the A/B: it deliberately lives in the
+    environment rather than in the flags, so the two arms run the same image and
+    differ by this variable alone. Unknown values raise, because a typo that
+    silently serves the checkpoint path would read as "the requant changed
+    nothing".
+    """
+    raw = envs.VLLM_DSV41_INT8_DENSE
+    tokens = {token.strip().lower() for token in raw.split(",") if token.strip()}
+    if not tokens:
+        return frozenset(_DENSE_INT8_PATTERNS)
+    if tokens <= _DENSE_INT8_OFF:
+        return frozenset()
+    if tokens & _DENSE_INT8_ALL:
+        if len(tokens) > 1:
+            raise ValueError(
+                f"VLLM_DSV41_INT8_DENSE={raw!r} mixes an 'all' token with "
+                f"specific ones; write either 'all' or a subset of "
+                f"{sorted(_DENSE_INT8_PATTERNS)}"
+            )
+        return frozenset(_DENSE_INT8_PATTERNS)
+    unknown = tokens - set(_DENSE_INT8_PATTERNS)
+    if unknown:
+        raise ValueError(
+            f"VLLM_DSV41_INT8_DENSE={raw!r}: unknown {sorted(unknown)}; expected "
+            f"'all', 'none', or a comma-separated subset of "
+            f"{sorted(_DENSE_INT8_PATTERNS)}"
+        )
+    return frozenset(tokens)
+
+
+def _mxfp8_linear_method_cls() -> type[ModelOptLinearMethod]:
+    """The method of the MXFP8 linear layers; NVIDIA GPUs choose it in
+    `nvidia/quantization.py`."""
+    if current_platform.is_cuda():
+        from .nvidia.quantization import mxfp8_linear_method_cls
+
+        return mxfp8_linear_method_cls()
+    from vllm.model_executor.layers.quantization.modelopt import ModelOptLinearMethod
+
+    return ModelOptLinearMethod
+
+
+def _mxfp4_moe_method(moe: FusedMoEConfig) -> Mxfp4MoEMethod:
+    """The method of the MXFP4 routed experts; NVIDIA GPUs choose it in
+    `nvidia/quantization.py`."""
+    if current_platform.is_cuda():
+        from .nvidia.quantization import mxfp4_moe_method
+
+        return mxfp4_moe_method(moe)
+    # The checkpoint does not serialize an activation scheme for its experts;
+    # MXFP8 is only a default the user may override.
+    return Mxfp4MoEMethod(
+        moe, activation_key=resolve_default_moe_activation_key(kMxfp8Dynamic)
     )
 
 
@@ -35,25 +168,26 @@ class DeepseekV4FP8Config(Fp8Config):
 
     DeepSeek V4 checkpoints always use FP8 block quantization for
     linear/attention layers. The MoE expert weights vary by checkpoint:
-    - ``expert_dtype="fp4"`` (e.g. DeepSeek-V4-Flash): MXFP4 experts
+    - `expert_dtype="fp4"` (e.g. DeepSeek-V4-Flash): MXFP4 experts
       with ue8m0 (e8m0fnu) FP8 linear scales.
-    - ``expert_dtype="fp8"`` (e.g. DeepSeek-V4-Flash-Base): FP8 block
+    - `expert_dtype="fp8"` (e.g. DeepSeek-V4-Flash-Base): FP8 block
       experts with float32 FP8 linear scales.
 
     The dispatch and the linear scale dtype are both keyed off
-    ``expert_dtype`` from the model's hf_config; missing values default
-    to ``"fp4"`` so existing FP4 checkpoints stay unchanged.
+    `expert_dtype` from the model's hf_config; missing values default
+    to `"fp4"` so existing FP4 checkpoints stay unchanged.
 
-    NOTE: ``expert_dtype`` is resolved lazily because this config is
-    constructed during VllmConfig setup, before ``set_current_vllm_config``
-    is active. Reading hf_config eagerly in ``__init__`` would always see
-    the default ``"fp4"`` and silently misroute Flash-Base checkpoints.
+    NOTE: `expert_dtype` is resolved lazily because this config is
+    constructed during VllmConfig setup, before `set_current_vllm_config`
+    is active. Reading hf_config eagerly in `__init__` would always see
+    the default `"fp4"` and silently misroute Flash-Base checkpoints.
     """
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._resolved_expert_dtype: str | None = None
         self._resolved_moe_quant_algo: str | None = None
+        self._modelopt_ignore: tuple[str, ...] = ()
         self._nvfp4_config: ModelOptNvFp4Config | None = None
         # ``is_scale_e8m0`` is a property that resolves on first read,
         # by which time the current vllm_config has been set.
@@ -103,6 +237,21 @@ class DeepseekV4FP8Config(Fp8Config):
         self._resolve_moe_overrides()
         return self._resolved_moe_quant_algo or ""
 
+    def _is_nvfp4_expert_layer(self, prefix: str) -> bool:
+        if self.moe_quant_algo != "NVFP4":
+            return False
+        match = _EXPERTS_LAYER_RE.search(prefix)
+        if match is None or not self._modelopt_ignore:
+            return True
+        # MTP/draft layers are built as layers.{num_hidden_layers + k} but are
+        # named mtp.{k} in some checkpoints.
+        model_config = get_current_vllm_config().model_config
+        num_layers = model_config.hf_text_config.num_hidden_layers
+        idx = int(match.group(1))
+        layer = f"mtp.{idx - num_layers}" if idx >= num_layers else f"layers.{idx}"
+        name = f"{layer}.ffn.experts"
+        return not any(fnmatch.fnmatchcase(name, p) for p in self._modelopt_ignore)
+
     def _get_nvfp4_config(self) -> ModelOptNvFp4Config:
         if self._nvfp4_config is None:
             from vllm.model_executor.layers.quantization.modelopt import (
@@ -114,6 +263,11 @@ class DeepseekV4FP8Config(Fp8Config):
                 kv_cache_quant_algo=None,
                 exclude_modules=[],
                 group_size=16,
+                quantization_args=(
+                    self.online_quantization_config.args
+                    if self.online_quantization_config is not None
+                    else None
+                ),
             )
         return self._nvfp4_config
 
@@ -168,6 +322,9 @@ class DeepseekV4FP8Config(Fp8Config):
 
     @classmethod
     def from_config(cls, config: dict) -> DeepseekV4FP8Config:
+        # ModelOpt NVFP4 exports keep the experts they ``ignore`` in the native
+        # MXFP4 format, e.g. the bundled MTP/DSpark layers (``mtp.*``).
+        ignore = config.get("ignore")
         # Reroute AMD-Quark fused shared expert MXFP4 checkpoints onto the fp8
         # path: the runtime layout matches the DeepSeek-native fp8 checkpoint,
         # so translate the schema into format Fp8Config.from_config expects.
@@ -183,7 +340,12 @@ class DeepseekV4FP8Config(Fp8Config):
                     name for name in quark_exclude if isinstance(name, str)
                 ],
             }
-        return cast("DeepseekV4FP8Config", super().from_config(config))
+        quant_config = cast("DeepseekV4FP8Config", super().from_config(config))
+        if isinstance(ignore, list):
+            quant_config._modelopt_ignore = tuple(
+                p for p in ignore if isinstance(p, str)
+            )
+        return quant_config
 
     def get_quant_method(self, layer, prefix):
         if (
@@ -198,16 +360,41 @@ class DeepseekV4FP8Config(Fp8Config):
                 match_mode=self.ignored_layers_match_mode,
             ):
                 return UnquantizedLinearMethod()
-            from vllm.model_executor.layers.quantization.modelopt import (
-                CkptCtx,
-                ModelOptLinearMethod,
-            )
+            from vllm.model_executor.layers.quantization.modelopt import CkptCtx
 
             rows, cols = self.weight_block_size
-            return ModelOptLinearMethod(
+            checkpoint_method = _mxfp8_linear_method_cls()(
                 QuantSpec(weight=kMxfp8Static, activation=kMxfp8Dynamic),
                 CkptCtx(scale_block_size=(rows, cols)),
             )
+            if dense_int8_selected(prefix):
+                # Requantize the checkpoint FP8 weight to per-channel INT8 once,
+                # at load: the online method dequantizes the checkpoint method's
+                # weight before quantizing it, and the int8 scaled_mm kernels
+                # then consume int8 operands as they are.
+                from vllm.model_executor.layers.quantization.online.int8 import (
+                    Int8PtpcOnlineLinearMethod,
+                )
+
+                online = self.online_quantization_config
+                if online is not None and online.args.linear is not None:
+                    raise ValueError(
+                        "VLLM_DSV41_INT8_DENSE selects a per-layer INT8 requant "
+                        "for the dense linears, but quantization_config.linear "
+                        "already applies an online method to every linear; the "
+                        "two would nest. Unset one of them."
+                    )
+                logger.info_once(
+                    "DeepSeek-V4.1 dense INT8 requant enabled for %s",
+                    # `info_once` is lru_cache'd, so this argument is hashed: a list
+                    # raises TypeError while the model is being constructed.
+                    tuple(sorted(requested_dense_int8_kinds())),
+                )
+                logger.debug("%s: dense INT8 requant", prefix)
+                int8_method = Int8PtpcOnlineLinearMethod()
+                int8_method.set_requantization_source(checkpoint_method)
+                return int8_method
+            return checkpoint_method
         if isinstance(layer, RoutedExperts):
             if is_layer_skipped(
                 prefix=prefix,
@@ -216,7 +403,15 @@ class DeepseekV4FP8Config(Fp8Config):
             ):
                 return UnquantizedFusedMoEMethod(layer.moe_config)
             if self.expert_dtype == "fp4":
-                if self.moe_quant_algo == "NVFP4":
+                if self._is_nvfp4_expert_layer(prefix):
+                    if requested_int4_requant_group() is not None:
+                        raise ValueError(
+                            "quantization_config.moe.weight int4_per_group_* "
+                            "requantizes MXFP4 experts, but this layer is a "
+                            "ModelOpt NVFP4 export; it would be served "
+                            "unrequantized. Unset the override or use "
+                            f"quant_method 'modelopt_fp4' for {prefix}."
+                        )
                     from vllm.model_executor.layers.quantization.modelopt import (
                         ModelOptNvFp4FusedMoE,
                     )
@@ -225,7 +420,19 @@ class DeepseekV4FP8Config(Fp8Config):
                         quant_config=self._get_nvfp4_config(),
                         moe_config=layer.moe_config,
                     )
-                return Mxfp4MoEMethod(layer.moe_config)
+                # ``--quantization-config.moe.weight int4_per_group_<g>``
+                # requantizes the packed MXFP4 experts to INT4 W4A16 while they
+                # are already on the device, so an experiment on the int4
+                # scheme needs no re-exported checkpoint.
+                requant = build_mxfp4_int4_requant_moe_method(layer.moe_config)
+                if requant is not None:
+                    return requant
+                return _mxfp4_moe_method(layer.moe_config)
+            if requested_int4_requant_group() is not None:
+                raise ValueError(
+                    "int4_per_group_* requantizes MXFP4 experts, but this "
+                    f"checkpoint has expert_dtype={self.expert_dtype!r}."
+                )
             # expert_dtype == "fp8": fall through to Fp8Config which
             # returns Fp8MoEMethod with block-wise float32 scales.
         return super().get_quant_method(layer, prefix)

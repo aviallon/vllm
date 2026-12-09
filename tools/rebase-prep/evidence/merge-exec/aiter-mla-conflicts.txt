@@ -1,0 +1,88 @@
+<<<<<<< HEAD
+from vllm.config import CUDAGraphMode, VllmConfig, get_current_vllm_config
+=======
+from vllm.config import CUDAGraphMode, get_current_vllm_config
+from vllm.distributed import get_tp_group
+from vllm.distributed.parallel_state import get_pcp_group
+>>>>>>> upstream/main
+<<<<<<< HEAD
+from vllm.v1.attention.ops.dsv41_int8_wo_a_bmm import (
+    int8_wo_a_bmm,
+    wo_a_int8_row_major,
+)
+from vllm.v1.worker.workspace import current_workspace_manager
+
+if current_platform.is_rocm():
+    from vllm.platforms.rocm import _ON_GFX942, _ON_GFX950
+    from vllm.platforms.rocm import on_gfx90a as _on_gfx90a
+
+    _ON_GFX90A = bool(_on_gfx90a())
+else:
+    _ON_GFX942 = False
+    _ON_GFX950 = False
+    _ON_GFX90A = False
+=======
+from vllm.v1.attention.ops.mxfp4_mla.read import load_mxfp4_rows
+from vllm.v1.attention.ops.pcp import maybe_gather_indexer_k
+from vllm.v1.worker.workspace import current_workspace_manager
+
+if current_platform.is_rocm():
+    from vllm.platforms.rocm import (
+        _ON_GFX942,
+        _ON_GFX950,
+        _ON_GFX1151,
+        _ON_GFX1250,
+        _ON_RDNA,
+        get_cdna_version,
+    )
+else:
+    _ON_GFX942 = False
+    _ON_GFX950 = False
+    _ON_GFX1151 = False
+    _ON_GFX1250 = False
+    _ON_RDNA = False
+
+    def get_cdna_version() -> int:
+        return 0
+
+>>>>>>> upstream/main
+<<<<<<< HEAD
+    # C4A (ratio 4) is block-flat. V4.1's ratio 1 and 2 are 16x16 SHUFFLE and take the
+    # same Triton kernel with `tiled=True` -- which is what makes this path exist at all
+    # on architectures AITER does not cover (gfx90a / CDNA2).
+    c4a_block_flat = _indexer_k_is_c4a_block_flat(compress_ratio)
+    v41_tiled = _indexer_k_uses_rocmaiter_tile(compress_ratio, block_size)
+    if (
+        (_ON_GFX950 or _ON_GFX942 or _ON_GFX90A)
+        and (c4a_block_flat or v41_tiled)
+=======
+    # Block-flat (NORMAL) caches take the Triton path: C4A by ratio, others
+    # by explicit cache_layout. Flash/DSv3.2 also skip insert but write SHUFFLE.
+    if (
+        (_ON_GFX950 or _ON_GFX942)
+>>>>>>> upstream/main
+<<<<<<< HEAD
+    aiter_mqa_logits_module = (
+        mqa_logits_module() if _aiter_prefill_logits_available() else None
+    )
+=======
+    if get_cdna_version() >= 4 and rocm_aiter_ops.is_enabled():
+        from aiter.mqa_logits import mqa_logits
+
+        return mqa_logits(
+            q, k_fp8, scale, weights, cu_seqlen_ks, cu_seqlen_ke, clean_logits=False
+        )
+
+    aiter_mqa_logits_module = None
+    if rocm_aiter_ops.is_enabled() or rocm_aiter_ops.is_rdna_aiter_enabled():
+        aiter_mqa_logits_module = mqa_logits_module()
+>>>>>>> upstream/main
+<<<<<<< HEAD
+        if _ON_GFX942 or _ON_GFX950 or _ON_GFX90A:
+            workspace_manager.get_simultaneous(
+                ((decode_rows, max_model_len), torch.float32),
+            )
+=======
+        if _USE_FUSED_PAGED_MQA_LOGITS:
+            _decode_logits_workspace(decode_rows, decode_max_model_len)
+>>>>>>> upstream/main

@@ -1,0 +1,154 @@
+Fusion automatique de benchmarks/kernels/benchmark_moe.py
+CONFLIT (contenu) : Conflit de fusion dans benchmarks/kernels/benchmark_moe.py
+Fusion automatique de csrc/custom_all_reduce.cuh
+Fusion automatique de csrc/custom_collective_common.cuh
+CONFLIT (modification/suppression) : csrc/libtorch_stable/ops.h supprimé dans upstream/main et modifié dans HEAD. Version HEAD de csrc/libtorch_stable/ops.h laissée dans l'arbre.
+CONFLIT (modification/suppression) : csrc/libtorch_stable/torch_bindings.cpp supprimé dans upstream/main et modifié dans HEAD. Version HEAD de csrc/libtorch_stable/torch_bindings.cpp laissée dans l'arbre.
+Fusion automatique de csrc/quantization/fused_kernels/fused_layernorm_dynamic_per_token_quant.cu
+Fusion automatique de csrc/quantization/fused_kernels/layernorm_utils.cuh
+Fusion automatique de docs/features/quantization/online.md
+CONFLIT (contenu) : Conflit de fusion dans docs/features/quantization/online.md
+Fusion automatique de rust/src/cmd/src/cli/unsupported.rs
+CONFLIT (contenu) : Conflit de fusion dans rust/src/cmd/src/cli/unsupported.rs
+Fusion automatique de setup.py
+Fusion automatique de tests/kernels/mhc/test_mhc_kernels.py
+CONFLIT (contenu) : Conflit de fusion dans tests/kernels/mhc/test_mhc_kernels.py
+Fusion automatique de tests/kernels/test_rocm_fp32_router_gemm.py
+CONFLIT (contenu) : Conflit de fusion dans tests/kernels/test_rocm_fp32_router_gemm.py
+Fusion automatique de tests/utils_/test_numa_utils.py
+CONFLIT (contenu) : Conflit de fusion dans tests/utils_/test_numa_utils.py
+Fusion automatique de tests/v1/attention/test_sparse_mla_backends.py
+Fusion automatique de tests/v1/engine/test_admission_control.py
+CONFLIT (contenu) : Conflit de fusion dans tests/v1/engine/test_admission_control.py
+Fusion automatique de vllm/_aiter_ops.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/_aiter_ops.py
+Fusion automatique de vllm/_custom_ops.py
+Fusion automatique de vllm/compilation/passes/fusion/act_quant_fusion.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/compilation/passes/fusion/act_quant_fusion.py
+Fusion automatique de vllm/compilation/passes/fusion/allreduce_rms_fusion.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/compilation/passes/fusion/allreduce_rms_fusion.py
+Fusion automatique de vllm/compilation/passes/fusion/matcher_utils.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/compilation/passes/fusion/matcher_utils.py
+Fusion automatique de vllm/compilation/passes/pass_manager.py
+Fusion automatique de vllm/compilation/passes/utility/noop_elimination.py
+Fusion automatique de vllm/compilation/passes/vllm_inductor_pass.py
+Fusion automatique de vllm/config/compilation.py
+Fusion automatique de vllm/config/kernel.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/config/kernel.py
+Fusion automatique de vllm/config/parallel.py
+Fusion automatique de vllm/config/quantization.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/config/quantization.py
+Fusion automatique de vllm/config/scheduler.py
+Fusion automatique de vllm/config/vllm.py
+Fusion automatique de vllm/distributed/device_communicators/custom_all_reduce.py
+Fusion automatique de vllm/distributed/device_communicators/quick_all_reduce.py
+Fusion automatique de vllm/engine/arg_utils.py
+Fusion automatique de vllm/entrypoints/generate/base/protocol.py
+Fusion automatique de vllm/entrypoints/generate/generative_scoring/api_router.py
+Fusion automatique de vllm/entrypoints/openai/chat_completion/api_router.py
+Fusion automatique de vllm/entrypoints/openai/chat_completion/protocol.py
+Fusion automatique de vllm/entrypoints/openai/chat_completion/serving.py
+Fusion automatique de vllm/entrypoints/openai/completion/api_router.py
+Fusion automatique de vllm/entrypoints/openai/completion/protocol.py
+Fusion automatique de vllm/entrypoints/openai/completion/serving.py
+Fusion automatique de vllm/entrypoints/openai/responses/api_router.py
+Fusion automatique de vllm/entrypoints/serve/engine/protocol.py
+Fusion automatique de vllm/entrypoints/serve/exception_handling/error_response.py
+Fusion automatique de vllm/envs.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/envs.py
+Fusion automatique de vllm/exceptions.py
+Fusion automatique de vllm/model_executor/kernels/linear/fp8/aiter.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/model_executor/kernels/linear/fp8/aiter.py
+CONFLIT (modification/suppression) : vllm/model_executor/kernels/linear/scaled_mm/cutlass.py supprimé dans upstream/main et modifié dans HEAD. Version HEAD de vllm/model_executor/kernels/linear/scaled_mm/cutlass.py laissée dans l'arbre.
+CONFLIT (modification/suppression) : vllm/model_executor/kernels/linear/scaled_mm/triton.py supprimé dans upstream/main et modifié dans HEAD. Version HEAD de vllm/model_executor/kernels/linear/scaled_mm/triton.py laissée dans l'arbre.
+Fusion automatique de vllm/model_executor/kernels/mhc/__init__.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/model_executor/kernels/mhc/__init__.py
+Fusion automatique de vllm/model_executor/layers/fused_moe/config.py
+Fusion automatique de vllm/model_executor/layers/fused_moe/experts/rocm_aiter_moe.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/model_executor/layers/fused_moe/experts/rocm_aiter_moe.py
+Fusion automatique de vllm/model_executor/layers/fused_moe/experts/triton_moe.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/model_executor/layers/fused_moe/experts/triton_moe.py
+Fusion automatique de vllm/model_executor/layers/fused_moe/fused_moe.py
+Fusion automatique de vllm/model_executor/layers/fused_moe/oracle/int8.py
+Fusion automatique de vllm/model_executor/layers/fused_moe/oracle/int_wna16.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/model_executor/layers/fused_moe/oracle/int_wna16.py
+Fusion automatique de vllm/model_executor/layers/fused_moe/oracle/unquantized.py
+Fusion automatique de vllm/model_executor/layers/fused_moe/router/aiter_shared_routed_fused_moe_router.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/model_executor/layers/fused_moe/router/aiter_shared_routed_fused_moe_router.py
+Fusion automatique de vllm/model_executor/layers/fused_moe/router/fused_topk_router.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/model_executor/layers/fused_moe/router/fused_topk_router.py
+Fusion automatique de vllm/model_executor/layers/fused_moe/router/gate_linear.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/model_executor/layers/fused_moe/router/gate_linear.py
+Fusion automatique de vllm/model_executor/layers/fused_moe/router/rocm_fp32_router_gemm.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/model_executor/layers/fused_moe/router/rocm_fp32_router_gemm.py
+Fusion automatique de vllm/model_executor/layers/fused_moe/runner/moe_runner.py
+Fusion automatique de vllm/model_executor/layers/fusion/fused_act_quant.py
+Fusion automatique de vllm/model_executor/layers/logits_processor.py
+Fusion automatique de vllm/model_executor/layers/mamba/gdn/qwen_gdn_linear_attn.py
+Fusion automatique de vllm/model_executor/layers/mhc.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/model_executor/layers/mhc.py
+Fusion automatique de vllm/model_executor/layers/quantization/compressed_tensors/schemes/compressed_tensors_w8a8_int8.py
+Fusion automatique de vllm/model_executor/layers/quantization/compressed_tensors/triton_scaled_mm.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/model_executor/layers/quantization/compressed_tensors/triton_scaled_mm.py
+Fusion automatique de vllm/model_executor/layers/quantization/mxfp4.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/model_executor/layers/quantization/mxfp4.py
+Fusion automatique de vllm/model_executor/layers/quantization/online/base.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/model_executor/layers/quantization/online/base.py
+Fusion automatique de vllm/model_executor/layers/quantization/online/int8.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/model_executor/layers/quantization/online/int8.py
+Fusion automatique de vllm/model_executor/layers/quantization/utils/int8_utils.py
+Fusion automatique de vllm/model_executor/layers/quantization/utils/quant_utils.py
+Fusion automatique de vllm/model_executor/layers/sparse_attn_indexer.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/model_executor/layers/sparse_attn_indexer.py
+Fusion automatique de vllm/model_executor/layers/utils.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/model_executor/layers/utils.py
+Fusion automatique de vllm/model_executor/models/config.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/model_executor/models/config.py
+Fusion automatique de vllm/model_executor/models/registry.py
+Fusion automatique de vllm/models/deepseek_v4/cpu/cpu_mla.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/models/deepseek_v4/cpu/cpu_mla.py
+Fusion automatique de vllm/models/deepseek_v41/amd/model.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/models/deepseek_v41/amd/model.py
+Fusion automatique de vllm/models/deepseek_v41/amd/rocm.py
+Fusion automatique de vllm/models/deepseek_v41/amd/vl_model.py
+Fusion automatique de vllm/models/deepseek_v41/common/engram.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/models/deepseek_v41/common/engram.py
+Fusion automatique de vllm/models/deepseek_v41/nvidia/model_state.py
+Fusion automatique de vllm/models/deepseek_v41/quant_config.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/models/deepseek_v41/quant_config.py
+Fusion automatique de vllm/models/glm5next/amd/sparse_indexer.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/models/glm5next/amd/sparse_indexer.py
+Fusion automatique de vllm/outputs.py
+Fusion automatique de vllm/platforms/rocm.py
+Fusion automatique de vllm/sampling_params.py
+Fusion automatique de vllm/third_party/flash_linear_attention/ops/fused_recurrent.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/third_party/flash_linear_attention/ops/fused_recurrent.py
+Fusion automatique de vllm/transformers_utils/config.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/transformers_utils/config.py
+Fusion automatique de vllm/utils/numa_utils.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/utils/numa_utils.py
+Fusion automatique de vllm/v1/attention/backends/mla/indexer.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/v1/attention/backends/mla/indexer.py
+Fusion automatique de vllm/v1/attention/backends/mla/rocm_paged_mxfp4_indexer.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/v1/attention/backends/mla/rocm_paged_mxfp4_indexer.py
+Fusion automatique de vllm/v1/attention/backends/triton_attn.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/v1/attention/backends/triton_attn.py
+Fusion automatique de vllm/v1/attention/ops/rocm_aiter_mla_sparse.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/v1/attention/ops/rocm_aiter_mla_sparse.py
+Fusion automatique de vllm/v1/attention/ops/triton_unified_attention.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/v1/attention/ops/triton_unified_attention.py
+Fusion automatique de vllm/v1/core/sched/scheduler.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/v1/core/sched/scheduler.py
+Fusion automatique de vllm/v1/engine/__init__.py
+Fusion automatique de vllm/v1/engine/async_llm.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/v1/engine/async_llm.py
+Fusion automatique de vllm/v1/engine/output_processor.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/v1/engine/output_processor.py
+Fusion automatique de vllm/v1/metrics/stats.py
+Fusion automatique de vllm/v1/sample/ops/topk_topp_sampler.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/v1/sample/ops/topk_topp_sampler.py
+Fusion automatique de vllm/v1/worker/gpu/async_utils.py
+CONFLIT (contenu) : Conflit de fusion dans vllm/v1/worker/gpu/async_utils.py
+Fusion automatique de vllm/v1/worker/gpu/model_runner.py
+La fusion automatique a échoué ; réglez les conflits et validez le résultat.
+merge rc=1

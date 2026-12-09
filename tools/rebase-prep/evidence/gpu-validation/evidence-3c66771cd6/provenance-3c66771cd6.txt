@@ -1,0 +1,7 @@
+image:        y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-3c66771cd6-justai120   (= strategy-b-merged-validation-3c66771cd6, local vllm-gfx90a:merged-3c66771cd6)
+vllm branch:  rebase-prep-qwen4-20261208
+vllm commit:  3c66771cd6d8abefc5abadb1e72696ea008c490b   (campaign base 11903fab15 + upstream/main b624cae81f)
+base image:   docker.io/vllm/vllm-openai-rocm@sha256:94e39a6e8237e21877efb70c8a33485557c051eac892cdee425483a7f5c0257f
+moe table:    E=48,N=2304,device_name=AMD_Instinct_MI210,dtype=int4_w4a16.json
+VLLM_VERSION 0.31.1rc0+3c66771cd6   MAX_JOBS 8   PYTORCH_ROCM_ARCH=gfx90a
+built-at:     2026-12-09T09:08:35+01:00
