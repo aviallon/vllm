@@ -1,6 +1,7 @@
 # REBASE-PREP-REPORT — Qwen4-35B-A3B on the gfx90a campaign base
 
-Branch: `rebase-prep-qwen4-20261208` (LOCAL ONLY — nothing pushed, nothing merged)
+Branch: `rebase-prep-qwen4-20261208` (LOCAL ONLY — nothing pushed; the Strategy-B
+merge is EXECUTED on this prep branch @ `a89afad9a6`, see §5; no protected branch merged)
 Campaign base: `gfx90a-rebase-2026-12-01` @ `3b6e3adde6`
 Merge-base with upstream: `fe4df3df0e` (2026-10-12, an upstream PR commit — a strict
 ancestor point of `upstream/main`, verified `merge-base --is-ancestor` rc=0)
@@ -338,3 +339,168 @@ to keep on the prep branch and documents the minimum path.
 3. **Qwen4-35B GPU smoke-load** (closes the UNVERIFIED weight-compatibility item)
    — one `gpu-test` Kueue session, either before or after B; under B it should run
    on the merged tree.
+
+---
+
+## 5. MERGE-EXECUTED (2026-12-09, operator « Go sur tout »)
+
+**Merge commit: `a89afad9a6bdf240ecffd58a24cb82ffe6e841a0`** on
+`rebase-prep-qwen4-20261208`. Parents: `11903fab15` (campaign prep base, first
+parent) + `b624cae81f` (`upstream/main`, second parent). Direction as decided:
+upstream flowed INTO our branch; `upstream/main` and every protected branch /
+worktree untouched; nothing pushed, no tag. GPG-signed (good), trailer
+`Assisted-by: qwen/qwen4-max`. Executed with `git merge --no-ff --no-commit
+upstream/main`, resolved area-by-area, then committed.
+
+**Collision surface matched the prediction exactly:** 152 files touched both
+sides → 99 auto-merged clean, **53 conflicts** (49 content + 4 modify/delete).
+0 unmerged paths remain; 0 conflict markers anywhere in the tree.
+
+### 5.1 The 4 modify/delete conflicts — API-survival check then port
+
+Upstream deleted the files outright; the campaign deltas were ported to the new
+home (campaign wins on its own dependencies), not dropped:
+
+| deleted file | upstream move | resolution |
+|---|---|---|
+| `csrc/libtorch_stable/ops.h` | d79b52b182 consolidated headers into `csrc/ops.h` | take deletion; port `gate0_ring_len`/`gate0_ar_stats` decls to `csrc/ops.h` |
+| `csrc/libtorch_stable/torch_bindings.cpp` | bindings consolidated into `csrc/torch_bindings.cpp` | take deletion; port the 2 `custom_ar.def` + 2 `custom_ar.impl` gate0 lines |
+| `kernels/linear/scaled_mm/cutlass.py` | 70d00f8b31 split scaled_mm → fp8/ + int8/ | take deletion; port `input_quant_key` + QuantizedActivation consumption to `int8/cutlass.py` |
+| `kernels/linear/scaled_mm/triton.py` | same split | take deletion; port `fused_quant_eligible` + fused-quant path + QA to `int8/triton.py` |
+
+The gate0 *implementation* rode upstream's rename `libtorch_stable/custom_all_reduce.cu
+→ csrc/custom_all_reduce.cu` automatically (verified present). The campaign's
+`scaled_mm/aiter.py` int8 delta was likewise ported to `int8/aiter.py`. No
+campaign-only file imports the deleted `scaled_mm` package (verified).
+
+### 5.2 Content-conflict resolution log (49 files, by area)
+
+Policy: **ours** = campaign, **theirs** = upstream, **merge** = both intents kept.
+
+**envs / config (6):**
+- `envs.py` — merge: all 28 campaign flags kept (both annotation + lambda sections);
+  drop `VLLM_USE_V2_MODEL_RUNNER` (upstream removed it; all 6 consumers gone in merged tree).
+- `config/kernel.py` — merge: campaign `finalize_ar` + upstream `rdna3_int4_int8` doc entries.
+- `config/quantization.py` — merge: campaign `kInt4Static64/128` + upstream `kInt4Static32Asym/kInt8*32Sym`; both QUANT_KEY_NAMES entries + upstream `_WEIGHT_QUANT_KEY_NAMES`.
+- `transformers_utils/config.py` — theirs: qwen4_moe adapter auto-merged identical; take upstream's new thinker/inkling/moss elif branches.
+- `model_executor/models/config.py` — theirs: upstream consolidated Qwen4Exp config classes (only `Qwen4ExpForConditionalGenerationConfig` remains); Qwen4Moe entry identical both sides.
+- `models/deepseek_v4/cpu/cpu_mla.py` — merge: keep both `logits_row_width` + `fused_mqa_topk_eligible` params.
+
+**models (4):**
+- `deepseek_v41/amd/model.py` — merge: `fuse_seam_norm = HAS_MHC_FUSED_SEAM_NORM OR HAS_AITER_...`; keep all upstream mega-MHC/akr/mono machinery.
+- `deepseek_v41/common/engram.py` — merge: keep campaign shm-reclaim helpers AND upstream `describe_error/gather_errors/_shm_shortfall/_allow_any_numa_node`; reclaim folded into `_shm_shortfall`; campaign `_cuda_error_text` + upstream finalizer.
+- `deepseek_v41/quant_config.py` — merge: campaign int4/dense-int8 requant + upstream `_mxfp8_linear_method_cls`/`_mxfp4_moe_method` factories.
+- `glm5next/amd/sparse_indexer.py` — merge: campaign streaming-topk → upstream aiter-topk → `_C` fallback nest.
+
+**model_executor (17):**
+- `layers/mhc.py` — merge: campaign Triton seam dispatch FIRST, upstream aiter/mega seam second; both flags; restored upstream `_has_aiter_mhc_fused_post_pre_delayed_rms_norm` helper (auto-merge had dropped it).
+- `kernels/mhc/__init__.py` — merge: upstream explicit imports + campaign `fused_seam` exports.
+- `kernels/mhc/branch_stats.py` — added `aiter_fused_seam` branch (campaign file).
+- `compilation/passes/fusion/act_quant_fusion.py` — ours: keep int8 silu-quant import (used); drop unused init_logger.
+- `compilation/passes/fusion/allreduce_rms_fusion.py` — merge: upstream Gemma patterns + campaign 3-way-owner guard.
+- `compilation/passes/fusion/matcher_utils.py` — merge: upstream `group_shape` arg + campaign schema-indexed `functionalized_mutable_args` (scale-immutable safe).
+- `kernels/linear/fp8/aiter.py` — theirs (rename-paired; campaign int8 delta ported to int8/aiter.py).
+- `layers/fused_moe/experts/triton_moe.py` — merge: campaign int8 SiLU-quant arm + upstream fp8 per-token arm.
+- `layers/fused_moe/experts/rocm_aiter_moe.py` — merge: upstream per-scheme subclasses + new `AiterInt8Experts` (campaign int8); int8 dispatch ported to `derive_aiter_quant_type`.
+- `layers/fused_moe/oracle/int_wna16.py` — merge: TRITON+FINALIZE_AR+RDNA3_INT4_INT8 union.
+- `layers/fused_moe/oracle/int8.py` — campaign AITER backend → `AiterInt8Experts`.
+- `layers/fused_moe/router/aiter_shared_routed_fused_moe_router.py` — merge: campaign gfx90a exclusion + upstream has_shared_expert_gate body.
+- `layers/fused_moe/router/fused_topk_router.py` — theirs: upstream CDNA3/4 gate subsumes campaign gfx90a exclusion.
+- `layers/fused_moe/router/gate_linear.py` — merge: campaign tier-4b GEMV + upstream tier-4 bf16x3/tier-6 cuBLAS; upstream `refill_derived`.
+- `layers/fused_moe/router/rocm_fp32_router_gemm.py` — merge (arch-aware): gfx90a tuned shapes/`_pick_launch_config` + upstream gfx950 swept config + gfx1250 aiter tgemm + EVEN_K kernel.
+- `layers/quantization/compressed_tensors/triton_scaled_mm.py` — merge: campaign `_choose_tile_shape` (BM=16/skinny-N) + fused-quant machinery + upstream azp kernel/args.
+- `layers/quantization/mxfp4.py` — merge: upstream activation_key/requant-source + campaign k3-situ-int4-gfx942; RESTORED `_setup_kernel_k3_situ_gfx942` + helpers (auto-merge dropped them).
+- `layers/quantization/online/base.py` — merge: campaign MXFP4-int4 guard + upstream hadamard/NVFP4; **layer-aware int8 dispatch** (see 5.3).
+- `layers/quantization/online/int8.py` — merge: campaign `Int8PtpcOnlineLinearMethod` + upstream lm_head methods (imports union).
+- `layers/sparse_attn_indexer.py` — merge: keep gfx90a+gfx950 arch imports (used).
+- `layers/utils.py` — merge: upstream skinny restructure + campaign gfx90a n=5 exclusion + unit-output reduction + gfx1250 K%256 guard.
+
+**v1 (10):**
+- `attention/backends/mla/indexer.py` — merge: both chunk-planning concerns (campaign `logits_row_width` re-plan + upstream `fused_mqa_topk_eligible`); reconstructed plan() loop.
+- `attention/backends/mla/rocm_paged_mxfp4_indexer.py` — merge: both params.
+- `attention/backends/triton_attn.py` — merge: campaign gfx90a 32-seg tuning + upstream CDNA3 64-seg/spec-decode scratch.
+- `attention/ops/rocm_aiter_mla_sparse.py` — merge: gfx90a indexer path + upstream mxfp4/PCP/RDNA/gfx1250; insert gate admits NORMAL/c4a/v41_tiled.
+- `attention/ops/triton_unified_attention.py` — merge: campaign C3-int8 + launch log + upstream B200/B70/XPU/gfx1201 tile tuning + kv_tile_alignment.
+- `core/sched/scheduler.py` — merge: campaign `return_progress` emission + upstream logprob-row bookkeeping (progress is fork-only; upstream has no equivalent).
+- `engine/async_llm.py` — merge: campaign retry-after + upstream rejection recording.
+- `engine/output_processor.py` — merge: campaign progress counters + upstream `observe_prefill`/num_cached_tokens params/child discard.
+- `sample/ops/topk_topp_sampler.py` — theirs: upstream removed the aiter sampler class entirely (Triton/flashinfer arch); campaign gfx90a exclusion moot.
+- `worker/gpu/async_utils.py` — merge: imports union (removed unused Iterator).
+
+**csrc / rust / tests / docs / benchmarks (6):**
+- `csrc/ops.h`, `csrc/torch_bindings.cpp` — gate0 port targets (see 5.1).
+- `rust/src/cmd/src/cli/unsupported.rs` — ours: campaign compat arg fields (no duplicates).
+- `tests/kernels/test_rocm_fp32_router_gemm.py` — ours: dtype-message order matches code.
+- `tests/kernels/mhc/test_mhc_kernels.py` — union: upstream base + 6 campaign fused_seam tests + imports (see 5.3).
+- `tests/utils_/test_numa_utils.py` — union: upstream base + 14 campaign NUMA tests + `_TP4_DP2_NODES` (see 5.3).
+- `tests/v1/engine/test_admission_control.py` — merge: json+logging imports.
+- `docs/features/quantization/online.md` — merge: upstream NVFP4/MoE requant docs + campaign MXFP4→int4 section.
+- `benchmarks/kernels/benchmark_moe.py` — merge: campaign int8 W8A16/W8A8 + upstream per_act_token_quant + both Ray device fixes.
+
+### 5.3 Decisions the operator MUST review before integrating
+
+These are genuine semantic merges (not take-one-side); each preserves both
+intents but picks a behavior the operator should confirm on hardware:
+
+1. **online int8 `kInt8StaticChannelSym`** (`online/base.py`): one QuantKey, two
+   schemes — campaign W8A8 `Int8PtpcOnlineLinearMethod` for general linear vs
+   upstream weight-only `Int8PerChannelLMHeadMethod` for lm_head. Resolved with a
+   layer-aware dispatch (lm_head → weight-only, else W8A8). Confirm this is the
+   intended lm_head scheme on gfx90a.
+2. **mHC seam dispatch order** (`layers/mhc.py`): campaign Triton seam runs FIRST;
+   upstream aiter/mega seam only when the campaign seam is off (`VLLM_MHC_FUSED_SEAM=0`)
+   or shape-unsupported. On gfx950 this means the campaign seam shadows upstream's
+   mega-MHC unless disabled. Per doctrine "proven-used becomes default"; confirm.
+3. **`rocm_fp32_router_gemm.py`** arch split: gfx90a keeps the campaign tuned-shape
+   set + `_pick_launch_config`; gfx950 uses upstream's swept config; gfx1250 aiter.
+   The campaign shape-set gate now applies only on CDNA2.
+4. **`layers/utils.py`** n=5 wvSplitK exclusion scoped to gfx90a (campaign measurement);
+   upstream keeps n<=5 elsewhere. Unit-output reduction kept after the skinny block.
+5. **`indexer.py` / `rocm_aiter_mla_sparse.py`** chunk-plan + insert-gate
+   reconstructions: both planning concerns coexist; the insert gate now admits
+   NORMAL/c4a/v41_tiled. Logic mirrors upstream's loop; needs a GPU correctness run.
+6. **`triton_unified_attention.py`** tile tuning: campaign C3-int8 (gfx90a) is an
+   elif after upstream's tuned_large_head (sm100/XPU); gfx1201 RDNA override kept.
+7. **Test-suite unions** (mhc, numa): upstream base + campaign-unique tests. The
+   appended campaign tests (fork-refusal, fused-seam return contract, TP4xDP2 binding)
+   assert behavior upstream may have rewritten — they need a test-run to confirm
+   they still discriminate; some may need updating to upstream's new NUMA machinery.
+
+### 5.4 Verification results (post-merge tree)
+
+Full detail: `tools/rebase-prep/evidence/merge-exec/VERIFICATION.md`.
+
+- **Conflict markers:** 0 across vllm/tests/csrc/rust/benchmarks/docs.
+- **Syntax:** 5630/5630 staged Python files compile (0 failures); 53/53 resolved
+  files compile. (One gate_linear.py try/except indentation error found + fixed.)
+- **Undefined names (pyflakes, 48 resolved files):** 0. 14 unused-import warnings,
+  all pre-existing deliberate probes/noqa except one (async_utils Iterator) removed.
+- **Qwen4-35B-A3B reachability: PASS** — re-ran `qwen4_moe_reachability.py` with
+  transformers 5.16.1 + the real `Qwen/Qwen4-35B-A3B` config.json: registry +
+  MODELS_CONFIG_MAP + shipped adapter → Qwen4ExpConfig (hidden_size=2048,
+  num_hidden_layers=40, hc_count=4). Strategy-A glue survived (subset of #71659).
+- **Campaign survival: 41/41** symbol/file spot-checks present (megakernel, mHC
+  fused seam, gate0 AR, int8 fusion, MXFP4/online-int8 requant, gfx90a
+  router/attention/indexer, return_progress, retry-after, numa, engram reclaim,
+  qwen4 glue). qwen4_exp upstream tree arrived (80 .py files). 28 campaign envs flags.
+
+### 5.5 Build-risk flags / UNVERIFIED (needs the GPU gates of §1.4 step 4)
+
+- No full compile/GPU run here (no CUDA/ROCm toolchain, no torch in the lint env).
+  Proven gates are syntax + undefined-name + config reachability. **Kernel numerics
+  and end-to-end serving are UNVERIFIED.**
+- Before integrating to a protected branch, run: gfx90a image build (registry path);
+  megakernel + int8-fusion + custom-AR unit tests; DSv4.1 prod load+generation smoke;
+  Qwen4-35B-A3B bf16 smoke-load (closes the weight-name compatibility item);
+  the mhc/numa test suites (confirm the appended campaign tests still discriminate).
+- The semantic decisions in §5.3 (esp. online-int8 lm_head scheme, mHC seam order,
+  indexer/insert-gate reconstructions) are the items to confirm on hardware.
+
+### 5.6 Branch state
+
+`rebase-prep-qwen4-20261208` @ `a89afad9a6` (merge) — local only, nothing pushed,
+no protected branch/worktree touched, no tag. Evidence under
+`tools/rebase-prep/evidence/merge-exec/` (resolution diffs, conflict extracts,
+verification scripts, VERIFICATION.md, the Qwen4 config). Bulky full-file
+extracts (*-ours.py/*-theirs.py) left untracked as reproducible scratch
+(`git show HEAD:<path>` / `git show upstream/main:<path>`).
