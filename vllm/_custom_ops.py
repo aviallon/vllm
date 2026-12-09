@@ -782,6 +782,37 @@ def moe_q4_wmma_gemm_rdna3(
     )
 
 
+def moe_w4a8_moe_gfx90a(
+    out: torch.Tensor,
+    x: torch.Tensor,
+    topk_ids: torch.Tensor,
+    topk_weights: torch.Tensor,
+    w13: torch.Tensor,
+    w13_scale: torch.Tensor,
+    w2: torch.Tensor,
+    w2_scale: torch.Tensor,
+    topk: int,
+) -> None:
+    """Fused W4A8 MoE (int4 group-128 weights x dynamic per-token int8
+    activations) for gfx90a/MI210, M <= 8 only.
+
+    w13 rows are in the kernel's internal INTERLEAVED order (gate j at row
+    2j, up j at row 2j+1); scales are fp32 [E, N, K/128] in the same row
+    order. See csrc/rocm/moe_w4a8_gfx90a.cu for the full contract.
+    """
+    torch.ops._rocm_C.moe_w4a8_moe_gfx90a(
+        out,
+        x,
+        topk_ids,
+        topk_weights,
+        w13,
+        w13_scale,
+        w2,
+        w2_scale,
+        topk,
+    )
+
+
 # cutlass
 def cutlass_scaled_mm_supports_fp4(cuda_device_capability: int) -> bool:
     return torch.ops._C.cutlass_scaled_mm_supports_fp4(cuda_device_capability)

@@ -1,0 +1,161 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+
+"""gfx90a/MI210 W4A8-Int8 MoE experts: the hardware-verified vendored HIP
+kernel serves ALL batch sizes (operator decision B, 2026-12-08).
+
+The CT W4A8-Int8 checkpoint (int4 group-128 symmetric weights + dynamic
+per-token int8 activations) resolves to this class on gfx90a through
+`select_w4a8_int8_moe_backend`. One packed weight buffer (the kernel's OWN
+nibble convention + internal w13 row interleave, applied at load time) feeds
+the single routed-expert path:
+
+* every M -> the vendored campaign kernel (`csrc/rocm/moe_w4a8_gfx90a.cu`
+  wrapping w4a8-moe-gfx90a @ bdc00f0 `kernel/moe_w4a8.hip`). The kernel's
+  INTERNAL M-aware rule (fused/separate pipeline, MODE, BM — the wrapper
+  drives it through the vendored pick_*/dispatch_gemm) is the scaling
+  mechanism; M <= 512 lands in the fused band where the kernel wins (2.62x at
+  M=1, 1.47x at M=8 vs tuned W8A8, PERF-P2B-REPORT.md §8.1). Activations are
+  quantized to int8 inside the kernel (per-token, scale = max|x|/127).
+
+Decision B REMOVED the earlier M <= 8 batch gate and the Triton W4A16 fallback
+branch (locked item 1 is superseded — INTEGRATION-REPORT.md §6e). With no
+second path, the cross-path int8-vs-bf16 consistency test at the M=8 boundary
+no longer applies; the three-way validation (harness / op / fork reference)
+replaces it.
+
+This class still derives from `TritonWNA16Experts` purely for the modular
+experts PLUMBING the framework requires (config init, workspace shapes, the
+NoOP weight-and-reduce finalize, the support predicates); it does NOT use any
+W4A16 compute path. The supported configuration is enforced at oracle
+selection (_supports_*) and re-checked in apply() so an unsupported config
+fails LOUDLY rather than silently computing the wrong thing.
+"""
+
+import torch
+
+import vllm.model_executor.layers.fused_moe.modular_kernel as mk
+from vllm import _custom_ops as ops
+from vllm.logger import init_logger
+from vllm.model_executor.layers.fused_moe.activation import MoEActivation
+from vllm.model_executor.layers.fused_moe.experts.triton_moe import (
+    TritonWNA16Experts,
+)
+from vllm.model_executor.layers.quantization.utils.quant_utils import (
+    GroupShape,
+    QuantKey,
+    ScaleDesc,
+)
+
+logger = init_logger(__name__)
+
+# Kernel geometry constants (vendored kernel: BLOCK_N=64, GROUP_K=128).
+_W4A8_GFX90A_BLOCK_N = 64
+_W4A8_GFX90A_GROUP_K = 128
+
+
+class Gfx90aW4A8Int8Experts(TritonWNA16Experts):
+    """W4A8-Int8 MoE experts for gfx90a: the vendored HIP kernel for all M."""
+
+    @staticmethod
+    def _supports_current_device() -> bool:
+        from vllm.platforms import current_platform
+
+        return current_platform.is_rocm()
+
+    @staticmethod
+    def _supports_no_act_and_mul() -> bool:
+        # The kernel fuses silu-mul into gemm1's epilogue; it cannot serve a
+        # no-act-and-mul MLP.
+        return False
+
+    @staticmethod
+    def _supports_activation(activation: MoEActivation) -> bool:
+        # The kernel's fused epilogue computes silu(gate)*up specifically.
+        return activation == MoEActivation.SILU
+
+    @staticmethod
+    def _supports_quant_scheme(
+        weight_key,
+        activation_key,
+    ) -> bool:
+        # The seam's weight key: int4 values carried as int8 [-8,7] at load,
+        # fp32 group-128 scales, symmetric. Accept exactly that (the CT method
+        # builds it in CompressedTensorsW4A8Int8MoEMethod.__init__).
+        expected = QuantKey(
+            torch.int8,
+            ScaleDesc(torch.float32, True, GroupShape(1, _W4A8_GFX90A_GROUP_K)),
+            symmetric=True,
+        )
+        return weight_key == expected
+
+    @staticmethod
+    def _supports_parallel_config(moe_parallel_config) -> bool:
+        # The vendored kernel routes over local experts only (no expert_map).
+        return moe_parallel_config.ep_size == 1
+
+    @staticmethod
+    def _supports_shape(hidden_size: int) -> bool:
+        return (
+            hidden_size % _W4A8_GFX90A_GROUP_K == 0
+            and hidden_size % _W4A8_GFX90A_BLOCK_N == 0
+        )
+
+    @staticmethod
+    def activation_format() -> mk.FusedMoEActivationFormat:
+        return mk.FusedMoEActivationFormat.Standard
+
+    def apply(
+        self,
+        output: torch.Tensor,
+        hidden_states: torch.Tensor,
+        w1: torch.Tensor,
+        w2: torch.Tensor,
+        topk_weights: torch.Tensor,
+        topk_ids: torch.Tensor,
+        activation: MoEActivation,
+        global_num_experts: int,
+        expert_map: torch.Tensor | None,
+        a1q_scale: torch.Tensor | None,
+        a2_scale: torch.Tensor | None,
+        workspace13: torch.Tensor,
+        workspace2: torch.Tensor,
+        expert_tokens_meta,
+        apply_router_weight_on_input: bool,
+    ):
+        """Route every token through the vendored HIP kernel (decision B).
+
+        The kernel assumes: local experts only (no expert_map), silu, router
+        weights applied INSIDE the kernel (so not pre-applied to the input),
+        and the Standard activation format. Those are enforced at oracle
+        selection (_supports_*); re-checked here so a configuration that
+        slipped through fails LOUDLY instead of computing the wrong result.
+        """
+        assert expert_map is None, (
+            "Gfx90aW4A8Int8Experts: expert parallelism (expert_map) is not supported"
+        )
+        assert not apply_router_weight_on_input, (
+            "Gfx90aW4A8Int8Experts: apply_router_weight_on_input is not "
+            "supported (the kernel applies router weights internally)"
+        )
+        assert activation == MoEActivation.SILU, (
+            f"Gfx90aW4A8Int8Experts: only silu is supported, got {activation}"
+        )
+        assert expert_tokens_meta is None, (
+            "Gfx90aW4A8Int8Experts: batched-experts format is not supported"
+        )
+        assert a1q_scale is None and a2_scale is None, (
+            "Gfx90aW4A8Int8Experts: expects unquantized inputs (the kernel "
+            "quantizes activations internally)"
+        )
+        ops.moe_w4a8_moe_gfx90a(
+            output,
+            hidden_states,
+            topk_ids,
+            topk_weights,
+            w1,
+            self.w1_scale,
+            w2,
+            self.w2_scale,
+            topk_ids.size(1),
+        )

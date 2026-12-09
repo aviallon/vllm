@@ -30,6 +30,7 @@ class W4A8Int8MoeBackend(Enum):
     CPU_INT4 = "CPU_INT4"
     # No compute backend: requantization sources only dequantize weights.
     NONE = "NONE"
+    GFX90A_HIP = "GFX90A_HIP"
 
 
 def _get_priority_backends(
@@ -37,11 +38,30 @@ def _get_priority_backends(
 ) -> list[W4A8Int8MoeBackend]:
     """Get available backends in priority order based on platform and config.
 
-    Currently only CPU INT4 backend is available for W4A8 INT8 MoE.
+    CPU INT4 (KleidiAI) on Arm CPUs; the hardware-verified standalone HIP
+    kernel (w4a8-moe-gfx90a campaign) on gfx90a/MI210. The HIP backend serves
+    M <= 8 tokens; larger batches are routed to the Triton W4A16 path inside
+    the experts class (same packed checkpoint).
     """
     if current_platform.is_cpu():
         return [W4A8Int8MoeBackend.CPU_INT4]
+    if current_platform.is_rocm():
+        from vllm.platforms.rocm import on_gfx90a
+
+        if on_gfx90a():
+            return [W4A8Int8MoeBackend.GFX90A_HIP]
     return []
+
+
+def probe_w4a8_int8_backend() -> W4A8Int8MoeBackend | None:
+    """Platform-only probe: the first backend this platform offers, or None.
+
+    Used by the CT method to decide the weight-scale dtype BEFORE building
+    the QuantKey that the real selection consumes (the gfx90a kernel contract
+    is fp32 group scales; the Kleidi path uses bf16 groupwise).
+    """
+    available = _get_priority_backends(None)
+    return available[0] if available else None
 
 
 def backend_to_kernel_cls(
@@ -54,6 +74,12 @@ def backend_to_kernel_cls(
         )
 
         return [CPUExpertsInt4]
+    elif backend == W4A8Int8MoeBackend.GFX90A_HIP:
+        from vllm.model_executor.layers.fused_moe.experts.w4a8_hip_gfx90a_moe import (
+            Gfx90aW4A8Int8Experts,
+        )
+
+        return [Gfx90aW4A8Int8Experts]
 
     else:
         raise ValueError(f"Unknown W4A8 Int8 MoE backend: {backend.value}")
@@ -109,7 +135,10 @@ def select_w4a8_int8_moe_backend(
     AVAILABLE_BACKENDS = _get_priority_backends(config)
 
     if not AVAILABLE_BACKENDS:
-        raise NotImplementedError("W4A8 Int8 MoE is only supported on CPU platforms")
+        raise NotImplementedError(
+            "W4A8 Int8 MoE is only supported on CPU (KleidiAI) and "
+            "gfx90a/MI210 (standalone HIP kernel) platforms"
+        )
 
     oracle = W4A8Int8MoEKernelOracle(config, weight_key, activation_key)
 
@@ -283,6 +312,123 @@ def convert_to_w4a8_int8_moe_format(
     return w13_packed, w2_packed, empty, empty, empty, empty
 
 
+# The two int4 nibble conventions in play, and why they are NOT interchangeable.
+# Both pack two codes per byte ALONG K (low nibble = even k, byte =
+# code(k) | code(k+1) << 4); they differ ONLY in the nibble value for a code:
+#
+#   "w4a16_offset" (Triton W4A16 / GPTQ):  nibble = code + 8,
+#       decoded by the W4A16 kernel as (nib - 8)  (fused_moe.py:274, b_zp_num=8).
+#   "kernel" (the campaign HIP kernel, vendored moe_w4a8.hip @ bdc00f0):
+#       nibble = code if code >= 0 else code + 16   (quant_weight_row,
+#       moe_w4a8.hip:1934; the ±7 clamp at :1932 keeps -8 out of the nibble
+#       space), decoded by moe_dq4 as (nib ^ 8) - 8   (moe_w4a8.hip:179).
+#
+# The two nibble values are XOR-8 apart (kernel_nib == w4a16_nib ^ 8 for every
+# code), so ONE packed buffer cannot serve both decode logics: a byte that
+# (nib - 8) reads as code c, (nib ^ 8) - 8 reads as something else (e.g. the
+# W4A16 bytes for code 0 are read by the kernel as -8). The HIP path MUST be
+# given the "kernel" convention; the Triton W4A16 path the "w4a16_offset" one.
+# Ground truth is the vendored source text, not a mirror of either convention
+# (see tests/quantization/test_w4a8_int8_gfx90a_seam.py).
+W4A16_OFFSET_CONVENTION = "w4a16_offset"
+KERNEL_CONVENTION = "kernel"
+
+
+def _pack_int4_rows_to_uint8(
+    rows: torch.Tensor, convention: str = W4A16_OFFSET_CONVENTION
+) -> torch.Tensor:
+    """Pack int4 values (int8 tensor, [-8, 7]) two-per-byte ALONG K.
+
+    Args:
+        rows: [R, K] int8 with int4 values in [-8, 7].
+        convention: which consumer's nibble convention to emit —
+            "w4a16_offset" (nibble = code + 8; the Triton W4A16 path) or
+            "kernel" (nibble = code if code >= 0 else code + 16; the campaign
+            HIP kernel, moe_w4a8.hip:1934). See the module comment above for
+            why the two are not interchangeable.
+
+    Returns:
+        [R, K // 2] uint8, low nibble = even k.
+
+    """
+    assert rows.shape[1] % 2 == 0
+    v = rows.to(torch.int32)
+    if convention == W4A16_OFFSET_CONVENTION:
+        nib = v + 8
+    elif convention == KERNEL_CONVENTION:
+        nib = torch.where(v >= 0, v, v + 16)
+    else:
+        raise ValueError(f"unknown int4 packing convention: {convention!r}")
+    return ((nib[:, 1::2] << 4) | nib[:, 0::2]).to(torch.uint8)
+
+
+def _w13_interleave_index(i: int, device: torch.device) -> torch.Tensor:
+    """Row indices that turn vLLM-convention logical w13 rows (n < I = gate n,
+    n >= I = up n-I) into the kernel's INTERNAL interleaved physical order
+    (gate j at row 2j, up j at row 2j+1 — w13_phys_row in the vendored
+    kernel). physical_row p reads logical row idx[p].
+    """
+    return torch.stack(
+        [torch.arange(i, device=device), torch.arange(i, 2 * i, device=device)],
+        dim=1,
+    ).flatten()
+
+
+def convert_to_w4a8_int8_moe_format_gfx90a(
+    w13_weight: torch.Tensor,
+    w2_weight: torch.Tensor,
+    w13_weight_scale: torch.Tensor,
+    w2_weight_scale: torch.Tensor,
+    group_size: int,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Pack the CT W4A8-Int8 checkpoint weights for the gfx90a HIP kernel.
+
+    Returns (w13_packed, w2_packed, w13_scale, w2_scale):
+
+    * w13_packed [E, 2I, H/2] uint8 — the kernel's OWN nibble convention
+      (KERNEL_CONVENTION: nibble = code if code >= 0 else code + 16, decoded
+      by moe_dq4 (nib^8)-8 — NOT the W4A16 offset convention; see the module
+      comment on _pack_int4_rows_to_uint8) with rows PERMUTED to the kernel's
+      internal interleaved order; the kernel header instructs the checkpoint
+      loader to apply exactly this permutation (per-row bytes and scales
+      unchanged);
+    * w13_scale [E, 2I, H/group_size] fp32 — same row permutation;
+    * w2_packed / w2_scale — packed (kernel convention), NOT permuted (the
+      kernel does not permute w2).
+
+    Operator decision B (2026-12-08): the vendored HIP kernel serves ALL M,
+    so these buffers are the single source for the routed experts — there is
+    no second (W4A16) path consuming them.
+    """
+    assert group_size == 128, (
+        f"gfx90a W4A8 kernel is group-128 only, got group_size={group_size}"
+    )
+    e, n1, h = w13_weight.shape
+    i = w2_weight.shape[2]
+    assert n1 == 2 * i, f"w13 rows {n1} != 2 * intermediate {i}"
+    assert h % group_size == 0 and i % group_size == 0
+
+    # KERNEL_CONVENTION — the vendored kernel decodes (nib^8)-8 over codes
+    # packed code>=0?code:code+16 (moe_w4a8.hip:1934/179). The W4A16 offset
+    # convention (code+8) is XOR-8 apart and the kernel misreads it (the
+    # 1460% deviation root cause, INTEGRATION-REPORT.md §6d).
+    w13_packed = _pack_int4_rows_to_uint8(
+        w13_weight.reshape(e * n1, h), KERNEL_CONVENTION
+    ).reshape(e, n1, h // 2)
+    w2_packed = _pack_int4_rows_to_uint8(
+        w2_weight.reshape(e * h, i), KERNEL_CONVENTION
+    ).reshape(e, h, i // 2)
+
+    idx = _w13_interleave_index(i, w13_weight.device)
+    w13_packed = w13_packed[:, idx, :].contiguous()
+    w13_scale = w13_weight_scale[:, idx, :].contiguous()
+    # fp32 scales are the kernel contract; the CT method registers them fp32
+    # for this backend, so this is a no-op cast guard, not a conversion.
+    w13_scale = w13_scale.to(torch.float32)
+    w2_scale = w2_weight_scale.to(torch.float32)
+    return w13_packed, w2_packed, w13_scale, w2_scale
+
+
 def make_w4a8_int8_moe_kernel(
     moe_quant_config: FusedMoEQuantConfig,
     moe_config: FusedMoEConfig,
@@ -294,19 +440,12 @@ def make_w4a8_int8_moe_kernel(
     Args:
         moe_quant_config: Quantization configuration
         moe_config: MoE configuration
-        experts_cls: Expert kernel class (should be CPUExpertsInt4)
+        experts_cls: Expert kernel class (CPUExpertsInt4 monolithic, or
+            Gfx90aW4A8Int8Experts modular)
         routing_tables: Optional routing tables for expert parallelism
 
     Returns:
         Configured FusedMoEKernel instance
 
     """
-    # Create Experts.
-    # W4A8 Int8 currently only supports monolithic interface
-    if not issubclass(experts_cls, mk.FusedMoEExpertsMonolithic):
-        raise ValueError(
-            f"W4A8 Int8 MoE only supports monolithic experts, "
-            f"but got {experts_cls.__name__}"
-        )
-
     return make_moe_kernel(moe_quant_config, moe_config, experts_cls, routing_tables)

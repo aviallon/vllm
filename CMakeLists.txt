@@ -1365,6 +1365,43 @@ if(VLLM_GPU_LANG STREQUAL "HIP")
     list(APPEND VLLM_ROCM_EXT_SRC "csrc/rocm/rdna_registry.cu")
   endif()
 
+  # The hardware-verified W4A8 MoE kernel is gfx90a/CDNA2-only (the vendored
+  # kernel carries a hard #error for any other device target), so it enters
+  # the build only when gfx90a is one of the target arches.
+  set(VLLM_ROCM_HAS_W4A8_GFX90A OFF)
+  if("gfx90a" IN_LIST VLLM_GPU_ARCHES)
+    set(VLLM_ROCM_HAS_W4A8_GFX90A ON)
+    # The vendored kernel file is byte-frozen (it is the hardware-verified
+    # campaign artifact, sha256-gated at build time): its harness main()
+    # carries one unused variable (-Wno-unused-variable), and the campaign
+    # verified the kernel at -O3 while the extension default is -O2. The TU
+    # is built as its own OBJECT library (the skinny_gemms pattern) at -O3,
+    # the campaign's optimization level, without touching vLLM's build level
+    # for anything else.
+    set(VLLM_W4A8_SRC "csrc/rocm/moe_w4a8_gfx90a.cu")
+    hipify_sources_target(VLLM_W4A8_HIP_SRCS _rocm_C_w4a8 "${VLLM_W4A8_SRC}")
+    unset(_VLLM_LAST_HIPIFY_TARGET)
+    add_library(_rocm_C_w4a8 OBJECT ${VLLM_W4A8_HIP_SRCS})
+    add_dependencies(_rocm_C_w4a8 hipify_all)
+    set_source_files_properties(${VLLM_W4A8_HIP_SRCS} PROPERTIES LANGUAGE ${VLLM_GPU_LANG})
+    set_target_properties(_rocm_C_w4a8 PROPERTIES
+      ${VLLM_GPU_LANG}_ARCHITECTURES "gfx90a"
+      POSITION_INDEPENDENT_CODE ON)
+    target_include_directories(_rocm_C_w4a8 PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/csrc)
+    target_compile_options(_rocm_C_w4a8 PRIVATE
+      $<$<COMPILE_LANGUAGE:${VLLM_GPU_LANG}>:${VLLM_ROCM_EXT_FLAGS}>
+      $<$<COMPILE_LANGUAGE:${VLLM_GPU_LANG}>:-O3>
+      $<$<COMPILE_LANGUAGE:${VLLM_GPU_LANG}>:-Wno-unused-variable>)
+    target_compile_definitions(_rocm_C_w4a8 PRIVATE
+      "-DTORCH_EXTENSION_NAME=_rocm_C" "-DVLLM_ROCM_W4A8_GFX90A")
+    target_link_libraries(_rocm_C_w4a8 PRIVATE torch)
+    # Flag-parity evidence (operator rule: validated under SHIPPING flags):
+    # the configure log carries the TU's verbatim compile options, so the
+    # wheel's build log proves which optimization level shipped.
+    get_target_property(_VLLM_W4A8_OPTS _rocm_C_w4a8 COMPILE_OPTIONS)
+    message(STATUS "W4A8 gfx90a TU compile options: ${_VLLM_W4A8_OPTS}")
+  endif()
+
   define_extension_target(
     _rocm_C
     DESTINATION vllm
@@ -1408,6 +1445,10 @@ if(VLLM_GPU_LANG STREQUAL "HIP")
   endif()
   if(VLLM_ROCM_HAS_GFX11)
     target_compile_definitions(_rocm_C PRIVATE VLLM_ROCM_GFX11)
+  endif()
+  if(VLLM_ROCM_HAS_W4A8_GFX90A)
+    target_compile_definitions(_rocm_C PRIVATE VLLM_ROCM_W4A8_GFX90A)
+    target_link_libraries(_rocm_C PRIVATE _rocm_C_w4a8)
   endif()
 endif()
 
