@@ -1,0 +1,217 @@
+=== gpu-test-session/gpu-test-qwen4-speed-bf1-2 start 2026-12-09T14:37:52Z ===
+session=gpu-test-qwen4-speed-bf1-2 gpus=2 host=gpu-test-qwen4-speed-bf1-2-vkhgw
+granted BDFs (DRA claim, exclusive to this pod):
+  0000:43:00.0
+  0000:63:00.0
+=== arm=bf16 model=/srv/models/Qwen4-35B-A3B ===
+=== identity (FINAL seam-merged wheel 05ebd35c43) ===
+device_count 2
+0 AMD Instinct MI210 gfx90a:sramecc+:xnack- 64.0 GiB
+1 AMD Instinct MI210 gfx90a:sramecc+:xnack- 64.0 GiB
+vllm 0.31.1rc0+05ebd35c43
+dist: vllm 0.31.1rc0+05ebd35c43 | orjson 3.13.0
+platform rocm is_rocm True on_gfx90a True
+SEAM_OP_REGISTERED: _rocm_C.moe_w4a8_moe_gfx90a
+checkpoint:
+106G	/srv/models/Qwen4-35B-A3B
+33
+--- tokenizer byte identity across arms (same tokenization) ---
+905ca410d792e6ac350c8b3047f49ea51ab5e9a2e83f054226a68cf458112d15  /srv/models/Qwen4-35B-A3B/tokenizer_config.json
+ce4252e2cbc736892abbb28b20270c3aa72246c42699367d926de1128e6eaa18  /srv/models/Qwen4-35B-A3B/tokenization_qwen4.py
+0962a705e31bbe4a227efd28017240ad97378a5aeb16ea0fa0b818048dda7315  /srv/models/Qwen4-35B-A3B/tiktoken.model
+tmpfs            16G     0   16G   0% /dev/shm
+=== aiter / softmax top-k route (prep image vs the merge's gfx90a guard) ===
+AITER_ROCM_ARCH=gfx942;gfx950
+Optional module torchcodec.decoders is installed but failed to import: No module named 'torchcodec'
+VLLM_ROCM_USE_AITER = None
+is_fused_moe_enabled = False
+is_topk_gating_enabled = False
+SOFTMAX_TOPK_ROUTE = vllm.model_executor.layers.fused_moe.router.fused_topk_router vllm_topk_softmax
+=== GPU clocks/temp BEFORE any GPU work (lock_clocks=false) ===
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 46.0
+GPU[0]		: Temperature (Sensor junction) (C): 49.0
+GPU[0]		: Temperature (Sensor memory) (C): 57.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 57.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 56.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 57.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 57.0
+GPU[1]		: Temperature (Sensor edge) (C): 47.0
+GPU[1]		: Temperature (Sensor junction) (C): 47.0
+GPU[1]		: Temperature (Sensor memory) (C): 42.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 42.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 40.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 40.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 41.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (800Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (800Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3246092747
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 3259939173
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 10981376
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 10981376
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+=== aiperf client (aiperf==0.14.0) ===
+AIPERF_INSTALL_RC=0
+ + zipp==4.1.2
+ + zstandard==0.26.0
+0.14.0
+SAMPLER_PID=370
+=== vllm serve (production entrypoint, flags identical in both arms) ===
+SERVE_ARGS --tensor-parallel-size 2 --trust-remote-code --enforce-eager --gpu-memory-utilization 0.92 --max-model-len 4096 --max-num-seqs 32 --served-model-name qwen4-speed --port 8123
+SERVE_HEALTH_OK=1
+--- engine config, KV cache and MoE module table (quoted from serve.log) ---
+27:(EngineCore pid=596) INFO 12-09 14:38:58 [core.py:162] Initializing a V1 LLM engine (v0.31.1rc0+05ebd35c43) with config: model='/srv/models/Qwen4-35B-A3B', speculative_config=None, tokenizer='/srv/models/Qwen4-35B-A3B', skip_tokenizer_init=False, tokenizer_
+143:(Worker_TP0 pid=702) INFO 12-09 14:42:27 [extensible_kv_cache.py:736] Memory after warmup: 19.2 GiB free, 2.18 GiB committed to the KV cache, 1.41 GiB kept for transient activations (1.24 GiB allocated at peak, 1.41 GiB of torch reservation growth); 1466 K
+144:(Worker_TP1 pid=703) INFO 12-09 14:42:27 [extensible_kv_cache.py:736] Memory after warmup: 19.2 GiB free, 2.18 GiB committed to the KV cache, 1.41 GiB kept for transient activations (1.24 GiB allocated at peak, 1.41 GiB of torch reservation growth); 1466 K
+145:(EngineCore pid=596) INFO 12-09 14:42:27 [kv_cache_utils.py:1218] GPU KV cache size: 353,219 tokens, Maximum concurrency for 4,096 tokens per request: 86.24x
+--- serve.log line count: 204 ---
+AFTER_LOAD:
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 49.0
+GPU[0]		: Temperature (Sensor junction) (C): 52.0
+GPU[0]		: Temperature (Sensor memory) (C): 59.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 59.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 59.0
+GPU[1]		: Temperature (Sensor edge) (C): 49.0
+GPU[1]		: Temperature (Sensor junction) (C): 49.0
+GPU[1]		: Temperature (Sensor memory) (C): 44.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 44.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 42.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 43.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 43.0
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3247773534
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 3262040098
+GPU[0]		: VRAM Total Memory (B): 68702699520
+=== smoke: one greedy completion through /v1/completions ===
+SMOKE_GENERATED:  Paris. The capital of Spain is Madrid. The capital of Germany is Berlin. The capital of Italy is Rome. The capital of Portugal is Lisbon. The capital
+SMOKE_OK
+SMOKE_RC=0
+=== F1 single stream (c=1, isl~1k, osl 512) ===
+F1_RC=0
+=== F2a concurrent (c=8, isl~1k, osl 256) ===
+F2a_RC=0
+=== F2b concurrent (c=32, isl~1k, osl 256) ===
+F2b_RC=0
+=== F3 prefill (c=1, isl~3.2k = 70% of max-model-len, osl 32, cold, no shared prefix) ===
+F3_RC=1
+=== GPU clocks/temp AFTER the forms (under residual load, then idle) ===
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 54.0
+GPU[0]		: Temperature (Sensor junction) (C): 57.0
+GPU[0]		: Temperature (Sensor memory) (C): 63.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 63.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 63.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 63.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 63.0
+GPU[1]		: Temperature (Sensor edge) (C): 55.0
+GPU[1]		: Temperature (Sensor junction) (C): 55.0
+GPU[1]		: Temperature (Sensor memory) (C): 50.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 50.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 48.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 48.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 49.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (800Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (800Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3302335745
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 3334317596
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 63660687360
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 63660679168
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+=== SUMMARY (parsed from each form's aiperf JSON export) ===
+--- aiperf-f1-c1
+                 out_tok/s avg=8.843535578431876 p50=None
+                tok/s/user avg=8.893983070116542 p50=9.076157060461654
+                    ITL_ms avg=112.93303435396282 p50=110.17898780430528
+                   TTFT_ms avg=181.02237374999999 p50=175.9753125
+                    req_ms avg=57889.802928624995 p50=56483.935671
+                       ISL avg=1024.0 p50=1024.0
+                       OSL avg=512.0 p50=512.0
+                     err_% avg=0.0 p50=None
+                     dur_s avg=463.157388544 p50=None
+        prefill_tok/s/user avg=5674.824424054692 p50=5819.000577060945
+aiperf-f1-c1.log: NO JSON EXPORT
+--- aiperf-f2-c32
+                 out_tok/s avg=217.58737543675048 p50=None
+                tok/s/user avg=7.088061297236594 p50=7.078485341112868
+                    ITL_ms avg=141.1016213293505 p50=141.27419382549016
+                   TTFT_ms avg=1134.892701375 p50=511.8147585
+                    req_ms avg=37115.806140359375 p50=36850.4459765
+                       ISL avg=1024.0 p50=1024.0
+                       OSL avg=256.0 p50=256.0
+                     err_% avg=0.0 p50=None
+                     dur_s avg=150.593501952 p50=None
+        prefill_tok/s/user avg=1655.0831324410628 p50=2000.7253436388005
+aiperf-f2-c32.log: NO JSON EXPORT
+--- aiperf-f2-c8
+                 out_tok/s avg=57.56861129874091 p50=None
+                tok/s/user avg=7.312013473869783 p50=7.328360103845656
+                    ITL_ms avg=136.7877430443627 p50=136.46656886666668
+                   TTFT_ms avg=592.1214705625 p50=519.4905655
+                    req_ms avg=35472.995946874995 p50=35620.117526999995
+                       ISL avg=1024.0 p50=1024.0
+                       OSL avg=256.0 p50=256.0
+                     err_% avg=0.0 p50=None
+                     dur_s avg=142.296257536 p50=None
+        prefill_tok/s/user avg=1929.4117371228187 p50=1971.1683006708536
+aiperf-f2-c8.log: NO JSON EXPORT
+aiperf-f3-prefill.log: NO JSON EXPORT
+aiperf-install.log: NO JSON EXPORT
+serve stopped
+=== session files ===
+total 952
+drwxr-xr-x 1 root root    438 Dec  9 15:00 .
+drwxr-xr-x 1 root root     46 Dec  9 14:37 ..
+drwxr-xr-x 1 root root    388 Dec  9 14:53 aiperf-f1-c1
+-rw-r--r-- 1 root root  29263 Dec  9 14:53 aiperf-f1-c1.log
+drwxr-xr-x 1 root root    388 Dec  9 15:00 aiperf-f2-c32
+-rw-r--r-- 1 root root  39160 Dec  9 15:00 aiperf-f2-c32.log
+drwxr-xr-x 1 root root    388 Dec  9 14:57 aiperf-f2-c8
+-rw-r--r-- 1 root root  31264 Dec  9 14:57 aiperf-f2-c8.log
+-rw-r--r-- 1 root root   1403 Dec  9 15:00 aiperf-f3-prefill.log
+-rw-r--r-- 1 root root   4477 Dec  9 14:38 aiperf-install.log
+-rw-r--r-- 1 root root   2134 Dec  9 15:00 clocks-after-forms.txt
+-rw-r--r-- 1 root root   2134 Dec  9 14:42 clocks-after-load.txt
+-rw-r--r-- 1 root root   2128 Dec  9 14:38 clocks-before.txt
+-rw-r--r-- 1 root root 557842 Dec  9 15:00 gpu-sample.txt
+-rw-r--r-- 1 root root 269456 Dec  9 15:00 serve.log
+-rw-r--r-- 1 root root  10932 Dec  9 15:00 session.log

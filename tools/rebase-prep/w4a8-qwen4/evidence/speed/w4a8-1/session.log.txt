@@ -1,0 +1,116 @@
+=== gpu-test-session/gpu-test-qwen4-speed-w4a8-1 start 2026-12-09T15:05:11Z ===
+session=gpu-test-qwen4-speed-w4a8-1 gpus=2 host=gpu-test-qwen4-speed-w4a8-1-d9ckh
+granted BDFs (DRA claim, exclusive to this pod):
+  0000:43:00.0
+  0000:63:00.0
+=== arm=w4a8 model=/srv/models/Qwen4-35B-A3B-W4A8 forms=f1,f2,f3 tag=aiperf ===
+=== identity (FINAL seam-merged wheel 05ebd35c43) ===
+device_count 2
+0 AMD Instinct MI210 gfx90a:sramecc+:xnack- 64.0 GiB
+1 AMD Instinct MI210 gfx90a:sramecc+:xnack- 64.0 GiB
+vllm 0.31.1rc0+05ebd35c43
+dist: vllm 0.31.1rc0+05ebd35c43 | orjson 3.13.0
+platform rocm is_rocm True on_gfx90a True
+SEAM_OP_REGISTERED: _rocm_C.moe_w4a8_moe_gfx90a
+checkpoint:
+77G	/srv/models/Qwen4-35B-A3B-W4A8
+33
+--- tokenizer byte identity across arms (same tokenization) ---
+905ca410d792e6ac350c8b3047f49ea51ab5e9a2e83f054226a68cf458112d15  /srv/models/Qwen4-35B-A3B-W4A8/tokenizer_config.json
+ce4252e2cbc736892abbb28b20270c3aa72246c42699367d926de1128e6eaa18  /srv/models/Qwen4-35B-A3B-W4A8/tokenization_qwen4.py
+0962a705e31bbe4a227efd28017240ad97378a5aeb16ea0fa0b818048dda7315  /srv/models/Qwen4-35B-A3B-W4A8/tiktoken.model
+tmpfs            16G     0   16G   0% /dev/shm
+=== aiter / softmax top-k route (prep image vs the merge's gfx90a guard) ===
+AITER_ROCM_ARCH=gfx942;gfx950
+Optional module torchcodec.decoders is installed but failed to import: No module named 'torchcodec'
+VLLM_ROCM_USE_AITER = None
+is_fused_moe_enabled = False
+is_topk_gating_enabled = False
+SOFTMAX_TOPK_ROUTE = vllm.model_executor.layers.fused_moe.router.fused_topk_router vllm_topk_softmax
+=== GPU clocks/temp BEFORE any GPU work (lock_clocks=false) ===
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 47.0
+GPU[0]		: Temperature (Sensor junction) (C): 50.0
+GPU[0]		: Temperature (Sensor memory) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 58.0
+GPU[1]		: Temperature (Sensor edge) (C): 47.0
+GPU[1]		: Temperature (Sensor junction) (C): 47.0
+GPU[1]		: Temperature (Sensor memory) (C): 43.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 43.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 40.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 41.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 41.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (800Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (800Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3302336713
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 3334318533
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 10981376
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 10981376
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+=== aiperf client (aiperf==0.14.0) ===
+AIPERF_INSTALL_RC=0
+ + zipp==4.1.2
+ + zstandard==0.26.0
+0.14.0
+SAMPLER_PID=369
+=== vllm serve (production entrypoint, flags identical in both arms) ===
+SERVE_ARGS --tensor-parallel-size 2 --trust-remote-code --enforce-eager --gpu-memory-utilization 0.92 --max-model-len 4096 --max-num-seqs 32 --served-model-name qwen4-speed --port 8123
+SERVE_HEALTH_OK=1
+--- engine config, KV cache and MoE module table (quoted from serve.log) ---
+27:(EngineCore pid=595) INFO 12-09 15:06:19 [core.py:162] Initializing a V1 LLM engine (v0.31.1rc0+05ebd35c43) with config: model='/srv/models/Qwen4-35B-A3B-W4A8', speculative_config=None, tokenizer='/srv/models/Qwen4-35B-A3B-W4A8', skip_tokenizer_init=False, 
+139:(Worker_TP1 pid=702) INFO 12-09 15:09:02 [extensible_kv_cache.py:736] Memory after warmup: 40.05 GiB free, 2.18 GiB committed to the KV cache, 1.51 GiB kept for transient activations (1.24 GiB allocated at peak, 1.51 GiB of torch reservation growth); 3348 
+141:(Worker_TP0 pid=701) INFO 12-09 15:09:02 [extensible_kv_cache.py:736] Memory after warmup: 40.05 GiB free, 2.18 GiB committed to the KV cache, 1.51 GiB kept for transient activations (1.24 GiB allocated at peak, 1.51 GiB of torch reservation growth); 3348 
+142:(EngineCore pid=595) INFO 12-09 15:09:02 [kv_cache_utils.py:1218] GPU KV cache size: 806,671 tokens, Maximum concurrency for 4,096 tokens per request: 196.94x
+101:(Worker_TP0 pid=701) INFO 12-09 15:07:01 [utils.py:411]   moe       |    40 | Gfx90aW4A8Int8Experts [w=int4, a=none] | language_model.model.layers.[0-39].mlp.experts.routed_experts
+--- serve.log line count: 201 ---
+AFTER_LOAD:
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 49.0
+GPU[0]		: Temperature (Sensor junction) (C): 52.0
+GPU[0]		: Temperature (Sensor memory) (C): 60.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 60.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 59.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 58.0
+GPU[1]		: Temperature (Sensor edge) (C): 50.0
+GPU[1]		: Temperature (Sensor junction) (C): 50.0
+GPU[1]		: Temperature (Sensor memory) (C): 44.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 44.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 42.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 43.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 43.0
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3304141070
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 3336198725
+GPU[0]		: VRAM Total Memory (B): 68702699520
+=== smoke: one greedy completion through /v1/completions ===
+SMOKE_GENERATED:  Paris. The capital of France is not London. Therefore, Paris is not London.
+
+This is a valid logical argument. It follows the form of **modus
+SMOKE_OK
+SMOKE_RC=0
+=== F1 single stream (c=1, isl~1k, osl 512) ===
+F1_RC=0
+=== F2a concurrent (c=8, isl~1k, osl 256) ===

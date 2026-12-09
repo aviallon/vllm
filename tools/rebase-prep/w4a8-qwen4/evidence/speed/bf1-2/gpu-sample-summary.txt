@@ -1,0 +1,9 @@
+derived from gpu-sample.txt (557842 bytes, 258 samples at 5 s)
+raw file stays on the node: aragorn:/srv/gpu-test-sessions/gpu-test-qwen4-speed-bf1-2/gpu-sample.txt
+
+sclk (MHz) -> sample count, both GPUs: 800:144, 1700:372
+max VRAM used per GPU: GPU0=59.29 GiB, GPU1=59.29 GiB
+GPU0 use %: n=258 samples, 0%: 72, 100%: 49, mean(busy)=55.0
+GPU1 use %: n=258 samples, 0%: 73, 100%: 107, mean(busy)=75.5
+GPU0 HBM temp: min 57 C, max 70 C
+GPU1 HBM temp: min 42 C, max 59 C
