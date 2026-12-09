@@ -1,0 +1,276 @@
+apiVersion: resource.k8s.io/v1
+kind: ResourceClaimTemplate
+metadata:
+  name: gpu-test-qwen4-speed-ab-1
+  namespace: microbench
+  labels:
+    app.kubernetes.io/name: gpu-test-session
+    app.kubernetes.io/instance: gpu-test-qwen4-speed-ab-1
+  annotations:
+    gpu-test.aragorn/session: qwen4-speed-ab-1
+    gpu-test.aragorn/owner: aviallon
+spec:
+  spec:
+    devices:
+      requests:
+      - name: gpus
+        exactly:
+          deviceClassName: gpu.amd.com-test
+          allocationMode: ExactCount
+          count: 2
+      constraints:
+      - matchAttribute: gpu.amd.com/numaNode
+        requests:
+        - gpus
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: gpu-test-qwen4-speed-ab-1
+  namespace: microbench
+  labels:
+    app.kubernetes.io/name: gpu-test-session
+    app.kubernetes.io/instance: gpu-test-qwen4-speed-ab-1
+    kueue.x-k8s.io/queue-name: gpu-test
+  annotations:
+    gpu-test.aragorn/session: qwen4-speed-ab-1
+    gpu-test.aragorn/owner: aviallon
+spec:
+  suspend: true
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 0
+  activeDeadlineSeconds: 7200
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gpu-test-session
+        app.kubernetes.io/instance: gpu-test-qwen4-speed-ab-1
+    spec:
+      restartPolicy: Never
+      resourceClaims:
+      - name: gpus
+        resourceClaimTemplateName: gpu-test-qwen4-speed-ab-1
+      imagePullSecrets:
+      - name: regcred
+      containers:
+      - name: session
+        image: y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-05ebd35c43-justai121@sha256:649411d4e0de241baa44275be6bcfaa536d1d668ef5a33bb1730839918f9f9bf
+        imagePullPolicy: IfNotPresent
+        securityContext:
+          runAsUser: 0
+        command:
+        - /bin/bash
+        - -c
+        args:
+        - "set -uo pipefail\nmkdir -p /work\nmkdir -p /results\nexec > >(tee /results/session.log)\
+          \ 2>&1\necho \"=== gpu-test-session/gpu-test-qwen4-speed-ab-1 start $(date\
+          \ -u +%FT%TZ) ===\"\necho \"session=gpu-test-qwen4-speed-ab-1 gpus=2 host=$(hostname)\"\
+          \necho \"granted BDFs (DRA claim, exclusive to this pod):\"\nfor r in /dev/dri/renderD*;\
+          \ do\n  printf '  %s\\n' \"$(basename \"$(readlink -f \"/sys/class/drm/$(basename\
+          \ \"$r\")/device\")\")\"\ndone | sort -u\nset -uo pipefail\nmkdir -p /work\
+          \ /results\nBF16=\"/srv/models/Qwen4-35B-A3B\"\nW4A8=\"/srv/models/Qwen4-35B-A3B-W4A8\"\
+          \nfor M in \"$BF16\" \"$W4A8\"; do\n  [ -f \"$M/config.json\" ] || { echo\
+          \ \"FATAL: $M/config.json absent \u2014 /srv/models not mounted (patch_models_mount.py\
+          \ skipped?)\"; exit 1; }\ndone\n\necho \"=== identity (FINAL seam-merged\
+          \ wheel 05ebd35c43) ===\"\npython3 -c 'import torch; print(\"device_count\"\
+          , torch.cuda.device_count()); [print(i, torch.cuda.get_device_properties(i).name,\
+          \ getattr(torch.cuda.get_device_properties(i),\"gcnArchName\",\"?\"), round(torch.cuda.get_device_properties(i).total_memory/2**30,1),\
+          \ \"GiB\") for i in range(torch.cuda.device_count())]'\npython3 - <<'IDEOF'\n\
+          import importlib.metadata as m\n\nimport torch\nimport vllm\nfrom vllm.platforms\
+          \ import current_platform\nfrom vllm.platforms.rocm import on_gfx90a\n\n\
+          print(\"vllm\", vllm.__version__)\nprint(\"dist:\", \"vllm\", m.version(\"\
+          vllm\"), \"| orjson\", m.version(\"orjson\"))\nprint(\"platform\", current_platform.device_name,\
+          \ \"is_rocm\", current_platform.is_rocm(),\n      \"on_gfx90a\", on_gfx90a())\n\
+          print(\"SEAM_OP_REGISTERED:\", torch.ops._rocm_C.moe_w4a8_moe_gfx90a)\n\
+          IDEOF\necho \"--- checkpoints ---\"\ndu -sh \"$BF16\" \"$W4A8\"\necho \"\
+          --- tokenizer byte identity across arms ---\"\nsha256sum \"$BF16\"/tokenizer_config.json\
+          \ \"$BF16\"/tokenization_qwen4.py \"$BF16\"/tiktoken.model \"$BF16\"/generation_config.json\n\
+          sha256sum \"$W4A8\"/tokenizer_config.json \"$W4A8\"/tokenization_qwen4.py\
+          \ \"$W4A8\"/tiktoken.model \"$W4A8\"/generation_config.json\necho \"---\
+          \ max_position_embeddings (max-model-len is auto) ---\"\npython3 -c 'import\
+          \ json; [print(p, json.load(open(p+\"/config.json\")).get(\"text_config\"\
+          , json.load(open(p+\"/config.json\"))).get(\"max_position_embeddings\"))\
+          \ for p in (\"/srv/models/Qwen4-35B-A3B\",\"/srv/models/Qwen4-35B-A3B-W4A8\"\
+          )]'\ndf -h /dev/shm | tail -1\n\necho \"=== aiter / softmax top-k route\
+          \ (prep image vs the merge's gfx90a guard) ===\"\nenv | grep -iE \"aiter|VLLM_ROCM\"\
+          \ | sort || echo \"(no aiter/rocm env set)\"\npython3 - <<'AIEOF'\nimport\
+          \ os\n\nfrom vllm._aiter_ops import rocm_aiter_ops\nfrom vllm.model_executor.layers.fused_moe.router.fused_topk_router\
+          \ import (\n    dispatch_topk_softmax_func,\n)\n\nuse = rocm_aiter_ops.is_fused_moe_enabled()\n\
+          print(\"VLLM_ROCM_USE_AITER =\", os.environ.get(\"VLLM_ROCM_USE_AITER\"\
+          ))\nprint(\"is_fused_moe_enabled =\", use)\nprint(\"is_topk_gating_enabled\
+          \ =\", rocm_aiter_ops.is_topk_gating_enabled())\nfn = dispatch_topk_softmax_func(use_rocm_aiter=use)\n\
+          print(\"SOFTMAX_TOPK_ROUTE =\", getattr(fn, \"__module__\", \"?\"),\n  \
+          \    getattr(fn, \"__qualname__\", fn))\nAIEOF\n\necho \"=== engram default\
+          \ (must stay cpu_offload=True in both arms) ===\"\npython3 - <<'ENEOF'\n\
+          from vllm.config.engram import EngramConfig\n\nc = EngramConfig()\nprint(\"\
+          EngramConfig.cpu_offload =\", c.cpu_offload, \"| disk_offload =\", c.disk_offload)\n\
+          ENEOF\n\necho \"=== aiperf client (aiperf==0.14.0) ===\"\nuv venv /work/av\
+          \ --python 3.12 --system-site-packages > /results/aiperf-install.log 2>&1\n\
+          VIRTUAL_ENV=/work/av uv pip install aiperf==0.14.0 >> /results/aiperf-install.log\
+          \ 2>&1\necho \"AIPERF_INSTALL_RC=$?\"\ntail -2 /results/aiperf-install.log\n\
+          /work/av/bin/aiperf --version\n\n(\n  for i in $(seq 1 1700); do\n    echo\
+          \ \"--- $(date -u +%FT%TZ)\"\n    rocm-smi --showuse --showmeminfo vram\
+          \ --showtemp --showclocks 2>&1\n    sleep 5\n  done\n) > /results/gpu-sample.txt\
+          \ 2>&1 &\nSAMPLER=$!\necho \"SAMPLER_PID=$SAMPLER\"\n\n# far-coop lesson:\
+          \ the nightly's HSA_ENABLE_IPC_MODE_LEGACY=1 breaks\n# hipIpcGetMemHandle\
+          \ on ROCm 10 / gfx90a, and TP=2 needs IPC.\nexport HSA_ENABLE_IPC_MODE_LEGACY=0\n\
+          export VLLM_WORKER_MULTIPROC_METHOD=spawn\nexport PYTHONDONTWRITEBYTECODE=1\n\
+          # Approved env. VLLM_USE_V2_MODEL_RUNNER=1 is redundant on this wheel (Model\n\
+          # Runner V1 was removed) and logs a warning saying so \u2014 kept so the\
+          \ intent is on\n# the record, see SPEED-REPORT.md.\nexport VLLM_USE_V2_MODEL_RUNNER=1\n\
+          export VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS=0\nunset VLLM_LOGGING_LEVEL\n\
+          \nvram_released() {\n  rocm-smi --showmeminfo vram 2>/dev/null | python3\
+          \ -c '\nimport re, sys\nv = [int(m) for m in re.findall(r\"VRAM Total Used\
+          \ Memory \\(B\\): (\\d+)\", sys.stdin.read())]\nsys.exit(0 if v and max(v)\
+          \ < 2 * 2**30 else 1)'\n}\n\nstop_serve() {\n  kill \"$SERVE_PID\" 2>/dev/null\n\
+          \  for i in $(seq 1 120); do kill -0 \"$SERVE_PID\" 2>/dev/null || break;\
+          \ sleep 1; done\n  kill -9 \"$SERVE_PID\" 2>/dev/null\n  wait \"$SERVE_PID\"\
+          \ 2>/dev/null\n  for i in $(seq 1 120); do\n    if vram_released; then echo\
+          \ \"VRAM_RELEASED_AFTER=${i}0s\"; return 0; fi\n    sleep 10\n  done\n \
+          \ echo \"FATAL: VRAM not released after 20 min \u2014 not starting another\
+          \ engine on top\"\n  rocm-smi --showmeminfo vram | tail -8\n  return 1\n\
+          }\n\nstart_serve() {\n  local model=\"$1\" arm=\"$2\" mode=\"$3\"\n  echo\
+          \ \"=== vllm serve arm=$arm mode=$mode ===\"\n  echo \"SERVE_ARGS   --tensor-parallel-size\
+          \ 2 --trust-remote-code \\\n  --served-model-name qwen4-speed --port 8123\
+          \ \\\n  --max-num-seqs 128 --async-scheduling --enable-prefix-caching \\\
+          \n  --seed 42 --generation-config=auto \\\n  --gpu-memory-utilization 0.95\
+          \ --max-num-batched-tokens 4096 \\\n  --optimization-level 3 \\\n  -cc.cudagraph_mode=FULL_DECODE_ONLY\
+          \ \\\n  --max-cudagraph-capture-size 256 \\\n  -cc.pass_config.fuse_norm_quant=True\
+          \ --performance-mode $mode\"\n  # shellcheck disable=SC2086\n  vllm serve\
+          \ \"$model\"   --tensor-parallel-size 2 --trust-remote-code \\\n  --served-model-name\
+          \ qwen4-speed --port 8123 \\\n  --max-num-seqs 128 --async-scheduling --enable-prefix-caching\
+          \ \\\n  --seed 42 --generation-config=auto \\\n  --gpu-memory-utilization\
+          \ 0.95 --max-num-batched-tokens 4096 \\\n  --optimization-level 3 \\\n \
+          \ -cc.cudagraph_mode=FULL_DECODE_ONLY \\\n  --max-cudagraph-capture-size\
+          \ 256 \\\n  -cc.pass_config.fuse_norm_quant=True --performance-mode \"$mode\"\
+          \ \\\n    > \"/results/serve-$arm-$mode.log\" 2>&1 &\n  SERVE_PID=$!\n \
+          \ ok=0\n  for i in $(seq 1 450); do\n    if curl -sf http://127.0.0.1:8123/health\
+          \ >/dev/null 2>&1; then ok=1; break; fi\n    if ! kill -0 \"$SERVE_PID\"\
+          \ 2>/dev/null; then echo \"SERVE_DIED_EARLY (see /results/serve-$arm-$mode.log)\"\
+          ; break; fi\n    sleep 2\n  done\n  echo \"SERVE_HEALTH_OK=$ok\"\n  if [\
+          \ \"$ok\" != 1 ]; then\n    echo \"FATAL: serve never became healthy for\
+          \ arm=$arm mode=$mode\"\n    tail -80 \"/results/serve-$arm-$mode.log\"\n\
+          \    kill \"$SAMPLER\" 2>/dev/null\n    exit 1\n  fi\n  local log=\"/results/serve-$arm-$mode.log\"\
+          \n  echo \"--- engine config / max_model_len / KV cache (from $log) ---\"\
+          \n  grep -nE \"Initializing a V1 LLM engine|GPU KV cache size|Maximum concurrency|Memory\
+          \ after warmup|Performance mode set to\" \"$log\" | cut -c1-300\n  echo\
+          \ \"--- engram offload (must be cpu_offload=True) ---\"\n  grep -nE \"Resolved\
+          \ Engram configuration\" \"$log\" | cut -c1-300\n  echo \"--- MoE dispatch\
+          \ ---\"\n  grep -nE \"Gfx90aW4A8Int8Experts|TritonExperts|MoE backend|moe\
+          \  \" \"$log\" | cut -c1-220 | head -5\n  echo \"--- cudagraph / model runner\
+          \ / env findings ---\"\n  grep -nE \"Cudagraph|cudagraph_mode|VLLM_USE_V2_MODEL_RUNNER|Model\
+          \ Runner|redundant\" \"$log\" | cut -c1-220 | head -8\n  echo \"--- serve.log\
+          \ line count: $(wc -l < \"$log\") ---\"\n  rocm-smi --showclocks --showtemp\
+          \ --showuse --showmeminfo vram > \"/results/clocks-$arm-$mode-loaded.txt\"\
+          \ 2>&1\n}\n\nsmoke() {\n  echo \"=== smoke: one greedy completion through\
+          \ /v1/completions ===\"\n  python3 - <<'SRVEOF'\nimport json\nimport urllib.request\n\
+          \nbody = json.dumps({\n    \"model\": \"qwen4-speed\", \"prompt\": \"The\
+          \ capital of France is\",\n    \"temperature\": 0.0, \"max_tokens\": 32,\n\
+          }).encode()\nreq = urllib.request.Request(\"http://127.0.0.1:8123/v1/completions\"\
+          , data=body,\n                             headers={\"Content-Type\": \"\
+          application/json\"})\nwith urllib.request.urlopen(req, timeout=600) as r:\n\
+          \    d = json.load(r)\nt = d[\"choices\"][0][\"text\"]\nprint(\"SMOKE_GENERATED:\"\
+          , t)\nprint(\"SMOKE_OK\" if t.strip() else \"SMOKE_EMPTY\")\nSRVEOF\n  echo\
+          \ \"SMOKE_RC=$?\"\n}\n\nrun_arm() {\n  ARM=\"$1\"; MODEL=\"$2\"\n  echo\
+          \ \"########## ARM $ARM ($MODEL) ##########\"\n  rocm-smi --showclocks --showtemp\
+          \ --showuse --showmeminfo vram > \"/results/clocks-$ARM-before.txt\" 2>&1\n\
+          \  cat \"/results/clocks-$ARM-before.txt\"\n\n  start_serve \"$MODEL\" \"\
+          $ARM\" interactivity\n  smoke\n\n  echo \"=== F1 single stream (c=1, isl\
+          \ 1024, osl 512) ===\"\n  timeout -k 10 2400 /work/av/bin/aiperf profile\
+          \ \\\n    --model qwen4-speed --streaming --endpoint-type completions \\\
+          \n  --tokenizer \"$MODEL\" --tokenizer-trust-remote-code --url http://127.0.0.1:8123\
+          \ \\\n  --use-server-token-count --random-seed 1234 --ui none --export-level\
+          \ summary \\\n    --concurrency 1 --request-count 8 --isl 1024 --osl 512\
+          \ --warmup-request-count 2 \\\n    --shared-system-prompt-length 256 --extra-inputs\
+          \ min_tokens:512 \\\n    --output-artifact-dir \"/results/aiperf-$ARM-f1-c1\"\
+          \ > \"/results/aiperf-$ARM-f1-c1.log\" 2>&1\n  echo \"F1_RC=$?\"\n\n  echo\
+          \ \"=== F2a concurrent (c=8, isl 1024, osl 256) ===\"\n  timeout -k 10 2400\
+          \ /work/av/bin/aiperf profile \\\n    --model qwen4-speed --streaming --endpoint-type\
+          \ completions \\\n  --tokenizer \"$MODEL\" --tokenizer-trust-remote-code\
+          \ --url http://127.0.0.1:8123 \\\n  --use-server-token-count --random-seed\
+          \ 1234 --ui none --export-level summary \\\n    --concurrency 8 --request-count\
+          \ 32 --isl 1024 --osl 256 --warmup-request-count 8 \\\n    --shared-system-prompt-length\
+          \ 256 --extra-inputs min_tokens:256 \\\n    --output-artifact-dir \"/results/aiperf-$ARM-f2-c8\"\
+          \ > \"/results/aiperf-$ARM-f2-c8.log\" 2>&1\n  echo \"F2a_RC=$?\"\n\n  echo\
+          \ \"=== F2b concurrent (c=32, isl 1024, osl 256) ===\"\n  timeout -k 10\
+          \ 3000 /work/av/bin/aiperf profile \\\n    --model qwen4-speed --streaming\
+          \ --endpoint-type completions \\\n  --tokenizer \"$MODEL\" --tokenizer-trust-remote-code\
+          \ --url http://127.0.0.1:8123 \\\n  --use-server-token-count --random-seed\
+          \ 1234 --ui none --export-level summary \\\n    --concurrency 32 --request-count\
+          \ 128 --isl 1024 --osl 256 --warmup-request-count 32 \\\n    --shared-system-prompt-length\
+          \ 256 --extra-inputs min_tokens:256 \\\n    --output-artifact-dir \"/results/aiperf-$ARM-f2-c32\"\
+          \ > \"/results/aiperf-$ARM-f2-c32.log\" 2>&1\n  echo \"F2b_RC=$?\"\n\n \
+          \ stop_serve || exit 1\n\n  start_serve \"$MODEL\" \"$ARM\" throughput\n\
+          \n  echo \"=== F3 prefill (c=1, isl 131072, osl 32, cold, unique prompts)\
+          \ ===\"\n  timeout -k 10 3000 /work/av/bin/aiperf profile \\\n    --model\
+          \ qwen4-speed --streaming --endpoint-type completions \\\n  --tokenizer\
+          \ \"$MODEL\" --tokenizer-trust-remote-code --url http://127.0.0.1:8123 \\\
+          \n  --use-server-token-count --random-seed 1234 --ui none --export-level\
+          \ summary \\\n    --concurrency 1 --request-count 4 --isl 131072 --isl-stddev\
+          \ 0 --osl 32 \\\n    --extra-inputs min_tokens:32 \\\n    --output-artifact-dir\
+          \ \"/results/aiperf-$ARM-f3-prefill\" > \"/results/aiperf-$ARM-f3-prefill.log\"\
+          \ 2>&1\n  echo \"F3_RC=$?\"\n\n  stop_serve || exit 1\n\n  rocm-smi --showclocks\
+          \ --showtemp --showuse --showmeminfo vram > \"/results/clocks-$ARM-after.txt\"\
+          \ 2>&1\n  echo \"########## END ARM $ARM ##########\"\n}\n\nrun_arm bf16\
+          \ \"$BF16\"\nrun_arm w4a8 \"$W4A8\"\n\necho \"=== SUMMARY (parsed from each\
+          \ form's aiperf JSON export) ===\"\npython3 - <<'SUMEOF'\nimport glob\n\
+          import json\nimport os\n\nFIELDS = [\n    (\"output_token_throughput\",\
+          \ \"out_tok/s\"),\n    (\"output_token_throughput_per_user\", \"tok/s/user\"\
+          ),\n    (\"inter_token_latency\", \"ITL_ms\"),\n    (\"time_to_first_token\"\
+          , \"TTFT_ms\"),\n    (\"request_latency\", \"req_ms\"),\n    (\"input_sequence_length\"\
+          , \"ISL\"),\n    (\"output_sequence_length\", \"OSL\"),\n    (\"request_error_rate\"\
+          , \"err_%\"),\n    (\"benchmark_duration\", \"dur_s\"),\n    (\"prefill_throughput_per_user\"\
+          , \"prefill_tok/s/user\"),\n]\nfor d in sorted(glob.glob(\"/results/aiperf-*-f*\"\
+          )):\n    js = glob.glob(os.path.join(d, \"profile_export_aiperf.json\"))\n\
+          \    if not js:\n        print(f\"{os.path.basename(d)}: NO JSON EXPORT\"\
+          )\n        continue\n    m = json.load(open(js[0]))\n    print(f\"--- {os.path.basename(d)}\"\
+          )\n    for key, label in FIELDS:\n        v = m.get(key)\n        if not\
+          \ isinstance(v, dict):\n            continue\n        print(f\"    {label:>22}\
+          \ avg={v.get('avg')} p50={v.get('p50')} p99={v.get('p99')}\")\nSUMEOF\n\n\
+          kill \"$SAMPLER\" 2>/dev/null\necho \"=== session files ===\"\nls -la /results\n\
+          exit 0\nrc=$?\necho \"=== gpu-test-session/gpu-test-qwen4-speed-ab-1 end\
+          \ $(date -u +%FT%TZ) rc=$rc ===\"\nsleep 1\nexit $rc\n"
+        env:
+        - name: HOME
+          value: /work
+        - name: PYTHONUNBUFFERED
+          value: '1'
+        - name: SESSION_NAME
+          value: qwen4-speed-ab-1
+        - name: SESSION_GPUS
+          value: '2'
+        resources:
+          requests:
+            cpu: '32'
+            memory: 120Gi
+          limits:
+            cpu: '32'
+            memory: 120Gi
+          claims:
+          - name: gpus
+        volumeMounts:
+        - name: work
+          mountPath: /work
+        - name: results
+          mountPath: /results
+        - name: dshm
+          mountPath: /dev/shm
+        - name: models
+          mountPath: /srv/models
+          readOnly: true
+      volumes:
+      - name: work
+        emptyDir:
+          sizeLimit: 20Gi
+      - name: results
+        hostPath:
+          path: /srv/gpu-test-sessions/gpu-test-qwen4-speed-ab-1
+          type: DirectoryOrCreate
+      - name: dshm
+        emptyDir:
+          medium: Memory
+          sizeLimit: 16Gi
+      - name: models
+        hostPath:
+          path: /srv/models
+          type: Directory
