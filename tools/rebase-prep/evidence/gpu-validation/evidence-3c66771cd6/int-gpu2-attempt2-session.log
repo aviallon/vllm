@@ -1,0 +1,162 @@
+=== gpu-test-session/gpu-test-int-gpu2 start 2026-12-09T08:33:03Z ===
+session=gpu-test-int-gpu2 gpus=2 host=gpu-test-int-gpu2-7j25x
+granted BDFs (DRA claim, exclusive to this pod):
+  0000:43:00.0
+  0000:63:00.0
+=== devices ===
+device_count 2
+0 AMD Instinct MI210 gfx90a:sramecc+:xnack- 63.984375 GiB
+1 AMD Instinct MI210 gfx90a:sramecc+:xnack- 63.984375 GiB
+vllm 0.31.1rc0+3c66771cd6
+tmpfs            16G     0   16G   0% /dev/shm
+/srv/models/Qwen4-35B-A3B/config.json
+Optional module torchcodec.decoders is installed but failed to import: No module named 'torchcodec'
+(MainProcess pid=92) INFO 12-09 08:33:42 [startup.py:96] non-default args: {'trust_remote_code': True, 'max_model_len': 4096, 'tensor_parallel_size': 2, 'gpu_memory_utilization': 0.92, 'max_num_seqs': 8, 'disable_log_stats': True, 'enforce_eager': True, 'renderer_num_workers': 1, 'model': '/srv/models/Qwen4-35B-A3B'}
+(MainProcess pid=92) INFO 12-09 08:33:55 [model.py:785] Resolved architecture: Qwen4MoeForConditionalGeneration
+(MainProcess pid=92) INFO 12-09 08:33:55 [model.py:844] Defaulting to tokenizer_mode='qwen4' for Qwen4MoeForConditionalGeneration
+(MainProcess pid=92) INFO 12-09 08:33:55 [model.py:2455] Using max model len 4096
+(MainProcess pid=92) WARNING 12-09 08:33:56 [registry.py:296] Using a slow tokenizer. This might cause a significant slowdown. Consider using a fast tokenizer instead.
+(MainProcess pid=92) INFO 12-09 08:33:56 [scheduler.py:435] Chunked prefill is enabled with max_num_batched_tokens=8192.
+(MainProcess pid=92) INFO 12-09 08:33:56 [vllm.py:1682] Resolved Engram configuration: EngramConfig(cpu_offload=True, disk_offload=False, embedding_across_dp=False, dp_shared_memory=False, use_thp=False, peer_group_size=0, peer_group_transport='nvlink', peer_group_fetch='sync', peer_group_rdma_inflight=8, peer_group_thp_dir=None, peer_group_store=None)
+(MainProcess pid=92) WARNING 12-09 08:33:56 [vllm.py:1998] Enforce eager set, disabling torch.compile, CUDAGraphs, and JIT kernel warmup. This is equivalent to setting -cc.mode=none -cc.cudagraph_mode=none and --kernel_config.enable_jit_warmup=False
+(MainProcess pid=92) WARNING 12-09 08:33:56 [vllm.py:2022] Inductor compilation was disabled by user settings, optimizations settings that are only active during inductor compilation will be ignored.
+(MainProcess pid=92) INFO 12-09 08:33:56 [kernel.py:710] Final IR op priority after setting platform defaults: IrOpPriorityConfig(rms_norm=['vllm_c', 'native'], fused_add_rms_norm=['vllm_c', 'native'], gelu_and_mul_sparse=['native'], rotary_embedding=['vllm_c', 'native'], rotary_embedding_query_only=['vllm_c', 'native'])
+(MainProcess pid=92) INFO 12-09 08:33:56 [vllm.py:2211] Cudagraph is disabled under eager mode
+(MainProcess pid=92) INFO 12-09 08:33:56 [compilation.py:457] Enabled custom fusions: norm_quant, act_quant
+[transformers] You are using a model of type `qwen4_moe` to instantiate a model of type ``. This may be expected if you are loading a checkpoint that shares a subset of the architecture (e.g., loading a `sam2_video` checkpoint into `Sam2Model`), but is otherwise not supported and can yield errors. Please verify that the checkpoint is compatible with the model you are instantiating.
+[transformers] You are using a model of type `qwen4_moe` to instantiate a model of type ``. This may be expected if you are loading a checkpoint that shares a subset of the architecture (e.g., loading a `sam2_video` checkpoint into `Sam2Model`), but is otherwise not supported and can yield errors. Please verify that the checkpoint is compatible with the model you are instantiating.
+(MainProcess pid=92) WARNING 12-09 08:34:03 [encoder_cache_manager.py:534] Raising encoder_cache_size from 8192 to 16384 tokens so one image item fits.
+(MainProcess pid=92) INFO 12-09 08:34:03 [numa_utils.py:638] Automatic NUMA binding unavailable on this host; starting unbound. Enable debug logging for the skip reason.
+[transformers] You are using a model of type `qwen4_moe` to instantiate a model of type ``. This may be expected if you are loading a checkpoint that shares a subset of the architecture (e.g., loading a `sam2_video` checkpoint into `Sam2Model`), but is otherwise not supported and can yield errors. Please verify that the checkpoint is compatible with the model you are instantiating.
+[transformers] Qwen3VL video processing does not apply the per-frame pixel cap the reference implementation (qwen-vl-utils) applies, so some videos cost far more tokens than they would there. In v5.22 the capped behavior will become the default and `cap_pixels_per_frame` will be removed. Pass `cap_pixels_per_frame=True` to adopt the reference behavior now, or `False` to keep the current behavior and silence this warning.
+(MainProcess pid=92) INFO 12-09 08:34:09 [base.py:333] Multi-modal warmup completed in 6.318s
+Optional module torchcodec.decoders is installed but failed to import: No module named 'torchcodec'
+(EngineCore pid=250) INFO 12-09 08:34:15 [startup.py:96] non-default args: {'trust_remote_code': True, 'max_model_len': 4096, 'tensor_parallel_size': 2, 'gpu_memory_utilization': 0.92, 'max_num_seqs': 8, 'disable_log_stats': True, 'enforce_eager': True, 'renderer_num_workers': 1, 'model': '/srv/models/Qwen4-35B-A3B'}
+(EngineCore pid=250) INFO 12-09 08:34:15 [model.py:785] Resolved architecture: Qwen4MoeForConditionalGeneration
+(EngineCore pid=250) INFO 12-09 08:34:15 [model.py:844] Defaulting to tokenizer_mode='qwen4' for Qwen4MoeForConditionalGeneration
+(EngineCore pid=250) INFO 12-09 08:34:15 [model.py:2455] Using max model len 4096
+(EngineCore pid=250) WARNING 12-09 08:34:16 [registry.py:296] Using a slow tokenizer. This might cause a significant slowdown. Consider using a fast tokenizer instead.
+(EngineCore pid=250) INFO 12-09 08:34:16 [scheduler.py:435] Chunked prefill is enabled with max_num_batched_tokens=8192.
+(EngineCore pid=250) INFO 12-09 08:34:16 [vllm.py:1682] Resolved Engram configuration: EngramConfig(cpu_offload=True, disk_offload=False, embedding_across_dp=False, dp_shared_memory=False, use_thp=False, peer_group_size=0, peer_group_transport='nvlink', peer_group_fetch='sync', peer_group_rdma_inflight=8, peer_group_thp_dir=None, peer_group_store=None)
+(EngineCore pid=250) WARNING 12-09 08:34:16 [vllm.py:1998] Enforce eager set, disabling torch.compile, CUDAGraphs, and JIT kernel warmup. This is equivalent to setting -cc.mode=none -cc.cudagraph_mode=none and --kernel_config.enable_jit_warmup=False
+(EngineCore pid=250) WARNING 12-09 08:34:16 [vllm.py:2022] Inductor compilation was disabled by user settings, optimizations settings that are only active during inductor compilation will be ignored.
+(EngineCore pid=250) INFO 12-09 08:34:16 [kernel.py:710] Final IR op priority after setting platform defaults: IrOpPriorityConfig(rms_norm=['vllm_c', 'native'], fused_add_rms_norm=['vllm_c', 'native'], gelu_and_mul_sparse=['native'], rotary_embedding=['vllm_c', 'native'], rotary_embedding_query_only=['vllm_c', 'native'])
+(EngineCore pid=250) INFO 12-09 08:34:16 [vllm.py:2211] Cudagraph is disabled under eager mode
+(EngineCore pid=250) INFO 12-09 08:34:16 [compilation.py:457] Enabled custom fusions: norm_quant, act_quant
+[transformers] You are using a model of type `qwen4_moe` to instantiate a model of type ``. This may be expected if you are loading a checkpoint that shares a subset of the architecture (e.g., loading a `sam2_video` checkpoint into `Sam2Model`), but is otherwise not supported and can yield errors. Please verify that the checkpoint is compatible with the model you are instantiating.
+[transformers] You are using a model of type `qwen4_moe` to instantiate a model of type ``. This may be expected if you are loading a checkpoint that shares a subset of the architecture (e.g., loading a `sam2_video` checkpoint into `Sam2Model`), but is otherwise not supported and can yield errors. Please verify that the checkpoint is compatible with the model you are instantiating.
+(EngineCore pid=250) WARNING 12-09 08:34:23 [encoder_cache_manager.py:534] Raising encoder_cache_size from 8192 to 16384 tokens so one image item fits.
+(EngineCore pid=250) INFO 12-09 08:34:23 [numa_utils.py:638] Automatic NUMA binding unavailable on this host; starting unbound. Enable debug logging for the skip reason.
+Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+  File "/usr/lib/python3.12/multiprocessing/spawn.py", line 122, in spawn_main
+    exitcode = _main(fd, parent_sentinel)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/multiprocessing/spawn.py", line 131, in _main
+    prepare(preparation_data)
+  File "/usr/lib/python3.12/multiprocessing/spawn.py", line 246, in prepare
+    _fixup_main_from_path(data['init_main_from_path'])
+  File "/usr/lib/python3.12/multiprocessing/spawn.py", line 297, in _fixup_main_from_path
+    main_content = runpy.run_path(main_path,
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<frozen runpy>", line 287, in run_path
+  File "<frozen runpy>", line 98, in _run_module_code
+  File "<frozen runpy>", line 88, in _run_code
+  File "/work/qwen4_smoke.py", line 6, in <module>
+    llm = LLM(
+          ^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/entrypoints/llm.py", line 362, in __init__
+    self.llm_engine = LLMEngine.from_engine_args(
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/v1/engine/llm_engine.py", line 204, in from_engine_args
+    return cls(
+           ^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/v1/engine/llm_engine.py", line 129, in __init__
+    self.engine_core = EngineCoreClient.make_client(
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/v1/engine/core_client.py", line 144, in make_client
+    return SyncMPClient(
+           ^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/tracing/otel.py", line 172, in sync_wrapper
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/v1/engine/core_client.py", line 1021, in __init__
+    super().__init__(
+  File "/usr/local/lib/python3.12/dist-packages/vllm/v1/engine/core_client.py", line 743, in __init__
+    with launch_core_engines(
+         ^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/contextlib.py", line 137, in __enter__
+    return next(self.gen)
+           ^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/v1/engine/utils.py", line 1394, in launch_core_engines
+    local_engine_manager = CoreEngineProcManager(
+                           ^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/v1/engine/utils.py", line 355, in __init__
+    proc.start()
+  File "/usr/lib/python3.12/multiprocessing/process.py", line 121, in start
+    self._popen = self._Popen(self)
+                  ^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/multiprocessing/context.py", line 289, in _Popen
+    return Popen(process_obj)
+           ^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/multiprocessing/popen_spawn_posix.py", line 32, in __init__
+    super().__init__(process_obj)
+  File "/usr/lib/python3.12/multiprocessing/popen_fork.py", line 19, in __init__
+    self._launch(process_obj)
+  File "/usr/lib/python3.12/multiprocessing/popen_spawn_posix.py", line 42, in _launch
+    prep_data = spawn.get_preparation_data(process_obj._name)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/multiprocessing/spawn.py", line 164, in get_preparation_data
+    _check_not_importing_main()
+  File "/usr/lib/python3.12/multiprocessing/spawn.py", line 140, in _check_not_importing_main
+    raise RuntimeError('''
+RuntimeError: 
+        An attempt has been made to start a new process before the
+        current process has finished its bootstrapping phase.
+
+        This probably means that you are not using fork to start your
+        child processes and you have forgotten to use the proper idiom
+        in the main module:
+
+            if __name__ == '__main__':
+                freeze_support()
+                ...
+
+        The "freeze_support()" line can be omitted if the program
+        is not going to be frozen to produce an executable.
+
+        To fix this issue, refer to the "Safe importing of main module"
+        section in https://docs.python.org/3/library/multiprocessing.html
+        
+Traceback (most recent call last):
+  File "/work/qwen4_smoke.py", line 6, in <module>
+    llm = LLM(
+          ^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/entrypoints/llm.py", line 362, in __init__
+    self.llm_engine = LLMEngine.from_engine_args(
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/v1/engine/llm_engine.py", line 204, in from_engine_args
+    return cls(
+           ^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/v1/engine/llm_engine.py", line 129, in __init__
+    self.engine_core = EngineCoreClient.make_client(
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/v1/engine/core_client.py", line 144, in make_client
+    return SyncMPClient(
+           ^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/tracing/otel.py", line 172, in sync_wrapper
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/v1/engine/core_client.py", line 1021, in __init__
+    super().__init__(
+  File "/usr/local/lib/python3.12/dist-packages/vllm/v1/engine/core_client.py", line 743, in __init__
+    with launch_core_engines(
+         ^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/contextlib.py", line 144, in __exit__
+    next(self.gen)
+  File "/usr/local/lib/python3.12/dist-packages/vllm/v1/engine/utils.py", line 1427, in launch_core_engines
+    wait_for_engine_startup(
+  File "/usr/local/lib/python3.12/dist-packages/vllm/v1/engine/utils.py", line 1511, in wait_for_engine_startup
+    raise RuntimeError(
+RuntimeError: Engine core initialization failed. See root cause above. Failed core proc(s): {}
+QWEN4_RC=1

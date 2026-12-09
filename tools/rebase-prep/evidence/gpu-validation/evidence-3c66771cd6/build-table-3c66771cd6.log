@@ -1,0 +1,12 @@
+STEP 1/4: FROM d1bd3119b0ba388278d9c354bfc306c49fcf4904c068da03dbec021949c73e63
+STEP 2/4: ARG TABLE_NAME=E=48,N=2304,device_name=AMD_Instinct_MI210,dtype=int4_w4a16.json
+--> 8c67b32b8220
+STEP 3/4: COPY moe-table.json /tmp/moe-table.json
+--> 31a387684bc2
+STEP 4/4: RUN set -eu  && CFG="$(python3 -c 'import importlib.util, os, sys; s = importlib.util.find_spec("vllm"); (s and s.submodule_search_locations) or sys.exit("FATAL: vllm not installed"); print(os.path.join(s.submodule_search_locations[0], "model_executor/layers/fused_moe/configs"))')"  && mkdir -p "$CFG"  && cp /tmp/moe-table.json "$CFG/$TABLE_NAME"  && rm -f /tmp/moe-table.json  && test -s "$CFG/$TABLE_NAME"  && python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("TABLE entries:", len(d))' "$CFG/$TABLE_NAME"  && echo "MoE tile table in image: $CFG/$TABLE_NAME"
+TABLE entries: 13
+MoE tile table in image: /usr/local/lib/python3.12/dist-packages/vllm/model_executor/layers/fused_moe/configs/E=48,N=2304,device_name=AMD_Instinct_MI210,dtype=int4_w4a16.json
+COMMIT vllm-gfx90a:merged-3c66771cd6
+--> 27a5c506334f
+Successfully tagged localhost/vllm-gfx90a:merged-3c66771cd6
+27a5c506334f58ef7f93fc095ab0e9ebcb7e53bb62789556a6f99fe3ad94f6c4

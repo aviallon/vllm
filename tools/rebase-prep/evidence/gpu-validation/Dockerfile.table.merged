@@ -1,0 +1,18 @@
+# syntax=docker/dockerfile:1
+# HARNESS ADAPTATION of the campaign Dockerfile.table: adds ONLY the E=48 MI210
+# int4_w4a16 MoE tile table layer (the arm-specific finalize_ar/mhc probes are not
+# part of this validation image; the GPU sessions run the repo's own suites instead).
+ARG WHEEL_IMAGE
+FROM ${WHEEL_IMAGE}
+
+ARG TABLE_NAME=E=48,N=2304,device_name=AMD_Instinct_MI210,dtype=int4_w4a16.json
+
+COPY moe-table.json /tmp/moe-table.json
+RUN set -eu \
+ && CFG="$(python3 -c 'import importlib.util, os, sys; s = importlib.util.find_spec("vllm"); (s and s.submodule_search_locations) or sys.exit("FATAL: vllm not installed"); print(os.path.join(s.submodule_search_locations[0], "model_executor/layers/fused_moe/configs"))')" \
+ && mkdir -p "$CFG" \
+ && cp /tmp/moe-table.json "$CFG/$TABLE_NAME" \
+ && rm -f /tmp/moe-table.json \
+ && test -s "$CFG/$TABLE_NAME" \
+ && python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("TABLE entries:", len(d))' "$CFG/$TABLE_NAME" \
+ && echo "MoE tile table in image: $CFG/$TABLE_NAME"

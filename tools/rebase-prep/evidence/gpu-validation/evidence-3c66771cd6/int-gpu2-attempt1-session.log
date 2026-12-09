@@ -1,0 +1,96 @@
+=== gpu-test-session/gpu-test-int-gpu2 start 2026-12-09T08:11:40Z ===
+session=gpu-test-int-gpu2 gpus=2 host=gpu-test-int-gpu2-nn7sm
+granted BDFs (DRA claim, exclusive to this pod):
+  0000:43:00.0
+  0000:63:00.0
+=== devices ===
+device_count 2
+0 AMD Instinct MI210 gfx90a:sramecc+:xnack- 63.984375 GiB
+1 AMD Instinct MI210 gfx90a:sramecc+:xnack- 63.984375 GiB
+vllm 0.31.1rc0+3c66771cd6
+tmpfs            16G     0   16G   0% /dev/shm
+/srv/models/Qwen4-35B-A3B/config.json
+Optional module torchcodec.decoders is installed but failed to import: No module named 'torchcodec'
+(MainProcess pid=92) INFO 12-09 08:12:19 [startup.py:96] non-default args: {'max_model_len': 4096, 'tensor_parallel_size': 2, 'gpu_memory_utilization': 0.92, 'max_num_seqs': 8, 'disable_log_stats': True, 'enforce_eager': True, 'renderer_num_workers': 1, 'model': '/srv/models/Qwen4-35B-A3B'}
+(MainProcess pid=92) INFO 12-09 08:12:32 [model.py:785] Resolved architecture: Qwen4MoeForConditionalGeneration
+(MainProcess pid=92) INFO 12-09 08:12:32 [model.py:844] Defaulting to tokenizer_mode='qwen4' for Qwen4MoeForConditionalGeneration
+(MainProcess pid=92) INFO 12-09 08:12:32 [model.py:2455] Using max model len 4096
+(MainProcess pid=92) INFO 12-09 08:12:36 [scheduler.py:435] Chunked prefill is enabled with max_num_batched_tokens=8192.
+(MainProcess pid=92) INFO 12-09 08:12:36 [vllm.py:1682] Resolved Engram configuration: EngramConfig(cpu_offload=True, disk_offload=False, embedding_across_dp=False, dp_shared_memory=False, use_thp=False, peer_group_size=0, peer_group_transport='nvlink', peer_group_fetch='sync', peer_group_rdma_inflight=8, peer_group_thp_dir=None, peer_group_store=None)
+(MainProcess pid=92) WARNING 12-09 08:12:36 [vllm.py:1998] Enforce eager set, disabling torch.compile, CUDAGraphs, and JIT kernel warmup. This is equivalent to setting -cc.mode=none -cc.cudagraph_mode=none and --kernel_config.enable_jit_warmup=False
+(MainProcess pid=92) WARNING 12-09 08:12:36 [vllm.py:2022] Inductor compilation was disabled by user settings, optimizations settings that are only active during inductor compilation will be ignored.
+(MainProcess pid=92) INFO 12-09 08:12:36 [kernel.py:710] Final IR op priority after setting platform defaults: IrOpPriorityConfig(rms_norm=['vllm_c', 'native'], fused_add_rms_norm=['vllm_c', 'native'], gelu_and_mul_sparse=['native'], rotary_embedding=['vllm_c', 'native'], rotary_embedding_query_only=['vllm_c', 'native'])
+(MainProcess pid=92) INFO 12-09 08:12:36 [vllm.py:2211] Cudagraph is disabled under eager mode
+(MainProcess pid=92) INFO 12-09 08:12:36 [compilation.py:457] Enabled custom fusions: norm_quant, act_quant
+[transformers] You are using a model of type `qwen4_moe` to instantiate a model of type ``. This may be expected if you are loading a checkpoint that shares a subset of the architecture (e.g., loading a `sam2_video` checkpoint into `Sam2Model`), but is otherwise not supported and can yield errors. Please verify that the checkpoint is compatible with the model you are instantiating.
+Traceback (most recent call last):
+  File "/usr/local/lib/python3.12/dist-packages/vllm/transformers_utils/processor.py", line 289, in get_processor
+    processor = processor_cls.from_pretrained(
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/transformers/processing_utils.py", line 1754, in from_pretrained
+    args = cls._get_arguments_from_pretrained(pretrained_model_name_or_path, processor_dict, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/transformers/processing_utils.py", line 1879, in _get_arguments_from_pretrained
+    tokenizer = cls._load_tokenizer_from_pretrained(
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/transformers/processing_utils.py", line 1815, in _load_tokenizer_from_pretrained
+    tokenizer = auto_processor_class.from_pretrained(
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/transformers/models/auto/tokenization_auto.py", line 936, in from_pretrained
+    trust_remote_code = resolve_trust_remote_code(
+                        ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/transformers/dynamic_module_utils.py", line 788, in resolve_trust_remote_code
+    raise ValueError(
+ValueError: The repository /srv/models/Qwen4-35B-A3B contains custom code which must be executed to correctly load the model. You can inspect the repository content at /srv/models/Qwen4-35B-A3B .
+ You can inspect the repository content at https://hf.co//srv/models/Qwen4-35B-A3B.
+Please pass the argument `trust_remote_code=True` to allow custom code to be run.
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/work/qwen4_smoke.py", line 6, in <module>
+    llm = LLM(
+          ^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/entrypoints/llm.py", line 362, in __init__
+    self.llm_engine = LLMEngine.from_engine_args(
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/v1/engine/llm_engine.py", line 204, in from_engine_args
+    return cls(
+           ^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/v1/engine/llm_engine.py", line 112, in __init__
+    self.input_processor = InputProcessor(self.vllm_config, renderer)
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/v1/engine/input_processor.py", line 86, in __init__
+    mm_budget = MultiModalBudget(vllm_config, mm_registry)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/multimodal/encoder_budget.py", line 92, in __init__
+    all_mm_max_toks_per_item = get_mm_max_toks_per_item(
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/multimodal/encoder_budget.py", line 29, in get_mm_max_toks_per_item
+    max_tokens_per_item = processor.info.get_mm_max_tokens_per_item(
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/model_executor/models/qwen2_vl.py", line 982, in get_mm_max_tokens_per_item
+    max_image_tokens = self.get_max_image_tokens()
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/model_executor/models/qwen2_vl.py", line 1128, in get_max_image_tokens
+    image_processor = self.get_image_processor()
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/model_executor/models/qwen3_vl.py", line 959, in get_image_processor
+    return self.get_hf_processor(**kwargs).image_processor
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/model_executor/models/qwen3_vl.py", line 941, in get_hf_processor
+    processor = self.ctx.get_hf_processor(Qwen3VLProcessor, **kwargs)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/multimodal/processing/context.py", line 394, in get_hf_processor
+    return cached_processor_from_config(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/transformers_utils/processor.py", line 467, in cached_processor_from_config
+    return cached_get_processor_without_dynamic_kwargs(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/transformers_utils/processor.py", line 435, in cached_get_processor_without_dynamic_kwargs
+    processor = cached_get_processor(
+                ^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/transformers_utils/processor.py", line 311, in get_processor
+    raise RuntimeError(err_msg) from e
+RuntimeError: Failed to load the processor. If the processor is a custom processor not yet available in the HuggingFace transformers library, consider setting `trust_remote_code=True` in LLM or using the `--trust-remote-code` flag in the CLI.
+QWEN4_RC=1

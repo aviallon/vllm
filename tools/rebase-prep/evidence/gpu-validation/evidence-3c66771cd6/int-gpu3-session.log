@@ -1,0 +1,1716 @@
+=== gpu-test-session/gpu-test-int-gpu3 start 2026-12-09T08:49:28Z ===
+session=gpu-test-int-gpu3 gpus=1 host=gpu-test-int-gpu3-wbdvm
+granted BDFs (DRA claim, exclusive to this pod):
+  0000:63:00.0
+=== device ===
+AMD Instinct MI210 gfx90a:sramecc+:xnack-
+vllm 0.31.1rc0+3c66771cd6
+/work/mini.tar.gz: OK
+/work/mini/vllm/v1/attention/ops/dsv41_int8_wo_a_bmm.py: OK
+
+===== GROUP dsv41_kernels (fixed harness) =====
+============================= test session starts ==============================
+collecting ... collected 8 items
+
+tests/kernels/test_dsv41_int8_wo_a_bmm_interpreted.py::test_int8_wo_a_bmm_matches_the_reference_per_group PASSED [ 12%]
+tests/kernels/test_dsv41_int8_wo_a_bmm_interpreted.py::test_int8_wo_a_bmm_can_fail PASSED [ 25%]
+tests/kernels/test_dsv41_int8_wo_a_bmm_interpreted.py::test_int8_wo_a_bmm_config_keeps_tiles_inside_a_group PASSED [ 37%]
+tests/kernels/test_dsv41_mega_attn_layouts.py::test_permuted_wq_b_gemm_matches_permuted_activation PASSED [ 50%]
+tests/kernels/test_dsv41_mega_attn_layouts.py::test_permuted_wo_a_consumes_fused_output PASSED [ 62%]
+tests/kernels/test_dsv41_mega_attn_layouts.py::test_quantized_o_proj_matches_quantized_bf16[1-8] SKIPPED [ 75%]
+tests/kernels/test_dsv41_mega_attn_layouts.py::test_quantized_o_proj_matches_quantized_bf16[129-1] SKIPPED [ 87%]
+tests/kernels/test_dsv41_mega_attn_layouts.py::test_quantized_o_proj_matches_quantized_bf16[8193-8] SKIPPED [100%]
+
+=============================== warnings summary ===============================
+../../usr/local/lib/python3.12/dist-packages/torch/jit/_script.py:365: 14 warnings
+  /usr/local/lib/python3.12/dist-packages/torch/jit/_script.py:365: DeprecationWarning: `torch.jit.script_method` is deprecated. Please switch to `torch.compile` or `torch.export`.
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================== 5 passed, 3 skipped, 14 warnings in 41.08s ==================
+RC_dsv41=0
+
+===== GROUP moe (fixed shim: dist_init) =====
+.....................................E.................................. [  2%]
+........................................................................ [  5%]
+........................................................................ [  7%]
+........................................................................ [ 10%]
+........................................................................ [ 13%]
+........................................................................ [ 15%]
+........................................................................ [ 18%]
+........................................................................ [ 21%]
+........................................................................ [ 23%]
+........................................................................ [ 26%]
+........................................................................ [ 29%]
+........................................................................ [ 31%]
+........................................................................ [ 34%]
+........................................................................ [ 37%]
+........................................................................ [ 39%]
+........................................................................ [ 42%]
+........................................................................ [ 44%]
+....................................sssssssssssssssss................... [ 47%]
+........................................................................ [ 50%]
+........................................................................ [ 52%]
+........................................................................ [ 55%]
+........................................................................ [ 58%]
+........................................................................ [ 60%]
+........................................................................ [ 63%]
+........................................................................ [ 66%]
+........................................................................ [ 68%]
+........................................................................ [ 71%]
+...............................................................sssssssss [ 74%]
+ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss [ 76%]
+ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss [ 79%]
+ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss [ 82%]
+ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss [ 84%]
+ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss [ 87%]
+ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss [ 89%]
+ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss [ 92%]
+sssssssssssssssssssssssssssssssssssssssssssssssssssssss................. [ 95%]
+........................................................................ [ 97%]
+.........................................................                [100%]
+==================================== ERRORS ====================================
+___________ ERROR at setup of test_modelopt_fp8_converts_oot_weights ___________
+
+fixturedef = <FixtureDef argname='dist_init' scope='function' baseid='tests'>
+request = <SubRequest 'dist_init' for <Function test_modelopt_fp8_converts_oot_weights>>
+
+    @pytest.hookimpl(wrapper=True)
+    def pytest_fixture_setup(fixturedef: FixtureDef, request) -> object | None:
+        if (
+            fixturedef.argname == "event_loop_policy"
+            and fixturedef.func.__module__ != __name__
+        ):
+            warnings.warn(
+                PytestDeprecationWarning(_EVENT_LOOP_POLICY_FIXTURE_DEPRECATION_WARNING),
+            )
+        asyncio_mode = _get_asyncio_mode(request.config)
+        if not _is_asyncio_fixture_function(fixturedef.func):
+            if asyncio_mode == Mode.STRICT:
+                # Ignore async fixtures without explicit asyncio mark in strict mode
+                # This applies to pytest_trio fixtures, for example
+>               return (yield)
+                        ^^^^^
+
+/usr/local/lib/python3.12/dist-packages/pytest_asyncio/plugin.py:924: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/conftest.py:60: in dist_init
+    from tests.utils import ensure_current_vllm_config
+tests/utils.py:43: in <module>
+    from vllm.entrypoints.cli.serve import ServeSubcommand
+/usr/local/lib/python3.12/dist-packages/vllm/entrypoints/cli/serve.py:20: in <module>
+    from vllm.entrypoints.launchers.api_server.entry import run_server, setup_server
+/usr/local/lib/python3.12/dist-packages/vllm/entrypoints/launchers/api_server/entry.py:23: in <module>
+    from ..app import build_app
+/usr/local/lib/python3.12/dist-packages/vllm/entrypoints/launchers/app.py:11: in <module>
+    from vllm.entrypoints.serve.sagemaker.api_router import sagemaker_standards_bootstrap
+/usr/local/lib/python3.12/dist-packages/vllm/entrypoints/serve/sagemaker/api_router.py:23: in <module>
+    from vllm.entrypoints.serve.utils.api_utils import validate_json_request
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+    # SPDX-License-Identifier: Apache-2.0
+    # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+    
+    import asyncio
+    import functools
+    from collections.abc import Sequence
+    from http import HTTPStatus
+    from typing import Any
+    
+>   import orjson
+E   ModuleNotFoundError: No module named 'orjson'
+
+/usr/local/lib/python3.12/dist-packages/vllm/entrypoints/serve/utils/api_utils.py:10: ModuleNotFoundError
+=============================== warnings summary ===============================
+../../usr/local/lib/python3.12/dist-packages/torch/jit/_script.py:365: 14 warnings
+  /usr/local/lib/python3.12/dist-packages/torch/jit/_script.py:365: DeprecationWarning: `torch.jit.script_method` is deprecated. Please switch to `torch.compile` or `torch.export`.
+    warnings.warn(
+
+tests/kernels/moe/test_count_expert_num_tokens.py:21
+  /work/mini/tests/kernels/moe/test_count_expert_num_tokens.py:21: PytestCollectionWarning: cannot collect test class 'TestTensors' because it has a __init__ constructor (from: tests/kernels/moe/test_count_expert_num_tokens.py)
+    @dataclasses.dataclass(slots=True)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+ERROR tests/kernels/moe/test_moe_kernel_oracle.py::test_modelopt_fp8_converts_oot_weights
+2135 passed, 586 skipped, 15 warnings, 1 error in 34.39s
+RC_moe=1
+
+===== GROUP hijack (script now shipped) =====
+============================= test session starts ==============================
+collecting ... collected 3 items / 2 deselected / 1 selected
+
+tests/kernels/mhc/test_mhc_tilelang_jit.py::test_deepseek_v4_import_and_jit_monitor_do_not_hijack_hip_symbols PASSED [100%]
+
+=============================== warnings summary ===============================
+tests/kernels/mhc/test_mhc_tilelang_jit.py: 14 warnings
+  /usr/local/lib/python3.12/dist-packages/torch/jit/_script.py:365: DeprecationWarning: `torch.jit.script_method` is deprecated. Please switch to `torch.compile` or `torch.export`.
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================ 1 passed, 2 deselected, 14 warnings in 21.12s =================
+RC_hijack=0
+
+===== MHC A/B — CONTROL (installed upstream-adopted kernels) =====
+.....FFssssss.....Fssssss.F.F........F.........FFFFFFF................   [100%]
+=================================== FAILURES ===================================
+_____ test_deepseek_v41_mhc_pre_delayed[False-False-carried-128-20-1e-06] ______
+
+num_tokens = 128, sinkhorn_repeat = 20, norm_eps = 1e-06, entry = 'carried'
+use_deep_gemm = False, fused_norm = False
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x72df41759c70>
+
+    @pytest.mark.skipif(not HAS_TILELANG_MHC, reason="TileLang MHC support required")
+    @pytest.mark.parametrize(
+        "num_tokens,sinkhorn_repeat,norm_eps",
+        [
+            (0, 20, 1e-6),
+            (1, 1, 1e-6),
+            (1, 20, 1e-6),
+            (33, 20, 1e-20),
+            (128, 20, 1e-6),
+            (1024, 20, 1e-6),
+        ],
+    )
+    @pytest.mark.parametrize("entry", ["broadcast", "identity", "carried"])
+    @pytest.mark.parametrize("use_deep_gemm", [False, True])
+    @pytest.mark.parametrize("fused_norm", [False, True])
+    def test_deepseek_v41_mhc_pre_delayed(
+        num_tokens,
+        sinkhorn_repeat,
+        norm_eps,
+        entry,
+        use_deep_gemm,
+        fused_norm,
+        monkeypatch,
+    ):
+        """Collapse with the carried pre-mix and save the new one for the next sublayer."""
+        from vllm.utils.deep_gemm import is_deep_gemm_supported
+    
+        if use_deep_gemm and not is_deep_gemm_supported():
+            pytest.skip("DeepGEMM not available")
+        monkeypatch.setattr(
+            "vllm.utils.deep_gemm.is_deep_gemm_supported", lambda: use_deep_gemm
+        )
+        set_random_seed(0)
+        hc_mult, hidden_size = 4, 5120
+        residual = torch.randn(
+            num_tokens, hc_mult, hidden_size, dtype=torch.bfloat16, device=DEVICE
+        )
+        if num_tokens > 1:
+            residual[0].zero_()
+        fn = torch.randn(24, hc_mult, hidden_size, device=DEVICE) * 0.02
+        x = None
+        pre_mix = None
+        if entry == "broadcast":
+            x = residual[:, 0].contiguous()
+            residual = x.unsqueeze(1).expand(-1, hc_mult, -1).contiguous()
+            fn = fn.sum(1)
+        else:
+            fn = fn.flatten(1)
+            if entry == "carried":
+                pre_mix = torch.rand(num_tokens, hc_mult, device=DEVICE)
+                if num_tokens > 1:
+                    # A constant collapse just above 1 rounds to BF16 1 before RMSNorm.
+                    residual[1].fill_(1)
+                    pre_mix[1].zero_()
+                    pre_mix[1, 0] = 1.003
+        scale = torch.tensor([0.5, 0.25, 1.0], device=DEVICE)
+        base = torch.randn(24, device=DEVICE)
+        args = (residual, fn, scale, base, 1e-20, 1e-6, 1e-6, 2.0, sinkhorn_repeat)
+        expected = mhc_pre_delayed_torch(*args, pre_mix=pre_mix, x=x)
+        norm_kwargs = {}
+        if fused_norm:
+            weight = torch.empty(hidden_size, dtype=torch.bfloat16, device=DEVICE)
+            weight.uniform_(0.5, 1.5)
+            norm_kwargs = dict(norm_weight=weight, norm_eps=norm_eps)
+            # Compare to the original collapse + CUDA RMSNorm, including BF16 rounding.
+            unfused = mhc_pre_delayed_tilelang(*args, pre_mix=pre_mix, x=x)
+            normalized = torch.empty_like(unfused[2])
+            if num_tokens:
+                torch.ops._C.rms_norm(normalized, unfused[2], weight, norm_eps)
+            expected = (*unfused[:2], normalized, unfused[3])
+        actual = mhc_pre_delayed_tilelang(*args, pre_mix=pre_mix, x=x, **norm_kwargs)
+        if fused_norm and num_tokens:
+            graph = torch.cuda.CUDAGraph()
+            with torch.cuda.graph(graph):
+                captured = mhc_pre_delayed_tilelang(
+                    *args, pre_mix=pre_mix, x=x, **norm_kwargs
+                )
+            graph.replay()
+            for eager, replayed in zip(actual, captured, strict=True):
+                torch.testing.assert_close(eager, replayed, atol=0, rtol=0)
+        if fused_norm and entry == "carried" and num_tokens > 1:
+            torch.testing.assert_close(actual[2][1], expected[2][1], atol=0, rtol=0)
+        # DeepGEMM uses TF32 for the projection; the TileLang fallback uses FP32.
+        atol, rtol = (1e-3, 1e-3) if use_deep_gemm else (1e-5, 1e-4)
+        for i in (0, 1, 3):
+            torch.testing.assert_close(actual[i], expected[i], atol=atol, rtol=rtol)
+        if pre_mix is None and not fused_norm:
+            torch.testing.assert_close(actual[2], expected[2], atol=0, rtol=0)
+        else:
+>           torch.testing.assert_close(actual[2], expected[2], atol=1.6e-2, rtol=1e-2)
+E           AssertionError: Tensor-likes are not close!
+E           
+E           Mismatched elements: 50133 / 655360 (7.6%)
+E           Greatest absolute difference: 5.625 at index (62, 1744) (up to 0.016 allowed)
+E           Greatest relative difference: 247808.0 at index (69, 924) (up to 0.01 allowed)
+
+tests/kernels/mhc/test_mhc_kernels.py:322: AssertionError
+----------------------------- Captured stdout call -----------------------------
+2026-12-09 08:52:06  [TileLang:tilelang.jit.kernel:INFO] (kernel.py:129): TileLang begins to compile kernel `hc_prenorm_gemm_tilelang` with `out_idx=None`
+2026-12-09 08:52:09  [TileLang:tilelang.jit.kernel:INFO] (kernel.py:137): TileLang completes to compile kernel `hc_prenorm_gemm_tilelang`
+------------------------------ Captured log call -------------------------------
+INFO     tilelang.jit.kernel:kernel.py:129 TileLang begins to compile kernel `hc_prenorm_gemm_tilelang` with `out_idx=None`
+INFO     tilelang.jit.kernel:kernel.py:137 TileLang completes to compile kernel `hc_prenorm_gemm_tilelang`
+_____ test_deepseek_v41_mhc_pre_delayed[False-False-carried-1024-20-1e-06] _____
+
+num_tokens = 1024, sinkhorn_repeat = 20, norm_eps = 1e-06, entry = 'carried'
+use_deep_gemm = False, fused_norm = False
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x72df4175b830>
+
+    @pytest.mark.skipif(not HAS_TILELANG_MHC, reason="TileLang MHC support required")
+    @pytest.mark.parametrize(
+        "num_tokens,sinkhorn_repeat,norm_eps",
+        [
+            (0, 20, 1e-6),
+            (1, 1, 1e-6),
+            (1, 20, 1e-6),
+            (33, 20, 1e-20),
+            (128, 20, 1e-6),
+            (1024, 20, 1e-6),
+        ],
+    )
+    @pytest.mark.parametrize("entry", ["broadcast", "identity", "carried"])
+    @pytest.mark.parametrize("use_deep_gemm", [False, True])
+    @pytest.mark.parametrize("fused_norm", [False, True])
+    def test_deepseek_v41_mhc_pre_delayed(
+        num_tokens,
+        sinkhorn_repeat,
+        norm_eps,
+        entry,
+        use_deep_gemm,
+        fused_norm,
+        monkeypatch,
+    ):
+        """Collapse with the carried pre-mix and save the new one for the next sublayer."""
+        from vllm.utils.deep_gemm import is_deep_gemm_supported
+    
+        if use_deep_gemm and not is_deep_gemm_supported():
+            pytest.skip("DeepGEMM not available")
+        monkeypatch.setattr(
+            "vllm.utils.deep_gemm.is_deep_gemm_supported", lambda: use_deep_gemm
+        )
+        set_random_seed(0)
+        hc_mult, hidden_size = 4, 5120
+        residual = torch.randn(
+            num_tokens, hc_mult, hidden_size, dtype=torch.bfloat16, device=DEVICE
+        )
+        if num_tokens > 1:
+            residual[0].zero_()
+        fn = torch.randn(24, hc_mult, hidden_size, device=DEVICE) * 0.02
+        x = None
+        pre_mix = None
+        if entry == "broadcast":
+            x = residual[:, 0].contiguous()
+            residual = x.unsqueeze(1).expand(-1, hc_mult, -1).contiguous()
+            fn = fn.sum(1)
+        else:
+            fn = fn.flatten(1)
+            if entry == "carried":
+                pre_mix = torch.rand(num_tokens, hc_mult, device=DEVICE)
+                if num_tokens > 1:
+                    # A constant collapse just above 1 rounds to BF16 1 before RMSNorm.
+                    residual[1].fill_(1)
+                    pre_mix[1].zero_()
+                    pre_mix[1, 0] = 1.003
+        scale = torch.tensor([0.5, 0.25, 1.0], device=DEVICE)
+        base = torch.randn(24, device=DEVICE)
+        args = (residual, fn, scale, base, 1e-20, 1e-6, 1e-6, 2.0, sinkhorn_repeat)
+        expected = mhc_pre_delayed_torch(*args, pre_mix=pre_mix, x=x)
+        norm_kwargs = {}
+        if fused_norm:
+            weight = torch.empty(hidden_size, dtype=torch.bfloat16, device=DEVICE)
+            weight.uniform_(0.5, 1.5)
+            norm_kwargs = dict(norm_weight=weight, norm_eps=norm_eps)
+            # Compare to the original collapse + CUDA RMSNorm, including BF16 rounding.
+            unfused = mhc_pre_delayed_tilelang(*args, pre_mix=pre_mix, x=x)
+            normalized = torch.empty_like(unfused[2])
+            if num_tokens:
+                torch.ops._C.rms_norm(normalized, unfused[2], weight, norm_eps)
+            expected = (*unfused[:2], normalized, unfused[3])
+        actual = mhc_pre_delayed_tilelang(*args, pre_mix=pre_mix, x=x, **norm_kwargs)
+        if fused_norm and num_tokens:
+            graph = torch.cuda.CUDAGraph()
+            with torch.cuda.graph(graph):
+                captured = mhc_pre_delayed_tilelang(
+                    *args, pre_mix=pre_mix, x=x, **norm_kwargs
+                )
+            graph.replay()
+            for eager, replayed in zip(actual, captured, strict=True):
+                torch.testing.assert_close(eager, replayed, atol=0, rtol=0)
+        if fused_norm and entry == "carried" and num_tokens > 1:
+            torch.testing.assert_close(actual[2][1], expected[2][1], atol=0, rtol=0)
+        # DeepGEMM uses TF32 for the projection; the TileLang fallback uses FP32.
+        atol, rtol = (1e-3, 1e-3) if use_deep_gemm else (1e-5, 1e-4)
+        for i in (0, 1, 3):
+            torch.testing.assert_close(actual[i], expected[i], atol=atol, rtol=rtol)
+        if pre_mix is None and not fused_norm:
+            torch.testing.assert_close(actual[2], expected[2], atol=0, rtol=0)
+        else:
+>           torch.testing.assert_close(actual[2], expected[2], atol=1.6e-2, rtol=1e-2)
+E           AssertionError: Tensor-likes are not close!
+E           
+E           Mismatched elements: 1000935 / 5242880 (19.1%)
+E           Greatest absolute difference: 15.125 at index (602, 1489) (up to 0.016 allowed)
+E           Greatest relative difference: 753664.0 at index (387, 131) (up to 0.01 allowed)
+
+tests/kernels/mhc/test_mhc_kernels.py:322: AssertionError
+----------------------------- Captured stdout call -----------------------------
+2026-12-09 08:52:11  [TileLang:tilelang.jit.kernel:INFO] (kernel.py:129): TileLang begins to compile kernel `hc_prenorm_gemm_block_m_tilelang` with `out_idx=None`
+2026-12-09 08:52:14  [TileLang:tilelang.jit.kernel:INFO] (kernel.py:137): TileLang completes to compile kernel `hc_prenorm_gemm_block_m_tilelang`
+------------------------------ Captured log call -------------------------------
+INFO     tilelang.jit.kernel:kernel.py:129 TileLang begins to compile kernel `hc_prenorm_gemm_block_m_tilelang` with `out_idx=None`
+INFO     tilelang.jit.kernel:kernel.py:137 TileLang completes to compile kernel `hc_prenorm_gemm_block_m_tilelang`
+_____ test_deepseek_v41_mhc_pre_delayed[True-False-carried-1024-20-1e-06] ______
+
+num_tokens = 1024, sinkhorn_repeat = 20, norm_eps = 1e-06, entry = 'carried'
+use_deep_gemm = False, fused_norm = True
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x72df41711e50>
+
+    @pytest.mark.skipif(not HAS_TILELANG_MHC, reason="TileLang MHC support required")
+    @pytest.mark.parametrize(
+        "num_tokens,sinkhorn_repeat,norm_eps",
+        [
+            (0, 20, 1e-6),
+            (1, 1, 1e-6),
+            (1, 20, 1e-6),
+            (33, 20, 1e-20),
+            (128, 20, 1e-6),
+            (1024, 20, 1e-6),
+        ],
+    )
+    @pytest.mark.parametrize("entry", ["broadcast", "identity", "carried"])
+    @pytest.mark.parametrize("use_deep_gemm", [False, True])
+    @pytest.mark.parametrize("fused_norm", [False, True])
+    def test_deepseek_v41_mhc_pre_delayed(
+        num_tokens,
+        sinkhorn_repeat,
+        norm_eps,
+        entry,
+        use_deep_gemm,
+        fused_norm,
+        monkeypatch,
+    ):
+        """Collapse with the carried pre-mix and save the new one for the next sublayer."""
+        from vllm.utils.deep_gemm import is_deep_gemm_supported
+    
+        if use_deep_gemm and not is_deep_gemm_supported():
+            pytest.skip("DeepGEMM not available")
+        monkeypatch.setattr(
+            "vllm.utils.deep_gemm.is_deep_gemm_supported", lambda: use_deep_gemm
+        )
+        set_random_seed(0)
+        hc_mult, hidden_size = 4, 5120
+        residual = torch.randn(
+            num_tokens, hc_mult, hidden_size, dtype=torch.bfloat16, device=DEVICE
+        )
+        if num_tokens > 1:
+            residual[0].zero_()
+        fn = torch.randn(24, hc_mult, hidden_size, device=DEVICE) * 0.02
+        x = None
+        pre_mix = None
+        if entry == "broadcast":
+            x = residual[:, 0].contiguous()
+            residual = x.unsqueeze(1).expand(-1, hc_mult, -1).contiguous()
+            fn = fn.sum(1)
+        else:
+            fn = fn.flatten(1)
+            if entry == "carried":
+                pre_mix = torch.rand(num_tokens, hc_mult, device=DEVICE)
+                if num_tokens > 1:
+                    # A constant collapse just above 1 rounds to BF16 1 before RMSNorm.
+                    residual[1].fill_(1)
+                    pre_mix[1].zero_()
+                    pre_mix[1, 0] = 1.003
+        scale = torch.tensor([0.5, 0.25, 1.0], device=DEVICE)
+        base = torch.randn(24, device=DEVICE)
+        args = (residual, fn, scale, base, 1e-20, 1e-6, 1e-6, 2.0, sinkhorn_repeat)
+        expected = mhc_pre_delayed_torch(*args, pre_mix=pre_mix, x=x)
+        norm_kwargs = {}
+        if fused_norm:
+            weight = torch.empty(hidden_size, dtype=torch.bfloat16, device=DEVICE)
+            weight.uniform_(0.5, 1.5)
+            norm_kwargs = dict(norm_weight=weight, norm_eps=norm_eps)
+            # Compare to the original collapse + CUDA RMSNorm, including BF16 rounding.
+            unfused = mhc_pre_delayed_tilelang(*args, pre_mix=pre_mix, x=x)
+            normalized = torch.empty_like(unfused[2])
+            if num_tokens:
+                torch.ops._C.rms_norm(normalized, unfused[2], weight, norm_eps)
+            expected = (*unfused[:2], normalized, unfused[3])
+        actual = mhc_pre_delayed_tilelang(*args, pre_mix=pre_mix, x=x, **norm_kwargs)
+        if fused_norm and num_tokens:
+            graph = torch.cuda.CUDAGraph()
+            with torch.cuda.graph(graph):
+                captured = mhc_pre_delayed_tilelang(
+                    *args, pre_mix=pre_mix, x=x, **norm_kwargs
+                )
+            graph.replay()
+            for eager, replayed in zip(actual, captured, strict=True):
+                torch.testing.assert_close(eager, replayed, atol=0, rtol=0)
+        if fused_norm and entry == "carried" and num_tokens > 1:
+            torch.testing.assert_close(actual[2][1], expected[2][1], atol=0, rtol=0)
+        # DeepGEMM uses TF32 for the projection; the TileLang fallback uses FP32.
+        atol, rtol = (1e-3, 1e-3) if use_deep_gemm else (1e-5, 1e-4)
+        for i in (0, 1, 3):
+            torch.testing.assert_close(actual[i], expected[i], atol=atol, rtol=rtol)
+        if pre_mix is None and not fused_norm:
+            torch.testing.assert_close(actual[2], expected[2], atol=0, rtol=0)
+        else:
+>           torch.testing.assert_close(actual[2], expected[2], atol=1.6e-2, rtol=1e-2)
+E           AssertionError: Tensor-likes are not close!
+E           
+E           Mismatched elements: 2545457 / 5242880 (48.6%)
+E           Greatest absolute difference: 12.75 at index (299, 726) (up to 0.016 allowed)
+E           Greatest relative difference: 4.182883335866617e+26 at index (83, 216) (up to 0.01 allowed)
+
+tests/kernels/mhc/test_mhc_kernels.py:322: AssertionError
+____ test_mhc_fused_post_pre_delayed_custom_op_supports_compile[False-True] ____
+
+op = <OpOverload(op='vllm.mhc_fused_post_pre_delayed_tilelang', overload='default')>
+args = (tensor([[-0.9258, -0.4258, -2.6406,  ...,  0.9492, -0.6562,  0.4980],
+        [-1.4766, -0.3691,  0.7969,  ..., -0.52...,  ...,  5.3924e-03,
+         -1.9032e-02, -8.2297e-03]], device='cuda:0'), tensor([1., 1., 1.], device='cuda:0'), ...)
+kwargs = {}
+test_utils = ('test_schema', 'test_autograd_registration', 'test_faketensor', 'test_aot_dispatch_dynamic')
+raise_exception = True, rtol = None, atol = None
+
+    def opcheck(
+        op: torch._ops.OpOverload | torch._ops.OpOverloadPacket | CustomOpDef,
+        args: tuple[Any, ...],
+        kwargs: dict[str, Any] | None = None,
+        *,
+        test_utils: str | Sequence[str] = DEFAULT_TEST_UTILS,
+        raise_exception: bool = True,
+        rtol: float | None = None,
+        atol: float | None = None,
+    ) -> dict[str, str]:
+        """See torch.library.opcheck for docstring"""
+    
+        if (rtol is None) ^ (atol is None):
+            raise ValueError(
+                "opcheck(op, ...): if you specify one of rtol/atol, you must specify both"
+            )
+    
+        if kwargs is None:
+            kwargs = {}
+        if isinstance(op, CustomOpDef):
+            op = op._opoverload
+        if isinstance(op, torch._ops.OpOverloadPacket):
+            op = resolve_unique_overload_or_throw(op)
+        if not isinstance(op, torch._ops.OpOverload):
+            raise ValueError(
+                f"opcheck(op, ...): op must be instance of torch._ops.OpOverload, "
+                f"e.g. torch.ops.aten.sin.default, got {type(op)}"
+            )
+        if test_utils == "ALL":
+            test_utils = tuple(ALL_TEST_UTILS.keys())
+        if isinstance(test_utils, str):
+            test_utils = (test_utils,)
+        if not isinstance(test_utils, (tuple, list)) or not set(test_utils).issubset(
+            ALL_TEST_UTILS.keys()
+        ):
+            raise ValueError(
+                f"opcheck(op, ..., test_utils={test_utils}), expected test_utils "
+                f"to be subset of {tuple(ALL_TEST_UTILS.keys())} but it was not"
+            )
+    
+        results_dict = {}
+        for test_util in test_utils:
+            tester = ALL_TEST_UTILS[test_util]
+            try:
+>               tester(op, args, kwargs, rtol=rtol, atol=atol)
+
+/usr/local/lib/python3.12/dist-packages/torch/testing/_internal/optests/generate_tests.py:695: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/usr/local/lib/python3.12/dist-packages/torch/testing/_internal/optests/generate_tests.py:129: in safe_aot_autograd_check
+    return aot_autograd_check(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+func = <function safe_aot_autograd_check.<locals>.func at 0x72df41676a20>
+args = [tensor([[-0.9258, -0.4258, -2.6406,  ...,  0.9492, -0.6562,  0.4980],
+        [-1.4766, -0.3691,  0.7969,  ..., -0.52...,  ...,  5.3924e-03,
+         -1.9032e-02, -8.2297e-03]], device='cuda:0'), tensor([1., 1., 1.], device='cuda:0'), ...]
+kwargs = {}, dynamic = True
+assert_raises_regex_fn = <class 'torch.testing._internal.optests.aot_autograd.assert_raises_regex'>
+assert_equals_fn = <function assert_close at 0x72e0e70fee80>
+check_gradients = False, try_check_data_specialization = False
+skip_correctness_check = False, disable_functionalization = False
+
+    def aot_autograd_check(
+            func,
+            args,
+            kwargs,
+            dynamic,
+            assert_raises_regex_fn=assert_raises_regex,
+            assert_equals_fn=torch.testing.assert_close,
+            check_gradients=True,
+            try_check_data_specialization=False,
+            skip_correctness_check=False,
+            disable_functionalization=False):
+        """Compares func(*args, **kwargs) in eager-mode to under AOTAutograd.
+    
+        Compares outputs and (if check_gradients=True) gradients produced by
+        AOTAutograd against eager-mode PyTorch.
+    
+        We assume that func(*args, **kwargs) succeeds in eager-mode PyTorch.
+    
+        """
+        flat_args, args_spec = pytree.tree_flatten((args, kwargs))
+        args = [arg for arg in flat_args if isinstance(arg, torch.Tensor)]
+    
+        # We construct a new function that only accepts Tensors as inputs
+        def func_no_tensors(args):
+            reconstructed_flat_args = []
+            args = iter(args)
+            for v in flat_args:
+                if isinstance(v, torch.Tensor):
+                    reconstructed_flat_args.append(next(args))
+                else:
+                    reconstructed_flat_args.append(v)
+    
+            c_args, c_kwargs = pytree.tree_unflatten(reconstructed_flat_args, args_spec)
+            return func(*c_args, **c_kwargs)
+    
+        # cannot use the min cut partitioner without functionalization
+        if disable_functionalization:
+            compiled_f = compiled_function(
+                func_no_tensors,
+                nop,
+                nop,
+                dynamic=dynamic,
+                partition_fn=default_partition,
+                keep_inference_input_mutations=True,
+                disable_functionalization=True
+            )
+        else:
+            compiled_f = compiled_function(
+                func_no_tensors,
+                nop,
+                nop,
+                dynamic=dynamic,
+                partition_fn=min_cut_rematerialization_partition,
+                keep_inference_input_mutations=True,
+                disable_functionalization=False
+            )
+    
+        out = wrapper_set_seed(func_no_tensors, args)
+        if check_gradients == "auto":
+            any_tensor_requires_grad = pytree.tree_any_only(torch.Tensor, lambda x: x.requires_grad, args)
+            any_output_requires_grad = pytree.tree_any_only(torch.Tensor, lambda x: x.requires_grad, out)
+            check_gradients = any_tensor_requires_grad and any_output_requires_grad
+        if not check_gradients:
+            compiled_out = wrapper_set_seed(compiled_f, args)
+            if not skip_correctness_check:
+>               assert_equals_fn(compiled_out, out, msg=outputs_msg)
+E               AssertionError: Outputs of the operator are different in eager-mode PyTorch vs AOTDispatcher tracing. This means the operator will have incorrect output underneath torch.compile. This could be because the operator's implementation not traceable.
+
+/usr/local/lib/python3.12/dist-packages/torch/testing/_internal/optests/aot_autograd.py:97: AssertionError
+
+The above exception was the direct cause of the following exception:
+
+carried = True, capture_aux = False
+
+    @pytest.mark.skipif(not HAS_TILELANG_MHC, reason="TileLang MHC support required")
+    @pytest.mark.parametrize("carried", [False, True])
+    @pytest.mark.parametrize("capture_aux", [False, True])
+    def test_mhc_fused_post_pre_delayed_custom_op_supports_compile(carried, capture_aux):
+        set_random_seed(0)
+        x = torch.randn(2, 5120, dtype=torch.bfloat16, device=DEVICE)
+        residual = torch.randn(2, 4, 5120, dtype=torch.bfloat16, device=DEVICE)
+        post_layer_mix = torch.rand(2, 4, 1, device=DEVICE)
+        comb_res_mix = torch.rand(2, 4, 4, device=DEVICE)
+        fn = torch.randn(24, 20480, device=DEVICE) * 0.02
+        pre_mix = torch.rand(2, 4, device=DEVICE) if carried else None
+        scale = torch.ones(3, device=DEVICE)
+        base = torch.zeros(24, device=DEVICE)
+>       torch.library.opcheck(
+            torch.ops.vllm.mhc_fused_post_pre_delayed_tilelang.default,
+            (
+                x,
+                residual,
+                post_layer_mix,
+                comb_res_mix,
+                fn,
+                scale,
+                base,
+                1e-20,
+                1e-6,
+                1e-6,
+                2.0,
+                20,
+                pre_mix,
+                None,
+                1e-6,
+                capture_aux,
+            ),
+        )
+
+tests/kernels/mhc/test_mhc_kernels.py:543: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/usr/local/lib/python3.12/dist-packages/torch/library.py:1749: in opcheck
+    return optests.opcheck(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+op = <OpOverload(op='vllm.mhc_fused_post_pre_delayed_tilelang', overload='default')>
+args = (tensor([[-0.9258, -0.4258, -2.6406,  ...,  0.9492, -0.6562,  0.4980],
+        [-1.4766, -0.3691,  0.7969,  ..., -0.52...,  ...,  5.3924e-03,
+         -1.9032e-02, -8.2297e-03]], device='cuda:0'), tensor([1., 1., 1.], device='cuda:0'), ...)
+kwargs = {}
+test_utils = ('test_schema', 'test_autograd_registration', 'test_faketensor', 'test_aot_dispatch_dynamic')
+raise_exception = True, rtol = None, atol = None
+
+    def opcheck(
+        op: torch._ops.OpOverload | torch._ops.OpOverloadPacket | CustomOpDef,
+        args: tuple[Any, ...],
+        kwargs: dict[str, Any] | None = None,
+        *,
+        test_utils: str | Sequence[str] = DEFAULT_TEST_UTILS,
+        raise_exception: bool = True,
+        rtol: float | None = None,
+        atol: float | None = None,
+    ) -> dict[str, str]:
+        """See torch.library.opcheck for docstring"""
+    
+        if (rtol is None) ^ (atol is None):
+            raise ValueError(
+                "opcheck(op, ...): if you specify one of rtol/atol, you must specify both"
+            )
+    
+        if kwargs is None:
+            kwargs = {}
+        if isinstance(op, CustomOpDef):
+            op = op._opoverload
+        if isinstance(op, torch._ops.OpOverloadPacket):
+            op = resolve_unique_overload_or_throw(op)
+        if not isinstance(op, torch._ops.OpOverload):
+            raise ValueError(
+                f"opcheck(op, ...): op must be instance of torch._ops.OpOverload, "
+                f"e.g. torch.ops.aten.sin.default, got {type(op)}"
+            )
+        if test_utils == "ALL":
+            test_utils = tuple(ALL_TEST_UTILS.keys())
+        if isinstance(test_utils, str):
+            test_utils = (test_utils,)
+        if not isinstance(test_utils, (tuple, list)) or not set(test_utils).issubset(
+            ALL_TEST_UTILS.keys()
+        ):
+            raise ValueError(
+                f"opcheck(op, ..., test_utils={test_utils}), expected test_utils "
+                f"to be subset of {tuple(ALL_TEST_UTILS.keys())} but it was not"
+            )
+    
+        results_dict = {}
+        for test_util in test_utils:
+            tester = ALL_TEST_UTILS[test_util]
+            try:
+                tester(op, args, kwargs, rtol=rtol, atol=atol)
+                results_dict[test_util] = "SUCCESS"
+            except Exception as ex:
+                if raise_exception:
+>                   raise OpCheckError(
+                        f"opcheck(op, ...): {test_util} failed with {ex} "
+                        f"(scroll up for stack trace)"
+                    ) from ex
+E                   torch.testing._internal.optests.generate_tests.OpCheckError: opcheck(op, ...): test_aot_dispatch_dynamic failed with Outputs of the operator are different in eager-mode PyTorch vs AOTDispatcher tracing. This means the operator will have incorrect output underneath torch.compile. This could be because the operator's implementation not traceable. (scroll up for stack trace)
+
+/usr/local/lib/python3.12/dist-packages/torch/testing/_internal/optests/generate_tests.py:699: OpCheckError
+----------------------------- Captured stdout call -----------------------------
+2026-12-09 08:52:55  [TileLang:tilelang.jit.kernel:INFO] (kernel.py:129): TileLang begins to compile kernel `mhc_pre_big_fuse_tilelang` with `out_idx=None`
+2026-12-09 08:53:01  [TileLang:tilelang.jit.kernel:INFO] (kernel.py:137): TileLang completes to compile kernel `mhc_pre_big_fuse_tilelang`
+----------------------------- Captured stderr call -----------------------------
+[08:52:58] : Warning: [ThreadSync] Hoisting sync from inside if to before if. Condition is not safe for in-if sync: tx < 32
+------------------------------ Captured log call -------------------------------
+INFO     tilelang.jit.kernel:kernel.py:129 TileLang begins to compile kernel `mhc_pre_big_fuse_tilelang` with `out_idx=None`
+INFO     tilelang.jit.kernel:kernel.py:137 TileLang completes to compile kernel `mhc_pre_big_fuse_tilelang`
+DEBUG    torch.__trace:symbolic_shapes.py:5534 
+DEBUG    torch.__trace:symbolic_shapes.py:5534 
+DEBUG    torch.__trace:symbolic_shapes.py:5534 
+DEBUG    torch.__trace:symbolic_shapes.py:5534 
+DEBUG    torch.__trace:symbolic_shapes.py:5534 
+DEBUG    torch.__trace:symbolic_shapes.py:5534 
+DEBUG    torch.__trace:utils.py:2218 
+DEBUG    torch.__trace:utils.py:2218 
+DEBUG    torch.__trace:utils.py:2218 
+DEBUG    torch.__trace:graph_capture.py:423 
+DEBUG    torch.__trace:graph_capture.py:441 
+DEBUG    torch.__trace:graph_compile.py:392 
+DEBUG    torch.__trace:utils.py:2218
+____ test_mhc_fused_post_pre_delayed_custom_op_supports_compile[True-True] _____
+
+op = <OpOverload(op='vllm.mhc_fused_post_pre_delayed_tilelang', overload='default')>
+args = (tensor([[-0.9258, -0.4258, -2.6406,  ...,  0.9492, -0.6562,  0.4980],
+        [-1.4766, -0.3691,  0.7969,  ..., -0.52...,  ...,  5.3924e-03,
+         -1.9032e-02, -8.2297e-03]], device='cuda:0'), tensor([1., 1., 1.], device='cuda:0'), ...)
+kwargs = {}
+test_utils = ('test_schema', 'test_autograd_registration', 'test_faketensor', 'test_aot_dispatch_dynamic')
+raise_exception = True, rtol = None, atol = None
+
+    def opcheck(
+        op: torch._ops.OpOverload | torch._ops.OpOverloadPacket | CustomOpDef,
+        args: tuple[Any, ...],
+        kwargs: dict[str, Any] | None = None,
+        *,
+        test_utils: str | Sequence[str] = DEFAULT_TEST_UTILS,
+        raise_exception: bool = True,
+        rtol: float | None = None,
+        atol: float | None = None,
+    ) -> dict[str, str]:
+        """See torch.library.opcheck for docstring"""
+    
+        if (rtol is None) ^ (atol is None):
+            raise ValueError(
+                "opcheck(op, ...): if you specify one of rtol/atol, you must specify both"
+            )
+    
+        if kwargs is None:
+            kwargs = {}
+        if isinstance(op, CustomOpDef):
+            op = op._opoverload
+        if isinstance(op, torch._ops.OpOverloadPacket):
+            op = resolve_unique_overload_or_throw(op)
+        if not isinstance(op, torch._ops.OpOverload):
+            raise ValueError(
+                f"opcheck(op, ...): op must be instance of torch._ops.OpOverload, "
+                f"e.g. torch.ops.aten.sin.default, got {type(op)}"
+            )
+        if test_utils == "ALL":
+            test_utils = tuple(ALL_TEST_UTILS.keys())
+        if isinstance(test_utils, str):
+            test_utils = (test_utils,)
+        if not isinstance(test_utils, (tuple, list)) or not set(test_utils).issubset(
+            ALL_TEST_UTILS.keys()
+        ):
+            raise ValueError(
+                f"opcheck(op, ..., test_utils={test_utils}), expected test_utils "
+                f"to be subset of {tuple(ALL_TEST_UTILS.keys())} but it was not"
+            )
+    
+        results_dict = {}
+        for test_util in test_utils:
+            tester = ALL_TEST_UTILS[test_util]
+            try:
+>               tester(op, args, kwargs, rtol=rtol, atol=atol)
+
+/usr/local/lib/python3.12/dist-packages/torch/testing/_internal/optests/generate_tests.py:695: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/usr/local/lib/python3.12/dist-packages/torch/testing/_internal/optests/generate_tests.py:129: in safe_aot_autograd_check
+    return aot_autograd_check(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+func = <function safe_aot_autograd_check.<locals>.func at 0x72df41676660>
+args = [tensor([[-0.9258, -0.4258, -2.6406,  ...,  0.9492, -0.6562,  0.4980],
+        [-1.4766, -0.3691,  0.7969,  ..., -0.52...,  ...,  5.3924e-03,
+         -1.9032e-02, -8.2297e-03]], device='cuda:0'), tensor([1., 1., 1.], device='cuda:0'), ...]
+kwargs = {}, dynamic = True
+assert_raises_regex_fn = <class 'torch.testing._internal.optests.aot_autograd.assert_raises_regex'>
+assert_equals_fn = <function assert_close at 0x72e0e70fee80>
+check_gradients = False, try_check_data_specialization = False
+skip_correctness_check = False, disable_functionalization = False
+
+    def aot_autograd_check(
+            func,
+            args,
+            kwargs,
+            dynamic,
+            assert_raises_regex_fn=assert_raises_regex,
+            assert_equals_fn=torch.testing.assert_close,
+            check_gradients=True,
+            try_check_data_specialization=False,
+            skip_correctness_check=False,
+            disable_functionalization=False):
+        """Compares func(*args, **kwargs) in eager-mode to under AOTAutograd.
+    
+        Compares outputs and (if check_gradients=True) gradients produced by
+        AOTAutograd against eager-mode PyTorch.
+    
+        We assume that func(*args, **kwargs) succeeds in eager-mode PyTorch.
+    
+        """
+        flat_args, args_spec = pytree.tree_flatten((args, kwargs))
+        args = [arg for arg in flat_args if isinstance(arg, torch.Tensor)]
+    
+        # We construct a new function that only accepts Tensors as inputs
+        def func_no_tensors(args):
+            reconstructed_flat_args = []
+            args = iter(args)
+            for v in flat_args:
+                if isinstance(v, torch.Tensor):
+                    reconstructed_flat_args.append(next(args))
+                else:
+                    reconstructed_flat_args.append(v)
+    
+            c_args, c_kwargs = pytree.tree_unflatten(reconstructed_flat_args, args_spec)
+            return func(*c_args, **c_kwargs)
+    
+        # cannot use the min cut partitioner without functionalization
+        if disable_functionalization:
+            compiled_f = compiled_function(
+                func_no_tensors,
+                nop,
+                nop,
+                dynamic=dynamic,
+                partition_fn=default_partition,
+                keep_inference_input_mutations=True,
+                disable_functionalization=True
+            )
+        else:
+            compiled_f = compiled_function(
+                func_no_tensors,
+                nop,
+                nop,
+                dynamic=dynamic,
+                partition_fn=min_cut_rematerialization_partition,
+                keep_inference_input_mutations=True,
+                disable_functionalization=False
+            )
+    
+        out = wrapper_set_seed(func_no_tensors, args)
+        if check_gradients == "auto":
+            any_tensor_requires_grad = pytree.tree_any_only(torch.Tensor, lambda x: x.requires_grad, args)
+            any_output_requires_grad = pytree.tree_any_only(torch.Tensor, lambda x: x.requires_grad, out)
+            check_gradients = any_tensor_requires_grad and any_output_requires_grad
+        if not check_gradients:
+            compiled_out = wrapper_set_seed(compiled_f, args)
+            if not skip_correctness_check:
+>               assert_equals_fn(compiled_out, out, msg=outputs_msg)
+E               AssertionError: Outputs of the operator are different in eager-mode PyTorch vs AOTDispatcher tracing. This means the operator will have incorrect output underneath torch.compile. This could be because the operator's implementation not traceable.
+
+/usr/local/lib/python3.12/dist-packages/torch/testing/_internal/optests/aot_autograd.py:97: AssertionError
+
+The above exception was the direct cause of the following exception:
+
+carried = True, capture_aux = True
+
+    @pytest.mark.skipif(not HAS_TILELANG_MHC, reason="TileLang MHC support required")
+    @pytest.mark.parametrize("carried", [False, True])
+    @pytest.mark.parametrize("capture_aux", [False, True])
+    def test_mhc_fused_post_pre_delayed_custom_op_supports_compile(carried, capture_aux):
+        set_random_seed(0)
+        x = torch.randn(2, 5120, dtype=torch.bfloat16, device=DEVICE)
+        residual = torch.randn(2, 4, 5120, dtype=torch.bfloat16, device=DEVICE)
+        post_layer_mix = torch.rand(2, 4, 1, device=DEVICE)
+        comb_res_mix = torch.rand(2, 4, 4, device=DEVICE)
+        fn = torch.randn(24, 20480, device=DEVICE) * 0.02
+        pre_mix = torch.rand(2, 4, device=DEVICE) if carried else None
+        scale = torch.ones(3, device=DEVICE)
+        base = torch.zeros(24, device=DEVICE)
+>       torch.library.opcheck(
+            torch.ops.vllm.mhc_fused_post_pre_delayed_tilelang.default,
+            (
+                x,
+                residual,
+                post_layer_mix,
+                comb_res_mix,
+                fn,
+                scale,
+                base,
+                1e-20,
+                1e-6,
+                1e-6,
+                2.0,
+                20,
+                pre_mix,
+                None,
+                1e-6,
+                capture_aux,
+            ),
+        )
+
+tests/kernels/mhc/test_mhc_kernels.py:543: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/usr/local/lib/python3.12/dist-packages/torch/library.py:1749: in opcheck
+    return optests.opcheck(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+op = <OpOverload(op='vllm.mhc_fused_post_pre_delayed_tilelang', overload='default')>
+args = (tensor([[-0.9258, -0.4258, -2.6406,  ...,  0.9492, -0.6562,  0.4980],
+        [-1.4766, -0.3691,  0.7969,  ..., -0.52...,  ...,  5.3924e-03,
+         -1.9032e-02, -8.2297e-03]], device='cuda:0'), tensor([1., 1., 1.], device='cuda:0'), ...)
+kwargs = {}
+test_utils = ('test_schema', 'test_autograd_registration', 'test_faketensor', 'test_aot_dispatch_dynamic')
+raise_exception = True, rtol = None, atol = None
+
+    def opcheck(
+        op: torch._ops.OpOverload | torch._ops.OpOverloadPacket | CustomOpDef,
+        args: tuple[Any, ...],
+        kwargs: dict[str, Any] | None = None,
+        *,
+        test_utils: str | Sequence[str] = DEFAULT_TEST_UTILS,
+        raise_exception: bool = True,
+        rtol: float | None = None,
+        atol: float | None = None,
+    ) -> dict[str, str]:
+        """See torch.library.opcheck for docstring"""
+    
+        if (rtol is None) ^ (atol is None):
+            raise ValueError(
+                "opcheck(op, ...): if you specify one of rtol/atol, you must specify both"
+            )
+    
+        if kwargs is None:
+            kwargs = {}
+        if isinstance(op, CustomOpDef):
+            op = op._opoverload
+        if isinstance(op, torch._ops.OpOverloadPacket):
+            op = resolve_unique_overload_or_throw(op)
+        if not isinstance(op, torch._ops.OpOverload):
+            raise ValueError(
+                f"opcheck(op, ...): op must be instance of torch._ops.OpOverload, "
+                f"e.g. torch.ops.aten.sin.default, got {type(op)}"
+            )
+        if test_utils == "ALL":
+            test_utils = tuple(ALL_TEST_UTILS.keys())
+        if isinstance(test_utils, str):
+            test_utils = (test_utils,)
+        if not isinstance(test_utils, (tuple, list)) or not set(test_utils).issubset(
+            ALL_TEST_UTILS.keys()
+        ):
+            raise ValueError(
+                f"opcheck(op, ..., test_utils={test_utils}), expected test_utils "
+                f"to be subset of {tuple(ALL_TEST_UTILS.keys())} but it was not"
+            )
+    
+        results_dict = {}
+        for test_util in test_utils:
+            tester = ALL_TEST_UTILS[test_util]
+            try:
+                tester(op, args, kwargs, rtol=rtol, atol=atol)
+                results_dict[test_util] = "SUCCESS"
+            except Exception as ex:
+                if raise_exception:
+>                   raise OpCheckError(
+                        f"opcheck(op, ...): {test_util} failed with {ex} "
+                        f"(scroll up for stack trace)"
+                    ) from ex
+E                   torch.testing._internal.optests.generate_tests.OpCheckError: opcheck(op, ...): test_aot_dispatch_dynamic failed with Outputs of the operator are different in eager-mode PyTorch vs AOTDispatcher tracing. This means the operator will have incorrect output underneath torch.compile. This could be because the operator's implementation not traceable. (scroll up for stack trace)
+
+/usr/local/lib/python3.12/dist-packages/torch/testing/_internal/optests/generate_tests.py:699: OpCheckError
+----------------------------- Captured stdout call -----------------------------
+2026-12-09 08:53:11  [TileLang:tilelang.jit.kernel:INFO] (kernel.py:129): TileLang begins to compile kernel `mhc_pre_big_fuse_tilelang` with `out_idx=None`
+2026-12-09 08:53:17  [TileLang:tilelang.jit.kernel:INFO] (kernel.py:137): TileLang completes to compile kernel `mhc_pre_big_fuse_tilelang`
+----------------------------- Captured stderr call -----------------------------
+[08:53:14] : Warning: [ThreadSync] Hoisting sync from inside if to before if. Condition is not safe for in-if sync: tx < 32
+------------------------------ Captured log call -------------------------------
+INFO     tilelang.jit.kernel:kernel.py:129 TileLang begins to compile kernel `mhc_pre_big_fuse_tilelang` with `out_idx=None`
+INFO     tilelang.jit.kernel:kernel.py:137 TileLang completes to compile kernel `mhc_pre_big_fuse_tilelang`
+DEBUG    torch.__trace:symbolic_shapes.py:5534 
+DEBUG    torch.__trace:symbolic_shapes.py:5534 
+DEBUG    torch.__trace:symbolic_shapes.py:5534 
+DEBUG    torch.__trace:symbolic_shapes.py:5534 
+DEBUG    torch.__trace:symbolic_shapes.py:5534 
+DEBUG    torch.__trace:symbolic_shapes.py:5534 
+DEBUG    torch.__trace:utils.py:2218 
+DEBUG    torch.__trace:utils.py:2218 
+DEBUG    torch.__trace:utils.py:2218 
+DEBUG    torch.__trace:graph_capture.py:423 
+DEBUG    torch.__trace:graph_capture.py:441 
+DEBUG    torch.__trace:graph_compile.py:392 
+DEBUG    torch.__trace:utils.py:2218
+____________________ test_mhc_pre_tilelang[False-4-7168-8] _____________________
+
+num_tokens = 8, hidden_size = 7168, hc_mult = 4, fused_norm = False
+
+    @pytest.mark.skipif(
+        not HAS_TILELANG_MHC,
+        reason="TileLang MHC support required",
+    )
+    @pytest.mark.parametrize("num_tokens", [1, 4, 8, 128])
+    @pytest.mark.parametrize("hidden_size", [4096, 7168])
+    @pytest.mark.parametrize("hc_mult", [4])
+    @pytest.mark.parametrize("fused_norm", [False, True])
+    def test_mhc_pre_tilelang(num_tokens, hidden_size, hc_mult, fused_norm):
+        torch.set_default_device(DEVICE)
+        set_random_seed(0)
+    
+        residual = torch.randn((num_tokens, hc_mult, hidden_size), dtype=torch.bfloat16)
+        hc_mult2 = hc_mult * hc_mult
+        hc_mult3 = 2 * hc_mult + hc_mult2
+        fn = (
+            torch.randn((hc_mult3, hc_mult, hidden_size), dtype=torch.float)
+            * 1e-4
+            * (1 + torch.arange(hc_mult).mul(0.01).view(1, -1, 1))
+        ).flatten(1, 2)
+        hc_scale = torch.randn((3,), dtype=torch.float) * 0.1
+        hc_base = torch.randn((hc_mult3,), dtype=torch.float) * 0.1
+    
+        hc_sinkhorn_eps = hc_pre_eps = rms_eps = 1e-6
+        sinkhorn_repeat = 20
+        hc_post_alpha = 1.0
+    
+        ref = mhc_pre_ref(
+            residual,
+            fn,
+            hc_scale,
+            hc_base,
+            rms_eps,
+            hc_pre_eps,
+            hc_sinkhorn_eps,
+            hc_post_alpha,
+            sinkhorn_repeat,
+        )
+        norm_kwargs = {}
+        if fused_norm:
+            # Non-shifted mHC must still use its freshly computed pre-mix.
+            weight = torch.ones(hidden_size, dtype=torch.bfloat16)
+            norm_kwargs = dict(norm_weight=weight, norm_eps=rms_eps)
+            ref = (*ref[:2], F.rms_norm(ref[2], (hidden_size,), weight, rms_eps))
+        out = torch.ops.vllm.mhc_pre_tilelang(
+            residual,
+            fn,
+            hc_scale,
+            hc_base,
+            rms_eps,
+            hc_pre_eps,
+            hc_sinkhorn_eps,
+            hc_post_alpha,
+            sinkhorn_repeat,
+            **norm_kwargs,
+        )
+    
+        for actual, expected in zip(out, ref, strict=True):
+>           torch.testing.assert_close(actual, expected, atol=5e-2, rtol=1e-2)
+E           AssertionError: Tensor-likes are not close!
+E           
+E           Mismatched elements: 2646 / 57344 (4.6%)
+E           Greatest absolute difference: 0.265625 at index (3, 5579) (up to 0.05 allowed)
+E           Greatest relative difference: 40.25 at index (4, 1442) (up to 0.01 allowed)
+
+tests/kernels/mhc/test_mhc_kernels.py:1064: AssertionError
+______________________ test_mhc_fused_post_pre[4-4096-1] _______________________
+
+num_tokens = 1, hidden_size = 4096, hc_mult = 4
+
+    @pytest.mark.skipif(
+        not HAS_TILELANG_MHC,
+        reason="TileLang MHC support required",
+    )
+    @pytest.mark.parametrize("num_tokens", [1, 4, 8, 128])
+    @pytest.mark.parametrize("hidden_size", [4096, 7168])
+    @pytest.mark.parametrize("hc_mult", [4])
+    def test_mhc_fused_post_pre(num_tokens, hidden_size, hc_mult):
+        torch.set_default_device(DEVICE)
+        set_random_seed(0)
+    
+        x = torch.randn((num_tokens, hidden_size), dtype=torch.bfloat16)
+        residual = torch.randn((num_tokens, hc_mult, hidden_size), dtype=torch.bfloat16)
+        post_layer_mix = torch.randn((num_tokens, hc_mult, 1), dtype=torch.float32)
+        comb_res_mix = torch.randn((num_tokens, hc_mult, hc_mult), dtype=torch.float32)
+    
+        hc_mult2 = hc_mult * hc_mult
+        hc_mult3 = hc_mult * 2 + hc_mult2
+        fn = (
+            torch.randn((hc_mult3, hc_mult, hidden_size), dtype=torch.float)
+            * 1e-4
+            * (1 + torch.arange(hc_mult).mul(0.01).view(1, -1, 1))
+        ).flatten(1, 2)
+        hc_scale = torch.randn((3,), dtype=torch.float) * 0.1
+        hc_base = torch.randn((hc_mult3,), dtype=torch.float) * 0.1
+    
+        hc_sinkhorn_eps = hc_pre_eps = rms_eps = 1e-6
+        sinkhorn_repeat = 20
+        hc_post_alpha = 1.0
+    
+        def run_ref():
+            residual_ref = mhc_post_ref(x, residual, post_layer_mix, comb_res_mix)
+            post_mix_ref, res_mix_ref, layer_input_ref = mhc_pre_ref(
+                residual_ref,
+                fn,
+                hc_scale,
+                hc_base,
+                rms_eps,
+                hc_pre_eps,
+                hc_sinkhorn_eps,
+                hc_post_alpha,
+                sinkhorn_repeat,
+            )
+            return residual_ref, post_mix_ref, res_mix_ref, layer_input_ref
+    
+        residual_ref, post_mix_ref, res_mix_ref, layer_input_ref = run_ref()
+    
+        residual, post_mix, res_mix, x = torch.ops.vllm.mhc_fused_post_pre_tilelang(
+            x,
+            residual,
+            post_layer_mix,
+            comb_res_mix,
+            fn,
+            hc_scale,
+            hc_base,
+            rms_eps,
+            hc_pre_eps,
+            hc_sinkhorn_eps,
+            hc_post_alpha,
+            sinkhorn_repeat,
+        )
+    
+        torch.testing.assert_close(residual, residual_ref, atol=1e-2, rtol=1e-2)
+        torch.testing.assert_close(post_mix, post_mix_ref, atol=1e-2, rtol=1e-2)
+        torch.testing.assert_close(res_mix, res_mix_ref, atol=1e-2, rtol=1e-2)
+>       torch.testing.assert_close(x, layer_input_ref, atol=1e-2, rtol=1e-2)
+E       AssertionError: Tensor-likes are not close!
+E       
+E       Mismatched elements: 2042 / 4096 (49.9%)
+E       Greatest absolute difference: 10.6875 at index (0, 3822) (up to 0.01 allowed)
+E       Greatest relative difference: 2640.0 at index (0, 4012) (up to 0.01 allowed)
+
+tests/kernels/mhc/test_mhc_kernels.py:1242: AssertionError
+----------------------------- Captured stdout call -----------------------------
+2026-12-09 08:54:22  [TileLang:tilelang.jit.kernel:INFO] (kernel.py:129): TileLang begins to compile kernel `mhc_fused_tilelang` with `out_idx=None`
+2026-12-09 08:54:25  [TileLang:tilelang.jit.kernel:INFO] (kernel.py:137): TileLang completes to compile kernel `mhc_fused_tilelang`
+2026-12-09 08:54:26  [TileLang:tilelang.jit.kernel:INFO] (kernel.py:129): TileLang begins to compile kernel `mhc_pre_big_fuse_tilelang` with `out_idx=None`
+2026-12-09 08:54:33  [TileLang:tilelang.jit.kernel:INFO] (kernel.py:137): TileLang completes to compile kernel `mhc_pre_big_fuse_tilelang`
+----------------------------- Captured stderr call -----------------------------
+[08:54:29] : Warning: [ThreadSync] Hoisting sync from inside if to before if. Condition is not safe for in-if sync: tx < 32
+------------------------------ Captured log call -------------------------------
+INFO     tilelang.jit.kernel:kernel.py:129 TileLang begins to compile kernel `mhc_fused_tilelang` with `out_idx=None`
+INFO     tilelang.jit.kernel:kernel.py:137 TileLang completes to compile kernel `mhc_fused_tilelang`
+INFO     tilelang.jit.kernel:kernel.py:129 TileLang begins to compile kernel `mhc_pre_big_fuse_tilelang` with `out_idx=None`
+INFO     tilelang.jit.kernel:kernel.py:137 TileLang completes to compile kernel `mhc_pre_big_fuse_tilelang`
+______________________ test_mhc_fused_post_pre[4-4096-4] _______________________
+
+num_tokens = 4, hidden_size = 4096, hc_mult = 4
+
+    @pytest.mark.skipif(
+        not HAS_TILELANG_MHC,
+        reason="TileLang MHC support required",
+    )
+    @pytest.mark.parametrize("num_tokens", [1, 4, 8, 128])
+    @pytest.mark.parametrize("hidden_size", [4096, 7168])
+    @pytest.mark.parametrize("hc_mult", [4])
+    def test_mhc_fused_post_pre(num_tokens, hidden_size, hc_mult):
+        torch.set_default_device(DEVICE)
+        set_random_seed(0)
+    
+        x = torch.randn((num_tokens, hidden_size), dtype=torch.bfloat16)
+        residual = torch.randn((num_tokens, hc_mult, hidden_size), dtype=torch.bfloat16)
+        post_layer_mix = torch.randn((num_tokens, hc_mult, 1), dtype=torch.float32)
+        comb_res_mix = torch.randn((num_tokens, hc_mult, hc_mult), dtype=torch.float32)
+    
+        hc_mult2 = hc_mult * hc_mult
+        hc_mult3 = hc_mult * 2 + hc_mult2
+        fn = (
+            torch.randn((hc_mult3, hc_mult, hidden_size), dtype=torch.float)
+            * 1e-4
+            * (1 + torch.arange(hc_mult).mul(0.01).view(1, -1, 1))
+        ).flatten(1, 2)
+        hc_scale = torch.randn((3,), dtype=torch.float) * 0.1
+        hc_base = torch.randn((hc_mult3,), dtype=torch.float) * 0.1
+    
+        hc_sinkhorn_eps = hc_pre_eps = rms_eps = 1e-6
+        sinkhorn_repeat = 20
+        hc_post_alpha = 1.0
+    
+        def run_ref():
+            residual_ref = mhc_post_ref(x, residual, post_layer_mix, comb_res_mix)
+            post_mix_ref, res_mix_ref, layer_input_ref = mhc_pre_ref(
+                residual_ref,
+                fn,
+                hc_scale,
+                hc_base,
+                rms_eps,
+                hc_pre_eps,
+                hc_sinkhorn_eps,
+                hc_post_alpha,
+                sinkhorn_repeat,
+            )
+            return residual_ref, post_mix_ref, res_mix_ref, layer_input_ref
+    
+        residual_ref, post_mix_ref, res_mix_ref, layer_input_ref = run_ref()
+    
+        residual, post_mix, res_mix, x = torch.ops.vllm.mhc_fused_post_pre_tilelang(
+            x,
+            residual,
+            post_layer_mix,
+            comb_res_mix,
+            fn,
+            hc_scale,
+            hc_base,
+            rms_eps,
+            hc_pre_eps,
+            hc_sinkhorn_eps,
+            hc_post_alpha,
+            sinkhorn_repeat,
+        )
+    
+        torch.testing.assert_close(residual, residual_ref, atol=1e-2, rtol=1e-2)
+        torch.testing.assert_close(post_mix, post_mix_ref, atol=1e-2, rtol=1e-2)
+        torch.testing.assert_close(res_mix, res_mix_ref, atol=1e-2, rtol=1e-2)
+>       torch.testing.assert_close(x, layer_input_ref, atol=1e-2, rtol=1e-2)
+E       AssertionError: Tensor-likes are not close!
+E       
+E       Mismatched elements: 8151 / 16384 (49.7%)
+E       Greatest absolute difference: 9.6875 at index (2, 1426) (up to 0.01 allowed)
+E       Greatest relative difference: 1.0 at index (0, 128) (up to 0.01 allowed)
+
+tests/kernels/mhc/test_mhc_kernels.py:1242: AssertionError
+______________________ test_mhc_fused_post_pre[4-4096-8] _______________________
+
+num_tokens = 8, hidden_size = 4096, hc_mult = 4
+
+    @pytest.mark.skipif(
+        not HAS_TILELANG_MHC,
+        reason="TileLang MHC support required",
+    )
+    @pytest.mark.parametrize("num_tokens", [1, 4, 8, 128])
+    @pytest.mark.parametrize("hidden_size", [4096, 7168])
+    @pytest.mark.parametrize("hc_mult", [4])
+    def test_mhc_fused_post_pre(num_tokens, hidden_size, hc_mult):
+        torch.set_default_device(DEVICE)
+        set_random_seed(0)
+    
+        x = torch.randn((num_tokens, hidden_size), dtype=torch.bfloat16)
+        residual = torch.randn((num_tokens, hc_mult, hidden_size), dtype=torch.bfloat16)
+        post_layer_mix = torch.randn((num_tokens, hc_mult, 1), dtype=torch.float32)
+        comb_res_mix = torch.randn((num_tokens, hc_mult, hc_mult), dtype=torch.float32)
+    
+        hc_mult2 = hc_mult * hc_mult
+        hc_mult3 = hc_mult * 2 + hc_mult2
+        fn = (
+            torch.randn((hc_mult3, hc_mult, hidden_size), dtype=torch.float)
+            * 1e-4
+            * (1 + torch.arange(hc_mult).mul(0.01).view(1, -1, 1))
+        ).flatten(1, 2)
+        hc_scale = torch.randn((3,), dtype=torch.float) * 0.1
+        hc_base = torch.randn((hc_mult3,), dtype=torch.float) * 0.1
+    
+        hc_sinkhorn_eps = hc_pre_eps = rms_eps = 1e-6
+        sinkhorn_repeat = 20
+        hc_post_alpha = 1.0
+    
+        def run_ref():
+            residual_ref = mhc_post_ref(x, residual, post_layer_mix, comb_res_mix)
+            post_mix_ref, res_mix_ref, layer_input_ref = mhc_pre_ref(
+                residual_ref,
+                fn,
+                hc_scale,
+                hc_base,
+                rms_eps,
+                hc_pre_eps,
+                hc_sinkhorn_eps,
+                hc_post_alpha,
+                sinkhorn_repeat,
+            )
+            return residual_ref, post_mix_ref, res_mix_ref, layer_input_ref
+    
+        residual_ref, post_mix_ref, res_mix_ref, layer_input_ref = run_ref()
+    
+        residual, post_mix, res_mix, x = torch.ops.vllm.mhc_fused_post_pre_tilelang(
+            x,
+            residual,
+            post_layer_mix,
+            comb_res_mix,
+            fn,
+            hc_scale,
+            hc_base,
+            rms_eps,
+            hc_pre_eps,
+            hc_sinkhorn_eps,
+            hc_post_alpha,
+            sinkhorn_repeat,
+        )
+    
+        torch.testing.assert_close(residual, residual_ref, atol=1e-2, rtol=1e-2)
+        torch.testing.assert_close(post_mix, post_mix_ref, atol=1e-2, rtol=1e-2)
+        torch.testing.assert_close(res_mix, res_mix_ref, atol=1e-2, rtol=1e-2)
+>       torch.testing.assert_close(x, layer_input_ref, atol=1e-2, rtol=1e-2)
+E       AssertionError: Tensor-likes are not close!
+E       
+E       Mismatched elements: 16310 / 32768 (49.8%)
+E       Greatest absolute difference: 16.125 at index (4, 909) (up to 0.01 allowed)
+E       Greatest relative difference: 71168.0 at index (4, 3491) (up to 0.01 allowed)
+
+tests/kernels/mhc/test_mhc_kernels.py:1242: AssertionError
+_____________________ test_mhc_fused_post_pre[4-4096-128] ______________________
+
+num_tokens = 128, hidden_size = 4096, hc_mult = 4
+
+    @pytest.mark.skipif(
+        not HAS_TILELANG_MHC,
+        reason="TileLang MHC support required",
+    )
+    @pytest.mark.parametrize("num_tokens", [1, 4, 8, 128])
+    @pytest.mark.parametrize("hidden_size", [4096, 7168])
+    @pytest.mark.parametrize("hc_mult", [4])
+    def test_mhc_fused_post_pre(num_tokens, hidden_size, hc_mult):
+        torch.set_default_device(DEVICE)
+        set_random_seed(0)
+    
+        x = torch.randn((num_tokens, hidden_size), dtype=torch.bfloat16)
+        residual = torch.randn((num_tokens, hc_mult, hidden_size), dtype=torch.bfloat16)
+        post_layer_mix = torch.randn((num_tokens, hc_mult, 1), dtype=torch.float32)
+        comb_res_mix = torch.randn((num_tokens, hc_mult, hc_mult), dtype=torch.float32)
+    
+        hc_mult2 = hc_mult * hc_mult
+        hc_mult3 = hc_mult * 2 + hc_mult2
+        fn = (
+            torch.randn((hc_mult3, hc_mult, hidden_size), dtype=torch.float)
+            * 1e-4
+            * (1 + torch.arange(hc_mult).mul(0.01).view(1, -1, 1))
+        ).flatten(1, 2)
+        hc_scale = torch.randn((3,), dtype=torch.float) * 0.1
+        hc_base = torch.randn((hc_mult3,), dtype=torch.float) * 0.1
+    
+        hc_sinkhorn_eps = hc_pre_eps = rms_eps = 1e-6
+        sinkhorn_repeat = 20
+        hc_post_alpha = 1.0
+    
+        def run_ref():
+            residual_ref = mhc_post_ref(x, residual, post_layer_mix, comb_res_mix)
+            post_mix_ref, res_mix_ref, layer_input_ref = mhc_pre_ref(
+                residual_ref,
+                fn,
+                hc_scale,
+                hc_base,
+                rms_eps,
+                hc_pre_eps,
+                hc_sinkhorn_eps,
+                hc_post_alpha,
+                sinkhorn_repeat,
+            )
+            return residual_ref, post_mix_ref, res_mix_ref, layer_input_ref
+    
+        residual_ref, post_mix_ref, res_mix_ref, layer_input_ref = run_ref()
+    
+        residual, post_mix, res_mix, x = torch.ops.vllm.mhc_fused_post_pre_tilelang(
+            x,
+            residual,
+            post_layer_mix,
+            comb_res_mix,
+            fn,
+            hc_scale,
+            hc_base,
+            rms_eps,
+            hc_pre_eps,
+            hc_sinkhorn_eps,
+            hc_post_alpha,
+            sinkhorn_repeat,
+        )
+    
+        torch.testing.assert_close(residual, residual_ref, atol=1e-2, rtol=1e-2)
+        torch.testing.assert_close(post_mix, post_mix_ref, atol=1e-2, rtol=1e-2)
+        torch.testing.assert_close(res_mix, res_mix_ref, atol=1e-2, rtol=1e-2)
+>       torch.testing.assert_close(x, layer_input_ref, atol=1e-2, rtol=1e-2)
+E       AssertionError: Tensor-likes are not close!
+E       
+E       Mismatched elements: 81454 / 524288 (15.5%)
+E       Greatest absolute difference: 31.5 at index (35, 202) (up to 0.01 allowed)
+E       Greatest relative difference: 6717440.0 at index (103, 489) (up to 0.01 allowed)
+
+tests/kernels/mhc/test_mhc_kernels.py:1242: AssertionError
+----------------------------- Captured stdout call -----------------------------
+2026-12-09 08:54:35  [TileLang:tilelang.jit.kernel:INFO] (kernel.py:129): TileLang begins to compile kernel `mhc_post_tilelang` with `out_idx=None`
+2026-12-09 08:54:39  [TileLang:tilelang.jit.kernel:INFO] (kernel.py:137): TileLang completes to compile kernel `mhc_post_tilelang`
+------------------------------ Captured log call -------------------------------
+INFO     tilelang.jit.kernel:kernel.py:129 TileLang begins to compile kernel `mhc_post_tilelang` with `out_idx=None`
+INFO     tilelang.jit.kernel:kernel.py:137 TileLang completes to compile kernel `mhc_post_tilelang`
+______________________ test_mhc_fused_post_pre[4-7168-1] _______________________
+
+num_tokens = 1, hidden_size = 7168, hc_mult = 4
+
+    @pytest.mark.skipif(
+        not HAS_TILELANG_MHC,
+        reason="TileLang MHC support required",
+    )
+    @pytest.mark.parametrize("num_tokens", [1, 4, 8, 128])
+    @pytest.mark.parametrize("hidden_size", [4096, 7168])
+    @pytest.mark.parametrize("hc_mult", [4])
+    def test_mhc_fused_post_pre(num_tokens, hidden_size, hc_mult):
+        torch.set_default_device(DEVICE)
+        set_random_seed(0)
+    
+        x = torch.randn((num_tokens, hidden_size), dtype=torch.bfloat16)
+        residual = torch.randn((num_tokens, hc_mult, hidden_size), dtype=torch.bfloat16)
+        post_layer_mix = torch.randn((num_tokens, hc_mult, 1), dtype=torch.float32)
+        comb_res_mix = torch.randn((num_tokens, hc_mult, hc_mult), dtype=torch.float32)
+    
+        hc_mult2 = hc_mult * hc_mult
+        hc_mult3 = hc_mult * 2 + hc_mult2
+        fn = (
+            torch.randn((hc_mult3, hc_mult, hidden_size), dtype=torch.float)
+            * 1e-4
+            * (1 + torch.arange(hc_mult).mul(0.01).view(1, -1, 1))
+        ).flatten(1, 2)
+        hc_scale = torch.randn((3,), dtype=torch.float) * 0.1
+        hc_base = torch.randn((hc_mult3,), dtype=torch.float) * 0.1
+    
+        hc_sinkhorn_eps = hc_pre_eps = rms_eps = 1e-6
+        sinkhorn_repeat = 20
+        hc_post_alpha = 1.0
+    
+        def run_ref():
+            residual_ref = mhc_post_ref(x, residual, post_layer_mix, comb_res_mix)
+            post_mix_ref, res_mix_ref, layer_input_ref = mhc_pre_ref(
+                residual_ref,
+                fn,
+                hc_scale,
+                hc_base,
+                rms_eps,
+                hc_pre_eps,
+                hc_sinkhorn_eps,
+                hc_post_alpha,
+                sinkhorn_repeat,
+            )
+            return residual_ref, post_mix_ref, res_mix_ref, layer_input_ref
+    
+        residual_ref, post_mix_ref, res_mix_ref, layer_input_ref = run_ref()
+    
+        residual, post_mix, res_mix, x = torch.ops.vllm.mhc_fused_post_pre_tilelang(
+            x,
+            residual,
+            post_layer_mix,
+            comb_res_mix,
+            fn,
+            hc_scale,
+            hc_base,
+            rms_eps,
+            hc_pre_eps,
+            hc_sinkhorn_eps,
+            hc_post_alpha,
+            sinkhorn_repeat,
+        )
+    
+        torch.testing.assert_close(residual, residual_ref, atol=1e-2, rtol=1e-2)
+        torch.testing.assert_close(post_mix, post_mix_ref, atol=1e-2, rtol=1e-2)
+        torch.testing.assert_close(res_mix, res_mix_ref, atol=1e-2, rtol=1e-2)
+>       torch.testing.assert_close(x, layer_input_ref, atol=1e-2, rtol=1e-2)
+E       AssertionError: Tensor-likes are not close!
+E       
+E       Mismatched elements: 2883 / 7168 (40.2%)
+E       Greatest absolute difference: 0.2734375 at index (0, 5033) (up to 0.01 allowed)
+E       Greatest relative difference: 130.0 at index (0, 3264) (up to 0.01 allowed)
+
+tests/kernels/mhc/test_mhc_kernels.py:1242: AssertionError
+----------------------------- Captured stdout call -----------------------------
+2026-12-09 08:54:40  [TileLang:tilelang.jit.kernel:INFO] (kernel.py:129): TileLang begins to compile kernel `mhc_fused_tilelang` with `out_idx=None`
+2026-12-09 08:54:43  [TileLang:tilelang.jit.kernel:INFO] (kernel.py:137): TileLang completes to compile kernel `mhc_fused_tilelang`
+2026-12-09 08:54:44  [TileLang:tilelang.jit.kernel:INFO] (kernel.py:129): TileLang begins to compile kernel `mhc_pre_big_fuse_tilelang` with `out_idx=None`
+2026-12-09 08:54:50  [TileLang:tilelang.jit.kernel:INFO] (kernel.py:137): TileLang completes to compile kernel `mhc_pre_big_fuse_tilelang`
+----------------------------- Captured stderr call -----------------------------
+[08:54:47] : Warning: [ThreadSync] Hoisting sync from inside if to before if. Condition is not safe for in-if sync: tx < 32
+------------------------------ Captured log call -------------------------------
+INFO     tilelang.jit.kernel:kernel.py:129 TileLang begins to compile kernel `mhc_fused_tilelang` with `out_idx=None`
+INFO     tilelang.jit.kernel:kernel.py:137 TileLang completes to compile kernel `mhc_fused_tilelang`
+INFO     tilelang.jit.kernel:kernel.py:129 TileLang begins to compile kernel `mhc_pre_big_fuse_tilelang` with `out_idx=None`
+INFO     tilelang.jit.kernel:kernel.py:137 TileLang completes to compile kernel `mhc_pre_big_fuse_tilelang`
+______________________ test_mhc_fused_post_pre[4-7168-4] _______________________
+
+num_tokens = 4, hidden_size = 7168, hc_mult = 4
+
+    @pytest.mark.skipif(
+        not HAS_TILELANG_MHC,
+        reason="TileLang MHC support required",
+    )
+    @pytest.mark.parametrize("num_tokens", [1, 4, 8, 128])
+    @pytest.mark.parametrize("hidden_size", [4096, 7168])
+    @pytest.mark.parametrize("hc_mult", [4])
+    def test_mhc_fused_post_pre(num_tokens, hidden_size, hc_mult):
+        torch.set_default_device(DEVICE)
+        set_random_seed(0)
+    
+        x = torch.randn((num_tokens, hidden_size), dtype=torch.bfloat16)
+        residual = torch.randn((num_tokens, hc_mult, hidden_size), dtype=torch.bfloat16)
+        post_layer_mix = torch.randn((num_tokens, hc_mult, 1), dtype=torch.float32)
+        comb_res_mix = torch.randn((num_tokens, hc_mult, hc_mult), dtype=torch.float32)
+    
+        hc_mult2 = hc_mult * hc_mult
+        hc_mult3 = hc_mult * 2 + hc_mult2
+        fn = (
+            torch.randn((hc_mult3, hc_mult, hidden_size), dtype=torch.float)
+            * 1e-4
+            * (1 + torch.arange(hc_mult).mul(0.01).view(1, -1, 1))
+        ).flatten(1, 2)
+        hc_scale = torch.randn((3,), dtype=torch.float) * 0.1
+        hc_base = torch.randn((hc_mult3,), dtype=torch.float) * 0.1
+    
+        hc_sinkhorn_eps = hc_pre_eps = rms_eps = 1e-6
+        sinkhorn_repeat = 20
+        hc_post_alpha = 1.0
+    
+        def run_ref():
+            residual_ref = mhc_post_ref(x, residual, post_layer_mix, comb_res_mix)
+            post_mix_ref, res_mix_ref, layer_input_ref = mhc_pre_ref(
+                residual_ref,
+                fn,
+                hc_scale,
+                hc_base,
+                rms_eps,
+                hc_pre_eps,
+                hc_sinkhorn_eps,
+                hc_post_alpha,
+                sinkhorn_repeat,
+            )
+            return residual_ref, post_mix_ref, res_mix_ref, layer_input_ref
+    
+        residual_ref, post_mix_ref, res_mix_ref, layer_input_ref = run_ref()
+    
+        residual, post_mix, res_mix, x = torch.ops.vllm.mhc_fused_post_pre_tilelang(
+            x,
+            residual,
+            post_layer_mix,
+            comb_res_mix,
+            fn,
+            hc_scale,
+            hc_base,
+            rms_eps,
+            hc_pre_eps,
+            hc_sinkhorn_eps,
+            hc_post_alpha,
+            sinkhorn_repeat,
+        )
+    
+        torch.testing.assert_close(residual, residual_ref, atol=1e-2, rtol=1e-2)
+        torch.testing.assert_close(post_mix, post_mix_ref, atol=1e-2, rtol=1e-2)
+        torch.testing.assert_close(res_mix, res_mix_ref, atol=1e-2, rtol=1e-2)
+>       torch.testing.assert_close(x, layer_input_ref, atol=1e-2, rtol=1e-2)
+E       AssertionError: Tensor-likes are not close!
+E       
+E       Mismatched elements: 14281 / 28672 (49.8%)
+E       Greatest absolute difference: 10.5 at index (2, 6568) (up to 0.01 allowed)
+E       Greatest relative difference: 1.0 at index (0, 128) (up to 0.01 allowed)
+
+tests/kernels/mhc/test_mhc_kernels.py:1242: AssertionError
+______________________ test_mhc_fused_post_pre[4-7168-8] _______________________
+
+num_tokens = 8, hidden_size = 7168, hc_mult = 4
+
+    @pytest.mark.skipif(
+        not HAS_TILELANG_MHC,
+        reason="TileLang MHC support required",
+    )
+    @pytest.mark.parametrize("num_tokens", [1, 4, 8, 128])
+    @pytest.mark.parametrize("hidden_size", [4096, 7168])
+    @pytest.mark.parametrize("hc_mult", [4])
+    def test_mhc_fused_post_pre(num_tokens, hidden_size, hc_mult):
+        torch.set_default_device(DEVICE)
+        set_random_seed(0)
+    
+        x = torch.randn((num_tokens, hidden_size), dtype=torch.bfloat16)
+        residual = torch.randn((num_tokens, hc_mult, hidden_size), dtype=torch.bfloat16)
+        post_layer_mix = torch.randn((num_tokens, hc_mult, 1), dtype=torch.float32)
+        comb_res_mix = torch.randn((num_tokens, hc_mult, hc_mult), dtype=torch.float32)
+    
+        hc_mult2 = hc_mult * hc_mult
+        hc_mult3 = hc_mult * 2 + hc_mult2
+        fn = (
+            torch.randn((hc_mult3, hc_mult, hidden_size), dtype=torch.float)
+            * 1e-4
+            * (1 + torch.arange(hc_mult).mul(0.01).view(1, -1, 1))
+        ).flatten(1, 2)
+        hc_scale = torch.randn((3,), dtype=torch.float) * 0.1
+        hc_base = torch.randn((hc_mult3,), dtype=torch.float) * 0.1
+    
+        hc_sinkhorn_eps = hc_pre_eps = rms_eps = 1e-6
+        sinkhorn_repeat = 20
+        hc_post_alpha = 1.0
+    
+        def run_ref():
+            residual_ref = mhc_post_ref(x, residual, post_layer_mix, comb_res_mix)
+            post_mix_ref, res_mix_ref, layer_input_ref = mhc_pre_ref(
+                residual_ref,
+                fn,
+                hc_scale,
+                hc_base,
+                rms_eps,
+                hc_pre_eps,
+                hc_sinkhorn_eps,
+                hc_post_alpha,
+                sinkhorn_repeat,
+            )
+            return residual_ref, post_mix_ref, res_mix_ref, layer_input_ref
+    
+        residual_ref, post_mix_ref, res_mix_ref, layer_input_ref = run_ref()
+    
+        residual, post_mix, res_mix, x = torch.ops.vllm.mhc_fused_post_pre_tilelang(
+            x,
+            residual,
+            post_layer_mix,
+            comb_res_mix,
+            fn,
+            hc_scale,
+            hc_base,
+            rms_eps,
+            hc_pre_eps,
+            hc_sinkhorn_eps,
+            hc_post_alpha,
+            sinkhorn_repeat,
+        )
+    
+        torch.testing.assert_close(residual, residual_ref, atol=1e-2, rtol=1e-2)
+        torch.testing.assert_close(post_mix, post_mix_ref, atol=1e-2, rtol=1e-2)
+        torch.testing.assert_close(res_mix, res_mix_ref, atol=1e-2, rtol=1e-2)
+>       torch.testing.assert_close(x, layer_input_ref, atol=1e-2, rtol=1e-2)
+E       AssertionError: Tensor-likes are not close!
+E       
+E       Mismatched elements: 21432 / 57344 (37.4%)
+E       Greatest absolute difference: 14.3125 at index (7, 6125) (up to 0.01 allowed)
+E       Greatest relative difference: 1.0 at index (1, 128) (up to 0.01 allowed)
+
+tests/kernels/mhc/test_mhc_kernels.py:1242: AssertionError
+=============================== warnings summary ===============================
+../../usr/local/lib/python3.12/dist-packages/torch/jit/_script.py:365: 14 warnings
+  /usr/local/lib/python3.12/dist-packages/torch/jit/_script.py:365: DeprecationWarning: `torch.jit.script_method` is deprecated. Please switch to `torch.compile` or `torch.export`.
+    warnings.warn(
+
+tests/kernels/mhc/test_mhc_kernels.py: 32 warnings
+  /usr/local/lib/python3.12/dist-packages/tilelang/cache/kernel_cache.py:365: DeprecationWarning: `tl.disable_tma_lower` is deprecated and will be removed in v0.1.10. Use `T.copy(..., disable_tma=True)` per-copy instead.
+    kernel = JITKernel(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/kernels/mhc/test_mhc_kernels.py::test_deepseek_v41_mhc_pre_delayed[False-False-carried-128-20-1e-06]
+FAILED tests/kernels/mhc/test_mhc_kernels.py::test_deepseek_v41_mhc_pre_delayed[False-False-carried-1024-20-1e-06]
+FAILED tests/kernels/mhc/test_mhc_kernels.py::test_deepseek_v41_mhc_pre_delayed[True-False-carried-1024-20-1e-06]
+FAILED tests/kernels/mhc/test_mhc_kernels.py::test_mhc_fused_post_pre_delayed_custom_op_supports_compile[False-True]
+FAILED tests/kernels/mhc/test_mhc_kernels.py::test_mhc_fused_post_pre_delayed_custom_op_supports_compile[True-True]
+FAILED tests/kernels/mhc/test_mhc_kernels.py::test_mhc_pre_tilelang[False-4-7168-8]
+FAILED tests/kernels/mhc/test_mhc_kernels.py::test_mhc_fused_post_pre[4-4096-1]
+FAILED tests/kernels/mhc/test_mhc_kernels.py::test_mhc_fused_post_pre[4-4096-4]
+FAILED tests/kernels/mhc/test_mhc_kernels.py::test_mhc_fused_post_pre[4-4096-8]
+FAILED tests/kernels/mhc/test_mhc_kernels.py::test_mhc_fused_post_pre[4-4096-128]
+FAILED tests/kernels/mhc/test_mhc_kernels.py::test_mhc_fused_post_pre[4-7168-1]
+FAILED tests/kernels/mhc/test_mhc_kernels.py::test_mhc_fused_post_pre[4-7168-4]
+FAILED tests/kernels/mhc/test_mhc_kernels.py::test_mhc_fused_post_pre[4-7168-8]
+13 failed, 45 passed, 12 skipped, 374 deselected, 46 warnings in 349.87s (0:05:49)
+RC_mhc_control=1
+
+===== MHC A/B — OVERRIDE (campaign-base 11903fab15 kernels, pod only) =====
+/usr/local/lib/python3.12/dist-packages/vllm/model_executor/kernels/mhc/tilelang.py: OK
+/usr/local/lib/python3.12/dist-packages/vllm/model_executor/kernels/mhc/tilelang_kernels.py: OK
+
+==================================== ERRORS ====================================
+____________ ERROR collecting tests/kernels/mhc/test_mhc_kernels.py ____________
+ImportError while importing test module '/work/mini/tests/kernels/mhc/test_mhc_kernels.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/kernels/mhc/test_mhc_kernels.py:15: in <module>
+    from vllm.model_executor.kernels.mhc.tilelang import (
+E   ImportError: cannot import name 'mhc_fused_post_pre_tilelang_reuse_residual' from 'vllm.model_executor.kernels.mhc.tilelang' (/usr/local/lib/python3.12/dist-packages/vllm/model_executor/kernels/mhc/tilelang.py)
+------------------------------- Captured stderr --------------------------------
+[aiter] import [module_aiter_core] under /usr/local/lib/python3.12/dist-packages/aiter/jit/module_aiter_core.so
+=============================== warnings summary ===============================
+../../usr/local/lib/python3.12/dist-packages/torch/jit/_script.py:365: 14 warnings
+  /usr/local/lib/python3.12/dist-packages/torch/jit/_script.py:365: DeprecationWarning: `torch.jit.script_method` is deprecated. Please switch to `torch.compile` or `torch.export`.
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+ERROR tests/kernels/mhc/test_mhc_kernels.py
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+14 warnings, 1 error in 8.73s
+RC_mhc_campaign=2
+
+===== SUMMARY =====
+dsv41=0 moe=1 hijack=0 mhc_control=1 mhc_campaign=2
