@@ -319,11 +319,54 @@ def test_mutation_corrupted_scale_changes_output():
 # ---------------------------------------------------------------------------
 
 
+def assert_installed_scales_match_checkpoint(layer, w13_s, w2_s, intermediate):
+    """F-A gate: the scales the CT registration installed must equal the
+    CHECKPOINT scales permuted by the w13 interleave index, and be live.
+
+    The expectation is computed from the checkpoint tensors, independent of
+    the layer's own readback. Feeding the installed scales to BOTH the op and
+    the reference (the pre-fix form of the method-stack test) hides a failed
+    scale-install: both sides would share the same wrong scales and still
+    match. Returns the independent w13 scale expectation so the numeric
+    reference uses it too. CPU twin (mutation-proven):
+    tests/quantization/test_w4a8_int8_gfx90a_seam.py::
+    test_ct_gfx90a_registration_installs_permuted_live_scales.
+    """
+    from vllm.model_executor.layers.fused_moe.oracle.w4a8_int8 import (
+        _w13_interleave_index,
+    )
+    from vllm.model_executor.utils import get_live_param
+
+    idx = _w13_interleave_index(intermediate, w13_s.device)
+    expect_s13 = w13_s[:, idx, :].contiguous()
+    assert torch.equal(layer.w13_weight_scale, expect_s13), (
+        "CT registration did not install the row-permuted w13 scales "
+        "(the scale-install landmine)"
+    )
+    assert torch.equal(layer.w2_weight_scale, w2_s), (
+        "CT registration altered the w2 scales (must stay unpermuted)"
+    )
+    assert get_live_param(layer, "w13_weight_scale") is not None, (
+        "w13_weight_scale is retired/absent — the experts read it live"
+    )
+    assert get_live_param(layer, "w2_weight_scale") is not None, (
+        "w2_weight_scale is retired/absent — the experts read it live"
+    )
+    return expect_s13
+
+
 def test_method_stack_all_M_through_kernel():
     """The FULL seam stack at reduced scale: CT method create/pack/modular
     kernel, then apply() at M=4 and M=12. Decision B routes BOTH through the
     vendored kernel (no W4A16 fallback), so each is checked against the W4A8
-    reference — the proof is the numeric match, not a call counter."""
+    reference — the proof is the numeric match, not a call counter.
+
+    The scale-install landmine is gated independently of the numeric match:
+    assert_installed_scales_match_checkpoint compares the installed scales to
+    the checkpoint scales permuted by the interleave index (and requires them
+    live), and the numeric reference is fed that same checkpoint-derived
+    expectation — so a failed install fails the gate rather than passing
+    vacuously with both sides sharing the wrong scales."""
     from compressed_tensors.quantization import (
         QuantizationArgs,
         QuantizationStrategy,
@@ -441,16 +484,18 @@ def test_method_stack_all_M_through_kernel():
     method.process_weights_after_loading(layer)
     assert layer.w13_weight_packed.dtype == torch.uint8
     assert layer.w13_weight_packed.shape == (E, 2 * IM, H // 2)
+    # F-A: independent scale-install gate; the returned checkpoint-derived
+    # expectation also feeds the numeric reference below, so a failed install
+    # cannot pass vacuously (op and reference no longer share installed scales).
+    expect_s13 = assert_installed_scales_match_checkpoint(layer, w13_s, w2_s, IM)
 
     # M = 4: the HIP path. Compare against the W4A8 reference (int8 acts).
     w13_p = layer.w13_weight_packed.data
     w2_p = layer.w2_weight_packed.data
-    s13 = layer.w13_weight_scale.data
-    s2 = layer.w2_weight_scale.data
     x4, ids4, tw4 = route(4, seed=31)
     x4 = x4.to(torch.bfloat16)  # the production activation dtype
     out4 = method.apply(layer, x4, tw4, ids4, None, None)
-    ref4 = reference_w4a8(x4, ids4, tw4, w13_p, s13, w2_p, s2)
+    ref4 = reference_w4a8(x4, ids4, tw4, w13_p, expect_s13, w2_p, w2_s)
     dev4 = rel_dev(out4, ref4)
     print(f"stack M=4 (HIP): deviation vs W4A8 reference = {dev4:.3e}")
     assert dev4 < 1e-3
@@ -461,7 +506,7 @@ def test_method_stack_all_M_through_kernel():
     x12, ids12, tw12 = route(12, seed=32)
     x12 = x12.to(torch.bfloat16)
     out12 = method.apply(layer, x12, tw12, ids12, None, None)
-    ref12 = reference_w4a8(x12, ids12, tw12, w13_p, s13, w2_p, s2)
+    ref12 = reference_w4a8(x12, ids12, tw12, w13_p, expect_s13, w2_p, w2_s)
     dev12 = rel_dev(out12, ref12)
     print(
         f"stack M=12 (kernel, prefill-scale): deviation vs W4A8 reference = {dev12:.3e}"
