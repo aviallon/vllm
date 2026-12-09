@@ -1,0 +1,50 @@
+{
+ "dims": {
+  "hidden": 2048,
+  "inter": 512,
+  "experts": 256,
+  "topk": 8
+ },
+ "tp": 2,
+ "rows": [
+  {
+   "M": 8,
+   "protocol": "amortized",
+   "reps": 20,
+   "ms_per_call": 0.3557,
+   "spread_ms": null,
+   "path": "bf16",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    8,
+    2048
+   ]
+  },
+  {
+   "M": 8,
+   "protocol": "sync_per_rep",
+   "reps": 20,
+   "ms_per_call": 0.4012,
+   "spread_ms": 0.2157,
+   "path": "bf16",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    8,
+    2048
+   ]
+  },
+  {
+   "M": 8,
+   "protocol": "l2_flush",
+   "reps": 20,
+   "ms_per_call": 0.3754,
+   "spread_ms": null,
+   "path": "bf16",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    8,
+    2048
+   ]
+  }
+ ]
+}

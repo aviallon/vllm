@@ -1,0 +1,856 @@
+{
+ "root": "evidence/microbench-tp2/sess2",
+ "table": {
+  "1": {
+   "amortized": {
+    "w4a8_ms": 0.0915,
+    "bf16_ms": 0.3163,
+    "bf16_over_w4a8": 3.457
+   },
+   "cpu": {
+    "w4a8_ms": 0.0709,
+    "bf16_ms": 0.3125,
+    "bf16_over_w4a8": 4.408
+   },
+   "graph": {
+    "w4a8_ms": 0.0943,
+    "bf16_ms": 0.038,
+    "bf16_over_w4a8": 0.403
+   },
+   "l2_flush": {
+    "w4a8_ms": 0.2843,
+    "bf16_ms": 0.3278,
+    "bf16_over_w4a8": 1.153
+   },
+   "sync_per_rep": {
+    "w4a8_ms": 0.1456,
+    "bf16_ms": 0.3472,
+    "bf16_over_w4a8": 2.385
+   }
+  },
+  "8": {
+   "amortized": {
+    "w4a8_ms": 0.1875,
+    "bf16_ms": 0.3234,
+    "bf16_over_w4a8": 1.725
+   },
+   "cpu": {
+    "w4a8_ms": 0.073,
+    "bf16_ms": 0.3171,
+    "bf16_over_w4a8": 4.344
+   },
+   "graph": {
+    "w4a8_ms": 0.1905,
+    "bf16_ms": 0.1712,
+    "bf16_over_w4a8": 0.899
+   },
+   "l2_flush": {
+    "w4a8_ms": 0.382,
+    "bf16_ms": 0.3608,
+    "bf16_over_w4a8": 0.945
+   },
+   "sync_per_rep": {
+    "w4a8_ms": 0.2299,
+    "bf16_ms": 0.3609,
+    "bf16_over_w4a8": 1.57
+   }
+  },
+  "32": {
+   "amortized": {
+    "w4a8_ms": 0.4461,
+    "bf16_ms": 0.4156,
+    "bf16_over_w4a8": 0.932
+   },
+   "cpu": {
+    "w4a8_ms": 0.0836,
+    "bf16_ms": 0.3589,
+    "bf16_over_w4a8": 4.293
+   },
+   "graph": {
+    "w4a8_ms": 0.4499,
+    "bf16_ms": 0.4165,
+    "bf16_over_w4a8": 0.926
+   },
+   "l2_flush": {
+    "w4a8_ms": 0.6386,
+    "bf16_ms": 0.6243,
+    "bf16_over_w4a8": 0.978
+   },
+   "sync_per_rep": {
+    "w4a8_ms": 0.4893,
+    "bf16_ms": 0.6299,
+    "bf16_over_w4a8": 1.287
+   }
+  },
+  "64": {
+   "amortized": {
+    "w4a8_ms": 0.6922,
+    "bf16_ms": 0.5682,
+    "bf16_over_w4a8": 0.821
+   },
+   "cpu": {
+    "w4a8_ms": 0.0839,
+    "bf16_ms": 0.3621,
+    "bf16_over_w4a8": 4.316
+   },
+   "graph": {
+    "w4a8_ms": 0.6954,
+    "bf16_ms": 0.5687,
+    "bf16_over_w4a8": 0.818
+   },
+   "l2_flush": {
+    "w4a8_ms": 0.8803,
+    "bf16_ms": 0.7666,
+    "bf16_over_w4a8": 0.871
+   },
+   "sync_per_rep": {
+    "w4a8_ms": 0.7368,
+    "bf16_ms": 0.7791,
+    "bf16_over_w4a8": 1.057
+   }
+  },
+  "128": {
+   "amortized": {
+    "w4a8_ms": 0.775,
+    "bf16_ms": 0.6404,
+    "bf16_over_w4a8": 0.826
+   },
+   "cpu": {
+    "w4a8_ms": 0.0869,
+    "bf16_ms": 0.3779,
+    "bf16_over_w4a8": 4.349
+   },
+   "graph": {
+    "w4a8_ms": 0.7784,
+    "bf16_ms": 0.6396,
+    "bf16_over_w4a8": 0.822
+   },
+   "l2_flush": {
+    "w4a8_ms": 0.9637,
+    "bf16_ms": 0.833,
+    "bf16_over_w4a8": 0.864
+   },
+   "sync_per_rep": {
+    "w4a8_ms": 0.8187,
+    "bf16_ms": 0.8514,
+    "bf16_over_w4a8": 1.04
+   }
+  }
+ },
+ "rows": [
+  {
+   "M": 1,
+   "protocol": "amortized",
+   "reps": 300,
+   "ms_per_call": 0.0915,
+   "spread_ms": null,
+   "path": "w4a8",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    1,
+    2048
+   ]
+  },
+  {
+   "M": 1,
+   "protocol": "sync_per_rep",
+   "reps": 300,
+   "ms_per_call": 0.1456,
+   "spread_ms": 0.0382,
+   "path": "w4a8",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    1,
+    2048
+   ]
+  },
+  {
+   "M": 1,
+   "protocol": "l2_flush",
+   "reps": 300,
+   "ms_per_call": 0.2843,
+   "spread_ms": null,
+   "path": "w4a8",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    1,
+    2048
+   ]
+  },
+  {
+   "M": 1,
+   "protocol": "graph",
+   "reps": 300,
+   "ms_per_call": 0.0943,
+   "spread_ms": null,
+   "path": "w4a8"
+  },
+  {
+   "M": 1,
+   "protocol": "cpu",
+   "reps": 300,
+   "ms_per_call": 0.0709,
+   "drain_ms": 5.988,
+   "path": "w4a8"
+  },
+  {
+   "M": 8,
+   "protocol": "amortized",
+   "reps": 300,
+   "ms_per_call": 0.1875,
+   "spread_ms": null,
+   "path": "w4a8",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    8,
+    2048
+   ]
+  },
+  {
+   "M": 8,
+   "protocol": "sync_per_rep",
+   "reps": 300,
+   "ms_per_call": 0.2299,
+   "spread_ms": 0.0362,
+   "path": "w4a8",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    8,
+    2048
+   ]
+  },
+  {
+   "M": 8,
+   "protocol": "l2_flush",
+   "reps": 300,
+   "ms_per_call": 0.382,
+   "spread_ms": null,
+   "path": "w4a8",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    8,
+    2048
+   ]
+  },
+  {
+   "M": 8,
+   "protocol": "graph",
+   "reps": 300,
+   "ms_per_call": 0.1905,
+   "spread_ms": null,
+   "path": "w4a8"
+  },
+  {
+   "M": 8,
+   "protocol": "cpu",
+   "reps": 300,
+   "ms_per_call": 0.073,
+   "drain_ms": 34.297,
+   "path": "w4a8"
+  },
+  {
+   "M": 32,
+   "protocol": "amortized",
+   "reps": 300,
+   "ms_per_call": 0.4461,
+   "spread_ms": null,
+   "path": "w4a8",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    32,
+    2048
+   ]
+  },
+  {
+   "M": 32,
+   "protocol": "sync_per_rep",
+   "reps": 300,
+   "ms_per_call": 0.4893,
+   "spread_ms": 0.0355,
+   "path": "w4a8",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    32,
+    2048
+   ]
+  },
+  {
+   "M": 32,
+   "protocol": "l2_flush",
+   "reps": 300,
+   "ms_per_call": 0.6386,
+   "spread_ms": null,
+   "path": "w4a8",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    32,
+    2048
+   ]
+  },
+  {
+   "M": 32,
+   "protocol": "graph",
+   "reps": 300,
+   "ms_per_call": 0.4499,
+   "spread_ms": null,
+   "path": "w4a8"
+  },
+  {
+   "M": 32,
+   "protocol": "cpu",
+   "reps": 300,
+   "ms_per_call": 0.0836,
+   "drain_ms": 108.892,
+   "path": "w4a8"
+  },
+  {
+   "M": 64,
+   "protocol": "amortized",
+   "reps": 300,
+   "ms_per_call": 0.6922,
+   "spread_ms": null,
+   "path": "w4a8",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    64,
+    2048
+   ]
+  },
+  {
+   "M": 64,
+   "protocol": "sync_per_rep",
+   "reps": 300,
+   "ms_per_call": 0.7368,
+   "spread_ms": 0.2162,
+   "path": "w4a8",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    64,
+    2048
+   ]
+  },
+  {
+   "M": 64,
+   "protocol": "l2_flush",
+   "reps": 300,
+   "ms_per_call": 0.8803,
+   "spread_ms": null,
+   "path": "w4a8",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    64,
+    2048
+   ]
+  },
+  {
+   "M": 64,
+   "protocol": "graph",
+   "reps": 300,
+   "ms_per_call": 0.6954,
+   "spread_ms": null,
+   "path": "w4a8"
+  },
+  {
+   "M": 64,
+   "protocol": "cpu",
+   "reps": 300,
+   "ms_per_call": 0.0839,
+   "drain_ms": 182.51,
+   "path": "w4a8"
+  },
+  {
+   "M": 128,
+   "protocol": "amortized",
+   "reps": 300,
+   "ms_per_call": 0.775,
+   "spread_ms": null,
+   "path": "w4a8",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    128,
+    2048
+   ]
+  },
+  {
+   "M": 128,
+   "protocol": "sync_per_rep",
+   "reps": 300,
+   "ms_per_call": 0.8187,
+   "spread_ms": 0.0405,
+   "path": "w4a8",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    128,
+    2048
+   ]
+  },
+  {
+   "M": 128,
+   "protocol": "l2_flush",
+   "reps": 300,
+   "ms_per_call": 0.9637,
+   "spread_ms": null,
+   "path": "w4a8",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    128,
+    2048
+   ]
+  },
+  {
+   "M": 128,
+   "protocol": "graph",
+   "reps": 300,
+   "ms_per_call": 0.7784,
+   "spread_ms": null,
+   "path": "w4a8"
+  },
+  {
+   "M": 128,
+   "protocol": "cpu",
+   "reps": 300,
+   "ms_per_call": 0.0869,
+   "drain_ms": 206.597,
+   "path": "w4a8"
+  },
+  {
+   "M": 1,
+   "protocol": "amortized",
+   "reps": 300,
+   "ms_per_call": 0.3163,
+   "spread_ms": null,
+   "path": "bf16",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    1,
+    2048
+   ]
+  },
+  {
+   "M": 1,
+   "protocol": "sync_per_rep",
+   "reps": 300,
+   "ms_per_call": 0.3472,
+   "spread_ms": 0.192,
+   "path": "bf16",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    1,
+    2048
+   ]
+  },
+  {
+   "M": 1,
+   "protocol": "l2_flush",
+   "reps": 300,
+   "ms_per_call": 0.3278,
+   "spread_ms": null,
+   "path": "bf16",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    1,
+    2048
+   ]
+  },
+  {
+   "M": 1,
+   "protocol": "graph",
+   "reps": 300,
+   "ms_per_call": 0.038,
+   "spread_ms": null,
+   "path": "bf16"
+  },
+  {
+   "M": 1,
+   "protocol": "cpu",
+   "reps": 300,
+   "ms_per_call": 0.3125,
+   "drain_ms": 0.03,
+   "path": "bf16"
+  },
+  {
+   "M": 8,
+   "protocol": "amortized",
+   "reps": 300,
+   "ms_per_call": 0.3234,
+   "spread_ms": null,
+   "path": "bf16",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    8,
+    2048
+   ]
+  },
+  {
+   "M": 8,
+   "protocol": "sync_per_rep",
+   "reps": 300,
+   "ms_per_call": 0.3609,
+   "spread_ms": 0.1598,
+   "path": "bf16",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    8,
+    2048
+   ]
+  },
+  {
+   "M": 8,
+   "protocol": "l2_flush",
+   "reps": 300,
+   "ms_per_call": 0.3608,
+   "spread_ms": null,
+   "path": "bf16",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    8,
+    2048
+   ]
+  },
+  {
+   "M": 8,
+   "protocol": "graph",
+   "reps": 300,
+   "ms_per_call": 0.1712,
+   "spread_ms": null,
+   "path": "bf16"
+  },
+  {
+   "M": 8,
+   "protocol": "cpu",
+   "reps": 300,
+   "ms_per_call": 0.3171,
+   "drain_ms": 0.036,
+   "path": "bf16"
+  },
+  {
+   "M": 32,
+   "protocol": "amortized",
+   "reps": 300,
+   "ms_per_call": 0.4156,
+   "spread_ms": null,
+   "path": "bf16",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    32,
+    2048
+   ]
+  },
+  {
+   "M": 32,
+   "protocol": "sync_per_rep",
+   "reps": 300,
+   "ms_per_call": 0.6299,
+   "spread_ms": 0.1789,
+   "path": "bf16",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    32,
+    2048
+   ]
+  },
+  {
+   "M": 32,
+   "protocol": "l2_flush",
+   "reps": 300,
+   "ms_per_call": 0.6243,
+   "spread_ms": null,
+   "path": "bf16",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    32,
+    2048
+   ]
+  },
+  {
+   "M": 32,
+   "protocol": "graph",
+   "reps": 300,
+   "ms_per_call": 0.4165,
+   "spread_ms": null,
+   "path": "bf16"
+  },
+  {
+   "M": 32,
+   "protocol": "cpu",
+   "reps": 300,
+   "ms_per_call": 0.3589,
+   "drain_ms": 16.328,
+   "path": "bf16"
+  },
+  {
+   "M": 64,
+   "protocol": "amortized",
+   "reps": 300,
+   "ms_per_call": 0.5682,
+   "spread_ms": null,
+   "path": "bf16",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    64,
+    2048
+   ]
+  },
+  {
+   "M": 64,
+   "protocol": "sync_per_rep",
+   "reps": 300,
+   "ms_per_call": 0.7791,
+   "spread_ms": 0.0701,
+   "path": "bf16",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    64,
+    2048
+   ]
+  },
+  {
+   "M": 64,
+   "protocol": "l2_flush",
+   "reps": 300,
+   "ms_per_call": 0.7666,
+   "spread_ms": null,
+   "path": "bf16",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    64,
+    2048
+   ]
+  },
+  {
+   "M": 64,
+   "protocol": "graph",
+   "reps": 300,
+   "ms_per_call": 0.5687,
+   "spread_ms": null,
+   "path": "bf16"
+  },
+  {
+   "M": 64,
+   "protocol": "cpu",
+   "reps": 300,
+   "ms_per_call": 0.3621,
+   "drain_ms": 61.788,
+   "path": "bf16"
+  },
+  {
+   "M": 128,
+   "protocol": "amortized",
+   "reps": 300,
+   "ms_per_call": 0.6404,
+   "spread_ms": null,
+   "path": "bf16",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    128,
+    2048
+   ]
+  },
+  {
+   "M": 128,
+   "protocol": "sync_per_rep",
+   "reps": 300,
+   "ms_per_call": 0.8514,
+   "spread_ms": 0.221,
+   "path": "bf16",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    128,
+    2048
+   ]
+  },
+  {
+   "M": 128,
+   "protocol": "l2_flush",
+   "reps": 300,
+   "ms_per_call": 0.833,
+   "spread_ms": null,
+   "path": "bf16",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    128,
+    2048
+   ]
+  },
+  {
+   "M": 128,
+   "protocol": "graph",
+   "reps": 300,
+   "ms_per_call": 0.6396,
+   "spread_ms": null,
+   "path": "bf16"
+  },
+  {
+   "M": 128,
+   "protocol": "cpu",
+   "reps": 300,
+   "ms_per_call": 0.3779,
+   "drain_ms": 82.985,
+   "path": "bf16"
+  }
+ ],
+ "floors_ok": false,
+ "profiled": {
+  "prof-bf16-M1": {
+   "kernels": {
+    "void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<int>, std::array<char*, 1ul> >(int, at::native::FillFunctor<int>, std::array<char*, 1ul>)": 145,
+    "fused_moe_kernel": 290,
+    "_ZN4vllm18act_and_mul_kernelIN3c108BFloat16E15__hip_bfloat162TnPFT_RKS4_fEXadL_ZNS_11silu_kernelIS2_EES4_S6_fEETnPFT0_RKSA_fEXadL_ZNS_18packed_silu_kernelIS3_EES4_S6_fEELb1ELb1ELb0ELb0EEEvPS4_PS5_ifff": 145,
+    "void vllm::moe::moe_sum_vec_kernel<c10::BFloat16, int, 8, false>(c10::BFloat16*, c10::BFloat16 const*, long, int, long, long, int const*, int const*, long, long)": 145
+   },
+   "us_per_call": 37.31649333333331,
+   "invocations": 150,
+   "own_ms_total": 5.597
+  },
+  "prof-bf16-M1.log": {
+   "kernels": {},
+   "us_per_call": 0.0,
+   "invocations": 150,
+   "own_ms_total": 0.0
+  },
+  "prof-bf16-M32": {
+   "kernels": {
+    "void vllm::moe::moe_align_block_size_kernel<int>(int const*, int*, int*, int*, int*, int, int, int, int, unsigned long, int*, int, int, bool)": 145,
+    "void vllm::moe::count_and_sort_expert_tokens_kernel<int>(int const*, int*, int*, int*, unsigned long, int, int, int, bool, int*)": 145,
+    "fused_moe_kernel": 290,
+    "_ZN4vllm18act_and_mul_kernelIN3c108BFloat16E15__hip_bfloat162TnPFT_RKS4_fEXadL_ZNS_11silu_kernelIS2_EES4_S6_fEETnPFT0_RKSA_fEXadL_ZNS_18packed_silu_kernelIS3_EES4_S6_fEELb1ELb1ELb0ELb0EEEvPS4_PS5_ifff": 145,
+    "void vllm::moe::moe_sum_vec_kernel<c10::BFloat16, int, 8, false>(c10::BFloat16*, c10::BFloat16 const*, long, int, long, long, int const*, int const*, long, long)": 145
+   },
+   "us_per_call": 424.5484733333335,
+   "invocations": 150,
+   "own_ms_total": 63.682
+  },
+  "prof-bf16-M32.log": {
+   "kernels": {},
+   "us_per_call": 0.0,
+   "invocations": 150,
+   "own_ms_total": 0.0
+  },
+  "prof-bf16-M8": {
+   "kernels": {
+    "void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<int>, std::array<char*, 1ul> >(int, at::native::FillFunctor<int>, std::array<char*, 1ul>)": 145,
+    "fused_moe_kernel": 290,
+    "_ZN4vllm18act_and_mul_kernelIN3c108BFloat16E15__hip_bfloat162TnPFT_RKS4_fEXadL_ZNS_11silu_kernelIS2_EES4_S6_fEETnPFT0_RKSA_fEXadL_ZNS_18packed_silu_kernelIS3_EES4_S6_fEELb1ELb1ELb0ELb0EEEvPS4_PS5_ifff": 145,
+    "void vllm::moe::moe_sum_vec_kernel<c10::BFloat16, int, 8, false>(c10::BFloat16*, c10::BFloat16 const*, long, int, long, long, int const*, int const*, long, long)": 145
+   },
+   "us_per_call": 161.56678666666693,
+   "invocations": 150,
+   "own_ms_total": 24.235
+  },
+  "prof-bf16-M8.log": {
+   "kernels": {},
+   "us_per_call": 0.0,
+   "invocations": 150,
+   "own_ms_total": 0.0
+  },
+  "prof-w4a8-M1": {
+   "kernels": {
+    "void at::native::vectorized_elementwise_kernel<4, at::native::bfloat16tofloat32_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(c10::BFloat16)#1}, std::array<char*, 2ul> >(int, at::native::bfloat16tofloat32_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(c10::BFloat16)#1}, std::array<char*, 2ul>)": 145,
+    "__amd_rocclr_fillBufferUnAligned": 291,
+    "moe_hist_kernel(int const*, int*, int)": 145,
+    "moe_schedule_kernel(int const*, int*, int*, int*, int*, int*, int*, int, int)": 145,
+    "void moe_gemm_w4a8_kernel<16, 1, 4, 64, 0>(signed char const*, float const*, int, unsigned char const*, float const*, int const*, int const*, int const*, int const*, int const*, void*, int, int, int, int, int, int, unsigned long long*, signed char*, float*, float*, float const*, int const*)": 145,
+    "moe_act_quant_kernel(float const*, signed char*, float*, int)": 145,
+    "moe_scatter_kernel(int const*, int*, int*, int*, int)": 145,
+    "void moe_gemm_w4a8_kernel<16, 2, 4, 64, 0>(signed char const*, float const*, int, unsigned char const*, float const*, int const*, int const*, int const*, int const*, int const*, void*, int, int, int, int, int, int, unsigned long long*, signed char*, float*, float*, float const*, int const*)": 145,
+    "void at::native::vectorized_elementwise_kernel<4, at::native::bfloat16_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(float)#1}, std::array<char*, 2ul> >(int, at::native::bfloat16_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(float)#1}, std::array<char*, 2ul>)": 145
+   },
+   "us_per_call": 100.67146666666665,
+   "invocations": 150,
+   "own_ms_total": 15.101
+  },
+  "prof-w4a8-M1.log": {
+   "kernels": {},
+   "us_per_call": 0.0,
+   "invocations": 150,
+   "own_ms_total": 0.0
+  },
+  "prof-w4a8-M32": {
+   "kernels": {
+    "void at::native::vectorized_elementwise_kernel<4, at::native::bfloat16tofloat32_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(c10::BFloat16)#1}, std::array<char*, 2ul> >(int, at::native::bfloat16tofloat32_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(c10::BFloat16)#1}, std::array<char*, 2ul>)": 145,
+    "__amd_rocclr_fillBufferUnAligned": 291,
+    "moe_hist_kernel(int const*, int*, int)": 145,
+    "moe_schedule_kernel(int const*, int*, int*, int*, int*, int*, int*, int, int)": 145,
+    "moe_scatter_kernel(int const*, int*, int*, int*, int)": 145,
+    "moe_act_quant_kernel(float const*, signed char*, float*, int)": 145,
+    "void moe_gemm_w4a8_kernel<16, 1, 4, 64, 0>(signed char const*, float const*, int, unsigned char const*, float const*, int const*, int const*, int const*, int const*, int const*, void*, int, int, int, int, int, int, unsigned long long*, signed char*, float*, float*, float const*, int const*)": 145,
+    "void moe_gemm_w4a8_kernel<16, 2, 4, 64, 0>(signed char const*, float const*, int, unsigned char const*, float const*, int const*, int const*, int const*, int const*, int const*, void*, int, int, int, int, int, int, unsigned long long*, signed char*, float*, float*, float const*, int const*)": 145,
+    "void at::native::vectorized_elementwise_kernel<4, at::native::bfloat16_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(float)#1}, std::array<char*, 2ul> >(int, at::native::bfloat16_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(float)#1}, std::array<char*, 2ul>)": 145
+   },
+   "us_per_call": 447.5586933333333,
+   "invocations": 150,
+   "own_ms_total": 67.134
+  },
+  "prof-w4a8-M32.log": {
+   "kernels": {},
+   "us_per_call": 0.0,
+   "invocations": 150,
+   "own_ms_total": 0.0
+  },
+  "prof-w4a8-M8": {
+   "kernels": {
+    "void at::native::vectorized_elementwise_kernel<4, at::native::bfloat16tofloat32_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(c10::BFloat16)#1}, std::array<char*, 2ul> >(int, at::native::bfloat16tofloat32_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(c10::BFloat16)#1}, std::array<char*, 2ul>)": 145,
+    "__amd_rocclr_fillBufferUnAligned": 291,
+    "moe_hist_kernel(int const*, int*, int)": 145,
+    "moe_schedule_kernel(int const*, int*, int*, int*, int*, int*, int*, int, int)": 145,
+    "moe_scatter_kernel(int const*, int*, int*, int*, int)": 145,
+    "moe_act_quant_kernel(float const*, signed char*, float*, int)": 145,
+    "void moe_gemm_w4a8_kernel<16, 2, 4, 64, 0>(signed char const*, float const*, int, unsigned char const*, float const*, int const*, int const*, int const*, int const*, int const*, void*, int, int, int, int, int, int, unsigned long long*, signed char*, float*, float*, float const*, int const*)": 145,
+    "void moe_gemm_w4a8_kernel<16, 1, 4, 64, 0>(signed char const*, float const*, int, unsigned char const*, float const*, int const*, int const*, int const*, int const*, int const*, void*, int, int, int, int, int, int, unsigned long long*, signed char*, float*, float*, float const*, int const*)": 145,
+    "void at::native::vectorized_elementwise_kernel<4, at::native::bfloat16_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(float)#1}, std::array<char*, 2ul> >(int, at::native::bfloat16_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(float)#1}, std::array<char*, 2ul>)": 145
+   },
+   "us_per_call": 195.7525466666667,
+   "invocations": 150,
+   "own_ms_total": 29.363
+  },
+  "prof-w4a8-M8.log": {
+   "kernels": {},
+   "us_per_call": 0.0,
+   "invocations": 150,
+   "own_ms_total": 0.0
+  }
+ },
+ "gpu_per_call": {
+  "1": {
+   "w4a8_us": 100.7,
+   "bf16_us": 37.3,
+   "bf16_over_w4a8": 0.371
+  },
+  "8": {
+   "w4a8_us": 195.8,
+   "bf16_us": 161.6,
+   "bf16_over_w4a8": 0.825
+  },
+  "32": {
+   "w4a8_us": 447.6,
+   "bf16_us": 424.5,
+   "bf16_over_w4a8": 0.949
+  }
+ },
+ "serving_per_layer": {
+  "bf16": {
+   "ms_per_step": 1.793,
+   "us_per_layer": 44.8,
+   "steps": 384
+  },
+  "w4a8": {
+   "ms_per_step": 4.663,
+   "us_per_layer": 116.6,
+   "steps": 384
+  }
+ },
+ "cross_check": {
+  "bf16": {
+   "graph_us_per_layer": 38.0,
+   "own_kernel_us_per_layer": 37.3,
+   "serving_us_per_layer": 44.8,
+   "serving_over_graph": 1.179
+  },
+  "w4a8": {
+   "graph_us_per_layer": 94.3,
+   "own_kernel_us_per_layer": 100.7,
+   "serving_us_per_layer": 116.6,
+   "serving_over_graph": 1.236
+  }
+ }
+}

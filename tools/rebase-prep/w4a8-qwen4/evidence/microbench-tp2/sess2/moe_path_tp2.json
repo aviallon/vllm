@@ -1,0 +1,561 @@
+{
+ "dims": {
+  "hidden": 2048,
+  "inter": 512,
+  "experts": 256,
+  "topk": 8
+ },
+ "tp": 2,
+ "rows": [
+  {
+   "M": 1,
+   "protocol": "amortized",
+   "reps": 300,
+   "ms_per_call": 0.0915,
+   "spread_ms": null,
+   "path": "w4a8",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    1,
+    2048
+   ]
+  },
+  {
+   "M": 1,
+   "protocol": "sync_per_rep",
+   "reps": 300,
+   "ms_per_call": 0.1456,
+   "spread_ms": 0.0382,
+   "path": "w4a8",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    1,
+    2048
+   ]
+  },
+  {
+   "M": 1,
+   "protocol": "l2_flush",
+   "reps": 300,
+   "ms_per_call": 0.2843,
+   "spread_ms": null,
+   "path": "w4a8",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    1,
+    2048
+   ]
+  },
+  {
+   "M": 1,
+   "protocol": "graph",
+   "reps": 300,
+   "ms_per_call": 0.0943,
+   "spread_ms": null,
+   "path": "w4a8"
+  },
+  {
+   "M": 1,
+   "protocol": "cpu",
+   "reps": 300,
+   "ms_per_call": 0.0709,
+   "drain_ms": 5.988,
+   "path": "w4a8"
+  },
+  {
+   "M": 8,
+   "protocol": "amortized",
+   "reps": 300,
+   "ms_per_call": 0.1875,
+   "spread_ms": null,
+   "path": "w4a8",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    8,
+    2048
+   ]
+  },
+  {
+   "M": 8,
+   "protocol": "sync_per_rep",
+   "reps": 300,
+   "ms_per_call": 0.2299,
+   "spread_ms": 0.0362,
+   "path": "w4a8",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    8,
+    2048
+   ]
+  },
+  {
+   "M": 8,
+   "protocol": "l2_flush",
+   "reps": 300,
+   "ms_per_call": 0.382,
+   "spread_ms": null,
+   "path": "w4a8",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    8,
+    2048
+   ]
+  },
+  {
+   "M": 8,
+   "protocol": "graph",
+   "reps": 300,
+   "ms_per_call": 0.1905,
+   "spread_ms": null,
+   "path": "w4a8"
+  },
+  {
+   "M": 8,
+   "protocol": "cpu",
+   "reps": 300,
+   "ms_per_call": 0.073,
+   "drain_ms": 34.297,
+   "path": "w4a8"
+  },
+  {
+   "M": 32,
+   "protocol": "amortized",
+   "reps": 300,
+   "ms_per_call": 0.4461,
+   "spread_ms": null,
+   "path": "w4a8",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    32,
+    2048
+   ]
+  },
+  {
+   "M": 32,
+   "protocol": "sync_per_rep",
+   "reps": 300,
+   "ms_per_call": 0.4893,
+   "spread_ms": 0.0355,
+   "path": "w4a8",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    32,
+    2048
+   ]
+  },
+  {
+   "M": 32,
+   "protocol": "l2_flush",
+   "reps": 300,
+   "ms_per_call": 0.6386,
+   "spread_ms": null,
+   "path": "w4a8",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    32,
+    2048
+   ]
+  },
+  {
+   "M": 32,
+   "protocol": "graph",
+   "reps": 300,
+   "ms_per_call": 0.4499,
+   "spread_ms": null,
+   "path": "w4a8"
+  },
+  {
+   "M": 32,
+   "protocol": "cpu",
+   "reps": 300,
+   "ms_per_call": 0.0836,
+   "drain_ms": 108.892,
+   "path": "w4a8"
+  },
+  {
+   "M": 64,
+   "protocol": "amortized",
+   "reps": 300,
+   "ms_per_call": 0.6922,
+   "spread_ms": null,
+   "path": "w4a8",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    64,
+    2048
+   ]
+  },
+  {
+   "M": 64,
+   "protocol": "sync_per_rep",
+   "reps": 300,
+   "ms_per_call": 0.7368,
+   "spread_ms": 0.2162,
+   "path": "w4a8",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    64,
+    2048
+   ]
+  },
+  {
+   "M": 64,
+   "protocol": "l2_flush",
+   "reps": 300,
+   "ms_per_call": 0.8803,
+   "spread_ms": null,
+   "path": "w4a8",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    64,
+    2048
+   ]
+  },
+  {
+   "M": 64,
+   "protocol": "graph",
+   "reps": 300,
+   "ms_per_call": 0.6954,
+   "spread_ms": null,
+   "path": "w4a8"
+  },
+  {
+   "M": 64,
+   "protocol": "cpu",
+   "reps": 300,
+   "ms_per_call": 0.0839,
+   "drain_ms": 182.51,
+   "path": "w4a8"
+  },
+  {
+   "M": 128,
+   "protocol": "amortized",
+   "reps": 300,
+   "ms_per_call": 0.775,
+   "spread_ms": null,
+   "path": "w4a8",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    128,
+    2048
+   ]
+  },
+  {
+   "M": 128,
+   "protocol": "sync_per_rep",
+   "reps": 300,
+   "ms_per_call": 0.8187,
+   "spread_ms": 0.0405,
+   "path": "w4a8",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    128,
+    2048
+   ]
+  },
+  {
+   "M": 128,
+   "protocol": "l2_flush",
+   "reps": 300,
+   "ms_per_call": 0.9637,
+   "spread_ms": null,
+   "path": "w4a8",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    128,
+    2048
+   ]
+  },
+  {
+   "M": 128,
+   "protocol": "graph",
+   "reps": 300,
+   "ms_per_call": 0.7784,
+   "spread_ms": null,
+   "path": "w4a8"
+  },
+  {
+   "M": 128,
+   "protocol": "cpu",
+   "reps": 300,
+   "ms_per_call": 0.0869,
+   "drain_ms": 206.597,
+   "path": "w4a8"
+  },
+  {
+   "M": 1,
+   "protocol": "amortized",
+   "reps": 300,
+   "ms_per_call": 0.3163,
+   "spread_ms": null,
+   "path": "bf16",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    1,
+    2048
+   ]
+  },
+  {
+   "M": 1,
+   "protocol": "sync_per_rep",
+   "reps": 300,
+   "ms_per_call": 0.3472,
+   "spread_ms": 0.192,
+   "path": "bf16",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    1,
+    2048
+   ]
+  },
+  {
+   "M": 1,
+   "protocol": "l2_flush",
+   "reps": 300,
+   "ms_per_call": 0.3278,
+   "spread_ms": null,
+   "path": "bf16",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    1,
+    2048
+   ]
+  },
+  {
+   "M": 1,
+   "protocol": "graph",
+   "reps": 300,
+   "ms_per_call": 0.038,
+   "spread_ms": null,
+   "path": "bf16"
+  },
+  {
+   "M": 1,
+   "protocol": "cpu",
+   "reps": 300,
+   "ms_per_call": 0.3125,
+   "drain_ms": 0.03,
+   "path": "bf16"
+  },
+  {
+   "M": 8,
+   "protocol": "amortized",
+   "reps": 300,
+   "ms_per_call": 0.3234,
+   "spread_ms": null,
+   "path": "bf16",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    8,
+    2048
+   ]
+  },
+  {
+   "M": 8,
+   "protocol": "sync_per_rep",
+   "reps": 300,
+   "ms_per_call": 0.3609,
+   "spread_ms": 0.1598,
+   "path": "bf16",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    8,
+    2048
+   ]
+  },
+  {
+   "M": 8,
+   "protocol": "l2_flush",
+   "reps": 300,
+   "ms_per_call": 0.3608,
+   "spread_ms": null,
+   "path": "bf16",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    8,
+    2048
+   ]
+  },
+  {
+   "M": 8,
+   "protocol": "graph",
+   "reps": 300,
+   "ms_per_call": 0.1712,
+   "spread_ms": null,
+   "path": "bf16"
+  },
+  {
+   "M": 8,
+   "protocol": "cpu",
+   "reps": 300,
+   "ms_per_call": 0.3171,
+   "drain_ms": 0.036,
+   "path": "bf16"
+  },
+  {
+   "M": 32,
+   "protocol": "amortized",
+   "reps": 300,
+   "ms_per_call": 0.4156,
+   "spread_ms": null,
+   "path": "bf16",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    32,
+    2048
+   ]
+  },
+  {
+   "M": 32,
+   "protocol": "sync_per_rep",
+   "reps": 300,
+   "ms_per_call": 0.6299,
+   "spread_ms": 0.1789,
+   "path": "bf16",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    32,
+    2048
+   ]
+  },
+  {
+   "M": 32,
+   "protocol": "l2_flush",
+   "reps": 300,
+   "ms_per_call": 0.6243,
+   "spread_ms": null,
+   "path": "bf16",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    32,
+    2048
+   ]
+  },
+  {
+   "M": 32,
+   "protocol": "graph",
+   "reps": 300,
+   "ms_per_call": 0.4165,
+   "spread_ms": null,
+   "path": "bf16"
+  },
+  {
+   "M": 32,
+   "protocol": "cpu",
+   "reps": 300,
+   "ms_per_call": 0.3589,
+   "drain_ms": 16.328,
+   "path": "bf16"
+  },
+  {
+   "M": 64,
+   "protocol": "amortized",
+   "reps": 300,
+   "ms_per_call": 0.5682,
+   "spread_ms": null,
+   "path": "bf16",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    64,
+    2048
+   ]
+  },
+  {
+   "M": 64,
+   "protocol": "sync_per_rep",
+   "reps": 300,
+   "ms_per_call": 0.7791,
+   "spread_ms": 0.0701,
+   "path": "bf16",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    64,
+    2048
+   ]
+  },
+  {
+   "M": 64,
+   "protocol": "l2_flush",
+   "reps": 300,
+   "ms_per_call": 0.7666,
+   "spread_ms": null,
+   "path": "bf16",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    64,
+    2048
+   ]
+  },
+  {
+   "M": 64,
+   "protocol": "graph",
+   "reps": 300,
+   "ms_per_call": 0.5687,
+   "spread_ms": null,
+   "path": "bf16"
+  },
+  {
+   "M": 64,
+   "protocol": "cpu",
+   "reps": 300,
+   "ms_per_call": 0.3621,
+   "drain_ms": 61.788,
+   "path": "bf16"
+  },
+  {
+   "M": 128,
+   "protocol": "amortized",
+   "reps": 300,
+   "ms_per_call": 0.6404,
+   "spread_ms": null,
+   "path": "bf16",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    128,
+    2048
+   ]
+  },
+  {
+   "M": 128,
+   "protocol": "sync_per_rep",
+   "reps": 300,
+   "ms_per_call": 0.8514,
+   "spread_ms": 0.221,
+   "path": "bf16",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    128,
+    2048
+   ]
+  },
+  {
+   "M": 128,
+   "protocol": "l2_flush",
+   "reps": 300,
+   "ms_per_call": 0.833,
+   "spread_ms": null,
+   "path": "bf16",
+   "output_nonzero_finite": true,
+   "out_shape": [
+    128,
+    2048
+   ]
+  },
+  {
+   "M": 128,
+   "protocol": "graph",
+   "reps": 300,
+   "ms_per_call": 0.6396,
+   "spread_ms": null,
+   "path": "bf16"
+  },
+  {
+   "M": 128,
+   "protocol": "cpu",
+   "reps": 300,
+   "ms_per_call": 0.3779,
+   "drain_ms": 82.985,
+   "path": "bf16"
+  }
+ ]
+}
