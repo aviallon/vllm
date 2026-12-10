@@ -90,13 +90,25 @@ RUN apt-get update -qq \
  && command -v numactl
 
 COPY --from=builder /out/wheels/ /tmp/wheels/
+# The nightly base ships NEITHER orjson NOR the pin the fork's requirements
+# name, and --no-deps cannot add them: measured on the first build of this
+# image, `vllm serve` died at import (ModuleNotFoundError: orjson) while the
+# wheel was installed. These are the pins the operator's F6 decision fixed for
+# the seam (orjson 3.13.0, tilelang 0.1.15 — which pulls apache-tvm-ffi 0.1.12),
+# and installing them keeps this image's package set identical to the seam's
+# justai121 that the sub-360 anchor was measured on.
 RUN python3 -m pip uninstall -y vllm \
  && python3 -m pip install --no-deps --no-cache-dir /tmp/wheels/*.whl \
+ && python3 -m pip install --no-cache-dir orjson==3.13.0 tilelang==0.1.15 \
  && rm -rf /tmp/wheels /root/.cache/pip
 
 # Identity gate on the INSTALLED package, GPU-less (deterministic mode): version,
 # the NEW op schema (it carries the layout arguments), the loader's default
 # layout, and the model registrations.
+# Every import `vllm serve` needs at startup, proven IN the image: the first
+# build shipped without orjson and only failed at serve time on the GPU.
+RUN python3 -c "import orjson, tilelang, apache_tvm_ffi; print('serve-time imports OK:', orjson.__version__, tilelang.__version__)"
+
 COPY verify_wave12_identity.py /opt/overlay/verify_wave12_identity.py
 RUN HIP_VISIBLE_DEVICES= ROCR_VISIBLE_DEVICES= \
       python3 /opt/overlay/verify_wave12_identity.py "${VLLM_VERSION}"
