@@ -1,0 +1,102 @@
+# syntax=docker/dockerfile:1
+#
+# The wave-12 W4A8 image: branch w4a8-vendor-v1 (gfx90a + the wave-12 vendored
+# kernel + the V5 packed-weight layout the kernel reads by default).
+#
+# HARNESS ADAPTATION of tools/rebase-prep/evidence/gpu-validation/Dockerfile.merged:
+#   - same base by digest, same one-arch build, same uninstall+install swap;
+#   - the merge-lineage gates stay (this branch descends from that merge and the
+#     E2E must exercise the same tree);
+#   - the MoE tile-table stage is DROPPED: that table is the Triton W4A16 int4
+#     tuning for dsv41, and this image's MoE path is the vendored HIP kernel;
+#   - NEW gates pin the wave-12 artifact itself: the vendored kernel's sha256,
+#     its V5 address path, its --wlayout/--wpad kernel arguments, and the
+#     loader's layout switch. A wheel built from a tree whose kernel is not the
+#     one the E2E claims to measure fails HERE, before the compile.
+#
+ARG NIGHTLY=docker.io/vllm/vllm-openai-rocm@sha256:94e39a6e8237e21877efb70c8a33485557c051eac892cdee425483a7f5c0257f
+
+# ---------------------------------------------------------------------------
+# builder -- compile ONLY the vLLM wheel (setup.py bdist_wheel).
+# ---------------------------------------------------------------------------
+FROM ${NIGHTLY} AS builder
+
+ARG VLLM_VERSION=0.31.1rc0+SHA10PLACEHOLDER
+ENV VLLM_VERSION_OVERRIDE=${VLLM_VERSION}
+ENV PYTORCH_ROCM_ARCH=gfx90a
+# Rust frontend NOT built: no cargo in the nightly; setuptools-rust optional=True
+# when VLLM_REQUIRE_RUST_FRONTEND is unset (same as the campaign recipe).
+ARG MAX_JOBS=8
+ENV MAX_JOBS=${MAX_JOBS}
+
+# triton_kernels: pinned to the tree's own cmake pin.
+ARG ROCM_TRITON_KERNELS_COMMIT=3ef5021860f07f76820cce2e4c8e92d5e834bf39
+ENV TRITON_KERNELS_SRC_DIR=/opt/rocm-triton-kernels
+RUN curl -fsSL --retry 3 \
+      "https://codeload.github.com/ROCm/triton/tar.gz/${ROCM_TRITON_KERNELS_COMMIT}" \
+      -o /tmp/rocm-triton.tar.gz \
+ && mkdir -p "${TRITON_KERNELS_SRC_DIR}" \
+ && tar -xzf /tmp/rocm-triton.tar.gz -C "${TRITON_KERNELS_SRC_DIR}" --strip-components=4 \
+      "triton-${ROCM_TRITON_KERNELS_COMMIT}/python/triton_kernels/triton_kernels" \
+ && test -f "${TRITON_KERNELS_SRC_DIR}/__init__.py" \
+ && rm -f /tmp/rocm-triton.tar.gz
+
+COPY vllm/ /src/vllm/
+
+# Gate 1 -- the wave-12 kernel artifact, byte for byte.
+RUN test -f /src/vllm/csrc/rocm/moe_w4a8_gfx90a_kernel.hip \
+ && echo "2168d5db34241de1fed7bc5f5eff1a1855eefa0354956e997940f5b3f3478892  /src/vllm/csrc/rocm/moe_w4a8_gfx90a_kernel.hip" \
+      | sha256sum -c - \
+ && grep -q 'w_off_padded' /src/vllm/csrc/rocm/moe_w4a8_gfx90a_kernel.hip \
+ && grep -q '#define W_V5_PAD 512' /src/vllm/csrc/rocm/moe_w4a8_gfx90a_kernel.hip \
+ && grep -q 'wlayout_i, wpad_i' /src/vllm/csrc/rocm/moe_w4a8_gfx90a.cu \
+ && echo "wave-12 kernel gates OK (sha256 + V5 address path + wlayout/wpad args)"
+
+# Gate 2 -- the loader can produce the layout the kernel reads.
+RUN grep -q '_W4A8_LAYOUT_IDS = {"v1": 0, "v2": 1, "v5": 4}' \
+      /src/vllm/vllm/model_executor/layers/fused_moe/oracle/w4a8_int8.py \
+ && grep -q 'VLLM_W4A8_WEIGHT_LAYOUT' \
+      /src/vllm/vllm/model_executor/layers/fused_moe/oracle/w4a8_int8.py \
+ && grep -q 'w4a8_weight_layout()' \
+      /src/vllm/vllm/model_executor/layers/fused_moe/experts/w4a8_hip_gfx90a_moe.py \
+ && echo "layout plumbing gates OK (loader + experts read one source)"
+
+# Gate 3 -- merge lineage (the campaign work this branch descends from is IN
+# the tree the wheel is compiled from). Fail BEFORE the compile.
+RUN test -f /src/vllm/vllm/compilation/passes/fusion/ar_norm_quant_fusion.py \
+ && grep -q 'defined(__gfx942__) || defined(__gfx90a__)' /src/vllm/csrc/rocm/quickreduce/base.h \
+ && test -f /src/vllm/vllm/model_executor/layers/mhc.py \
+ && test -f /src/vllm/vllm/model_executor/kernels/mhc/fused_seam.py \
+ && test -d /src/vllm/vllm/models/qwen4_exp \
+ && grep -q '"Qwen4MoeForConditionalGeneration"' /src/vllm/vllm/model_executor/models/registry.py \
+ && grep -q '"utils/numa_wrapper.sh",' /src/vllm/setup.py \
+ && echo "content gates OK (merge lineage + Qwen4 registration)"
+
+RUN mkdir -p /out/wheels && cd /src/vllm \
+ && python3 setup.py bdist_wheel --dist-dir /out/wheels \
+ && ls -la /out/wheels
+
+# ---------------------------------------------------------------------------
+# final -- the nightly, with dist-packages/vllm replaced by our wheel, plus numactl.
+# ---------------------------------------------------------------------------
+FROM ${NIGHTLY} AS final
+
+ARG VLLM_VERSION=0.31.1rc0+SHA10PLACEHOLDER
+
+RUN apt-get update -qq \
+ && apt-get install -y --no-install-recommends numactl \
+ && apt-get clean \
+ && rm -rf /var/lib/apt/lists/* \
+ && command -v numactl
+
+COPY --from=builder /out/wheels/ /tmp/wheels/
+RUN python3 -m pip uninstall -y vllm \
+ && python3 -m pip install --no-deps --no-cache-dir /tmp/wheels/*.whl \
+ && rm -rf /tmp/wheels /root/.cache/pip
+
+# Identity gate on the INSTALLED package, GPU-less (deterministic mode): version,
+# the NEW op schema (it carries the layout arguments), the loader's default
+# layout, and the model registrations.
+COPY verify_wave12_identity.py /opt/overlay/verify_wave12_identity.py
+RUN HIP_VISIBLE_DEVICES= ROCR_VISIBLE_DEVICES= \
+      python3 /opt/overlay/verify_wave12_identity.py "${VLLM_VERSION}"
