@@ -46,8 +46,12 @@ CTX="$TMPDIR/ctx-wave12-$SHA10"; EVID="$HERE/evidence-$SHA10"
 mkdir -p "$EVID"; rm -rf "$CTX"; mkdir -p "$CTX/vllm"
 cp "$HERE/Dockerfile.wave12" "$CTX/Dockerfile"
 cp "$HERE/verify_wave12_identity.py" "$CTX/"
-git -C "$WT" archive HEAD | tar -x -C "$CTX/vllm"
+# The harness directory is NOT part of the wheel: excluding it keeps a harness
+# edit from invalidating the (hour-long) builder layer, and the image has no
+# business carrying session specs or build evidence.
+git -C "$WT" archive HEAD | tar -x -C "$CTX/vllm" --exclude='tools/w4a8-wave12'
 test -f "$CTX/vllm/setup.py" || die "the archive does not look like the tree"
+test ! -e "$CTX/vllm/tools/w4a8-wave12" || die "the harness dir leaked into the context"
 test ! -e "$CTX/vllm/.git" || die "the context carries a .git"
 
 VLLM_VERSION="$BASE_VERSION+$SHA10"
