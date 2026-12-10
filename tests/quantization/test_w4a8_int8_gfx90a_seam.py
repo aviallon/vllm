@@ -47,6 +47,7 @@ from vllm.model_executor.layers.fused_moe.oracle.w4a8_int8 import (
     convert_to_w4a8_int8_moe_format_gfx90a,
     probe_w4a8_int8_backend,
     select_w4a8_int8_moe_backend,
+    w4a8_weight_layout,
 )
 from vllm.model_executor.layers.quantization.utils.quant_utils import (
     GroupShape,
@@ -121,30 +122,29 @@ def w4a16_decode(packed: torch.Tensor) -> torch.Tensor:
 
 
 # --- The campaign HIP kernel's OWN nibble convention, reimplemented from the
-# vendored ground-truth SOURCE TEXT (w4a8-moe-gfx90a @ bdc00f0,
-# kernel/moe_w4a8.hip, sha256 f73758a2...), NOT from memory:
-#   quant_weight_row (line 1917):
-#     line 1930-1931: c = (int)lrintf(w / s)          (round-to-nearest)
-#     line 1932-1933: c = clamp(c, -7, 7)             (-8 is clamped AWAY;
+# vendored ground-truth SOURCE TEXT (w4a8-moe-gfx90a @ 9276edf8d9,
+# kernel/moe_w4a8.hip, sha256 2168d5db...), NOT from memory:
+#   quant_weight_row (line 2984):
+#     line 2997-2998: c = (int)lrintf(w / s)          (round-to-nearest)
+#     line 2999-3000: c = clamp(c, -7, 7)             (-8 is clamped AWAY;
 #                                                       the code range is
 #                                                       [-7, 7], so the
 #                                                       unreachable -8 never
 #                                                       reaches a nibble)
-#     line 1934-1935: n = c < 0 ? c + 16 : c          (THE kernel convention)
-#     line 1936-1937: byte = n0 | (n1 << 4)           (low nibble = even k)
+#     line 3001-3002: n = c < 0 ? c + 16 : c          (THE kernel convention)
+#     line 3003-3005: byte = n0 | (n1 << 4)           (low nibble = even k)
 #   moe_dq4 (line 179):     (nib ^ 8) - 8             (THE kernel decode)
-#   GEMM use (line 1227-1230): moe_dq4(b0 & 15), moe_dq4(b0 >> 4), ...
+#   GEMM use: moe_dq4(b0 & 15), moe_dq4(b0 >> 4), ...
 # This is NOT the W4A16 offset convention above; the two are XOR-8 apart
-# (kernel_nib == w4a16_nib ^ 8 for every code). The fork's packing branch
-# currently emits the W4A16 offset convention, which the HIP kernel misreads
-# — see test_nibble_conventions_ground_truth and INTEGRATION-REPORT.md §6/§8.
+# (kernel_nib == w4a16_nib ^ 8 for every code) — see
+# test_nibble_conventions_ground_truth and INTEGRATION-REPORT.md §6/§8.
 KERNEL_DECODE_SOURCE = "moe_w4a8.hip:179  moe_dq4(int nib) { return (nib ^ 8) - 8; }"
-KERNEL_PACK_SOURCE = "moe_w4a8.hip:1934  int n0 = c0 < 0 ? c0 + 16 : c0;"
+KERNEL_PACK_SOURCE = "moe_w4a8.hip:3001  int n0 = c0 < 0 ? c0 + 16 : c0;"
 
 
 def kernel_pack_nib(code: int) -> int:
-    """quant_weight_row's nibble (moe_w4a8.hip:1934) for an int4 code in
-    [-7, 7] (the ±7 clamp at line 1932 keeps -8 out of the nibble space)."""
+    """quant_weight_row's nibble (moe_w4a8.hip:3001) for an int4 code in
+    [-7, 7] (the ±7 clamp at line 2999 keeps -8 out of the nibble space)."""
     return code if code >= 0 else code + 16
 
 
@@ -175,6 +175,85 @@ def kernel_decode(packed: torch.Tensor) -> torch.Tensor:
     out[:, 0::2] = lo
     out[:, 1::2] = hi
     return out
+
+
+# --- The tiled layouts, restated INDEPENDENTLY from the FORMAT docs against
+# the V1 order, so the loader's permutation is checked rather than mirrored:
+#   offset(layout v2, e, n, kb) = ((e*(N/RB) + n//RB)*(nkt*RB*KBB) + kt*RB*KBB
+#                                  + r*KBB + b)                       (V2 §2.1)
+# and V5 adds `pad` bytes to every (expert, row-block) region (V5 §1).
+RB, KBB = 64, 32
+
+
+def _tiled_region(n: int, k: int) -> int:
+    return ((k // 2) // KBB) * RB * KBB
+
+
+def _v1_to_tiled(v1: torch.Tensor, n: int, k: int, pad: int = 0) -> torch.Tensor:
+    e, nkt = v1.shape[0], (k // 2) // KBB
+    out = torch.zeros(e, n // RB, _tiled_region(n, k) + pad, dtype=v1.dtype)
+    for rb in range(n // RB):
+        for kt in range(nkt):
+            blk = v1[:, rb * RB : (rb + 1) * RB, kt * KBB : (kt + 1) * KBB]
+            out[:, rb, kt * RB * KBB : (kt + 1) * RB * KBB] = blk.reshape(e, RB * KBB)
+    return out
+
+
+def _tiled_to_v1(tiled: torch.Tensor, n: int, k: int, pad: int = 0) -> torch.Tensor:
+    e, nkt = tiled.shape[0], (k // 2) // KBB
+    out = torch.empty(e, n, k // 2, dtype=tiled.dtype)
+    for rb in range(n // RB):
+        body = tiled[:, rb, : _tiled_region(n, k)].reshape(e, nkt, RB, KBB)
+        for kt in range(nkt):
+            out[:, rb * RB : (rb + 1) * RB, kt * KBB : (kt + 1) * KBB] = body[:, kt]
+    return out
+
+
+@pytest.mark.parametrize("pad", [0, 512])
+def test_tiled_layout_is_the_documented_address_map(pad):
+    """_to_w4a8_tiled: the region content IS V2's (kt, r, b) map, the v5 hole
+    is zero and carries nothing, and the buffer is exactly the size the op
+    validates (E*(N/RB)*(region + pad))."""
+    e, i, h = 2, 128, 256
+    torch.manual_seed(3)
+    p13 = torch.randint(0, 256, (e, 2 * i, h // 2), dtype=torch.uint8)
+    p2 = torch.randint(0, 256, (e, h, i // 2), dtype=torch.uint8)
+    for packed, n, k in ((p13, 2 * i, h), (p2, h, i)):
+        tiled = w4a8_int8._to_w4a8_tiled(packed, n, k, pad)
+        region = _tiled_region(n, k)
+        assert torch.equal(tiled, _v1_to_tiled(packed, n, k, pad))
+        assert tiled.numel() == e * (n // RB) * (region + pad)
+        if pad:
+            holes = tiled[:, :, region:]
+            assert holes.numel() and torch.count_nonzero(holes) == 0
+        assert torch.equal(_tiled_to_v1(tiled, n, k), packed)
+
+
+def test_weight_layout_default_is_the_shipped_v5(monkeypatch):
+    """The default reproduces the wave-12 measurements: V5 bytes, the kernel's
+    --wlayout id 4, W_V5_PAD = 512."""
+    monkeypatch.delenv("VLLM_W4A8_WEIGHT_LAYOUT", raising=False)
+    monkeypatch.delenv("VLLM_W4A8_WPAD", raising=False)
+    w4a8_weight_layout.cache_clear()
+    assert w4a8_weight_layout() == ("v5", 4, 512)
+
+
+def test_weight_layout_env_is_validated(monkeypatch):
+    """An unknown layout or a misaligned pad is REFUSED loudly: reading a v5
+    buffer as v1 is silent numeric nonsense, not a crash."""
+    monkeypatch.setenv("VLLM_W4A8_WEIGHT_LAYOUT", "v3")
+    w4a8_weight_layout.cache_clear()
+    with pytest.raises(ValueError, match="VLLM_W4A8_WEIGHT_LAYOUT"):
+        w4a8_weight_layout()
+    monkeypatch.setenv("VLLM_W4A8_WEIGHT_LAYOUT", "v1")
+    assert w4a8_weight_layout() == ("v1", 0, 0)
+    monkeypatch.setenv("VLLM_W4A8_WEIGHT_LAYOUT", "v5")
+    monkeypatch.setenv("VLLM_W4A8_WPAD", "100")
+    w4a8_weight_layout.cache_clear()
+    with pytest.raises(ValueError, match="VLLM_W4A8_WPAD"):
+        w4a8_weight_layout()
+    monkeypatch.undo()
+    w4a8_weight_layout.cache_clear()
 
 
 def test_nibble_conventions_ground_truth():
@@ -279,10 +358,13 @@ def test_pack_byte_parity_with_w4a16_format():
     assert (rows[0] - v2.to(torch.float32) * s).abs().max() <= s.max() / 2 + 1e-6
 
 
-def test_gfx90a_packing_shapes_interleave_and_w2():
+@pytest.mark.parametrize("layout", ["v1", "v2", "v5"])
+def test_gfx90a_packing_shapes_interleave_and_w2(layout, monkeypatch):
     """convert_to_w4a8_int8_moe_format_gfx90a: shapes/dtypes, the w13 row
     interleave (physical 2j <- logical gate j, 2j+1 <- logical up j), scales
-    permuted identically, w2 untouched."""
+    permuted identically, w2 untouched — in each packed-buffer layout."""
+    monkeypatch.setenv("VLLM_W4A8_WEIGHT_LAYOUT", layout)
+    w4a8_weight_layout.cache_clear()
     torch.manual_seed(1)
     # i must be a multiple of the group size (the conversion asserts it).
     e, i, h = 2, 128, 256
@@ -291,12 +373,27 @@ def test_gfx90a_packing_shapes_interleave_and_w2():
     w13_s = torch.rand(e, 2 * i, h // GROUP, dtype=torch.float32) + 0.1
     w2_s = torch.rand(e, h, i // GROUP, dtype=torch.float32) + 0.1
 
-    p13, p2, s13, s2 = convert_to_w4a8_int8_moe_format_gfx90a(
-        w13, w2, w13_s, w2_s, group_size=GROUP
-    )
-    assert p13.shape == (e, 2 * i, h // 2) and p13.dtype == torch.uint8
-    assert p2.shape == (e, h, i // 2) and p2.dtype == torch.uint8
+    try:
+        p13, p2, s13, s2 = convert_to_w4a8_int8_moe_format_gfx90a(
+            w13, w2, w13_s, w2_s, group_size=GROUP
+        )
+    finally:
+        monkeypatch.undo()
+        w4a8_weight_layout.cache_clear()
+    assert p13.dtype == torch.uint8 and p2.dtype == torch.uint8
     assert s13.dtype == torch.float32 and s2.dtype == torch.float32
+    region13, region2 = _tiled_region(2 * i, h), _tiled_region(h, i)
+    pad = 512 if layout == "v5" else 0
+    if layout == "v1":
+        assert p13.shape == (e, 2 * i, h // 2)
+        assert p2.shape == (e, h, i // 2)
+    else:
+        assert p13.shape == (e, (2 * i) // 64, region13 + pad)
+        assert p2.shape == (e, h // 64, region2 + pad)
+        # back to V1 order for the assertions below: the permutation is a pure
+        # relayout, so the rest of this test must hold unchanged.
+        p13 = _tiled_to_v1(p13, 2 * i, h, pad)
+        p2 = _tiled_to_v1(p2, h, i, pad)
 
     # Unpermuted reference packing of each tensor — KERNEL convention (the
     # conversion emits code>=0?code:code+16; decision B routes every M through
@@ -500,10 +597,13 @@ def test_apply_routes_all_M_to_op():
     assert len(hip_calls) == 4, "every M must reach the HIP op"
     assert len(triton_calls) == 0, "the W4A16 fallback is gone (decision B)"
     # op argument contract: (out, x, topk_ids, topk_weights, w1, w1_scale,
-    # w2, w2_scale, topk) — the scale slots are the shadowed tensors.
+    # w2, w2_scale, topk, weight_layout, wpad) — the scale slots are the
+    # shadowed tensors, and the layout args are the loader's own.
     a = hip_calls[0]
     assert a[4] is w1 and a[5] is s13 and a[6] is w2 and a[7] is s2
     assert a[8] == 4
+    _, expect_layout, expect_pad = w4a8_weight_layout()
+    assert a[9] == expect_layout and a[10] == expect_pad
 
 
 def test_apply_rejects_unsupported_configs():

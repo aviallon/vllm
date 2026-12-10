@@ -250,6 +250,134 @@ __device__ __host__ static inline int w13_phys_row(int n, int I) {
   return (n < I) ? 2 * n : 2 * (n - I) + 1;
 }
 
+// WAVE 8 — the V2 (tile-transposed) packed-weight layout. FORMAT-V2.md owns
+// the contract; the kernel only needs the address formula.
+//
+// V1 addresses a packed row as W[(e*N + n)*(K/2) + kb]: one output row is
+// contiguous along K, so ONE K-tile of a B tile is BNV separate BK/2-byte
+// slices spaced K/2 bytes apart (at the serving shapes: 64 slices of 32 B,
+// 1 KB apart — 64 interleaved streams, 8 of them per wavefront).
+//
+// V2 keeps every byte, every nibble and every scale where V1 puts it in the
+// LOGICAL (e, n, k) space and changes only where the bytes live:
+//
+//   W[e][rb][kt][r][byte]   rb = n / RB, r = n % RB
+//                           kt = kb / KBB, byte = kb % KBB
+//
+// with RB = W_V2_RB rows and KBB = W_V2_KB/2 bytes per contiguous block, so
+// one (e, rb, kt) block is RB*KBB = 2048 contiguous bytes = EXACTLY one
+// 64-row x 64-code B tile. A wavefront's 64 lanes then read 256 contiguous
+// bytes (2 whole 128 B lines) instead of 8 scattered 32 B sectors, and one
+// block's K-loop walks a single sequential stream per (e, rb) instead of 64
+// interleaved ones. That is the whole point: the campaign's measured ceiling
+// at M=32..128 is latency cover, not bytes (TARGETS-PROGRESS.md §7.3), and
+// the number of DISTINCT memory streams a block must keep in flight is the
+// one thing a layout can change without touching the tile geometry.
+//
+// Constraints (checked host-side, never assumed): N % RB == 0 and
+// K % W_V2_KB == 0, which the serving shapes satisfy (N1=512, N2=2048,
+// K=2048, I=256). The scales stay row-major in BOTH layouts: a 128-K group
+// is one fp32 per output row, read once per group, not per tile.
+#define W_V2_RB 64 // rows per contiguous block
+#define W_V2_KB 64 // int4 codes (= 32 bytes) per contiguous block
+// WAVE 10 — V3: the SAME tiled form with a 128-row contiguous block. V2 makes
+// one (e, rb, kt) block 64 rows x 32 B = 2048 contiguous bytes, so a
+// 64-row-wide tile is one run and one block's whole K range is 64 KiB
+// contiguous (gemm1) — which the demand-rate probe reads at 695 GB/s where
+// 512 KiB runs read 963 (TARGETS-PROGRESS.md §9.2, a 28 % DRAM tax paid BY
+// CONSTRUCTION). Doubling RB doubles the contiguous run for the same tile:
+// a 128-col tile becomes one 4096 B block and one block's K range 128 KiB.
+// Nothing about the nibbles, the scales, the w13 row interleave or the sizes
+// changes; it is the V2 permutation with a larger rb stride (FORMAT-V3.md).
+#define W_V3_RB 128 // rows per contiguous block (V3)
+// WAVE 10 — V4: the tiled form with kt OUTERMOST and rb innermost:
+//   W[e][kt][rb][r][byte]
+// V2/V3 place one (e, rb) row-block's whole K range contiguously, so two
+// row-blocks of the same expert are 64 KiB (V2) or 128 KiB (V3) apart — a
+// power of two, which means every concurrent block reads at the SAME address
+// phase and collides on the same DRAM channels tile after tile. The wave-10
+// probe (TARGETS-PROGRESS §10) measures exactly that pathology: 4 blocks each
+// walking a private, power-of-two-spaced 64 KiB run read 485 GB/s, while the
+// same 4 blocks reading the same total bytes at 2 KiB offsets inside one
+// shared region read 838 GB/s. V4 makes the row-block the FASTEST-varying
+// field, so concurrent blocks differ in bits 11+ of their address instead of
+// sharing them. The hoisted tile stride stays affine: kt advances by
+// nrb*RB*KBB = N*KBB bytes per K-tile.
+#define W_V4_RB 64 // rows per block; V4 keeps V2's block size, orders kt first
+// WAVE 10 — V5: V2's exact byte order PLUS a per-row-block pad, so that two
+// row-blocks no longer start a power of two apart. This is the one lever the
+// demand-rate probe measures as large and unambiguous: at 4 blocks/CU, 416
+// blocks each walking a private 128 KiB region read 484 GB/s when the regions
+// are 128 KiB apart, and 1284 GB/s when they are 130 KiB apart — i.e. the
+// pathology is CONCURRENT BLOCKS SHARING ONE CHANNEL PHASE, not stream length
+// (V3, which lengthened the runs, and V4, which interleaved them, both lost).
+// The pad is a hole in the checkpoint: it is never read, it only moves each
+// region's start off the power-of-two lattice. `--wpad` bytes per (e, rb).
+#ifndef W_V5_PAD
+#define W_V5_PAD 512 // measured: every pad from 128 B to 4 KiB saturates the win
+#endif
+
+// Byte offset of (expert e, output row n, byte-in-row kb) under layout LAYOUT
+// (0 = V1 row-major, 1 = V2 tiled). Branchless in spirit: one uniform branch
+// on a kernel argument, no divergence.
+// The tiled address, parameterized by the contiguous-block height so the row
+// count stays a compile-time constant (the V2 and V3 paths are the same
+// expression with a different RB — one algorithm, two strides).
+template <int RB>
+__device__ __host__ static inline size_t w_off_tiled(int e, int n, int kb,
+                                                    int N, int K) {
+  constexpr int KBB = W_V2_KB / 2; // 32 bytes per block
+  const int nrb = N / RB, nkt = (K / 2) / KBB;
+  const int rb = n / RB, r = n - rb * RB;
+  const int kt = kb / KBB, b = kb - kt * KBB;
+  return ((((size_t)e * nrb + rb) * nkt + kt) * RB + r) * KBB + b;
+}
+
+// V4: kt outermost, rb innermost (see the W_V4_RB note).
+template <int RB>
+__device__ __host__ static inline size_t w_off_ktmajor(int e, int n, int kb,
+                                                       int N, int K) {
+  constexpr int KBB = W_V2_KB / 2;
+  const int nrb = N / RB, nkt = (K / 2) / KBB;
+  const int rb = n / RB, r = n - rb * RB;
+  const int kt = kb / KBB, b = kb - kt * KBB;
+  return ((((size_t)e * nkt + kt) * nrb + rb) * RB + r) * KBB + b;
+}
+
+// V5: V2's tiled address plus one pad per (e, rb) region.
+template <int RB>
+__device__ __host__ static inline size_t w_off_padded(int e, int n, int kb,
+                                                      int N, int K, int pad) {
+  constexpr int KBB = W_V2_KB / 2;
+  const int nrb = N / RB, nkt = (K / 2) / KBB;
+  const int rb = n / RB, r = n - rb * RB;
+  const int kt = kb / KBB, b = kb - kt * KBB;
+  const size_t region = (size_t)nkt * RB * KBB + (size_t)(pad > 0 ? pad : 0);
+  return (size_t)(e * nrb + rb) * region + (size_t)kt * RB * KBB + r * KBB + b;
+}
+
+// Bytes one V5 checkpoint of (E, N, K) occupies. Host-side mirror, used to
+// size the repack buffer; the kernel never needs it.
+static inline size_t w_v5_bytes(int E, int N, int K, int pad) {
+  const int nrb = N / W_V2_RB, nkt = (K / 2) / (W_V2_KB / 2);
+  return (size_t)E * nrb * ((size_t)nkt * W_V2_RB * (W_V2_KB / 2) +
+                            (size_t)(pad > 0 ? pad : 0));
+}
+
+__device__ __host__ static inline size_t w_off(int layout, int e, int n, int kb,
+                                               int N, int K, int wpad = 0) {
+  const size_t row_bytes = (size_t)(K / 2);
+  if (layout == 0)
+    return ((size_t)e * N + (size_t)n) * row_bytes + (size_t)kb;
+  if (layout == 1)
+    return w_off_tiled<W_V2_RB>(e, n, kb, N, K);
+  if (layout == 3)
+    return w_off_ktmajor<W_V4_RB>(e, n, kb, N, K);
+  if (layout == 4)
+    return w_off_padded<W_V2_RB>(e, n, kb, N, K, wpad);
+  return w_off_tiled<W_V3_RB>(e, n, kb, N, K);
+}
+
 // expert_out partial dtype -> fp32 (reduce kernel). bf16 overload exists for
 // the fused gemm2 variant B; the CPU reference never uses this template.
 __device__ static inline float moe_partial_to_f32(float v) { return v; }
@@ -585,12 +713,245 @@ __global__ void moe_scatter_kernel(const int32_t* __restrict__ topk_ids,
 }
 
 // -----------------------------------------------------------------------------
+// 2b. align, FUSED (WAVE 6, opt-targets): ONE workgroup does the whole ragged
+//     schedule — histogram, row prefix, block prefix, block->expert table and
+//     scatter — entirely in shared memory.
+//
+// Why: the multi-block form above is memset + hist + schedule + scatter = FOUR
+// launches (and the schedule workgroup alone measured 9.7 µs at M=1 in the
+// serving profile, for a 256-expert prefix). At the decode band the whole
+// problem is tiny (total = M*topk <= 1024 slots, E = 256), so one workgroup of
+// 1024 threads does every phase with barriers instead of kernel boundaries:
+// one launch, no global round-trip for counts/cursor, no memset.
+//
+// Constraint: blockDim.x == 1024 >= E (the harness already enforces E <= 1024)
+// and the row/block scans are E-wide, so the caller uses this kernel only when
+// E <= blockDim.x; total may exceed the workgroup (grid-strided loops). The
+// multi-block path stays for the prefill band, where total is 1e5 and one
+// workgroup would be the bottleneck.
+//
+// Semantics are IDENTICAL to the four-stage path: same offsets (exclusive row
+// prefix, no padding), same block table (binary search over the inclusive
+// block scan), same scatter (atomicAdd on the per-expert cursor, so the
+// intra-expert order is arbitrary here too — the output is order-invariant and
+// the harness's determinism gate is fp32-noise-level, unchanged).
+// -----------------------------------------------------------------------------
+// WAVE 11: the align kernel, rewritten for LATENCY, not for work. It is ONE
+// workgroup by design (wave 6 fused four launches into one), so every
+// dependent global round-trip it takes is ~0.7 us of a CU's time and nothing
+// else can hide it: measured 12.3 us at M=128 for 4 KB of ids and 320 table
+// entries, and 12.3 us at M=1 too — a fixed cost that is 23 % of the M=1
+// layer. Three changes, none of which touches the output:
+//   * 1024 threads instead of 256, and the ids are PREFETCHED into LDS in one
+//     coalesced round, so the histogram and the scatter do not each pay a new
+//     memory round-trip over the same array;
+//   * the block table is filled by an EXPERT-PARALLEL scatter straight from
+//     the exclusive block prefix (each expert writes its own `nblk_e` rows)
+//     instead of a per-block binary search over the expert array;
+//   * the slot scatter reads its ids from LDS.
+// The two prefixes stay as the wave-6 Hillis-Steele scan: they are LDS-only and
+// the barriers are not what this kernel spends its time on. tools/
+// test_indexing.cpp §1 mirrors the new algorithm and still demands an EXACT
+// match against the naive reference (block table, sorted permutation,
+// inv_slot, real-row coverage exactly once).
+__global__ void moe_align_fused_kernel(const int32_t* __restrict__ topk_ids,
+                                       int32_t* __restrict__ offsets,
+                                       int32_t* __restrict__ sorted_token_ids,
+                                       int32_t* __restrict__ inv_slot,
+                                       int32_t* __restrict__ block_expert,
+                                       int32_t* __restrict__ block_row0,
+                                       int32_t* __restrict__ block_nrows,
+                                       int* __restrict__ num_blocks_out, int E,
+                                       int total, int BM) {
+  extern __shared__ int sm[];
+  int* cnt = sm;            // [E]   row counts
+  int* cur = sm + E;        // [E]   scatter cursors
+  int* rows = sm + 2 * E;   // [E]   row prefix (exclusive after the scan)
+  int* blk = sm + 3 * E;    // [E]   block prefix (exclusive after the scan)
+  int* ids = sm + 4 * E;    // [total] the prefetched topk_ids
+  int* wsr = sm + 4 * E + total; // [32] per-warp row totals (scan scratch)
+  int* wsb = wsr + 32;           // [32] per-warp block totals
+  const int tid = threadIdx.x;
+  const int NT = blockDim.x;
+
+  for (int e = tid; e < E; e += NT)
+    cnt[e] = 0;
+  // One coalesced round for the whole id array, so the histogram below and the
+  // scatter at the end are LDS-only.
+  for (int i = tid; i < total; i += NT)
+    ids[i] = topk_ids[i];
+  __syncthreads();
+  for (int i = tid; i < total; i += NT)
+    atomicAdd(&cnt[ids[i]], 1);
+  __syncthreads();
+  for (int e = tid; e < E; e += NT) {
+    rows[e] = cnt[e];
+    blk[e] = (cnt[e] + BM - 1) / BM;
+  }
+  __syncthreads();
+  // Both prefixes at once: a 5-step warp scan per 32 experts, then a 5-step
+  // scan of the 32 warp totals, then the offset. Two barriers instead of the
+  // wave-6 Hillis-Steele pass's 2*log2(E) = 16, which is what this
+  // single-workgroup kernel spends its time on (measured: rewriting the rest
+  // of it for latency moved nothing until the barrier count came down).
+  {
+    const int lane = tid & 31, w = tid >> 5;
+    const int nw = (E + 31) >> 5;
+    int rv = (tid < E) ? rows[tid] : 0;
+    int bv = (tid < E) ? blk[tid] : 0;
+#pragma unroll
+    for (int off = 1; off < 32; off <<= 1) {
+      const int rr = __shfl_up(rv, off), bb = __shfl_up(bv, off);
+      if (lane >= off) {
+        rv += rr;
+        bv += bb;
+      }
+    }
+    if (lane == 31 && w < nw) {
+      wsr[w] = rv;
+      wsb[w] = bv;
+    }
+    __syncthreads();
+    if (tid < 32) {
+      int sr = (tid < nw) ? wsr[tid] : 0;
+      int sb = (tid < nw) ? wsb[tid] : 0;
+#pragma unroll
+      for (int off = 1; off < 32; off <<= 1) {
+        const int rr = __shfl_up(sr, off), bb = __shfl_up(sb, off);
+        if (lane >= off) {
+          sr += rr;
+          sb += bb;
+        }
+      }
+      wsr[tid] = sr;
+      wsb[tid] = sb;
+    }
+    __syncthreads();
+    if (tid < E) {
+      const int br = (w > 0) ? wsr[w - 1] : 0;
+      const int bb2 = (w > 0) ? wsb[w - 1] : 0;
+      rows[tid] = rv + br;
+      blk[tid] = bv + bb2;
+    }
+    __syncthreads();
+  }
+  // Inclusive -> exclusive, so `blk[e]` IS expert e's first block and
+  // `rows[e]` its first slot (the block table no longer needs a search).
+  for (int e = tid; e < E; e += NT) {
+    const int nb = (cnt[e] + BM - 1) / BM;
+    rows[e] -= cnt[e];
+    blk[e] -= nb;
+    offsets[e] = rows[e];
+    cur[e] = rows[e];
+  }
+  __syncthreads();
+  if (tid == 0)
+    *num_blocks_out = (E > 0) ? blk[E - 1] + (cnt[E - 1] + BM - 1) / BM : 0;
+  // Expert-parallel table fill: expert e owns blocks [blk[e], blk[e]+nb).
+  for (int e = tid; e < E; e += NT) {
+    const int nb = (cnt[e] + BM - 1) / BM;
+    const int base = blk[e];
+    for (int k = 0; k < nb; k++) {
+      const int b = base + k;
+      const int rem = cnt[e] - k * BM;
+      block_expert[b] = e;
+      block_row0[b] = rows[e] + k * BM;
+      block_nrows[b] = rem < BM ? rem : BM;
+    }
+  }
+  __syncthreads();
+  for (int i = tid; i < total; i += NT) {
+    const int e = ids[i];
+    const int pos = atomicAdd(&cur[e], 1);
+    sorted_token_ids[pos] = i;
+    inv_slot[i] = pos;
+  }
+}
+
+// -----------------------------------------------------------------------------
 // 3. act_quant: x [M, K] fp32 -> x_q [M, K] int8 + x_scale [M] fp32
 // (per-token symmetric). One wavefront per token.
-// -----------------------------------------------------------------------------
+//
+// WAVE 6 (opt-targets): VECTORIZED and register-resident. The wave-3/4 form
+// did K/64 = 32 DEPENDENT scalar loads (8 KB per row) in a `for (k = lane; k <
+// K; k += 64)` loop, then re-read the row for the quantize pass. At M=1 that
+// is ONE wavefront on ONE CU, so the whole cost is 64 serialised HBM
+// round-trips: the profile attributed 16.2 µs to this kernel at M=1, for 8 KB
+// of traffic. Now: 16 B float4 loads (8 per lane at K=2048), values kept in
+// registers for the quantize pass (no second read), and one packed 4-byte
+// store per float4. The fallback below keeps the generic scalar path for
+// K > 2048 (nv > MAXV*64), unchanged.
 __global__ void moe_act_quant_kernel(const float* __restrict__ x,
                                      int8_t* __restrict__ x_q,
                                      float* __restrict__ x_scale, int K) {
+  const int t = blockIdx.x;
+  const int lane = threadIdx.x; // blockDim.x == 64
+  const int nv = K >> 2;        // float4 elements per row
+  constexpr int MAXV = 8;       // 8 float4 = 32 floats per lane = K<=2048
+  const float4* row4 = reinterpret_cast<const float4*>(x + (size_t)t * K);
+  int* orow4 = reinterpret_cast<int*>(x_q + (size_t)t * K);
+  const bool in_regs = nv <= MAXV * 64;
+
+  float4 v[MAXV];
+  float m = 0.0f;
+  if (in_regs) {
+#pragma unroll
+    for (int j = 0; j < MAXV; j++) {
+      const int idx = lane + j * 64;
+      if (idx < nv) {
+        v[j] = row4[idx];
+        m = fmaxf(m, fmaxf(fmaxf(fabsf(v[j].x), fabsf(v[j].y)),
+                           fmaxf(fabsf(v[j].z), fabsf(v[j].w))));
+      }
+    }
+  } else {
+    const float* row = x + (size_t)t * K;
+    for (int k = lane; k < K; k += 64)
+      m = fmaxf(m, fabsf(row[k]));
+  }
+  // shared tree max (see moe_topk_kernel: no 32-bit shuffle masks on wave64)
+  __shared__ float redm[64];
+  redm[lane] = m;
+  __syncthreads();
+  for (int s = 32; s > 0; s >>= 1) {
+    if (lane < s)
+      redm[lane] = fmaxf(redm[lane], redm[lane + s]);
+    __syncthreads();
+  }
+  m = redm[0];
+
+  float s = m / 127.0f;
+  if (s == 0.0f)
+    s = 1.0f;
+
+  if (in_regs) {
+#pragma unroll
+    for (int j = 0; j < MAXV; j++) {
+      const int idx = lane + j * 64;
+      if (idx < nv) {
+        const uint32_t q0 = (uint32_t)(uint8_t)moe_q8(v[j].x, s);
+        const uint32_t q1 = (uint32_t)(uint8_t)moe_q8(v[j].y, s);
+        const uint32_t q2 = (uint32_t)(uint8_t)moe_q8(v[j].z, s);
+        const uint32_t q3 = (uint32_t)(uint8_t)moe_q8(v[j].w, s);
+        orow4[idx] = (int)(q0 | (q1 << 8) | (q2 << 16) | (q3 << 24));
+      }
+    }
+  } else {
+    const float* row = x + (size_t)t * K;
+    int8_t* orow = x_q + (size_t)t * K;
+    for (int k = lane; k < K; k += 64)
+      orow[k] = (int8_t)moe_q8(row[k], s);
+  }
+  if (lane == 0)
+    x_scale[t] = s;
+}
+
+// WAVE 6 A/B arm: the wave-3/4 scalar act_quant, kept verbatim so the
+// vectorization can be measured against it IN THE SAME SESSION
+// (-DMOE_ACTQ_V1=1 selects it at the launch site).
+__global__ void moe_act_quant_kernel_v1(const float* __restrict__ x,
+                                        int8_t* __restrict__ x_q,
+                                        float* __restrict__ x_scale, int K) {
   const int t = blockIdx.x;
   const int lane = threadIdx.x; // blockDim.x == 64
   const float* row = x + (size_t)t * K;
@@ -598,7 +959,6 @@ __global__ void moe_act_quant_kernel(const float* __restrict__ x,
   float m = 0.0f;
   for (int k = lane; k < K; k += 64)
     m = fmaxf(m, fabsf(row[k]));
-  // shared tree max (see moe_topk_kernel: no 32-bit shuffle masks on wave64)
   __shared__ float redm[64];
   redm[lane] = m;
   __syncthreads();
@@ -617,6 +977,168 @@ __global__ void moe_act_quant_kernel(const float* __restrict__ x,
   for (int k = lane; k < K; k += 64)
     orow[k] = (int8_t)moe_q8(row[k], s);
   if (lane == 0)
+    x_scale[t] = s;
+}
+
+// -----------------------------------------------------------------------------
+// 3b. prep, FUSED (WAVE 6b): the align workgroup and the per-token input
+//     quantizer in ONE launch. Block 0 runs the align, blocks 1..M the
+//     quantizer; the two are INDEPENDENT (align reads topk_ids, the quantizer
+//     reads x), so their latency chains OVERLAP instead of being serialized by
+//     a kernel boundary, and the layer pays one launch instead of two. At M=1
+//     the per-stage graphs measured 7.4 us (align) + 8.5 us (act_quant), most
+//     of it latency and launch overhead, for 8 KiB of real traffic.
+//
+//     blockDim is 256 when E <= 256, else 1024 (the align's E-wide scans need
+//     blockDim >= E). The quantizer is written for an arbitrary blockDim: each
+//     lane owns nv/blockDim float4s.
+// -----------------------------------------------------------------------------
+__global__ void moe_prep_kernel(const float* __restrict__ x,
+                                int8_t* __restrict__ x_q,
+                                float* __restrict__ x_scale, int K,
+                                const int32_t* __restrict__ topk_ids,
+                                int32_t* __restrict__ offsets,
+                                int32_t* __restrict__ sorted_token_ids,
+                                int32_t* __restrict__ inv_slot,
+                                int32_t* __restrict__ block_expert,
+                                int32_t* __restrict__ block_row0,
+                                int32_t* __restrict__ block_nrows,
+                                int* __restrict__ num_blocks_out, int E,
+                                int total, int BM) {
+  extern __shared__ int sm[];
+  const int tid = threadIdx.x;
+  const int NT = blockDim.x;
+
+  if (blockIdx.x == 0) {
+    // ---- align, verbatim from moe_align_fused_kernel (see its comment) ----
+    int* cnt = sm;          // [E]   row counts
+    int* cur = sm + E;      // [E]   scatter cursors
+    int* rows = sm + 2 * E; // [E]   inclusive row scan
+    int* blk = sm + 3 * E;  // [E]   inclusive block scan
+
+    for (int e = tid; e < E; e += NT)
+      cnt[e] = 0;
+    __syncthreads();
+    for (int i = tid; i < total; i += NT)
+      atomicAdd(&cnt[topk_ids[i]], 1);
+    __syncthreads();
+    for (int e = tid; e < E; e += NT) {
+      rows[e] = cnt[e];
+      blk[e] = (cnt[e] + BM - 1) / BM;
+    }
+    __syncthreads();
+    for (int s = 1; s < E; s <<= 1) {
+      int vr = 0, vb = 0;
+      if (tid < E && tid >= s) {
+        vr = rows[tid - s];
+        vb = blk[tid - s];
+      }
+      __syncthreads();
+      if (tid < E) {
+        rows[tid] += vr;
+        blk[tid] += vb;
+      }
+      __syncthreads();
+    }
+    for (int e = tid; e < E; e += NT) {
+      offsets[e] = rows[e] - cnt[e];
+      cur[e] = rows[e] - cnt[e];
+    }
+    const int nblocks = (E > 0) ? blk[E - 1] : 0;
+    if (tid == 0)
+      *num_blocks_out = nblocks;
+    __syncthreads();
+    for (int b = tid; b < nblocks; b += NT) {
+      int lo = 0, hi = E - 1;
+      while (lo < hi) {
+        int mid = (lo + hi + 1) >> 1;
+        int ex = blk[mid] - (cnt[mid] + BM - 1) / BM;
+        if (ex <= b)
+          lo = mid;
+        else
+          hi = mid - 1;
+      }
+      int e = lo;
+      int k = b - (blk[e] - (cnt[e] + BM - 1) / BM);
+      int row0 = (rows[e] - cnt[e]) + k * BM;
+      int rem = cnt[e] - k * BM;
+      block_expert[b] = e;
+      block_row0[b] = row0;
+      block_nrows[b] = rem < BM ? rem : BM;
+    }
+    __syncthreads();
+    for (int i = tid; i < total; i += NT) {
+      int e = topk_ids[i];
+      int pos = atomicAdd(&cur[e], 1);
+      sorted_token_ids[pos] = i;
+      inv_slot[i] = pos;
+    }
+    return;
+  }
+
+  // ---- input quantizer, for token t = blockIdx.x - 1 ----
+  const int t = blockIdx.x - 1;
+  const int nv = K >> 2; // float4 elements per row
+  constexpr int MAXV = 8;
+  const float4* row4 = reinterpret_cast<const float4*>(x + (size_t)t * K);
+  int* orow4 = reinterpret_cast<int*>(x_q + (size_t)t * K);
+  const int per_lane = (nv + NT - 1) / NT;
+  const bool in_regs = per_lane <= MAXV;
+  float4 v[MAXV];
+  float m = 0.0f;
+  if (in_regs) {
+#pragma unroll
+    for (int j = 0; j < MAXV; j++) {
+      const int idx = tid + j * NT;
+      if (j < per_lane && idx < nv) {
+        v[j] = row4[idx];
+        m = fmaxf(m, fmaxf(fmaxf(fabsf(v[j].x), fabsf(v[j].y)),
+                           fmaxf(fabsf(v[j].z), fabsf(v[j].w))));
+      }
+    }
+  } else {
+    const float* row = x + (size_t)t * K;
+    for (int k = tid; k < K; k += NT)
+      m = fmaxf(m, fabsf(row[k]));
+  }
+  float* red = reinterpret_cast<float*>(sm); // [NT] scratch
+  red[tid] = m;
+  __syncthreads();
+  // 4-way chunk reduction (4 threads, each over NT/4 lanes): 3 barriers
+  // instead of log2(NT) levels of a tree.
+  float* p4 = red + NT;
+  const int qchunk = (NT + 3) / 4;
+  if (tid < 4) {
+    float acc = 0.0f;
+    const int hi = (tid + 1) * qchunk < NT ? (tid + 1) * qchunk : NT;
+    for (int i = tid * qchunk; i < hi; i++)
+      acc = fmaxf(acc, red[i]);
+    p4[tid] = acc;
+  }
+  __syncthreads();
+  m = fmaxf(fmaxf(p4[0], p4[1]), fmaxf(p4[2], p4[3]));
+  float s = m / 127.0f;
+  if (s == 0.0f)
+    s = 1.0f;
+  if (in_regs) {
+#pragma unroll
+    for (int j = 0; j < MAXV; j++) {
+      const int idx = tid + j * NT;
+      if (j < per_lane && idx < nv) {
+        const uint32_t q0 = (uint32_t)(uint8_t)moe_q8(v[j].x, s);
+        const uint32_t q1 = (uint32_t)(uint8_t)moe_q8(v[j].y, s);
+        const uint32_t q2 = (uint32_t)(uint8_t)moe_q8(v[j].z, s);
+        const uint32_t q3 = (uint32_t)(uint8_t)moe_q8(v[j].w, s);
+        orow4[idx] = (int)(q0 | (q1 << 8) | (q2 << 16) | (q3 << 24));
+      }
+    }
+  } else {
+    const float* row = x + (size_t)t * K;
+    int8_t* orow = x_q + (size_t)t * K;
+    for (int k = tid; k < K; k += NT)
+      orow[k] = (int8_t)moe_q8(row[k], s);
+  }
+  if (tid == 0)
     x_scale[t] = s;
 }
 
@@ -707,6 +1229,154 @@ typedef int v4si __attribute__((ext_vector_type(4)));
 #ifndef MOE_DMA_STAGING
 #define MOE_DMA_STAGING 0
 #endif
+// WAVE 6 (opt-targets) plumbing switch: 1 = the fused single-workgroup align
+// kernel (decode band), 0 = the four-stage memset+hist+schedule+scatter path.
+// Default 1; -DMOE_PLUMB_FUSED=0 builds the A/B arm.
+#ifndef MOE_PLUMB_FUSED
+#define MOE_PLUMB_FUSED 1
+#endif
+// WAVE 6 (opt-targets) deep-prefetch depth for the MODE-0 K-loop: how many
+// K-tiles a block has in flight at once. PF=1 is the wave-3/4 double buffer
+// (one tile: issue -> compute -> store, so a block's memory system sees ONE
+// dependent request chain and the loop pays one full HBM latency per tile).
+// PF=2/3 deepen the LDS ring (NSLOT = PF+1) and keep PF tiles outstanding.
+// It applies to MODE==0 only (the decode band's B-tile strategy); MODE 1/2
+// (prefill) and the DMA staging variant keep PF=1.
+#ifndef MOE_PF
+#define MOE_PF 1
+#endif
+// WAVE 9 — the occupancy cap (TARGETS-PROGRESS.md §9). Measured: achieved
+// bandwidth tracks the bytes a CU keeps in flight (blocks/CU x tile bytes), and
+// every shipped geometry lands on the SAME ~16 KB because the VGPR budget caps
+// the resident blocks exactly as fast as a wider tile raises the per-block
+// bytes. The LDS budget alone would allow 32 KB (half of 64 KiB, i.e. exactly
+// the double buffer), and the demand-rate probe measures 830-875 GB/s at 32 KB
+// against 440-490 at 16 KB. So VGPR is the binding constraint and clang can be
+// told to hold a floor: __launch_bounds__'s second argument caps the VGPRs
+// (spilling what does not fit) to reach that many waves. 0 = no cap, which is
+// the wave-3..8 allocation unchanged.
+// Per-GEMM, because the two kernels sit at opposite ends: gate_up runs at 58
+// VGPRs, down at 102 (the per-32 flush buys NF=2 for 44 extra registers).
+#ifndef MOE_MINW_UP
+#define MOE_MINW_UP 0
+#endif
+#ifndef MOE_MINW_DOWN
+#define MOE_MINW_DOWN 0
+#endif
+// WAVE 6 A/B arm for the vectorized input quantizer: -DMOE_ACTQ_V1=1 runs the
+// wave-3/4 scalar kernel instead (identical math, 4x the dependent loads).
+#ifndef MOE_ACTQ_V1
+#define MOE_ACTQ_V1 0
+#endif
+// WAVE 6 ablation switches: TIMING ATTRIBUTION ONLY (the graph deltas give the
+// true per-stage cost, which the hipEvent stage table cannot — its windows
+// include the inter-kernel launch gaps). Every ablation produces WRONG output
+// and is only ever run with --quick --checksum off.
+// WAVE 6b: 1 = one fused prep launch (align + input quantizer); 0 = the two
+// separate launches (A/B arm).
+#ifndef MOE_PREP_FUSED
+#define MOE_PREP_FUSED 1
+#endif
+// WAVE 6: 1 = the A fragments are read DIRECTLY from global (x_q / y_q) instead
+// of being staged through LDS. Motivation: the A tile is 1/3 of the staged
+// bytes and it is tiny (x_q is 8 KiB at M=1, 256 KiB at M=128 — L1/L2 resident),
+// while the staging costs a ring slot, a register set and load latency on the
+// critical path of EVERY K-tile. A/B arm: 0 = wave-4/5/6 staging (default).
+#ifndef MOE_A_GLOBAL
+#define MOE_A_GLOBAL 0
+#endif
+// WAVE 10 — the two LDS savings that decide the resident blocks (§9.7). LDS is
+// what binds now that the staging address costs 5 fewer VGPRs: at BNV=128 the
+// ring is 2 x (A tile 1024 + B tile 4096) = 10240 B and the fused gemm1
+// epilogue staging is 16 x 128 x 4 = 8192 B, so the block needs 10380 B and
+// only 6 fit in the 64 KiB LDS (7 would need <= 9362, 8 would need <= 8192).
+// MOE_EPI_SUB=1 stages ONE 64-column quantization group at a time instead of
+// the whole tile (u.e.c[16][64] = 4096 B instead of [16][BNV]; the epilogue
+// already loops over the groups, so the passes are unchanged) and
+// MOE_A_GLOBAL=1 additionally drops the A tile from LDS entirely (its 2 KiB
+// per block) — the two together put BNV=128 at 8592 B = 7 resident blocks and
+// 28 KiB in flight against today's 6 and 24 KiB.
+#ifndef MOE_EPI_SUB
+#define MOE_EPI_SUB 1 // measured: -0.9 % at M=128, -3.0/-3.6 % at M=64/32
+#endif
+// WAVE 11 — the B tile's row padding (MODE 0 only). The packed tile's row is
+// BK/2 = 32 B = exactly 8 LDS banks, so the 16 rows a wavefront reads for one
+// MFMA fragment map onto only FOUR bank groups and every fragment read is a
+// 4-way conflict. Nine dwords (36 B) makes the row stride coprime-ish with the
+// 32-bank period, so the same read touches 16 distinct banks.
+// Cost: BNV*4 extra bytes per ring slot. At BNV=64 that is 256 B/slot and the
+// block stays at the 8-block thread ceiling; at BNV=128 it is 1 KiB/slot and
+// the block drops from 6 to 5 resident, which is why the arms are measured at
+// both widths rather than assumed.
+#ifndef MOE_BPAD
+#define MOE_BPAD 4 // measured: -4.2 % on gemm1 at M=128, -5.0 % on the layer at
+                   // M=8; the down GEMM at BNV=128 opts OUT (see BPAD below)
+#endif
+// WAVE 12 — the K-LOOP component ablations. Same contract as the epilogue
+// ones: TIMING ATTRIBUTION ONLY, wrong output by design, run with
+// --quick --checksum off. The liveness proof is a --checksum on cell of the
+// SAME arm (the harness's CPU reference): it must FAIL. The --quick gate at
+// M=128 is NOT that proof — it tests schedule + determinism + checksum
+// stability, and a deterministic mutant (a decode, a flush, an epilogue
+// removed) passes it, which is exactly why the live cells are M=8.
+//   0 = off
+//   1 = NO global read at all (pf_load returns a constant; the K-loop keeps
+//       its barriers, its LDS stores and its MFMAs). The marginal cost of the
+//       memory side, measured.
+//   2 = global reads for the FIRST HALF of the K range only. The second half
+//       issues no fetch at all (a constant stands in), so BOTH the requests
+//       and the bytes halve while the loop, its barriers and its compute are
+//       untouched. Separates bandwidth-bound (time falls with the bytes) from
+//       latency-bound (time barely moves: fewer bytes do not shorten a wait
+//       that every tile still pays).
+//   3 = no A loads (the B tile is kept). The A tile is 1/5 of the staged bytes
+//       at BK=64/BNV=128; this is the ceiling on §11.8's third hypothesis.
+#ifndef MOE_ABL_GLB
+#define MOE_ABL_GLB 0
+#endif
+//   1 = the MFMA is replaced by an integer op that keeps BOTH fragment reads
+//       live (so the LDS traffic and the register pressure stay the
+//       measurement). The matrix-pipe issue cost, measured.
+#ifndef MOE_ABL_MFMA
+#define MOE_ABL_MFMA 0
+#endif
+//   1 each: no A LDS read (MOE_ABL_ARD), no B LDS read + no decode
+//       (MOE_ABL_BRD), no phase-C LDS store (MOE_ABL_LDSW, the staged
+//       registers are folded into a sink so the global loads cannot be
+//       optimised away — a dead mutation measures nothing).
+//       MOE_ABL_BRD also drops the moe_dq4 decode, so its delta is the B
+//       fragment read AND the decode together; the two were never split (the
+//       campaign's own decode-only floor is SE-SIGNEXT-REPORT.md §2.1).
+#ifndef MOE_ABL_ARD
+#define MOE_ABL_ARD 0
+#endif
+#ifndef MOE_ABL_BRD
+#define MOE_ABL_BRD 0
+#endif
+#ifndef MOE_ABL_LDSW
+#define MOE_ABL_LDSW 0
+#endif
+//   1 each: no per-K-tile __syncthreads in the K-loop (MOE_ABL_NOBAR — the race
+//       is the POINT: it is the only way to price H1's barrier in the real
+//       kernel), and no fp32 accumulator flush (MOE_ABL_FLUSH).
+#ifndef MOE_ABL_NOBAR
+#define MOE_ABL_NOBAR 0
+#endif
+#ifndef MOE_ABL_FLUSH
+#define MOE_ABL_FLUSH 0
+#endif
+#ifndef MOE_ABL_EPI1
+#define MOE_ABL_EPI1 0
+#endif
+#ifndef MOE_ABL_EPI2
+#define MOE_ABL_EPI2 0
+#endif
+#ifndef MOE_ABL_ACTQ
+#define MOE_ABL_ACTQ 0
+#endif
+#ifndef MOE_ABL_ALIGN
+#define MOE_ABL_ALIGN 0
+#endif
 #ifndef MOE_DMA_P
 #define MOE_DMA_P 1
 #endif
@@ -773,11 +1443,36 @@ typedef int v4si __attribute__((ext_vector_type(4)));
 // found no OOB; evidence in DMA-PROBE-REPORT.md §5C). M=1..64 pass every
 // gate with checksums MATCH. The flag is kept as a MEASURED, DOCUMENTED
 // OPTION; production is and stays the wave-4 VGPR-staging default.
-template <int BM, int EPI, int WAVES, int BK = 64, int MODE = 0>
-__global__ void moe_gemm_w4a8_kernel(
+// PFV (WAVE 6): the deep-prefetch depth is PER INSTANTIATION. The decode band
+// at total <= 64 slots (M <= 8) has so few blocks that the only way to cover
+// HBM latency is a deeper ring (measured: PF=6 beats PF=3 by 8% at M=1), while
+// from M=32 the same ring costs resident blocks (measured: PF=6 is 15% WORSE at
+// M=32). The host picks PFV from the slot count (pick_pf).
+// WAVE 12: one fragment's matrix op, in either its real or its ablated form
+// (MOE_ABL_MFMA). Both forms consume afrag and bfrag, so the LDS reads and the
+// flush that follows are identical. The ablated form is NOT free: it spends an
+// xor and four 32-bit adds (~5 VALU where one V_MFMA was), so when it measures
+// the same wall time the matrix pipe was idle rather than paying for itself —
+// the arm is conservative in that direction and must not be read as "the MFMA
+// costs nothing, measured with everything else equal".
+static __device__ __forceinline__ v4si moe_frag_acc(v4si acc, int afrag,
+                                                    int bfrag) {
+#if MOE_ABL_MFMA
+  const int m = afrag ^ bfrag;
+  return v4si{acc.x + m, acc.y + m, acc.z + m, acc.w + m};
+#else
+  return __builtin_amdgcn_mfma_i32_16x16x16i8(afrag, bfrag, acc, 0, 0, 0);
+#endif
+}
+
+template <int BM, int EPI, int WAVES, int BK = 64, int MODE = 0,
+          int PFV = MOE_PF, int BNV = BLOCK_N, int MINW = 0>
+__global__ void __launch_bounds__(WAVES * 64, MINW > 0 ? MINW : 1)
+    moe_gemm_w4a8_kernel(
     const int8_t* __restrict__ A, const float* __restrict__ A_scale,
     int a_scale_stride,
     const uint8_t* __restrict__ W, const float* __restrict__ W_scale,
+    int wlayout, int wpad,
     const int32_t* __restrict__ sorted_token_ids,
     const int32_t* __restrict__ block_expert,
     const int32_t* __restrict__ block_row0,
@@ -789,12 +1484,19 @@ __global__ void moe_gemm_w4a8_kernel(
     const int32_t* __restrict__ inv_slot) {
   constexpr int NW_M = BM / 16;          // row-waves (MFMA M=16 atom)
   constexpr int NW_N = WAVES / NW_M;     // col-waves
-  constexpr int NF = BLOCK_N / (16 * NW_N); // column fragments per wave
+  constexpr int NF = BNV / (16 * NW_N); // column fragments per wave
   constexpr int NT = WAVES * 64;         // threads per workgroup
   constexpr int NKK = BK / 16;           // K16 steps per tile
   constexpr int NSUB = BK / 32;          // per-32 subgroups per tile (EPI 2/3)
-  static_assert(WAVES % NW_M == 0 && NF >= 1 && 16 * NW_N * NF == BLOCK_N,
+  // WAVE 7: NG = 32-j quantization groups per tile. BNV=64 is the wave-3..6
+  // tile (one group, the campaign's whole history); 128/256 keep the SAME
+  // per-group 32-j format and simply carry 2/4 groups in one tile, which is
+  // what makes the wide tile a kernel-only change (no checkpoint reformat).
+  constexpr int NG = BNV / 64;
+  static_assert(WAVES % NW_M == 0 && NF >= 1 && 16 * NW_N * NF == BNV,
                 "invalid (BM, WAVES) retile");
+  static_assert(BNV % 64 == 0 && NG >= 1,
+                "BNV must be a positive multiple of the 64-col quant group");
   static_assert((BK == 64 || BK == 128) && GROUP_K % BK == 0 &&
                 (MODE == 0 || MODE == 1 || MODE == 2),
                 "invalid (BK, MODE)");
@@ -815,14 +1517,47 @@ __global__ void moe_gemm_w4a8_kernel(
   //    at the final iterations, where zero newer tiles exist and the
   //    tolerance would not force the consuming tile);
   //  * per-wave waits BEFORE the shared barrier — barriers do not track DMA.
-  constexpr bool USE_DMA =
-      (MOE_DMA_STAGING != 0) && (BM == 16) && (MODE == 0) && (NF == 1);
+  constexpr bool A_GLOBAL = (MOE_A_GLOBAL != 0) && (MOE_DMA_STAGING == 0);
+  // WAVE 7: BNV == 64 is load-bearing here. The DMA chunk map below is sized
+  // for the 64-col tile (N_BCHUNK = BNV*BK/2/256 chunks, split N_CHUNK/WAVES
+  // per wave); the wide tile with NF=1 (BM=16, WAVES=8, BNV=128) satisfies the
+  // old `NF == 1` predicate and then breaks the chunk/wave assert and would
+  // truncate the issue loop. NF was a proxy for "the 64-col decode tile" —
+  // say the thing itself (reviewer finding, 2026-12-10).
+  constexpr bool USE_DMA = (MOE_DMA_STAGING != 0) && (BM == 16) &&
+                           (MODE == 0) && (NF == 1) && (BNV == BLOCK_N);
   constexpr int DP = USE_DMA ? MOE_DMA_P : 1;    // prefetch distance (P)
-  constexpr int NSLOT = USE_DMA ? (DP + 1) : 2;  // tile/sSc ring depth
+  // WAVE 6: PF tiles in flight -> PF+1 ring slots. PF is forced to 1 wherever
+  // the prefetch would fight another mechanism (MODE 1's single-buffered
+  // decoded tile; the DMA ring's own DP).
+  // LDS budget per ring slot: the A tile, the B tile (packed or decoded) and
+  // the per-32 scale slice. PF is CLAMPED to what fits in 64 KiB so a large
+  // -DMOE_PF cannot turn into a compile-time LDS-overflow error on the fat
+  // prefill instantiations (<64,*,8,128> needs 12 KiB/slot).
+  // Per GEMM and per tile width: the padding costs a resident block at BNV=128
+  // (11404 B > 65536/6 = 10922) and nothing at BNV=64 (6796 B, still 8 blocks).
+  // gate_up takes it either way (-4.2 % on the stage at BNV=128), the down
+  // GEMM at BNV=128 does not (+3.6 % measured: its 8 KiB regions lose more from
+  // the 6th block than the conflict-free read buys).
+  constexpr bool EPI_IS_DOWN = (EPI == 2 || EPI == 3);
+  constexpr int BPAD =
+      (MOE_BPAD != 0 && !(EPI_IS_DOWN && BNV >= 128)) ? (MOE_BPAD & ~3) : 0;
+  constexpr int BCOLS_C =
+      (MODE == 0) ? (BK / 2 + BPAD) : (BK + 4); // 4-B multiples only
+  constexpr int LDS_SLOT = BM * BK + BNV * BCOLS_C + (BK / 32) * BM * 4;
+  constexpr int PF_MAX_LDS = 65536 / LDS_SLOT - 1;
+  constexpr int PF_WANT = (USE_DMA || MODE != 0 || EPI == 2 || EPI == 3)
+                              ? 1
+                              : (PFV < 1 ? 1 : PFV);
+  constexpr int PF_CAP = 4;
+  constexpr int PF = (PF_WANT < (PF_MAX_LDS < PF_CAP ? PF_MAX_LDS : PF_CAP))
+                         ? PF_WANT
+                         : (PF_MAX_LDS < PF_CAP ? PF_MAX_LDS : PF_CAP);
+  constexpr int NSLOT = USE_DMA ? (DP + 1) : (PF + 1); // tile/sSc ring depth
   constexpr int A_RPC = 256 / BK;                // A rows per 256B chunk (4)
   constexpr int B_RPC = 256 / (BK / 2);          // B rows per chunk (8)
   constexpr int N_ACHUNK = BM * BK / 256;        // A chunks per tile (4)
-  constexpr int N_BCHUNK = BLOCK_N * (BK / 2) / 256; // B chunks (8)
+  constexpr int N_BCHUNK = BNV * (BK / 2) / 256; // B chunks (8)
   constexpr int N_CHUNK = N_ACHUNK + N_BCHUNK;   // 12
   constexpr int DMA_L = N_CHUNK / WAVES;         // DMA calls per wave (3)
   static_assert(N_CHUNK % WAVES == 0 || !USE_DMA, "chunk/wave split");
@@ -840,21 +1575,61 @@ __global__ void moe_gemm_w4a8_kernel(
   // row stride puts the 16 rows x 4 dword-columns of a wave on distinct
   // banks up to the 2-way floor any 64-distinct-dword read pays). MODE 1 is
   // single-buffered (LDS-neutral vs wave 3), MODE 2 double-buffered.
+  // WAVE 10: with MOE_A_GLOBAL the A tile never touches LDS (each thread reads
+  // its own fragment from global), so its ring must not be RESERVED either —
+  // the wave-6 flag used to save registers and no LDS, which is the whole
+  // point of the budget. A_LDS_BYTES is 0 in that case and the member shrinks
+  // to one aligned placeholder byte.
+  constexpr bool A_LDS = !A_GLOBAL;
+  constexpr int A_LDS_BYTES = A_LDS ? (NSLOT * BM * BK) : 1;
+  // WAVE 10: EPI1's staging depth. 1 = one 64-column group (4096 B at most),
+  // 0 = the whole tile (16 x BNV floats, the wave-3..9 form).
+  constexpr int EPI_C_COLS = (MOE_EPI_SUB != 0) ? 64 : BNV;
   constexpr int NBB = (MODE == 1) ? 1 : NSLOT;         // B-tile buffers
-  constexpr int BCOLS = (MODE == 0) ? (BK / 2) : (BK + 4); // row bytes
+  // WAVE 11: ONE definition. The array's row width and the width the LDS
+  // budget/PF clamp are computed from must be the same number — they had
+  // drifted into two constants, so a build that padded the row width changed
+  // the budget and not the tile (found by measuring a padding arm that
+  // reported an unchanged static LDS).
+  constexpr int BCOLS = BCOLS_C; // row bytes
   __shared__ union {
     struct {
-      int8_t a[NSLOT][BM][BK];       // BM*BK B per slot (NSLOT=2 without DMA)
-      unsigned char b[NBB][BLOCK_N][BCOLS]; // packed int4 (MODE 0) or
-                                            // decoded int8 (MODE 1/2)
+      // A_LDS_BYTES is NSLOT*BM*BK normally and 1 under MOE_A_GLOBAL; the
+      // alignas keeps the B tile 8-byte aligned either way (its rows are
+      // dword-read, and a 1-byte A placeholder must not shift them).
+      alignas(8) int8_t a[A_LDS_BYTES]; // NSLOT x (BM x BK) int8 A tiles
+      unsigned char b[NBB][BNV][BCOLS]; // packed int4 (MODE 0) or
+                                        // decoded int8 (MODE 1/2)
     } t;
     struct {
-      float c[16][BLOCK_N];      // one 16-row chunk x the whole 64-col tile
+      float c[16][EPI_C_COLS];   // one 16-row chunk x one 64-col group (or the
+                                 // whole wide tile under MOE_EPI_SUB=0)
       float redq[256];           // segmented-max reduction scratch
       float sm[32];              // per-row partial max per half (2 x 16)
-      float ssc[16];             // combined per-row scale
+      float ssc[NG][16];         // per-(group, row) scale: one per 32-j group
     } e;
   } u;
+  // WAVE 10: the A ring is a flat byte array now (its length depends on
+  // A_LDS), so index it through one accessor instead of the old [slot][row][k]
+  // triple. Offsets are identical to the previous layout: a[slot][r][k] sits
+  // at slot*BM*BK + r*BK + k.
+  auto atile = [&](int slot) -> int8_t (*)[BK] {
+    return reinterpret_cast<int8_t (*)[BK]>(u.t.a + (size_t)slot * BM * BK);
+  };
+  // The epilogue staging ALIASES the dead tile buffers, so the union is only
+  // free while the tile member is the larger one. The margin narrows as NG
+  // grows (BM=16, BK=64, BNV=256, PF=1: 18432 B of tile vs 17792 B of
+  // epilogue) — make the invariant explicit instead of incidental.
+  // WAVE 10: the union is the block's LDS cost, so the alias still has to be
+  // either exact or deliberately small. MOE_EPI_SUB/A_GLOBAL shrink the TILE
+  // ring on purpose, and for the narrowest instantiations (BNV=64 with the A
+  // tile gone, the decode-once single buffer) the epilogue then becomes the
+  // larger member — allowed, but bounded, so a future change cannot quietly
+  // inflate LDS past what the occupancy was picked for.
+  static_assert(sizeof(u.e) <= sizeof(u.t) ||
+                    ((MOE_EPI_SUB != 0 || A_GLOBAL) &&
+                     sizeof(u.e) <= sizeof(u.t) + 2048),
+                "epilogue staging must fit inside the dead tile buffers");
   // Per-32 activation scales for EPI 2/3: [buffer parity][subgroup within
   // the tile][row] — staged by the pipelined loader together with the
   // tiles (tail rows staged ZERO: their accumulators are zero anyway). This
@@ -868,7 +1643,7 @@ __global__ void moe_gemm_w4a8_kernel(
   const int b = blockIdx.x;
   if (b >= *num_blocks)
     return; // surplus grid block (worst-case bound): exit
-  const int n0 = blockIdx.y * BLOCK_N;
+  const int n0 = blockIdx.y * BNV;
   const int tid = threadIdx.x;
   const int lane = tid & 63;
   const int w = tid >> 6;      // wave index
@@ -917,15 +1692,34 @@ __global__ void moe_gemm_w4a8_kernel(
   const int a_row_stride = K / 4; // K is a multiple of 64
   const int T = K / BK;           // K-tiles
 
+  // WAVE 8: the ONE addressing change of the V2 layout. Every B load in this
+  // kernel goes through w_off(), which encodes (e, n, byte-in-row) — so the
+  // staging code below is layout-blind, and the fragment assembly (which
+  // reads LDS, not global) is untouched by construction. wlayout is a
+  // kernel argument (not a template parameter) so one binary carries BOTH
+  // layouts: the A/B compares the same instruction stream and only the
+  // address arithmetic differs.
+  auto wb = [&](int n, int kb) -> const uint8_t* {
+    return W + w_off(wlayout, sExpert, n, kb, N, K, wpad);
+  };
+
   // ---- WAVE 5 DMA staging helpers (compiled only under USE_DMA) -----------
+// (the occupancy reporter lives host-side, see report_occupancy below)
   // dma_issue(tile, slot): stage global tile `tile` into ring slot `slot`
   // through per-wave 256 B chunks. Wave w owns chunks [w*DMA_L, (w+1)*DMA_L);
   // chunk c < N_ACHUNK is A rows [c*A_RPC, +A_RPC) with BK/4 lanes per row;
   // otherwise it is B chunk (c - N_ACHUNK) with BK/8 lanes per row. Each
   // DMA call moves 4 B per lane from a PER-LANE global source into a
   // wavefront-uniform LDS base (the hardware adds 4*lane_id); the lane→(row,
-  // byte) mapping is exactly the tile's row-major layout (4*lane == the
-  // required byte offset — proven host-side by tools/test_indexing.cpp).
+  // byte) mapping is exactly the LDS tile's row-major layout (4*lane == the
+  // required LDS byte offset — wave-5 host proof for the V1 grid).
+  // WAVE 8: the B source goes through wb(n, kb) like every other B load, so
+  // it is layout-correct by construction — the raw `+ (ktile>>1) +
+  // 4*(lane%BLPR)` it used to add is a V1-only expression (under V2 the same
+  // arithmetic walks inside block kt=0 and stages the NEXT row's bytes; that
+  // was a caught defect, not a suspicion). This path is still DO-NOT-ENABLE
+  // on the unresolved M=512 fault — the fix repairs its addressing, it does
+  // not re-qualify it.
   // Tail rows (r >= nrows) point at row0 as a SAFE junk source and are
   // zeroed by dma_zero_tail after landing, preserving the "tail rows
   // contribute 0" checksum invariant. NO completion wait here: the caller
@@ -949,14 +1743,14 @@ __global__ void moe_gemm_w4a8_kernel(
         __builtin_amdgcn_global_load_lds(
             (void*)(A32 + (size_t)row_g * a_row_stride + (ktile >> 2) +
                     lane % ALPR),
-            (void*)((char*)&u.t.a[slot][0][0] + 256 * c), 4, 0, 0);
+            (void*)((char*)atile(slot) + 256 * c), 4, 0, 0);
       } else {
         const int cb = c - N_ACHUNK;
         const int n = cb * B_RPC + lane / BLPR;
         const uint8_t* wr_ptr =
-            W + ((size_t)sExpert * N + n0 + n) * (K / 2);
+            wb(n0 + n, (ktile >> 1) + 4 * (lane % BLPR));
         __builtin_amdgcn_global_load_lds(
-            (void*)(wr_ptr + (ktile >> 1) + 4 * (lane % BLPR)),
+            (void*)(wr_ptr),
             (void*)((char*)&u.t.b[slot][0][0] + 256 * cb), 4, 0, 0);
       }
     }
@@ -972,7 +1766,7 @@ __global__ void moe_gemm_w4a8_kernel(
         if ((r / A_RPC) / DMA_L == w) {
 #pragma unroll
           for (int d = lane; d < BK / 4; d += 64)
-            reinterpret_cast<int*>(&u.t.a[slot][r][0])[d] = 0;
+            reinterpret_cast<int*>(atile(slot)[r])[d] = 0;
         }
       }
     }
@@ -981,8 +1775,68 @@ __global__ void moe_gemm_w4a8_kernel(
   // Phase A -> phase C register footprint per thread (tiny: the ragged
   // gather and the packed-B loads spread over NT threads).
   constexpr int NA = (BM * (BK / 4) + NT - 1) / NT;     // A dwords
-  constexpr int NB = (BLOCK_N * (BK / 8) + NT - 1) / NT; // B dwords (packed)
+  constexpr int NB = (BNV * (BK / 8) + NT - 1) / NT; // B dwords (packed)
   constexpr int NSC = (NSUB * BM + NT - 1) / NT;         // scale floats
+  // ---- WAVE 9: hoisted staging addresses --------------------------------
+  // The B (and A) staging address is AFFINE IN THE TILE INDEX under both
+  // layouts:
+  //   V1  kb advances by BK/2 bytes inside one contiguous row;
+  //   V2  a tile IS one (e, rb, kt) block, so kb advances by exactly
+  //       RB*(BK/2) bytes ((BK/2)/KBB blocks of RB*KBB bytes).
+  // So w_off(L, e, n, tile*(BK/2) + cb) == w_off(L, e, n, cb) + tile*STRIDE for
+  // every element a thread stages. Hoisting the per-element offset out of the
+  // K-loop drops a division, a modulo and the runtime layout branch from every
+  // staged dword of every tile — the wave-9 register budget that decides the
+  // resident blocks. tools/test_indexing.cpp §6(e) proves the identity over
+  // every launchable geometry before this build is used, and the §6(b) bit-
+  // identical-staging gate still applies unchanged.
+  // V1 walks inside one contiguous row; V2/V3 step one (e, rb, kt) block per
+  // K-tile; V4 steps one (e, kt) slice, i.e. N*KBB bytes (nrb row-blocks).
+  const size_t wtile_stride =
+      (wlayout == 0) ? (size_t)(BK / 2)
+                     : (wlayout == 3)
+                           ? (size_t)N * (size_t)(W_V2_KB / 2)
+                           : (size_t)((wlayout == 2) ? W_V3_RB : W_V2_RB) *
+                                 (BK / 2);  // V2, V3 and V5 (pad is off-tile)
+  // WAVE 10: the staging addresses are 32-BIT OFFSETS from one 64-bit base
+  // per block, not 64-bit pointers. On gfx90a a pointer is two VGPRs, so a
+  // block that stages NB B-dwords and NA A-dwords spent 2*(NB+NA) registers
+  // on addresses alone — and the staged-element count is exactly what decides
+  // the resident blocks (§9.7). The offset fits an int32 by construction: a
+  // block covers ONE expert (its B region is <= 512 KiB at the serving
+  // shapes) and A is [M, K/4] dwords (<= 64 Ki dwords at M=128). The base is
+  // computed once, before the loop, and the tile stride is added to the
+  // offset. Nothing else about the addressing changes.
+  const uint8_t* wblk = W + w_off(wlayout, sExpert, n0, 0, N, K, wpad);
+  const int wtile_dw = (int)wtile_stride;
+  int32_t wboff[NB];
+#pragma unroll
+  for (int x = 0; x < NB; x++) {
+    const int j = tid + x * NT;
+    wboff[x] = 0;  // a guarded-off element keeps a valid offset, never read
+    if (j < BNV * (BK / 8)) {
+      const int n = j / (BK / 8);
+      const int cb = (j % (BK / 8)) * 4;
+      wboff[x] = (int32_t)(wb(n0 + n, cb) - wblk);
+    }
+  }
+  // Same for A, which is row-major in both layouts: the row offset (including
+  // the ragged gather) is a per-block constant, the tile only adds kn/4 dwords.
+  int32_t aboff[NA];
+#pragma unroll
+  for (int x = 0; x < NA; x++) {
+    const int j = tid + x * NT;
+    aboff[x] = 0;
+    if (j < BM * (BK / 4)) {
+      const int r = j / (BK / 4);
+      const int ci = j % (BK / 4);
+      if (r < nrows)
+        aboff[x] = (int32_t)((a_is_slot ? (row0 + r) : (sSorted[r] / topk_div)) *
+                                 a_row_stride +
+                             ci);
+    }
+  }
+
 
   v4si accg[NF];
 #pragma unroll
@@ -1024,24 +1878,25 @@ __global__ void moe_gemm_w4a8_kernel(
     }
   } else {
   {
-    for (int j = tid; j < BM * (BK / 4); j += NT) {
-      int r = j / (BK / 4);
-      int ci = j % (BK / 4);
-      int val = 0;
-      if (r < nrows) {
-        if (a_is_slot) {
-          val = A32[(size_t)(row0 + r) * a_row_stride + ci];
-        } else {
-          val = A32[(size_t)(sSorted[r] / topk_div) * a_row_stride + ci];
-        }
-      } // tail rows stay zero
-      reinterpret_cast<int*>(&u.t.a[0][r][0])[ci] = val;
+    if constexpr (!A_GLOBAL) {
+      for (int j = tid; j < BM * (BK / 4); j += NT) {
+        int r = j / (BK / 4);
+        int ci = j % (BK / 4);
+        int val = 0;
+        if (r < nrows) {
+          if (a_is_slot) {
+            val = A32[(size_t)(row0 + r) * a_row_stride + ci];
+          } else {
+            val = A32[(size_t)(sSorted[r] / topk_div) * a_row_stride + ci];
+          }
+        } // tail rows stay zero
+        reinterpret_cast<int*>(atile(0)[r])[ci] = val;
+      }
     }
-    for (int j = tid; j < BLOCK_N * (BK / 8); j += NT) {
+    for (int j = tid; j < BNV * (BK / 8); j += NT) {
       int n = j / (BK / 8);
       int cb = (j % (BK / 8)) * 4; // byte offset within the packed row
-      const uint8_t* wr_ptr = W + ((size_t)sExpert * N + n0 + n) * (K / 2);
-      int p = *reinterpret_cast<const int*>(wr_ptr + cb);
+      int p = *reinterpret_cast<const int*>(wb(n0 + n, cb));
       if constexpr (MODE == 0) {
         reinterpret_cast<int*>(&u.t.b[0][n][0])[cb >> 2] = p;
       } else {
@@ -1070,13 +1925,188 @@ __global__ void moe_gemm_w4a8_kernel(
   }
   __syncthreads();
 
-  int va[NA], vb[NB];
-  float vs[NSC];
+  // ---- WAVE 6: deep-prefetch staging (PF tiles in flight) ----------------
+  // A register set is ISSUED at iteration t (tile t+PF) and STORED into its
+  // LDS ring slot at iteration t+1; the ring (NSLOT = PF+1) holds the tile
+  // until it is consumed, so PF tiles are outstanding at every moment. With
+  // PF=1 this degenerates EXACTLY to the wave-3/4 double buffer (issue t+1,
+  // compute t, store t+1). The two register sets are selected by tile
+  // parity, which only becomes static under the x2 unroll below — hence
+  // unroll_count(2) whenever PF>1, unroll_count(1) otherwise (the wave-4
+  // lever-6 artifact note still applies to the PF=1 builds).
+  // WAVE 6 (corrected): the number of register sets is PF, NOT 2. A set is
+  // issued at iteration t for tile t+PF and stored at iteration t+PF-1, so
+  // PF-1 sets are live at once and the store set is (t+1) mod PF. With two
+  // sets that derivation only holds for PF=2 — PF=3 was measured WRONG
+  // (it stored the wrong tile: the checksum gate caught it, 64333 vs 57829).
+  constexpr bool DEEP_PF = (PF > 1);
+  constexpr int NRS = (PF > 1) ? PF : 1;
+  int vaS[NRS][NA], vbS[NRS][NB];
+  float vsS[NRS][NSC];
+  // WAVE 12: the sink that keeps a store-free arm's global loads alive. It
+  // exists in every build (the switch's body must parse when the arm is off)
+  // and is dead code in the shipped one.
+  int abl_sink = 0;
+  if constexpr (!MOE_ABL_LDSW)
+    (void)abl_sink;
   if constexpr (EPI != 2 && EPI != 3)
-    (void)vs; // staged-scales registers exist for EPI 2/3 only
+    (void)vsS; // staged-scales registers exist for EPI 2/3 only
   if constexpr (USE_DMA) {
-    (void)va;
-    (void)vb; // tiles arrive by DMA; the staging registers are dead
+    (void)vaS;
+    (void)vbS; // tiles arrive by DMA; the staging registers are dead
+  }
+  // pf_load(tile, set): phase A — issue tile `tile`'s global loads into set.
+  // WAVE 12: MOE_ABL_GLB replaces the fetches (see the switch's comment); the
+  // register assignment is kept in every arm so the ring's lifetime, the LDS
+  // store and the barrier stay identical.
+  auto pf_load = [&](int tile, int set) {
+    const int kn = tile * BK;
+    if constexpr (A_GLOBAL) {
+      (void)vaS;
+    } else
+#pragma unroll
+    for (int x = 0; x < NA; x++) {
+      const int j = tid + x * NT;
+      if (j < BM * (BK / 4)) {
+        const int r = j / (BK / 4);
+        // aboff[] already points at this thread's (row, dword-in-row); tail
+        // rows stage zero and never touch global.
+        if constexpr (MOE_ABL_GLB == 1 || MOE_ABL_GLB == 3)
+          vaS[set][x] = (int)(tid + x + set);
+        else
+          vaS[set][x] = (r < nrows) ? A32[aboff[x] + (kn >> 2)] : 0;
+      }
+    }
+    // GLB=2 halves the BYTES, not the request count: the second half of the K
+    // range issues no fetch at all (a constant stands in), so the loop still
+    // walks every tile and every barrier while the DRAM traffic halves.
+#pragma unroll
+    for (int x = 0; x < NB; x++) {
+      const int j = tid + x * NT;
+      if (j < BNV * (BK / 8)) {
+        if constexpr (MOE_ABL_GLB == 1) {
+          vbS[set][x] = (int)(tid * 3 + x + set);
+        } else if constexpr (MOE_ABL_GLB == 2) {
+          if (tile * 2 < K / BK)
+            vbS[set][x] = *reinterpret_cast<const int*>(
+                wblk + (wboff[x] + tile * wtile_dw));
+          else
+            vbS[set][x] = (int)(tid * 3 + x + set);
+        } else {
+          vbS[set][x] = *reinterpret_cast<const int*>(
+              wblk + (wboff[x] + tile * wtile_dw));
+        }
+      }
+    }
+    if constexpr (EPI == 2 || EPI == 3) {
+#pragma unroll
+      for (int x = 0; x < NSC; x++) {
+        int j = tid + x * NT;
+        if (j < NSUB * BM) {
+          int r = j / NSUB;
+          int s = j % NSUB;
+          int sgx = tile * NSUB + s;
+          float val = 0.0f;
+          if (r < nrows && sgx < a_scale_stride)
+            val = A_scale[(size_t)(row0 + r) * a_scale_stride + sgx];
+          vsS[set][x] = val;
+        }
+      }
+    }
+  };
+  // pf_store(set, aslot, bslot): phase C — write set's registers into the
+  // ring slots `aslot` (A tile + per-32 scales) and `bslot` (B tile).
+  auto pf_store = [&](int set, int aslot, int bslot) {
+    if constexpr (MOE_ABL_LDSW) {
+      // WAVE 12 ablation: no LDS store at all. The staged dwords are XORed
+      // into a sink that is only stored under a runtime-false condition, so
+      // the loads stay live and the arm measures the store + the write side
+      // of the barrier rather than "nothing at all".
+      (void)aslot;
+      (void)bslot;
+#pragma unroll
+      for (int x = 0; x < NA; x++) {
+        int j = tid + x * NT;
+        if (j < BM * (BK / 4)) abl_sink ^= vaS[set][x];
+      }
+#pragma unroll
+      for (int x = 0; x < NB; x++) {
+        int j = tid + x * NT;
+        if (j < BNV * (BK / 8)) abl_sink ^= vbS[set][x];
+      }
+      return;
+    }
+    if constexpr (A_GLOBAL) {
+      (void)vaS;
+    } else
+    // (A_LDS is exactly !A_GLOBAL: the else arm IS the LDS-staged arm)
+#pragma unroll
+    for (int x = 0; x < NA; x++) {
+      int j = tid + x * NT;
+      if (j < BM * (BK / 4)) {
+        int r = j / (BK / 4);
+        int ci = j % (BK / 4);
+        reinterpret_cast<int*>(atile(aslot)[r])[ci] = vaS[set][x];
+      }
+    }
+#pragma unroll
+    for (int x = 0; x < NB; x++) {
+      int j = tid + x * NT;
+      if (j < BNV * (BK / 8)) {
+        int n = j / (BK / 8);
+        int cb = (j % (BK / 8)) * 4;
+        if constexpr (MODE == 0) {
+          reinterpret_cast<int*>(&u.t.b[bslot][n][0])[cb >> 2] = vbS[set][x];
+        } else {
+          // decode-B-once staging: ONE moe_bdec8 per packed dword, in the
+          // window where the matrix pipe is idle (after phase B's MFMAs,
+          // before the barrier that releases the next tile's phase B).
+          uint32_t lo, hi;
+          moe_bdec8((uint32_t)vbS[set][x], lo, hi);
+          int* drow = reinterpret_cast<int*>(&u.t.b[bslot][n][0]);
+          drow[cb >> 1] = (int)lo;       // decoded k = 2cb .. 2cb+3
+          drow[(cb >> 1) + 1] = (int)hi; // decoded k = 2cb+4 .. 2cb+7
+        }
+      }
+    }
+    if constexpr (EPI == 2 || EPI == 3) {
+#pragma unroll
+      for (int x = 0; x < NSC; x++) {
+        int j = tid + x * NT;
+        if (j < NSUB * BM) {
+          int r = j / NSUB;
+          int s = j % NSUB;
+          sSc[aslot][s][r] = vsS[set][x];
+        }
+      }
+    }
+  };
+  // A fragment source (WAVE 6 A/B, see MOE_A_GLOBAL): the LDS-staged tile, or a
+  // direct global read of the block's row. Tail rows (>= nrows) read as ZERO
+  // either way — they physically overlap the next expert's compact region.
+  const int a_row_l = wr * 16 + mrow;
+  int a_base = 0;
+  if constexpr (A_GLOBAL) {
+    if (a_row_l < nrows)
+      a_base = (a_is_slot ? (row0 + a_row_l) : (sSorted[a_row_l] / topk_div)) *
+               a_row_stride;
+  }
+  auto afrag_at = [&](int ktile_, int kk_, int slot) -> int {
+    if constexpr (A_GLOBAL) {
+      (void)slot;
+      return (a_row_l < nrows) ? A32[a_base + (ktile_ >> 2) + kk_ * 4 + q] : 0;
+    } else {
+      return reinterpret_cast<const int*>(atile(slot)[a_row_l])[kk_ * 4 + q];
+    }
+  };
+  // Pipeline priming for PF>1: tile 0 is staged synchronously above (slot 0);
+  // tiles 1..PF-1 are ISSUED into their sets (tile j -> set j % NRS) so that
+  // iteration 0 can start storing from set 1.
+  if constexpr (DEEP_PF) {
+#pragma unroll
+    for (int j = 1; j < PF; j++)
+      if (j < T)
+        pf_load(j, j % NRS);
   }
 
   // WAVE-4 lever 6 (unroll-artifact cleanup): for <32,E0/E1,W8> the compiler
@@ -1089,22 +2119,33 @@ __global__ void moe_gemm_w4a8_kernel(
   // fn==exp before and after), and it removes the duplicated body for the
   // two it did. The pragma is a frontend hint — it cannot change values, and
   // the device gates re-run on the submitted binary.
-#pragma clang loop unroll_count(1)
+// WAVE 6: PF==1 keeps the wave-4 unroll (one tile per iteration); PF>1 needs
+// the x2 unroll so the two alternating register sets stay static indices. The
+// ternary is a per-INSTANTIATION constant (PF is forced to 1 for MODE 1/2 and
+// the DMA variant), so a PF>1 build leaves the prefill instantiations at the
+// wave-4 unroll_count(1) they were measured with.
+#pragma clang loop unroll_count(NRS)
   for (int t = 0; t < T; t++) {
-    // WAVE 5 DMA: the ring is NSLOT=DP+1 deep; `nxt` is the ISSUE target
-    // (tile t+DP). Non-DMA: the wave-3 double buffer, unchanged.
-    const int cur = USE_DMA ? (t % NSLOT) : (t & 1);
-    const int nxt = USE_DMA ? ((t + DP) % NSLOT) : (cur ^ 1);
+    // Ring slots. USE_DMA: DP deep, issue target (t+DP)%NSLOT. Otherwise the
+    // tile CONSUMED here is slot t%NSLOT and the tile STORED here (tile t+1)
+    // goes to slot (t+1)%NSLOT.
+    const int cur = t % NSLOT;
+    const int sslot = (t + 1) % NSLOT;             // store slot (non-DMA)
+    const int nxt = USE_DMA ? ((t + DP) % NSLOT) : sslot;
     const int ktile = t * BK;
     const bool has_next = (t + 1 < T);
-    const bool issued = USE_DMA ? (t + DP < T) : has_next;
+    const bool issued = USE_DMA ? (t + DP < T) : (t + PF < T);
     // MODE 1: the decoded B tile is SINGLE-buffered -> phase C must not
     // overwrite it while any thread still reads it in phase B (the extra
-    // barrier below). MODE 0/2: B follows the A-tile parity like wave 3.
+    // barrier below). MODE 0/2: B follows the A-tile ring like wave 3.
     const int bcur = (MODE == 1) ? 0 : cur;
-    const int bnext = (MODE == 1) ? 0 : nxt;
+    const int bslot = (MODE == 1) ? 0 : sslot;
+    // Register set holding tile t+1 (the one stored here) and the one the new
+    // issue goes into: tile parity for PF>1, the single set otherwise.
+    const int set_store = DEEP_PF ? ((t + 1) % NRS) : 0;
+    const int set_issue = DEEP_PF ? (t % NRS) : 0;
 
-    // ---- phase A: issue tile t+1's global loads into registers ----
+    // ---- phase A: issue tile t+PF's global loads into registers ----
     // (no LDS write yet — the values land while phase B's MFMAs run)
     if constexpr (USE_DMA) {
       // WAVE 5: this wave's DMA slice for tile t+DP (issue BEFORE the wait
@@ -1122,7 +2163,7 @@ __global__ void moe_gemm_w4a8_kernel(
               float val = 0.0f;
               if (r < nrows && sgx < a_scale_stride)
                 val = A_scale[(size_t)(row0 + r) * a_scale_stride + sgx];
-              vs[x] = val;
+              vsS[set_issue][x] = val;
             }
           }
         }
@@ -1131,12 +2172,7 @@ __global__ void moe_gemm_w4a8_kernel(
       // load-to-LDS builtins at -O1+ (DMA-PROBE-REPORT.md §2); relying on
       // SIInsertWaitcnts here is a data race. Steady: tolerate DP*DMA_L
       // (the DP newer tiles stay in flight, forcing THIS wave's slice of
-      // tile t to land). Tail: vmcnt(0) — a full drain. The probe's
-      // (P-1)*L tail rule is UNSOUND at the final iterations, where zero
-      // newer tiles exist and the tolerance would not force the consumed
-      // tile; the last DP iterations drain instead (negligible). Any extra
-      // outstanding non-DMA VMEM (wave-0 scale loads, in-loop checksum
-      // atomics) can only make the wait STRICTER, never looser.
+      // tile t to land). Tail: vmcnt(0) — a full drain.
       if (issued)
         __builtin_amdgcn_s_waitcnt(DP * DMA_L);
       else
@@ -1147,53 +2183,8 @@ __global__ void moe_gemm_w4a8_kernel(
       // (barriers do not track DMA).
       dma_zero_tail(cur);
       __syncthreads();
-    } else
-    if (has_next) {
-      const int kn = (t + 1) * BK;
-#pragma unroll
-      for (int x = 0; x < NA; x++) {
-        int j = tid + x * NT;
-        if (j < BM * (BK / 4)) {
-          int r = j / (BK / 4);
-          int ci = j % (BK / 4);
-          int val = 0;
-          if (r < nrows) {
-            if (a_is_slot) {
-              val = A32[(size_t)(row0 + r) * a_row_stride + (kn >> 2) + ci];
-            } else {
-              val = A32[(size_t)(sSorted[r] / topk_div) * a_row_stride +
-                        (kn >> 2) + ci];
-            }
-          } // tail rows stay zero
-          va[x] = val;
-        }
-      }
-#pragma unroll
-      for (int x = 0; x < NB; x++) {
-        int j = tid + x * NT;
-        if (j < BLOCK_N * (BK / 8)) {
-          int n = j / (BK / 8);
-          int cb = (j % (BK / 8)) * 4;
-          const uint8_t* wr_ptr =
-              W + ((size_t)sExpert * N + n0 + n) * (K / 2);
-          vb[x] = *reinterpret_cast<const int*>(wr_ptr + (kn >> 1) + cb);
-        }
-      }
-      if constexpr (EPI == 2 || EPI == 3) {
-#pragma unroll
-        for (int x = 0; x < NSC; x++) {
-          int j = tid + x * NT;
-          if (j < NSUB * BM) {
-            int r = j / NSUB;
-            int s = j % NSUB;
-            int sgx = (t + 1) * NSUB + s; // the next tile's NSUB subgroups
-            float val = 0.0f;
-            if (r < nrows && sgx < a_scale_stride)
-              val = A_scale[(size_t)(row0 + r) * a_scale_stride + sgx];
-            vs[x] = val;
-          }
-        }
-      }
+    } else if (issued) {
+      pf_load(t + PF, set_issue);
     }
 
     // ---- phase B: compute tile t from LDS slot cur ----
@@ -1209,13 +2200,14 @@ __global__ void moe_gemm_w4a8_kernel(
       float wsPre[NF];
 #pragma unroll
       for (int kk = 0; kk < NKK; kk++) {
-        int afrag = reinterpret_cast<const int*>(
-            &u.t.a[cur][wr * 16 + mrow][0])[kk * 4 + q];
+        int afrag = MOE_ABL_ARD ? (int)(lane + kk) : afrag_at(ktile, kk, cur);
 #pragma unroll
         for (int f = 0; f < NF; f++) {
           int n = (wc * NF + f) * 16 + ncol;
           int bfrag;
-          if constexpr (MODE == 0) {
+          if constexpr (MOE_ABL_BRD) {
+            bfrag = (int)(lane * 7 + kk + f); // no LDS read, no decode
+          } else if constexpr (MODE == 0) {
             int b0 = u.t.b[bcur][n][(kk << 3) + (q << 1)];
             int b1 = u.t.b[bcur][n][(kk << 3) + (q << 1) + 1];
             // B fragment: lane l holds B[k0+j][n], k0 = kk*16 + 4*(l/16);
@@ -1241,8 +2233,7 @@ __global__ void moe_gemm_w4a8_kernel(
             // host-side by tools/test_indexing.cpp.
             bfrag = reinterpret_cast<const int*>(&u.t.b[bcur][n][0])[(kk << 2) + q];
           }
-          accg[f] = __builtin_amdgcn_mfma_i32_16x16x16i8(afrag, bfrag, accg[f],
-                                                         0, 0, 0);
+          accg[f] = moe_frag_acc(accg[f], afrag, bfrag);
         }
 
         if (!(kk & 1)) {
@@ -1281,7 +2272,8 @@ __global__ void moe_gemm_w4a8_kernel(
               int rrow = wr * 16 + (q << 2) + i;
               float as = sc2[rrow];
               int v = accg[f][i];
-              accf[f][i] += (float)v * (as * wsPre[f]);
+              if constexpr (!MOE_ABL_FLUSH)
+                accf[f][i] += (float)v * (as * wsPre[f]);
               csum += v;
               accg[f][i] = 0;
             }
@@ -1299,13 +2291,14 @@ __global__ void moe_gemm_w4a8_kernel(
       // to (ktile+BK)/GROUP_K - 1.
 #pragma unroll
       for (int kk = 0; kk < NKK; kk++) {
-        int afrag = reinterpret_cast<const int*>(
-            &u.t.a[cur][wr * 16 + mrow][0])[kk * 4 + q];
+        int afrag = MOE_ABL_ARD ? (int)(lane + kk) : afrag_at(ktile, kk, cur);
 #pragma unroll
         for (int f = 0; f < NF; f++) {
           int n = (wc * NF + f) * 16 + ncol;
           int bfrag;
-          if constexpr (MODE == 0) {
+          if constexpr (MOE_ABL_BRD) {
+            bfrag = (int)(lane * 7 + kk + f); // no LDS read, no decode
+          } else if constexpr (MODE == 0) {
             int b0 = u.t.b[bcur][n][(kk << 3) + (q << 1)];
             int b1 = u.t.b[bcur][n][(kk << 3) + (q << 1) + 1];
             int c0 = moe_dq4(b0 & 15);
@@ -1320,8 +2313,7 @@ __global__ void moe_gemm_w4a8_kernel(
             bfrag =
                 reinterpret_cast<const int*>(&u.t.b[bcur][n][0])[(kk << 2) + q];
           }
-          accg[f] = __builtin_amdgcn_mfma_i32_16x16x16i8(afrag, bfrag, accg[f],
-                                                         0, 0, 0);
+          accg[f] = moe_frag_acc(accg[f], afrag, bfrag);
         }
       }
       if ((ktile + BK) % GROUP_K == 0) { // the tile completed a weight group
@@ -1338,7 +2330,8 @@ __global__ void moe_gemm_w4a8_kernel(
 #pragma unroll
           for (int i = 0; i < 4; i++) {
             int v = accg[f][i];
-            accf[f][i] += (float)v * (as4[i] * ws);
+            if constexpr (!MOE_ABL_FLUSH)
+              accf[f][i] += (float)v * (as4[i] * ws);
             csum += v;
             accg[f][i] = 0;
           }
@@ -1354,11 +2347,11 @@ __global__ void moe_gemm_w4a8_kernel(
     // end-of-iteration barrier does not cover this (it orders slot cur's
     // reads against slot nxt's writes; here read and write are the SAME
     // buffer), so MODE 1 pays ONE EXTRA BARRIER PER K-TILE. MODE 0/2 keep
-    // the wave-3 single-barrier structure (bnext == nxt, distinct buffer).
-    if constexpr (MODE == 1)
+    // the wave-3 single-barrier structure (bslot == nxt, distinct buffer).
+    if constexpr (MODE == 1 && !MOE_ABL_NOBAR)
       __syncthreads();
 
-    // ---- phase C: store tile t+1's registers into LDS slot nxt ----
+    // ---- phase C: store tile t+1's registers into its ring slot ----
     if constexpr (USE_DMA) {
       // WAVE 5: tiles arrive by DMA (no register stores); only the scales
       // (VGPR path) are written here — for tile t+DP into its ring slot.
@@ -1370,54 +2363,15 @@ __global__ void moe_gemm_w4a8_kernel(
             if (j < NSUB * BM) {
               int r = j / NSUB;
               int s = j % NSUB;
-              sSc[nxt][s][r] = vs[x];
+              sSc[nxt][s][r] = vsS[set_issue][x];
             }
           }
         }
       }
-    } else
-    if (has_next) {
-#pragma unroll
-      for (int x = 0; x < NA; x++) {
-        int j = tid + x * NT;
-        if (j < BM * (BK / 4)) {
-          int r = j / (BK / 4);
-          int ci = j % (BK / 4);
-          reinterpret_cast<int*>(&u.t.a[nxt][r][0])[ci] = va[x];
-        }
-      }
-#pragma unroll
-      for (int x = 0; x < NB; x++) {
-        int j = tid + x * NT;
-        if (j < BLOCK_N * (BK / 8)) {
-          int n = j / (BK / 8);
-          int cb = (j % (BK / 8)) * 4;
-          if constexpr (MODE == 0) {
-            reinterpret_cast<int*>(&u.t.b[nxt][n][0])[cb >> 2] = vb[x];
-          } else {
-            // decode-B-once staging: ONE moe_bdec8 per packed dword, in the
-            // window where the matrix pipe is idle (after phase B's MFMAs,
-            // before the barrier that releases the next tile's phase B).
-            uint32_t lo, hi;
-            moe_bdec8((uint32_t)vb[x], lo, hi);
-            int* drow = reinterpret_cast<int*>(&u.t.b[bnext][n][0]);
-            drow[cb >> 1] = (int)lo;       // decoded k = 2cb .. 2cb+3
-            drow[(cb >> 1) + 1] = (int)hi; // decoded k = 2cb+4 .. 2cb+7
-          }
-        }
-      }
-      if constexpr (EPI == 2 || EPI == 3) {
-#pragma unroll
-        for (int x = 0; x < NSC; x++) {
-          int j = tid + x * NT;
-          if (j < NSUB * BM) {
-            int r = j / NSUB;
-            int s = j % NSUB;
-            sSc[nxt][s][r] = vs[x];
-          }
-        }
-      }
+    } else if (has_next) {
+      pf_store(set_store, sslot, bslot);
     }
+    if constexpr (!MOE_ABL_NOBAR)
     __syncthreads(); // slot cur fully read, slot nxt filled (+ MODE 1: B[0]
                       // refilled — the extra barrier above ordered its reads).
                       // WAVE 5 DMA: this is BARRIER #2 — every wave finished
@@ -1426,27 +2380,39 @@ __global__ void moe_gemm_w4a8_kernel(
                       // race-free, and the t+DP scale stores are visible.
   }
 
+#if MOE_ABL_LDSW
+  // WAVE 12: never taken at runtime (checksum_expert is -1 or a real expert
+  // id); present so the sink, and through it every staged dword, stays live.
+  if (checksum_expert == -99 && checksum)
+    atomicAdd(reinterpret_cast<unsigned long long*>(checksum),
+              (unsigned long long)(long long)abl_sink);
+#endif
+
   // ---- epilogue. Writes the block's REAL rows only (r < nrows): tail rows
   // overlap the next expert's compact region and must not be touched. The
   // union of all blocks' real rows is exactly [0, total). ----
-  if constexpr (EPI == 1) {
+  if constexpr (EPI == 1 && !MOE_ABL_EPI1) {
     // Fused gemm1: silu(gate)*up on the fp32 accumulator tile, then
     // per-32-group symmetric int8 quantization (scale = max|y|/127 over
     // each consecutive 32 j of the intermediate dim; the group is PER ROW —
-    // a row's y spans I/64 BLOCK_N tiles, so no per-row scale is possible
+    // a row's y spans I/BNV tiles, so no per-row scale is possible
     // here). The w13 row interleave puts gate j at physical column 2j and
     // up j at 2j+1, so every pair is complete inside one tile.
-    // ONE 64-col tile = 32 pairs = exactly ONE 32-j quantization group per
-    // row, so the group max spans the whole tile. WAVE-3 structure: each
-    // 16-row chunk is staged into u.e.c ONCE (the union aliases the dead
-    // tile buffers) and BOTH passes read it from LDS — accf dies right after
-    // the copy, which is what brought <64,E1,W8> under the occupancy-8
-    // ceiling (wave-3 probe: the epilogue, not the K-loop, was the VGPR
-    // peak — 65 vs 44 stubbed):
+    // WAVE 7: the tile carries NG = BNV/64 quantization groups (BNV=64 is the
+    // wave-3..6 tile: 32 pairs = exactly one 32-j group; 128/256 carry 2/4
+    // groups). The format is UNCHANGED — group g of the tile is the same 32
+    // consecutive j that the 64-col tile would have written as its own group
+    // — so the packed checkpoint, the 32-j group layout and the gemm2 reader
+    // are untouched; only the mapping columns->groups is re-derived here.
+    // WAVE-3 structure kept: each 16-row chunk is staged into u.e.c ONCE (the
+    // union aliases the dead tile buffers) and BOTH passes read it from LDS —
+    // accf dies right after the copy, which is what brought <64,E1,W8> under
+    // the occupancy-8 ceiling (wave-3 probe: the epilogue, not the K-loop, was
+    // the VGPR peak — 65 vs 44 stubbed):
     //   stage: accf chunk -> u.e.c (once);
-    //   pass 1: y + per-row partial max over each half -> u.e.sm;
-    //   combine: sc[rr] = max(half0, half1)/127 -> u.e.ssc;
-    //   pass 2: recompute y from u.e.c, quantize with u.e.ssc[rr], write.
+    //   per group: pass 1 y + per-row partial max over each 32-col half
+    //     -> u.e.sm; combine max(half0, half1)/127 -> u.e.ssc[gg];
+    //   pass 2: recompute y from u.e.c, quantize with u.e.ssc[gg], write.
     // (Recomputing silu costs VALU in an otherwise idle pipe; storing y
     // instead would need a second buffer AND would keep accf-equivalent
     // state alive — the single-staging form wins on registers.)
@@ -1458,77 +2424,109 @@ __global__ void moe_gemm_w4a8_kernel(
     const int y_gs = N >> 6; // I/32 scale groups per row (N == 2I)
     const bool ep_act = tid < 256;
     for (int rc = 0; rc < BM; rc += 16) {
-      // ---- stage the WHOLE chunk once (both passes read it from LDS) ----
-      if ((wr << 4) == rc) {
+      // ---- stage the chunk (the union aliases the dead tile buffers) ----
+      // MOE_EPI_SUB=0 stages the WHOLE chunk once and both passes read it;
+      // MOE_EPI_SUB=1 stages ONE 64-column group at a time, so u.e.c is
+      // [16][64] instead of [16][BNV] — 4096 B instead of 8192/16384, which is
+      // the LDS that decides the resident blocks (§9.7). The fragment of one
+      // wave lies entirely inside one group (cf*16 is a multiple of 16 and a
+      // group is 64 wide), so the staging is a per-wave uniform predicate.
+      if constexpr (MOE_EPI_SUB == 0) {
+        if ((wr << 4) == rc) {
 #pragma unroll
-        for (int f = 0; f < NF; f++) {
-          int cf = wc * NF + f; // fragment index within the 64-col tile
+          for (int f = 0; f < NF; f++) {
+            int cf = wc * NF + f; // fragment index within the wide tile
 #pragma unroll
-          for (int i = 0; i < 4; i++)
-            u.e.c[(q << 2) + i][cf * 16 + ncol] = accf[f][i];
-        }
-      }
-      __syncthreads();
-      // ---- pass 1: per-row partial max per half ----
-      for (int gc = 0; gc < 2; gc++) {
-        const int p = tid >> 4; // pair within the half (0..15)
-        const int rr = tid & 15;
-        if (ep_act) {
-          const int col = (gc << 5) + (p << 1); // abs col of pair p's gate
-#if defined(HBM_MUTATION) && (HBM_MUTATION == 2)
-          // MUTATION 2: skip the silu (y = gate*up).
-          float y = u.e.c[rr][col] * u.e.c[rr][col | 1];
-#else
-          float y = moe_silu(u.e.c[rr][col]) * u.e.c[rr][col | 1];
-#endif
-          // segmented max over the 16 pairs, per row: threads sharing rr
-          // are tid = (p<<4)|rr; reduce p with a 4-step tree.
-          u.e.redq[tid] = fabsf(y);
-        }
-        __syncthreads();
-        for (int st = 8; st > 0; st >>= 1) {
-          if (ep_act && p < st)
-            u.e.redq[(p << 4) | rr] =
-                fmaxf(u.e.redq[(p << 4) | rr],
-                      u.e.redq[((p + st) << 4) | rr]);
-          __syncthreads();
-        }
-        if (ep_act && p == 0)
-          u.e.sm[(gc << 4) + rr] = u.e.redq[rr];
-        __syncthreads(); // u.e.redq reused by the next half
-      }
-      // ---- combine: one scale per row over the full 32-j group ----
-      if (tid < 16) {
-        float m = fmaxf(u.e.sm[tid], u.e.sm[16 + tid]);
-        float sc = m / 127.0f;
-        u.e.ssc[tid] = (sc == 0.0f) ? 1.0f : sc;
-      }
-      __syncthreads();
-      // ---- pass 2: recompute from the staged chunk, quantize, write ----
-      for (int gc = 0; gc < 2; gc++) {
-        if (ep_act) {
-          const int p = tid >> 4;
-          const int rr = tid & 15;
-          const int col = (gc << 5) + (p << 1);
-#if defined(HBM_MUTATION) && (HBM_MUTATION == 2)
-          float y = u.e.c[rr][col] * u.e.c[rr][col | 1];
-#else
-          float y = moe_silu(u.e.c[rr][col]) * u.e.c[rr][col | 1];
-#endif
-          if (rc + rr < nrows) {
-            int slot = row0 + rc + rr;
-            // ONE group per tile: g = n0/64 (the tile's 32 pairs are the
-            // 32 consecutive j of group g — verified offline, w4a8-hbm1z).
-            y_q[(size_t)slot * (N >> 1) + (n0 >> 1) + (gc << 4) + p] =
-                (int8_t)moe_q8(y, u.e.ssc[rr]);
-            if (p == 0)
-              y_scale[(size_t)slot * y_gs + (n0 >> 6)] = u.e.ssc[rr];
+            for (int i = 0; i < 4; i++)
+              u.e.c[(q << 2) + i][cf * 16 + ncol] = accf[f][i];
           }
         }
-        __syncthreads(); // u.e.c/u.e.ssc live until the next chunk stages
+        __syncthreads();
+      }
+      // ---- one 32-j quantization group at a time ----
+#pragma unroll
+      for (int gg = 0; gg < NG; gg++) {
+        if constexpr (MOE_EPI_SUB != 0) {
+          if ((wr << 4) == rc) {
+#pragma unroll
+            for (int f = 0; f < NF; f++) {
+              int cf = wc * NF + f;
+              if ((cf * 16) >> 6 == gg) {
+#pragma unroll
+                for (int i = 0; i < 4; i++)
+                  u.e.c[(q << 2) + i][cf * 16 - (gg << 6) + ncol] = accf[f][i];
+              }
+            }
+          }
+          __syncthreads();
+        }
+        const int cbase = (MOE_EPI_SUB != 0) ? (gg << 6) : 0;
+        const int p = tid >> 4; // pair within the 32-col half (0..15)
+        const int rr = tid & 15;
+        // ---- pass 1: per-row partial max per 32-col half ----
+        for (int gh = 0; gh < 2; gh++) {
+          if (ep_act) {
+            const int col = (gg << 6) + (gh << 5) + (p << 1); // gate column
+            const int cl = col - cbase;                       // LDS column
+#if defined(HBM_MUTATION) && (HBM_MUTATION == 2)
+            // MUTATION 2: skip the silu (y = gate*up).
+            float y = u.e.c[rr][cl] * u.e.c[rr][cl | 1];
+#else
+            float y = moe_silu(u.e.c[rr][cl]) * u.e.c[rr][cl | 1];
+#endif
+            // segmented max over the 16 pairs, per row: threads sharing rr
+            // are tid = (p<<4)|rr; reduce p with a 4-step tree.
+            u.e.redq[tid] = fabsf(y);
+          }
+          __syncthreads();
+          for (int st = 8; st > 0; st >>= 1) {
+            if (ep_act && p < st)
+              u.e.redq[(p << 4) | rr] =
+                  fmaxf(u.e.redq[(p << 4) | rr],
+                        u.e.redq[((p + st) << 4) | rr]);
+            __syncthreads();
+          }
+          if (ep_act && p == 0)
+            u.e.sm[(gh << 4) + rr] = u.e.redq[rr];
+          __syncthreads(); // u.e.redq reused by the next half
+        }
+        // ---- combine: one scale per row over the full 32-j group ----
+        if (tid < 16) {
+          float m = fmaxf(u.e.sm[tid], u.e.sm[16 + tid]);
+          float sc = m / 127.0f;
+          u.e.ssc[gg][tid] = (sc == 0.0f) ? 1.0f : sc;
+        }
+        __syncthreads();
+        // ---- pass 2: recompute from the staged chunk, quantize, write ----
+        for (int gh = 0; gh < 2; gh++) {
+          if (ep_act) {
+            const int col = (gg << 6) + (gh << 5) + (p << 1);
+            const int cl = col - cbase;
+#if defined(HBM_MUTATION) && (HBM_MUTATION == 2)
+            float y = u.e.c[rr][cl] * u.e.c[rr][cl | 1];
+#else
+            float y = moe_silu(u.e.c[rr][cl]) * u.e.c[rr][cl | 1];
+#endif
+            if (rc + rr < nrows) {
+              int slot = row0 + rc + rr;
+              // Group (n0>>6)+gg holds the 32 consecutive j starting at
+              // (n0>>1)+(gg<<5) — the SAME 32-j span the 64-col tile would
+              // have written as its single group (w4a8-hbm1z verified the
+              // BNV=64 case offline; the host emulator proves every NG writes
+              // IDENTICAL bytes, but the device gate against the CPU
+              // reference is what proves THIS expression — the emulator is a
+              // transcript of the mapping, never a substitute for it).
+              y_q[(size_t)slot * (N >> 1) + (n0 >> 1) + (gg << 5) +
+                  (gh << 4) + p] = (int8_t)moe_q8(y, u.e.ssc[gg][rr]);
+              if (p == 0)
+                y_scale[(size_t)slot * y_gs + (n0 >> 6) + gg] = u.e.ssc[gg][rr];
+            }
+          }
+          __syncthreads(); // u.e.c/u.e.ssc live until the next chunk stages
+        }
       }
     }
-  } else if constexpr (EPI == 2) {
+  } else if constexpr (EPI == 2 && !MOE_ABL_EPI2) {
     // Fused gemm2 variant A: weighted atomic accumulation into out [M, N]
     // fp32 (zeroed host-side with hipMemsetAsync before this launch). The
     // ragged schedule means every slot is real (no sentinel skips). The
@@ -1600,6 +2598,13 @@ __global__ void moe_gemm_w4a8_kernel(
 //    with the OLD PER-ROW symmetric scale (pre-WAVE-2 format). One
 //    workgroup (256 threads) per slot.
 // -----------------------------------------------------------------------------
+// WAVE 11 note: this kernel is the SEPARATE pipeline's quantizer, i.e. only
+// reachable when total > 4096 (the auto rule) — never in the decode band this
+// campaign is measured on. A rewrite here (one warp per 32-group, no barrier,
+// per-32 scales) was tried and REVERTED: it changed the intermediate format,
+// and the separate pipeline's win turned out to be exactly that coarsening
+// (TARGETS-PROGRESS §11.4), so the honest arm keeps its own format and its own
+// gate instead of borrowing the fused path's accuracy for a speed number.
 __global__ void moe_silu_mul_quant_kernel(const float* __restrict__ inter,
                                           int8_t* __restrict__ y_q,
                                           float* __restrict__ y_scale, int I) {
@@ -1668,10 +2673,71 @@ struct Cfg {
   unsigned seed = 42;
   bool bench = false;
   int bench_reps = 25; // timed reps in --bench (one warmup rep on top)
+  // WAVE 6 (opt-targets): the serving protocol. --bench-graph captures ONE
+  // full pipeline replay into a hipGraph and times N graph replays, which is
+  // what a captured serving step pays: no per-launch host cost, no event
+  // overhead. The --bench column (event pair + device sync PER REP) is the
+  // sync_per_rep protocol and is reported alongside; the two are different
+  // measurements, never to be compared to each other.
+  bool bench_graph = false;
+  int bench_graph_reps = 300;
+  // WAVE 6: per-stage graph timing. Each stage's launches are captured into
+  // their OWN hipGraph and replayed; the reported number is the stage's true
+  // GPU cost in the serving protocol. (The hipEvent stage table in --bench
+  // mode brackets every stage with events, and an event's EOP write stalls
+  // the pipeline, so its per-stage windows carry the launch gaps: the four
+  // windows summed to 1.8x the graph total at M=1.)
+  bool bench_graph_stages = false;
+  int pf = 0; // 0 = auto (pick_pf from the slot count); else 1/3/6 forced
+  // --dump-mid PREFIX: write every intermediate buffer (x_q, x_scale, sorted,
+  // inv, block table, y_q, y_scale) so two builds can be diffed byte for byte
+  // — the tool that localises a silent divergence to ONE stage.
+  std::string dump_mid;
+  // Production has NO int32 checksum oracle (checksum_expert = -1 in the op):
+  // --checksum off drops the two 8-byte memsets and the checksum atomics from
+  // the timed path, exactly as the op runs them. Default ON keeps the
+  // correctness harness identical to every earlier wave.
+  bool checksum = true;
+  bool dump_stages = false; // print raw per-rep stage samples (CSV) for A/B
   int block_m = 0;     // 0 = auto (pick from shape); else force 16/32/64
   int waves = 0;       // WAVE 3: 0 = auto (BM=16 -> 4 waves, else 8); force 4/8
+  // WAVE 7: the DOWN GEMM's wave count (0 = same as the gate_up GEMM). A wide
+  // tile needs WAVES = 16*BN/64 to keep NF=1 (the per-thread column-fragment
+  // count that drives the accumulator's VGPR cost), so the decode geometry
+  // can pair a narrow 4-wave gate_up with a wide 8-wave down GEMM.
+  int waves2 = 0;
   int block_k = 64;    // WAVE 4: 64 (wave-3 tile) | 128 (A/B tile-width
                        //        candidate — occupancy-collapsed, A/B-only)
+  // WAVE 7: BLOCK_N as a PER-LAUNCH tile width (64 = the wave-3..6 tile).
+  // The two GEMMs take it independently: gemm1 (N = 2I = 512) and gemm2
+  // (N = hidden = 2048, K = I = 256 i.e. only 4 K-tiles) have different
+  // per-block work and therefore different optima. 0 = auto
+  // (resolve_block_n from the slot count, printed per run — never silent).
+  int block_n = 0;   // gate_up GEMM
+  int block_n2 = 0;  // down GEMM
+  // WAVE 7c: the K-tile width is ALSO per-GEMM. What a block can hide is
+  // (work per tile) x (resident waves), and only the first factor is free:
+  // doubling BK doubles the MFMA per tile without touching the workgroup
+  // size. The two GEMMs need opposite things (gemm1 has 32 K-tiles and is
+  // stall-bound, gemm2 has 4 and is prologue-bound), so they get separate
+  // knobs. 0 = same as --block-k.
+  int block_k2 = 0;
+  // WAVE 8: which packed-weight layout the device reads. 0 = V1 (row-major,
+  // one output row contiguous along K — every wave up to 7), 1 = V2 (tile
+  // transposed, FORMAT-V2.md). The host generates the weights ONCE in V1
+  // (the CPU reference's canonical order) and repacks for V2 with a pure
+  // byte permutation, so a v1/v2 A/B cannot differ by a single quantized
+  // code. Reading a V1 buffer with WLAYOUT=1 is the negative control: same
+  // bytes, same size, wrong addresses -> the int32 checksum must diverge.
+  int wlayout = 0;
+  // WAVE 8 negative control: which layout the HOST BUFFER is in, when it must
+  // differ from what the kernel assumes. -1 = same as wlayout (the shipped
+  // path). --wlayout v2 --wbuffer v1 is the proof the format really changed:
+  // identical bytes, identical size, wrong addresses -> the int32 checksum
+  // must diverge and the output gate must fail.
+  int wbuffer = -1;
+  // WAVE 10: V5's per-region pad in bytes (0 = the pad-free form, i.e. V2).
+  int wpad = W_V5_PAD;
   int bmode = -1;      // WAVE 4: B-tile strategy; -1 = auto (the M-aware
                        // rule picks 0/1/2 by slot count — see
                        // pick_bmode_auto). 0 = packed/per-use decode
@@ -1804,9 +2870,10 @@ static int pick_bmode_auto(long total, bool separated, bool reduce_bf16) {
   return total <= 8192 ? 1 : 2;
 }
 
-// WAVE-3 WAVES selection: BM=16 keeps 4 waves (NF=1 already; an 8-wave BM=16
-// retile is geometrically impossible — NW_N would need 8 col-waves for 64
-// cols at NF<1); BM=32/64 take 8 waves (NF halves vs 4 waves -> the VGPR
+// WAVE-3 WAVES selection: BM=16 keeps 4 waves (at BLOCK_N=64 NF is already 1
+// and 8 col-waves would need NF<1 — WAVE 7 makes an 8-wave BM=16 retile legal
+// once the tile is at least 128 columns wide, see resolve_block_n/wv2); BM=32/64
+// take 8 waves (NF halves vs 4 waves -> the VGPR
 // footprint drops toward the occupancy-8 ceiling). Override with --waves for
 // A/B evidence; invalid combos are rejected at parse time, not rerouted.
 static int pick_waves(int BM, int override_waves) {
@@ -1937,6 +3004,89 @@ static void quant_weight_row(const float* w, int K, uint8_t* packed,
           (uint8_t)(n0 | (n1 << 4));
     }
   }
+}
+
+// WAVE 8: V1 -> V2 repack. A PURE byte permutation of the packed buffer:
+// the packed nibbles, the (gate, up) row interleave and the scales are all
+// untouched — only where the bytes live changes. This is what a checkpoint
+// loader (or a -v2 checkpoint artifact) has to do, and it is deliberately
+// written in host code so the harness, the emulator and the checkpoint
+// converter can share ONE definition of the mapping: w_off().
+// V1 -> tiled (V2 with RB=64, V3 with RB=128). One permutation, one loop;
+// RB is the only difference, so an A/B between the two cannot differ by a
+// single quantized code (both only move bytes that already exist).
+template <int RB>
+static void repack_w_tiled(const std::vector<uint8_t>& w1,
+                           std::vector<uint8_t>& wout, int E, int N, int K) {
+  const int row_bytes = K / 2, KBB = W_V2_KB / 2;
+  const int nrb = N / RB, nkt = row_bytes / KBB;
+  wout.assign(w1.size(), 0);
+  for (int e = 0; e < E; e++)
+    for (int rb = 0; rb < nrb; rb++)
+      for (int kt = 0; kt < nkt; kt++)
+        for (int r = 0; r < RB; r++) {
+          const uint8_t* src =
+              w1.data() + ((size_t)e * N + rb * RB + r) * row_bytes +
+              (size_t)kt * KBB;
+          uint8_t* dst =
+              wout.data() + ((((size_t)e * nrb + rb) * nkt + kt) * RB + r) * KBB;
+          memcpy(dst, src, KBB);
+        }
+}
+
+static void repack_w_v2(const std::vector<uint8_t>& w1, std::vector<uint8_t>& w2v,
+                        int E, int N, int K) {
+  repack_w_tiled<W_V2_RB>(w1, w2v, E, N, K);
+}
+
+// WAVE 10: the V3 buffer. Same size, same bytes, 128-row blocks.
+static void repack_w_v3(const std::vector<uint8_t>& w1, std::vector<uint8_t>& w3v,
+                        int E, int N, int K) {
+  repack_w_tiled<W_V3_RB>(w1, w3v, E, N, K);
+}
+
+// WAVE 10: the V5 buffer — V2's order plus one hole per (e, rb) region. The
+// holes are never read; they exist to move each region's start off the
+// power-of-two lattice the DRAM channel mapping is aligned to.
+static void repack_w_v5(const std::vector<uint8_t>& w1, std::vector<uint8_t>& w5v,
+                        int E, int N, int K, int pad) {
+  const int row_bytes = K / 2, KBB = W_V2_KB / 2;
+  constexpr int RB = W_V2_RB;
+  const int nrb = N / RB, nkt = row_bytes / KBB;
+  const size_t region = (size_t)nkt * RB * KBB + (size_t)(pad > 0 ? pad : 0);
+  w5v.assign(w_v5_bytes(E, N, K, pad), 0);
+  for (int e = 0; e < E; e++)
+    for (int rb = 0; rb < nrb; rb++)
+      for (int kt = 0; kt < nkt; kt++)
+        for (int r = 0; r < RB; r++) {
+          const uint8_t* src =
+              w1.data() + ((size_t)e * N + rb * RB + r) * row_bytes +
+              (size_t)kt * KBB;
+          uint8_t* dst = w5v.data() + (size_t)(e * nrb + rb) * region +
+                         (size_t)kt * RB * KBB + (size_t)r * KBB;
+          memcpy(dst, src, KBB);
+        }
+}
+
+// WAVE 10: the V4 buffer — [e][kt][rb][r][byte]. A different permutation of
+// the same bytes: the kt is hoisted out of the row-block.
+static void repack_w_v4(const std::vector<uint8_t>& w1, std::vector<uint8_t>& w4v,
+                        int E, int N, int K) {
+  const int row_bytes = K / 2, KBB = W_V2_KB / 2;
+  constexpr int RB = W_V4_RB;
+  const int nrb = N / RB, nkt = row_bytes / KBB;
+  w4v.assign(w1.size(), 0);
+  for (int e = 0; e < E; e++)
+    for (int kt = 0; kt < nkt; kt++)
+      for (int rb = 0; rb < nrb; rb++)
+        for (int r = 0; r < RB; r++) {
+          const uint8_t* src = w1.data() +
+                               ((size_t)e * N + rb * RB + r) * row_bytes +
+                               (size_t)kt * KBB;
+          uint8_t* dst = w4v.data() +
+                         ((((size_t)e * nkt + kt) * nrb + rb) * RB + r) * KBB;
+          memcpy(dst, src, KBB);
+        }
 }
 
 struct Fp64Router {
@@ -2319,6 +3469,41 @@ static RefResult cpu_reference(const Cfg& cfg, int BM, bool per32,
 // Host harness
 // =============================================================================
 
+// WAVE 9 — the demand-rate instrument. The hypothesis this wave tests is that
+// achieved bandwidth is a function of the bytes a CU keeps in flight, i.e.
+// (resident blocks/CU) x (tiles in flight/block) x (tile bytes). The resource
+// table gives the arithmetic; only the driver knows the real answer for the
+// kernel that is actually launched, and the campaign has already been wrong
+// once about which limit binds (wave-7 "2 KB per barrier"). So ask it:
+// hipFuncGetAttributes gives VGPR + static LDS, and
+// hipOccupancyMaxActiveBlocksPerMultiprocessor gives the resident BLOCKS.
+// Printed once per call site, capped, so every session log carries the
+// occupancy each cell ran at instead of a number derived on paper.
+static int g_occ_reports = 0;
+template <typename K>
+static void report_occupancy(const char* tag, K kern, unsigned block) {
+  if (g_occ_reports >= 12)
+    return;
+  ++g_occ_reports;
+  hipFuncAttributes at{};
+  if (hipFuncGetAttributes(&at, (const void*)kern) != hipSuccess) {
+    printf("occupancy [%s]: query FAILED (driver refused the attributes)\n",
+           tag);
+    return;
+  }
+  int nb = -1;
+  if (hipOccupancyMaxActiveBlocksPerMultiprocessor(&nb, kern, (int)block, 0) !=
+      hipSuccess)
+    nb = -1;
+  // localSizeBytes is SCRATCH: a non-zero value means a register allocation
+  // spilled to memory, which is the first thing to rule out when a deeper
+  // prefetch ring measures slower than a shallow one (wave 9, PF=2).
+  printf("occupancy [%s]: VGPR=%d  scratch=%zu B  static LDS=%zu B  "
+         "block=%u threads  resident blocks/CU=%d  waves/CU=%d\n",
+         tag, at.numRegs, at.localSizeBytes, at.sharedSizeBytes, block, nb,
+         nb > 0 ? nb * (int)(block / 64) : -1);
+}
+
 // WAVE 3/4 dispatch to the (BM, EPI, WAVES, BK, MODE) instantiation with its
 // matching block size. hipLaunchKernelGGL is a macro needing a plain function
 // designator, so the call site supplies a lambda L(kernel, blockdim) and this
@@ -2342,10 +3527,63 @@ static RefResult cpu_reference(const Cfg& cfg, int BM, bool per32,
 //                   candidate.
 // main() validates (BM, WAVES, BK, MODE, EPI) against this matrix before any
 // launch; the dispatch fall-through is unreachable and exits loudly.
-static bool gemm_combo_valid(int BM, int WAVES, int BK, int MODE, int EPI) {
+// WAVE 7: BNV joins the matrix. The wide tile (128/256) is instantiated ONLY
+// for the decode geometry the target table actually runs (BM=16, WAVES=4,
+// BK=64, MODE=0) x EPI{1,2} — the fused pair — because every cell of the
+// target table resolves to BM=16 (avg slots/expert = M*8/256 <= 16 up to
+// M=512) and the in-pod compile budget is the binding constraint on the
+// instantiation count. BNV=64 is everything the earlier waves had.
+static bool gemm_combo_valid(int BM, int WAVES, int BK, int MODE, int EPI,
+                             int BNV = 64) {
+  // WAVE 7: the wide tile exists at two RETILES of the BM=16 geometry, and
+  // they are different trades:
+  //   WAVES=4 (NF = BNV/64 = 2 or 4): fewer waves, each holding MORE column
+  //     fragments -> the per-thread accumulator grows with NF, so VGPR and
+  //     occupancy fall (measured 128: occ 8->5, 256: occ 8->4).
+  //   WAVES=8 (NF = BNV/128 = 1 at BNV=128): the workgroup grows to 512
+  //     threads and each wave still owns ONE column fragment, so the
+  //     per-thread accumulator is UNCHANGED while the tile is twice as wide —
+  //     the amortization of the wave-6 gap without the register cost.
+  // WAVE 7b adds two dimensions to the wide family:
+  //   * BK = 128: a weight row contributes 64 CONTIGUOUS bytes per tile
+  //     instead of 32, i.e. half the DRAM page opens per byte streamed — the
+  //     contiguity hypothesis, which the wave-4 "BK=128 rejected" verdict
+  //     never measured at an occupancy that could survive it;
+  //   * EPI 3 (bf16 partials + reduce): the fused gemm2's fp32 atomic
+  //     epilogue is 8-way contended per output element at topk=8, and its
+  //     cost grows with the slot count while the weight streaming does not.
+  if (BNV != 64) {
+    if (BM != 16 || MODE != 0) return false;
+    // WAVE 11: EPI 0 joins the wide family. The separate pipeline's GEMMs were
+    // locked to the 64-col tile by this line, so wave 10 could only test it at
+    // BLOCK_N=64 — and that arm already beat the fused pipeline by 4-8 %
+    // (TARGETS-PROGRESS §11). A plain fp32 write has no 64-col quantization
+    // group, so nothing about the wide tile was ever specific to the epilogues
+    // that were here first.
+    if (EPI != 0 && EPI != 1 && EPI != 2 && EPI != 3) return false;
+    if (BK != 64 && BK != 128) return false;
+    if (BNV != 128 && BNV != 256) return false;
+    // NF = BNV/64 (2 or 4). BK=128 is instantiated only at WAVES=8, so the
+    // 4-wave BK=128 wide cells must be REFUSED here: admitting them would let
+    // the run allocate and fill every buffer and then die at the first launch
+    // instead of at validation (reviewer finding, 2026-12-10).
+    if (WAVES == 4) return BK == 64;
+    // NF = BNV/128 >= 1. BK=128 at BNV=256 is the "one big tile" cell: LDS
+    // forces occupancy 1, so it trades every resident block for the largest
+    // bytes-per-barrier this budget can hold.
+    if (WAVES == 8) return true;
+    return false;
+  }
   if (BM == 16 && WAVES == 4) {
-    if (BK != 64)
-      return false;
+    // WAVE 6: the decode geometry gets the wide tile as an A/B cell (all EPI,
+    // MODE 0). MOTIVATION, measured nowhere else: with BK=64 a weight row
+    // contributes 32 B per K-tile, so a tile touches 64 rows 1 KiB apart and
+    // every HBM request is a lone 32 B sector; BK=128 doubles the contiguous
+    // slice per row (64 B) and halves the number of K-tiles, i.e. of latency
+    // exposures. The wave-4 "BK=128 rejected" verdict was measured at
+    // BM32/BM64 PREFILL cells, never at this BM16 decode geometry.
+    if (BK == 128)
+      return MODE == 0;
     if (MODE == 0)
       return true; // the full wave-3 set
     if (MODE == 1)
@@ -2369,18 +3607,100 @@ static bool gemm_combo_valid(int BM, int WAVES, int BK, int MODE, int EPI) {
 }
 
 template <int EPI, typename L>
-static void dispatch_gemm(L&& l, int BM, int WAVES, int BK, int MODE) {
+static void dispatch_gemm(L&& l, int BM, int WAVES, int BK, int MODE,
+                          int pf = 0, int BNV = 64) {
+  // WAVE 9: the VGPR cap is per GEMM (see MOE_MINW_UP/DOWN). 0 = untouched.
+  constexpr int MINW = (EPI == 2 || EPI == 3) ? MOE_MINW_DOWN : MOE_MINW_UP;
+  // WAVE 7: a wide tile outside the one instantiated family is a HARD error,
+  // never a silent fall-through to a 64-col launch (that would write only
+  // part of the y_q row and still look "deterministic").
+  if (BNV != 64) {
+    if constexpr (EPI == 0 || EPI == 1 || EPI == 2 || EPI == 3) {
+      // WAVE 7d: the one-big-tile cell (BK=128 x BNV=256 => NF=2, 37 KB LDS,
+      // occupancy 1). Bounded-risk extreme of the bytes-per-barrier axis.
+      if (BM == 16 && WAVES == 8 && BK == 128 && MODE == 0 && BNV == 256) {
+        if (pf >= 2)
+          l(moe_gemm_w4a8_kernel<16, EPI, 8, 128, 0, 2, 256, MINW>, dim3(8 * 64));
+        else
+          l(moe_gemm_w4a8_kernel<16, EPI, 8, 128, 0, 1, 256, MINW>, dim3(8 * 64));
+        return;
+      }
+      // WAVE 7b: BK=128 cells (the contiguity arm), decode geometry, NF=1.
+      if (BM == 16 && WAVES == 8 && BK == 128 && MODE == 0 && BNV == 128) {
+        if (pf >= 2)
+          l(moe_gemm_w4a8_kernel<16, EPI, 8, 128, 0, 2, 128, MINW>, dim3(8 * 64));
+        else
+          l(moe_gemm_w4a8_kernel<16, EPI, 8, 128, 0, 1, 128, MINW>, dim3(8 * 64));
+        return;
+      }
+      if (BM == 16 && WAVES == 8 && BK == 64 && MODE == 0) {
+        if (BNV == 128) {
+          if (pf >= 2)
+            l(moe_gemm_w4a8_kernel<16, EPI, 8, 64, 0, 2, 128, MINW>, dim3(8 * 64));
+          else
+            l(moe_gemm_w4a8_kernel<16, EPI, 8, 64, 0, 1, 128, MINW>, dim3(8 * 64));
+        } else {
+          if (pf >= 2)
+            l(moe_gemm_w4a8_kernel<16, EPI, 8, 64, 0, 2, 256, MINW>, dim3(8 * 64));
+          else
+            l(moe_gemm_w4a8_kernel<16, EPI, 8, 64, 0, 1, 256, MINW>, dim3(8 * 64));
+        }
+        return;
+      }
+      if (BM == 16 && WAVES == 4 && BK == 64 && MODE == 0) {
+        if (BNV == 128) {
+          if (pf >= 2)
+            l(moe_gemm_w4a8_kernel<16, EPI, 4, 64, 0, 2, 128, MINW>, dim3(4 * 64));
+          else
+            l(moe_gemm_w4a8_kernel<16, EPI, 4, 64, 0, 1, 128, MINW>, dim3(4 * 64));
+        } else {
+          if (pf >= 2)
+            l(moe_gemm_w4a8_kernel<16, EPI, 4, 64, 0, 2, 256, MINW>, dim3(4 * 64));
+          else
+            l(moe_gemm_w4a8_kernel<16, EPI, 4, 64, 0, 1, 256, MINW>, dim3(4 * 64));
+        }
+        return;
+      }
+    }
+    fprintf(stderr,
+            "FATAL: BLOCK_N=%d has no instantiation for (BM=%d, WAVES=%d, "
+            "BK=%d, MODE=%d, EPI=%d) — see gemm_combo_valid\n",
+            BNV, BM, WAVES, BK, MODE, EPI);
+    exit(2);
+  }
   // BM=16 (WAVES=4, BK=64): MODE 0 = the wave-3 set (all EPI); MODE 1/2 =
   // the decode-once candidate + comparator at EPI{1,2} (the fused gemms).
+  if (BM == 16 && WAVES == 4 && BK == 128) {
+    // WAVE 7c: PF arms. The wave-4/6 BK=128 cells all ran PF=1 (the template
+    // default), i.e. with NO tile in flight — the "BK=128 is worse" verdict
+    // was taken on a confounded arm.
+    if (MODE == 0) {
+      if (pf >= 3)
+        l(moe_gemm_w4a8_kernel<16, EPI, 4, 128, 0, 3, BLOCK_N, MINW>, dim3(4 * 64));
+      else if (pf >= 2)
+        l(moe_gemm_w4a8_kernel<16, EPI, 4, 128, 0, 2, BLOCK_N, MINW>, dim3(4 * 64));
+      else
+        l(moe_gemm_w4a8_kernel<16, EPI, 4, 128, 0, 1, BLOCK_N, MINW>, dim3(4 * 64));
+    }
+    return;
+  }
   if (BM == 16 && WAVES == 4 && BK == 64) {
     if (MODE == 0) {
-      l(moe_gemm_w4a8_kernel<16, EPI, 4, 64, 0>, dim3(4 * 64));
+      // WAVE 6: PF 1 / 3 / 6 are instantiated; the host picks by slot count.
+      if (pf >= 6)
+        l(moe_gemm_w4a8_kernel<16, EPI, 4, 64, 0, 6, BLOCK_N, MINW>, dim3(4 * 64));
+      else if (pf >= 3)
+        l(moe_gemm_w4a8_kernel<16, EPI, 4, 64, 0, 3, BLOCK_N, MINW>, dim3(4 * 64));
+      else if (pf >= 2)
+        l(moe_gemm_w4a8_kernel<16, EPI, 4, 64, 0, 2, BLOCK_N, MINW>, dim3(4 * 64));
+      else
+        l(moe_gemm_w4a8_kernel<16, EPI, 4, 64, 0, 1, BLOCK_N, MINW>, dim3(4 * 64));
     } else if (MODE == 1) {
       if constexpr (EPI == 1 || EPI == 2)
-        l(moe_gemm_w4a8_kernel<16, EPI, 4, 64, 1>, dim3(4 * 64));
+        l(moe_gemm_w4a8_kernel<16, EPI, 4, 64, 1, MOE_PF, BLOCK_N, MINW>, dim3(4 * 64));
     } else if (MODE == 2) {
       if constexpr (EPI == 1 || EPI == 2)
-        l(moe_gemm_w4a8_kernel<16, EPI, 4, 64, 2>, dim3(4 * 64));
+        l(moe_gemm_w4a8_kernel<16, EPI, 4, 64, 2, MOE_PF, BLOCK_N, MINW>, dim3(4 * 64));
     }
     return;
   }
@@ -2389,36 +3709,36 @@ static void dispatch_gemm(L&& l, int BM, int WAVES, int BK, int MODE) {
     const bool bm32 = (BM == 32);
     if (MODE == 0 && BK == 64) {
       if (bm32)
-        l(moe_gemm_w4a8_kernel<32, EPI, 8, 64, 0>, dim3(8 * 64));
+        l(moe_gemm_w4a8_kernel<32, EPI, 8, 64, 0, MOE_PF, BLOCK_N, MINW>, dim3(8 * 64));
       else
-        l(moe_gemm_w4a8_kernel<64, EPI, 8, 64, 0>, dim3(8 * 64));
+        l(moe_gemm_w4a8_kernel<64, EPI, 8, 64, 0, MOE_PF, BLOCK_N, MINW>, dim3(8 * 64));
     } else if (MODE == 1 && BK == 64) {
       if constexpr (EPI != 3) { // variant B stays on the wave-3 path
         if (bm32)
-          l(moe_gemm_w4a8_kernel<32, EPI, 8, 64, 1>, dim3(8 * 64));
+          l(moe_gemm_w4a8_kernel<32, EPI, 8, 64, 1, MOE_PF, BLOCK_N, MINW>, dim3(8 * 64));
         else
-          l(moe_gemm_w4a8_kernel<64, EPI, 8, 64, 1>, dim3(8 * 64));
+          l(moe_gemm_w4a8_kernel<64, EPI, 8, 64, 1, MOE_PF, BLOCK_N, MINW>, dim3(8 * 64));
       }
     } else if (MODE == 2 && BK == 64) {
       if constexpr (EPI == 0 || EPI == 2) {
         if (bm32)
-          l(moe_gemm_w4a8_kernel<32, EPI, 8, 64, 2>, dim3(8 * 64));
+          l(moe_gemm_w4a8_kernel<32, EPI, 8, 64, 2, MOE_PF, BLOCK_N, MINW>, dim3(8 * 64));
         else
-          l(moe_gemm_w4a8_kernel<64, EPI, 8, 64, 2>, dim3(8 * 64));
+          l(moe_gemm_w4a8_kernel<64, EPI, 8, 64, 2, MOE_PF, BLOCK_N, MINW>, dim3(8 * 64));
       }
     } else if (BK == 128) {
       // A/B-only tile-width cells (occupancy-collapsed — never a default).
       if constexpr (EPI == 0 || EPI == 2) {
         if (MODE == 0) {
           if (bm32)
-            l(moe_gemm_w4a8_kernel<32, EPI, 8, 128, 0>, dim3(8 * 64));
+            l(moe_gemm_w4a8_kernel<32, EPI, 8, 128, 0, MOE_PF, BLOCK_N, MINW>, dim3(8 * 64));
           else
-            l(moe_gemm_w4a8_kernel<64, EPI, 8, 128, 0>, dim3(8 * 64));
+            l(moe_gemm_w4a8_kernel<64, EPI, 8, 128, 0, MOE_PF, BLOCK_N, MINW>, dim3(8 * 64));
         } else if (MODE == 1) {
           if (bm32)
-            l(moe_gemm_w4a8_kernel<32, EPI, 8, 128, 1>, dim3(8 * 64));
+            l(moe_gemm_w4a8_kernel<32, EPI, 8, 128, 1, MOE_PF, BLOCK_N, MINW>, dim3(8 * 64));
           else
-            l(moe_gemm_w4a8_kernel<64, EPI, 8, 128, 1>, dim3(8 * 64));
+            l(moe_gemm_w4a8_kernel<64, EPI, 8, 128, 1, MOE_PF, BLOCK_N, MINW>, dim3(8 * 64));
         }
       }
     }
@@ -2427,15 +3747,15 @@ static void dispatch_gemm(L&& l, int BM, int WAVES, int BK, int MODE) {
   // BM=32/64 with WAVES=4: the wave-3 A/B-only variants (MODE 0 / BK 64).
   if ((BM == 32 || BM == 64) && WAVES == 4 && BK == 64 && MODE == 0) {
     if (BM == 32)
-      l(moe_gemm_w4a8_kernel<32, EPI, 4, 64, 0>, dim3(4 * 64));
+      l(moe_gemm_w4a8_kernel<32, EPI, 4, 64, 0, MOE_PF, BLOCK_N, MINW>, dim3(4 * 64));
     else
-      l(moe_gemm_w4a8_kernel<64, EPI, 4, 64, 0>, dim3(4 * 64));
+      l(moe_gemm_w4a8_kernel<64, EPI, 4, 64, 0, MOE_PF, BLOCK_N, MINW>, dim3(4 * 64));
     return;
   }
   fprintf(stderr,
           "FATAL: no instantiation for (BM=%d, WAVES=%d, BK=%d, MODE=%d, "
-          "EPI=%d) — see the wave-4 matrix in gemm_combo_valid\n",
-          BM, WAVES, BK, MODE, EPI);
+          "EPI=%d, BN=%d) — see the wave-7 matrix in gemm_combo_valid\n",
+          BM, WAVES, BK, MODE, EPI, BNV);
   exit(2);
 }
 
@@ -2444,10 +3764,15 @@ static void usage(const char* p) {
           "usage: %s [--experts E] [--topk K] [--hidden H] [--inter I]\n"
           "          [--tokens M] [--seed S] [--bench] [--bench-reps N]\n"
           "          [--block-m 0|16|32|64] [--waves 0|4|8]\n"
-          "          [--block-k 64|128] [--bmode auto|0|1|2]\n"
+          "          [--block-k 64|128] [--block-k2 0|64|128]\n"
+          "          [--block-n 0|64|128|256] [--block-n2 0|64|128|256]\n"
+          "          [--waves2 0|4|8] [--bmode auto|0|1|2]\n"
+          "          [--block-n 0|64|128|256] [--block-n2 0|64|128|256]\n"
           "          [--router-suite] [--bf16-logits]\n"
           "          [--dump-router PREFIX]\n"
           "          [--pipeline auto|fused|separate] [--reduce atomic|bf16]\n"
+          "          [--bench-graph [--bench-graph-reps N]] [--bench-graph-stages]\n"
+          "          [--pf 0|1|3|6] [--checksum on|off] [--dump-mid PREFIX]\n"
           "          [--quick] [--dump-out PREFIX]\n",
           p);
   exit(2);
@@ -2471,11 +3796,82 @@ int main(int argc, char** argv) {
     else if (a == "--tokens") cfg.M = need("--tokens");
     else if (a == "--seed") cfg.seed = (unsigned)need("--seed");
     else if (a == "--bench") cfg.bench = true;
+    else if (a == "--bench-graph") cfg.bench_graph = true;
+    else if (a == "--bench-graph-stages") cfg.bench_graph_stages = true;
+    else if (a == "--pf") cfg.pf = need("--pf");
+    else if (a == "--dump-mid") cfg.dump_mid = argv[++i];
+    else if (a == "--bench-graph-reps") cfg.bench_graph_reps = need("--bench-graph-reps");
+    else if (a == "--checksum") {
+      std::string v = argv[++i];
+      if (v == "on") cfg.checksum = true;
+      else if (v == "off") cfg.checksum = false;
+      else { fprintf(stderr, "--checksum must be on or off\n"); exit(2); }
+    }
     else if (a == "--bench-reps") cfg.bench_reps = need("--bench-reps");
     else if (a == "--block-m") cfg.block_m = need("--block-m");
     else if (a == "--waves") cfg.waves = need("--waves");
     else if (a == "--block-k") cfg.block_k = need("--block-k");
-    else if (a == "--bmode") {
+    else if (a == "--block-k2") {
+      int v = need("--block-k2");
+      if (v != 0 && v != 64 && v != 128) {
+        fprintf(stderr, "--block-k2 must be 0 (same as --block-k), 64 or 128\n");
+        exit(2);
+      }
+      cfg.block_k2 = v;
+    } else if (a == "--waves2") {
+      int v = need("--waves2");
+      if (v != 0 && v != 4 && v != 8) {
+        fprintf(stderr, "--waves2 must be 0 (auto), 4 or 8\n");
+        exit(2);
+      }
+      cfg.waves2 = v;
+    } else if (a == "--block-n" || a == "--block-n2") {
+      int v = need(a.c_str());
+      if (v != 0 && v != 64 && v != 128 && v != 256) {
+        fprintf(stderr, "%s must be 0 (auto), 64, 128 or 256\n", a.c_str());
+        exit(2);
+      }
+      if (a == "--block-n")
+        cfg.block_n = v;
+      else
+        cfg.block_n2 = v;
+    } else if (a == "--wbuffer") {
+      std::string v = argv[++i];
+      if (v == "v1")
+        cfg.wbuffer = 0;
+      else if (v == "v2")
+        cfg.wbuffer = 1;
+      else if (v == "v3")
+        cfg.wbuffer = 2;
+      else if (v == "v4")
+        cfg.wbuffer = 3;
+      else {
+        fprintf(stderr, "--wbuffer must be v1, v2, v3 or v4\n");
+        exit(2);
+      }
+    } else if (a == "--wlayout") {
+      std::string v = argv[++i];
+      if (v == "v1")
+        cfg.wlayout = 0;
+      else if (v == "v2")
+        cfg.wlayout = 1;
+      else if (v == "v3")
+        cfg.wlayout = 2;
+      else if (v == "v4")
+        cfg.wlayout = 3;
+      else if (v == "v5")
+        cfg.wlayout = 4;
+      else {
+        fprintf(stderr, "--wlayout must be v1, v2, v3, v4 or v5\n");
+        exit(2);
+      }
+    } else if (a == "--wpad") {
+      cfg.wpad = need("--wpad"); // need() advances the argv cursor itself
+      if (cfg.wpad < 0 || (cfg.wpad & 127)) {
+        fprintf(stderr, "--wpad must be a non-negative multiple of 128 B\n");
+        exit(2);
+      }
+    } else if (a == "--bmode") {
       std::string v = argv[++i];
       if (v == "auto")
         cfg.bmode = -1;
@@ -2572,19 +3968,118 @@ int main(int argc, char** argv) {
     fprintf(stderr, "--block-m must be 0 (auto), 16, 32 or 64\n");
     return 2;
   }
-  // Worst-case grid bound on the ragged block count: every expert adds at
-  // most one partial block beyond total/BM.
-  const int nblocks_max = (total + BM - 1) / BM + E;
+  // Grid bound on the ragged block count. Two upper bounds, and the TIGHT one
+  // wins: every expert adds at most one partial block beyond total/BM, and
+  // every block covers at least ONE real row, so sum_e ceil(c_e/BM) <= total.
+  // The min() matters at the decode M (total = 8 -> grid 8x8 instead of
+  // 2056): the surplus blocks all read *num_blocks and exit, which is a
+  // global round-trip per block plus the block dispatch itself.
+  const int nb_bound_avg = (total + BM - 1) / BM + E;
+  const int nblocks_max = (total < nb_bound_avg) ? total : nb_bound_avg;
   // WAVES: forced (--waves) or picked (BM=16 -> 4; BM=32/64 -> 8).
   const int WAVES = pick_waves(BM, cfg.waves);
-  if ((WAVES != 4 && WAVES != 8) || (BM == 16 && WAVES != 4)) {
-    fprintf(stderr,
-            "--waves must be 0 (auto), 4 or 8; 8 requires --block-m 32/64 "
-            "(an 8-wave BM=16 retile does not exist: NF would be < 1)\n");
+  // WAVE 6: deep-prefetch depth. total <= 8 slots (M=1) -> PF=6; above -> PF=3.
+  // Measured cells: PF=6 wins at M=1 (59.3 vs 64.6 us) and LOSES from M=8 on
+  // (M=8 175.0 vs 137.4; M=32 468.7 vs 408.0) because the 7-slot ring costs
+  // resident blocks. See TARGETS-PROGRESS.md §2.2.
+  // WAVE 8: the depth is PER LAYOUT, and that is a measured interaction, not a
+  // retune. Under V1 tile t+1's bytes are 1 KB x 64 streams away, so the
+  // explicit ring is the only thing covering the latency (PF=1 LOSES 2-9 %:
+  // M=32 393.9 vs 388.3, M=64 552.6 vs 506.7, M=128 gemm1 383.6 vs 335.8).
+  // Under V2 the block's K-loop is ONE sequential stream, tile t+1 sits 2 KB
+  // after tile t in the same stream, and the deeper ring's LDS/VGPR now buys
+  // nothing while costing resident blocks: PF=1 wins 15-18 % (M=32 317.6 vs
+  // 388.3, M=64 428.6 vs 506.7, M=128 gemm1 292.9 vs 335.8). Same knob,
+  // opposite verdict — so the rule keys on the layout.
+  const int pf_gemm =
+      (cfg.pf > 0) ? cfg.pf
+                   : (total <= 8 ? 6 : (cfg.wlayout != 0 ? 1 : 2));
+  // WAVE 7: BLOCK_N per GEMM. 0 = this rule (printed per run, never silent):
+  // the wide tile is a WORK-AMORTIZATION lever — it buys bytes-per-barrier,
+  // A-tile staging redundancy and per-block prologue only where a block has
+  // enough K-tiles to amortize them, and it costs grid parallelism. gemm2 has
+  // K = I = 256, i.e. FOUR K-tiles at BK=64, so its per-block overhead is the
+  // dominant term; gemm1 has K = 2048 (32 tiles) and is already
+  // latency-hidden by PF. The rule therefore starts conservative (64/64 =
+  // the wave-6 shipped geometry) and the sweep in TARGETS-PROGRESS.md §7 sets
+  // the shipped values.
+  // WAVE 7 SHIPPED RULE (printed per run, never silent). Measured over
+  // M = 1..128, BN {64,128,256} x WAVES {4,8} x BK {64,128} x PF {1,2,3,6}:
+  //   * gate_up (K = hidden = 2048, 32 K-tiles): 64 / 4 waves. Every wider
+  //     tile and every deeper K-tile lost 4-20 % — the block already
+  //     amortizes its prologue over 32 tiles, and both levers cost LDS (i.e.
+  //     resident blocks), which is what covers the memory latency here.
+  //   * down (K = inter = 256, FOUR K-tiles): 256 / 8 waves, from 256 slots
+  //     up. Here the block is prologue-dominated, so a 4x-wider tile is a
+  //     9-19 % layer win. Below 256 slots (M <= 8) the 8 x-tiles of a 256
+  //     wide tile stop filling the grid and it loses ~4 %.
+  const bool wide_down = (BM == 16) && (total >= 256) && !cfg.pipeline_separate;
+  // WAVE 8: under V2 a wide gate_up tile becomes a win exactly where the block
+  // count is high enough to pay for it — M=128: gemm1 292.9 (BN 64) -> 286.1 us
+  // and the layer 527 -> 500 us, while M=32 (+7.7 %) and M=64 (+2.3 %) lose
+  // grid parallelism and keep 64. The V1 rule is unchanged.
+  // WAVE 9 re-measured the width after the staging address dropped 21 % of the
+  // VGPRs (§9.6): at M=128 the 256-col tile is now the best gate_up arm
+  // (gemm1 270.7 -> 258.5 us, −4.5 %), while at M=64 it is neutral (242.1 ->
+  // 242.2) and at M=8 it still costs 6.4 % — so the wide tile starts at the
+  // same M=128 the 128-col one did, one step wider. The 256-col down tile,
+  // conversely, is now BEATEN by 128 in its own band: M=32 −6.1 % (112.8 ->
+  // 105.9 us), M=64 −5.3 % (159.8 -> 151.4), M=128 −2.7 % (186.9 -> 181.8) —
+  // the wave-7 prologue-amortization argument was a surrogate for the register
+  // budget, and once the staging stopped eating registers the narrower tile's
+  // extra resident blocks (5 vs 2) paid instead.
+  const bool wide_up_v2 = (BM == 16) && (cfg.wlayout == 1) && (total >= 1024);
+  // WAVE 10 (V5): once the checkpoint is de-phased the memory side stops being
+  // the wall, and the 128-col / 4-wave tile — 4 KiB per block, 6 resident, the
+  // narrowest LDS footprint of the wide tiles — wins one M step EARLIER than
+  // V2's 256-col tile: measured M=128 394.6 against 414.2 same-session (-4.7 %),
+  // M=64 343.6 against 355.6, and at M=32 it is a wash (263.8 vs 261.4), so the
+  // rule starts at 512 slots. With the pad in place the 256-col tile's
+  // prologue amortization no longer pays for its 8 KiB per block.
+  const bool wide_up_v5 = (BM == 16) && (cfg.wlayout == 4) && (total >= 512);
+  const int bn1 =
+      cfg.block_n ? cfg.block_n : (wide_up_v5 ? 128 : (wide_up_v2 ? 256 : 64));
+  const int bn2 = cfg.block_n2 ? cfg.block_n2 : (wide_down ? 128 : 64);
+  const int bk1 = cfg.block_k;
+  const int bk2 = cfg.block_k2 ? cfg.block_k2 : bk1;
+  // WAVE 7: the two GEMMs resolve their tile width AND their wave count
+  // independently (both are per-launch choices), so the retile is validated
+  // per GEMM: NF = BN/(16*WAVES/(BM/16)) must be a positive integer grid that
+  // covers the tile exactly (the same static_assert the kernel carries).
+  // WAVE 8: the wide V2 gate_up tile needs 8 waves to keep NF=1 at BN=128.
+  const int wv1 = (cfg.waves == 0 && wide_up_v2) ? 8 : WAVES;
+  // A wide down tile wants 16*BN/64 waves so that NF stays 1 — except at
+  // BN=256, where the measured optimum is 8 waves and NF=2 (the accumulator
+  // cost is repaid by the prologue amortization).
+  // WAVE 9: the 128-col down tile keeps the base wave count (NF = 2 at 4
+  // waves), which is what measured best; --waves2/--waves still override.
+  const int wv2 = cfg.waves2 ? cfg.waves2 : WAVES;
+  {
+    const int nwm = BM / 16;
+    struct G { const char* nm; int bn, wv; } gs[2] = {
+        {"gate_up", bn1, wv1}, {"down", bn2, wv2}};
+    for (auto& g : gs) {
+      if (g.wv % nwm != 0) {
+        fprintf(stderr, "FATAL: %s WAVES=%d not divisible by BM/16=%d\n",
+                g.nm, g.wv, nwm);
+        return 2;
+      }
+      const int nwn = g.wv / nwm;
+      if (nwn * 16 > g.bn) {
+        fprintf(stderr,
+                "FATAL: %s retile WAVES=%d (NW_N=%d) needs BLOCK_N >= %d, "
+                "got %d — NF would be < 1\n",
+                g.nm, g.wv, nwn, nwn * 16, g.bn);
+        return 2;
+      }
+    }
+  }
+  if (WAVES != 4 && WAVES != 8) {
+    fprintf(stderr, "--waves must be 0 (auto), 4 or 8\n");
     return 2;
   }
-  const int nw_m = BM / 16, nw_n = WAVES / nw_m,
-            nf_frag = BLOCK_N / (16 * nw_n);
+  const int nw_m = BM / 16, nw_n = wv1 / nw_m, nw_n2 = wv2 / nw_m,
+            nf_frag1 = bn1 / (16 * nw_n), nf_frag2 = bn2 / (16 * nw_n2);
 
   // WAVE-4 validation: BK/MODE must be in range, and the (BM, WAVES, BK,
   // MODE, EPI) combination must exist in the pruned instantiation matrix —
@@ -2608,13 +4103,48 @@ int main(int argc, char** argv) {
       n_epis = 2;
     }
     for (int i = 0; i < n_epis; i++)
-      if (!gemm_combo_valid(BM, WAVES, cfg.block_k, cfg.bmode, epis[i])) {
+      if (!gemm_combo_valid(BM, wv1, bk1, cfg.bmode, epis[i], bn1) ||
+          !gemm_combo_valid(BM, wv2, bk2, cfg.bmode, epis[i], bn2)) {
         fprintf(stderr,
-                "FATAL: (BM=%d, WAVES=%d, BK=%d, MODE=%d, EPI=%d) is not in "
-                "the wave-4 instantiation matrix — see gemm_combo_valid\n",
-                BM, WAVES, cfg.block_k, cfg.bmode, epis[i]);
+                "FATAL: (BM=%d, WAVES=%d/%d, BK=%d/%d, MODE=%d, EPI=%d, "
+                "BN=%d/%d) is not in the wave-7 instantiation matrix — see "
+                "gemm_combo_valid\n",
+                BM, wv1, wv2, bk1, bk2, cfg.bmode, epis[i], bn1, bn2);
         return 2;
       }
+  }
+  // WAVE 7: N must tile exactly at the resolved widths (gemm1 emits the
+  // y_q/y_scale groups, so a partial column tile would also mean a partial
+  // quant group). Checked BEFORE any launch, per GEMM.
+  if (N1 % bn1 != 0 || bn1 % 64 != 0) {
+    fprintf(stderr, "FATAL: gate_up N=%d is not a multiple of BLOCK_N=%d "
+                    "(or BN is not a multiple of the 64-col quant group)\n",
+            N1, bn1);
+    return 2;
+  }
+  if (N2 % bn2 != 0 || bn2 % 64 != 0) {
+    fprintf(stderr, "FATAL: down N=%d is not a multiple of BLOCK_N=%d "
+                    "(or BN is not a multiple of the 64-col quant group)\n",
+                    N2, bn2);
+    return 2;
+  }
+  // WAVE 8: the V2 layout's two divisibility contracts. Checked, never
+  // assumed: a shape that does not tile would silently read the wrong expert.
+  // The check covers the BUFFER as well as the reader: --wlayout v1 --wbuffer
+  // v2 writes a repack_w_v2 buffer whose integer divisions would silently
+  // leave its tail zeroed, so the guard keys on either side.
+  const int wbuf_eff = (cfg.wbuffer >= 0) ? cfg.wbuffer : cfg.wlayout;
+  for (int lay : {cfg.wlayout, wbuf_eff}) {
+    if (lay == 0)
+      continue;
+    const int RB = (lay == 2) ? W_V3_RB : (lay == 4 ? W_V2_RB : W_V4_RB);
+    if (N1 % RB || N2 % RB || K % W_V2_KB || I % W_V2_KB) {
+      fprintf(stderr,
+              "FATAL: --wlayout v%d needs N %% %d == 0 and K %% %d == 0 "
+              "(got N1=%d N2=%d K=%d I=%d)\n",
+              1 + lay, RB, W_V2_KB, N1, N2, K, I);
+      return 2;
+    }
   }
 
 #if defined(MOE_ATOMIC_CAS)
@@ -2639,9 +4169,9 @@ int main(int argc, char** argv) {
          topk, K, I, M, cfg.seed);
   printf("schedule: BLOCK_M=%d (%s)  nblocks_max=%d  slots(compact)=%d\n", BM,
          cfg.block_m ? "forced" : "auto", nblocks_max, total);
-  printf("gemm geometry: WAVES=%d (%s)  retile %dx%d NF=%d  threads=%d  "
+  printf("gemm geometry: WAVES=%d (%s)  retile %dx%d  threads=%d  "
          "BK=%d (%s)  MODE=%d (%s)%s\n",
-         WAVES, cfg.waves ? "forced" : "auto", nw_m, nw_n, nf_frag, WAVES * 64,
+         WAVES, cfg.waves ? "forced" : "auto", nw_m, nw_n, WAVES * 64,
          cfg.block_k, cfg.block_k == 64 ? "wave-3 tile" : "A/B wide tile",
          cfg.bmode,
          cfg.bmode == 0
@@ -2649,9 +4179,59 @@ int main(int argc, char** argv) {
              : (cfg.bmode == 1 ? "decode-once single-buffered"
                                : "decode-once double-buffered"),
          bmode_auto ? " (auto-resolved)" : "");
+  printf("block_n (wave 7): gate_up N=%d BN=%d WAVES=%d NF=%d BK=%d (%d "
+         "K-tiles, %d x-tiles)  down N=%d BN=%d WAVES=%d NF=%d BK=%d (%d "
+         "K-tiles, %d x-tiles)  [%s]\n",
+         N1, bn1, wv1, nf_frag1, bk1, K / bk1, N1 / bn1, N2, bn2, wv2,
+         nf_frag2, bk2, I / bk2, N2 / bn2,
+         (cfg.block_n || cfg.block_n2 || cfg.waves2 || cfg.block_k2)
+             ? "forced"
+             : "auto");
   // keep this string free of the instruction mnemonic: the -S assembly gate
   // counts occurrences of the mnemonic in the whole object
+  printf("weight layout: %s (%s)\n",
+         (cfg.wlayout == 2) ? "V3 tiled"
+         : (cfg.wlayout == 3)
+             ? "V4 tiled"
+         : (cfg.wlayout == 4)
+             ? "V5 tiled+padded"
+             : (cfg.wlayout ? "V2 tiled" : "V1 row-major"),
+         (cfg.wlayout == 2)
+             ? "FORMAT-V3.md: W[e][rb][kt][r][byte], rb=128 rows, kt=64 codes"
+         : (cfg.wlayout == 4)
+             ? "FORMAT-V5.md: V2's order + one --wpad hole per (e, rb) region"
+         : (cfg.wlayout == 3)
+             ? "FORMAT-V4.md: W[e][kt][rb][r][byte], rb=64 rows, kt outer"
+             : (cfg.wlayout
+                    ? "FORMAT-V2.md: W[e][rb][kt][r][byte], rb=64 rows, "
+                      "kt=64 codes"
+                    : "W[e][n][k/2]: one output row contiguous along K"));
+  if ((cfg.wbuffer >= 0 ? cfg.wbuffer : cfg.wlayout) != cfg.wlayout)
+    printf("weight BUFFER: v%d (DECOUPLED from the reader — negative-control "
+           "build, the output MUST be wrong)\n",
+           1 + (cfg.wbuffer >= 0 ? cfg.wbuffer : cfg.wlayout));
   printf("build: CDNA int8-MFMA GEMM path\n");
+  // WAVE 12: an ablation build must be impossible to misread in a log — it
+  // produces wrong output on purpose, and its gate FAILING is the proof the
+  // mutation is live.
+  if (MOE_ABL_EPI1 || MOE_ABL_EPI2 || MOE_ABL_GLB || MOE_ABL_MFMA ||
+      MOE_ABL_ARD || MOE_ABL_BRD || MOE_ABL_LDSW || MOE_ABL_NOBAR ||
+      MOE_ABL_FLUSH || MOE_ABL_ACTQ || MOE_ABL_ALIGN)
+    printf("ABLATION build (TIMING ONLY, wrong output by design): EPI1=%d "
+           "EPI2=%d GLB=%d MFMA=%d ARD=%d BRD=%d LDSW=%d NOBAR=%d FLUSH=%d "
+           "ACTQ=%d ALIGN=%d\n",
+           (int)MOE_ABL_EPI1, (int)MOE_ABL_EPI2, (int)MOE_ABL_GLB,
+           (int)MOE_ABL_MFMA, (int)MOE_ABL_ARD, (int)MOE_ABL_BRD,
+           (int)MOE_ABL_LDSW, (int)MOE_ABL_NOBAR, (int)MOE_ABL_FLUSH,
+           (int)MOE_ABL_ACTQ, (int)MOE_ABL_ALIGN);
+  printf("prefetch: PF=%d (%s)  prep=%s  align=%s\n", pf_gemm,
+         cfg.pf ? "forced" : "auto by slot count", "fused",
+         (E <= 1024 && total <= 4096) ? "fused" : "4-launch");
+  printf("align: %s (MOE_PLUMB_FUSED=%d, total=%d, E=%d)\n",
+         ((MOE_PLUMB_FUSED != 0) && E <= 1024 && total <= 4096)
+             ? "fused single-workgroup (1 launch)"
+             : "hist+schedule+scatter (4 launches)",
+         MOE_PLUMB_FUSED, total, E);
 
   // ---- generate + quantize weights (streamed per expert to bound RAM) ----
   Rng rng(cfg.seed);
@@ -2686,6 +4266,34 @@ int main(int argc, char** argv) {
   }
   std::vector<float> logits((size_t)M * E), x((size_t)M * K);
   for (auto& v : logits) v = rng.normal();
+  // WAVE 8: what the DEVICE reads. V2 is the same bytes at different
+  // addresses (repack_w_v2 is a memcpy permutation), so an A/B cannot differ
+  // by one quantized code — only by where they live.
+  std::vector<uint8_t> w13v2, w2v2;
+  const std::vector<uint8_t>* W13dev = &w13;
+  const std::vector<uint8_t>* W2dev = &w2;
+  const int wbuf = (cfg.wbuffer < 0) ? cfg.wlayout : cfg.wbuffer;
+  if (wbuf == 1) {
+    repack_w_v2(w13, w13v2, E, N1, K);
+    repack_w_v2(w2, w2v2, E, N2, I);
+    W13dev = &w13v2;
+    W2dev = &w2v2;
+  } else if (wbuf == 2) {
+    repack_w_v3(w13, w13v2, E, N1, K);
+    repack_w_v3(w2, w2v2, E, N2, I);
+    W13dev = &w13v2;
+    W2dev = &w2v2;
+  } else if (wbuf == 3) {
+    repack_w_v4(w13, w13v2, E, N1, K);
+    repack_w_v4(w2, w2v2, E, N2, I);
+    W13dev = &w13v2;
+    W2dev = &w2v2;
+  } else if (wbuf == 4) {
+    repack_w_v5(w13, w13v2, E, N1, K, cfg.wpad);
+    repack_w_v5(w2, w2v2, E, N2, I, cfg.wpad);
+    W13dev = &w13v2;
+    W2dev = &w2v2;
+  }
   for (auto& v : x) v = rng.normal();
   if (cfg.router_suite) {
     Rng srng(cfg.seed ^ 0x0151A98Cu);
@@ -2708,6 +4316,12 @@ int main(int argc, char** argv) {
     // stay meaningful as a run-to-run determinism diagnostic.
     R.checksum_expert = 0;
   }
+
+  // WAVE 6: the int32 accumulator checksum is a DIAGNOSTIC that the production
+  // op does not compute (checksum_expert = -1 there). --checksum off removes
+  // the two 8-byte memsets AND makes every per-flush checksum atomic dead, so
+  // the timed path is the shipped path. Correctness runs keep it ON.
+  const int cks_expert = cfg.checksum ? R.checksum_expert : -1;
 
   // ---- device buffers ----
   int dev = 0;
@@ -2740,9 +4354,11 @@ int main(int argc, char** argv) {
   HIP_CHECK(hipMalloc(&d_brow0, (size_t)nblocks_max * 4));
   HIP_CHECK(hipMalloc(&d_bnrows, (size_t)nblocks_max * 4));
   HIP_CHECK(hipMalloc(&d_nblocks, 4));
-  HIP_CHECK(hipMalloc(&d_w13, w13.size()));
+  // WAVE 10: a repacked buffer can be LARGER than the V1 volume (V5's holes),
+  // so size the device copy by the buffer that is actually read.
+  HIP_CHECK(hipMalloc(&d_w13, std::max(w13.size(), W13dev->size())));
   HIP_CHECK(hipMalloc(&d_w13s, w13s.size() * 4));
-  HIP_CHECK(hipMalloc(&d_w2, w2.size()));
+  HIP_CHECK(hipMalloc(&d_w2, std::max(w2.size(), W2dev->size())));
   HIP_CHECK(hipMalloc(&d_w2s, w2s.size() * 4));
   HIP_CHECK(hipMalloc(&d_ck1, 8));
   HIP_CHECK(hipMalloc(&d_ck2, 8));
@@ -2750,10 +4366,12 @@ int main(int argc, char** argv) {
   HIP_CHECK(hipMemcpy(d_logits, logits.data(), (size_t)M * E * 4,
                       hipMemcpyHostToDevice));
   HIP_CHECK(hipMemcpy(d_x, x.data(), (size_t)M * K * 4, hipMemcpyHostToDevice));
-  HIP_CHECK(hipMemcpy(d_w13, w13.data(), w13.size(), hipMemcpyHostToDevice));
+  HIP_CHECK(hipMemcpy(d_w13, W13dev->data(), W13dev->size(),
+                      hipMemcpyHostToDevice));
   HIP_CHECK(hipMemcpy(d_w13s, w13s.data(), w13s.size() * 4,
                       hipMemcpyHostToDevice));
-  HIP_CHECK(hipMemcpy(d_w2, w2.data(), w2.size(), hipMemcpyHostToDevice));
+  HIP_CHECK(hipMemcpy(d_w2, W2dev->data(), W2dev->size(),
+                      hipMemcpyHostToDevice));
   HIP_CHECK(hipMemcpy(d_w2s, w2s.data(), w2s.size() * 4,
                       hipMemcpyHostToDevice));
 
@@ -2783,6 +4401,30 @@ int main(int argc, char** argv) {
   }
   HIP_CHECK(hipMalloc(&d_out_p, (size_t)M * K * 4));
 
+  // WAVE 12: the epilogue ablations fall through to the legacy EPI 0 write
+  // (`C[(row0+r)*N + ...]`, i.e. total x N1 or total x N2 fp32). They used to
+  // be handed d_c_unused = d_yq_p (total x I bytes) and faulted outside it on
+  // every fused build since the wave-2 epilogue redesign — the instrument was
+  // stale, not the kernel (§11.6). One buffer, sized for the larger of the two
+  // footprints, allocated only when an ablation is compiled in.
+  constexpr bool ABL_E1 = MOE_ABL_EPI1 != 0;
+  constexpr bool ABL_E2 = MOE_ABL_EPI2 != 0;
+  float* d_abl_p = nullptr;
+  if constexpr (ABL_E1 || ABL_E2) {
+    size_t abl_bytes = 0;
+    if (ABL_E1)
+      abl_bytes = std::max(abl_bytes, (size_t)total * (size_t)N1 * 4);
+    if (ABL_E2)
+      abl_bytes = std::max(abl_bytes, (size_t)total * (size_t)N2 * 4);
+    HIP_CHECK(hipMalloc(&d_abl_p, abl_bytes));
+  }
+
+  // WAVE 6: the stream every stage is launched on. 0 = the historical
+  // behaviour (the whole harness runs on the default stream); --bench-graph
+  // swaps in a created stream, because hipStreamBeginCapture on the legacy
+  // default stream is not a legal capture.
+  hipStream_t g_stream = 0;
+
   // Per-stage GPU timing in --bench mode. One sample per rep: rep 0 is a
   // warmup and excluded from the stats, then --bench-reps timed reps.
   const int BENCH_WARMUP = cfg.bench ? 1 : 0;
@@ -2802,6 +4444,24 @@ int main(int argc, char** argv) {
     if (cfg.bench && on) HIP_CHECK(hipEventRecord(ev_stop[i]));
   };
 
+  const int hist_blocks = (total + 255) / 256;
+  const size_t sched_sh = ((size_t)E + 2048) * sizeof(int);
+  // WAVE 6 plumbing: fused single-workgroup align (see the kernel's comment).
+  // E <= 1024 (harness-enforced) is the hard requirement; the slot-count cap
+  // keeps the one-workgroup grid-stride from serialising the prefill band.
+  // WAVE 11: the fused align now also prefetches the whole id array into LDS
+  // (5 per-expert arrays + total ids), so the request covers both. The fused
+  // path is only taken for E <= 1024 and total <= 4096, i.e. <= 36 KiB here.
+  const size_t align_sh =
+      ((size_t)5 * E + (size_t)total + 64) * sizeof(int);
+  const bool align_fused = (MOE_PLUMB_FUSED != 0) && E <= 1024 && total <= 4096;
+  // WAVE 6b fused prep: requires the align to be fuseable (same conditions) and
+  // blockDim >= E for its E-wide scans.
+  const int prep_nt = (E <= 256) ? 256 : 1024;
+  const bool prep_fused = (MOE_PREP_FUSED != 0) && align_fused;
+  const size_t prep_sh =
+      ((size_t)4 * E > (size_t)prep_nt + 8 ? (size_t)4 * E : (size_t)prep_nt + 8) *
+      sizeof(int);
   // WAVE-4 lever 8 (event-floor hygiene, SKIP-TICK): a stage that launches
   // NOTHING in this pipeline mode must not record events. Wave 2/3 measured
   // the empty fused spans (silu, reduce-A) at ~0.006 ms EACH — pure event-
@@ -2812,75 +4472,114 @@ int main(int argc, char** argv) {
   // directly comparable to the wave-3 "corrected" column (convention change,
   // stated in PERF-P2B-REPORT.md).
   const bool stage_active[7] = {
-      true, true, true, true,
+      true, true, !prep_fused, true,
       cfg.pipeline_separate,                      // 4: silu_mul_quant
       true,                                       // 5: gemm2
       cfg.pipeline_separate || cfg.reduce_bf16};  // 6: reduce
 
-  const int hist_blocks = (total + 255) / 256;
-  const size_t sched_sh = ((size_t)E + 2048) * sizeof(int);
   // Dummy output pointer for a GEMM instantiation that does not write C
   // (hipLaunchKernelGGL type-checks every argument; unused ones are dead
   // code in each template instantiation).
   void* d_c_unused = d_yq_p;
 
-  auto run_rep = [&](bool timed) {
+  // with_router=false runs the EXPERT PATH only — the production shape of this
+  // op: the serving arm hands the kernel host-computed topk_ids/topk_weights,
+  // so moe_topk_kernel is not part of it (moe_w4a8_gfx90a.cu launches no
+  // router). The graph protocol measures the expert path this way, which is
+  // what the campaign's target table compares.
+  // only_stage >= 0 launches THAT stage alone (per-stage graph timing).
+  auto run_rep = [&](bool timed, bool with_router = true, int only_stage = -1) {
+    auto want = [&](int st) { return only_stage < 0 || only_stage == st; };
     // 1. topk router — dynamic shared: selp[topk] + probs[E] floats +
     //    taken[E] bytes
     tick(0, timed);
-    {
+    if (with_router && want(0)) {
       size_t sh = ((size_t)topk + E) * sizeof(float) + E;
-      HIP_LAUNCH(hipLaunchKernelGGL(moe_topk_kernel, dim3(M), dim3(64), sh, 0,
+      HIP_LAUNCH(hipLaunchKernelGGL(moe_topk_kernel, dim3(M), dim3(64), sh, g_stream,
                                     d_logits, d_topk, d_topkw, E, topk));
     }
     tock(0, timed);
 
-    // 2. align — ragged schedule, fully device-side (no host sync):
-    //    zero counts -> parallel histogram -> single-workgroup parallel
-    //    prefix + block-table fill -> parallel scatter.
+    // 2. align — ragged schedule, fully device-side (no host sync).
+    //    WAVE 6: the decode band (total <= ALIGN_FUSED_MAX) runs the FUSED
+    //    single-workgroup kernel — one launch instead of memset + hist +
+    //    schedule + scatter. The prefill band keeps the multi-block form
+    //    (one workgroup would serialise 1e5 slots). The A/B switch is
+    //    -DMOE_PLUMB_FUSED=0, which restores the four-stage path verbatim.
     tick(1, timed);
-    {
-      HIP_CHECK(hipMemsetAsync(d_counts, 0, (size_t)E * 4, 0));
+    if (!want(1)) {
+      // stage masked out
+    } else if (prep_fused) {
+      // WAVE 6b: align (block 0) + input quantizer (blocks 1..M) in one
+      // launch — see moe_prep_kernel. Stage 2 then launches nothing.
+      HIP_LAUNCH(hipLaunchKernelGGL(
+          moe_prep_kernel, dim3(1 + M), dim3(prep_nt), prep_sh, g_stream, d_x,
+          d_xq, d_xscale, K, d_topk, d_offsets, d_sorted, d_inv, d_bexpert,
+          d_brow0, d_bnrows, d_nblocks, E, total, BM));
+    } else if (MOE_ABL_ALIGN) {
+      // ablation: no align launches at all
+    } else if (align_fused) {
+      HIP_LAUNCH(hipLaunchKernelGGL(moe_align_fused_kernel, dim3(1), dim3(1024),
+                                    align_sh, g_stream, d_topk, d_offsets,
+                                    d_sorted, d_inv, d_bexpert, d_brow0,
+                                    d_bnrows, d_nblocks, E, total, BM));
+    } else {
+      HIP_CHECK(hipMemsetAsync(d_counts, 0, (size_t)E * 4, g_stream));
       HIP_LAUNCH(hipLaunchKernelGGL(moe_hist_kernel, dim3(hist_blocks),
-                                    dim3(256), 0, 0, d_topk, d_counts, total));
+                                    dim3(256), 0, g_stream, d_topk, d_counts, total));
       HIP_LAUNCH(hipLaunchKernelGGL(moe_schedule_kernel, dim3(1), dim3(1024),
-                                    sched_sh, 0, d_counts, d_offsets, d_cursor,
+                                    sched_sh, g_stream, d_counts, d_offsets, d_cursor,
                                     d_bexpert, d_brow0, d_bnrows, d_nblocks, E,
                                     BM));
       HIP_LAUNCH(hipLaunchKernelGGL(moe_scatter_kernel, dim3(hist_blocks),
-                                    dim3(256), 0, 0, d_topk, d_cursor, d_sorted,
+                                    dim3(256), 0, g_stream, d_topk, d_cursor, d_sorted,
                                     d_inv, total));
     }
     tock(1, timed);
 
     // 3. act quant
     tick(2, timed);
-    HIP_LAUNCH(hipLaunchKernelGGL(moe_act_quant_kernel, dim3(M), dim3(64), 0, 0,
-                                  d_x, d_xq, d_xscale, K));
+    if (!want(2) || prep_fused) {
+      // stage masked out (or folded into the fused prep launch above)
+    } else if (MOE_ABL_ACTQ) {
+      // ablation: no act_quant launch
+    } else if (MOE_ACTQ_V1)
+      HIP_LAUNCH(hipLaunchKernelGGL(moe_act_quant_kernel_v1, dim3(M), dim3(64),
+                                    0, g_stream, d_x, d_xq, d_xscale, K));
+    else
+      HIP_LAUNCH(hipLaunchKernelGGL(moe_act_quant_kernel, dim3(M), dim3(64), 0,
+                                    g_stream, d_x, d_xq, d_xscale, K));
     tock(2, timed);
 
-    HIP_CHECK(hipMemset(d_ck1, 0, 8));
+    // The checksum memset is a diagnostic: with --checksum off nothing reads
+    // d_ck1, so the launch is dropped rather than timed.
+    if (cks_expert >= 0)
+      HIP_CHECK(hipMemsetAsync(d_ck1, 0, 8, g_stream));
 
     // 4. gate_up GEMM: K=hidden, N=2I, A = x_q gathered by token. Grid x is
     //    the worst-case ragged bound; surplus blocks exit on *num_blocks.
     //    Fused (EPI 1): the epilogue emits y_q + per-32 y_scale directly —
     //    no fp32 inter is written or read.
     tick(3, timed);
-    {
-      dim3 grid(nblocks_max, N1 / BLOCK_N);
-      void* c1 = cfg.pipeline_separate ? (void*)d_inter_p : d_c_unused;
+    if (want(3)) {
+      dim3 grid(nblocks_max, N1 / bn1);
+      void* c1 = cfg.pipeline_separate ? (void*)d_inter_p
+                 : ABL_E1 ? (void*)d_abl_p
+                          : d_c_unused;
       float* ys1 = cfg.pipeline_separate ? nullptr : d_ys32_p;
       auto L = [&](auto kern, dim3 blk) {
+        report_occupancy("gate_up", kern, blk.x);
         HIP_LAUNCH(hipLaunchKernelGGL(
-            kern, grid, blk, 0, 0, d_xq, d_xscale, 1, d_w13,
-            d_w13s, d_sorted, d_bexpert, d_brow0, d_bnrows, d_nblocks, c1, K,
-            N1, Ng1, topk, 0, R.checksum_expert, d_ck1, d_yq_p, ys1, nullptr,
+            kern, grid, blk, 0, g_stream, d_xq, d_xscale, 1, d_w13,
+            d_w13s, cfg.wlayout, cfg.wpad, d_sorted, d_bexpert, d_brow0, d_bnrows,
+            d_nblocks, c1, K,
+            N1, Ng1, topk, 0, cks_expert, d_ck1, d_yq_p, ys1, nullptr,
             nullptr, nullptr));
       };
       if (cfg.pipeline_separate)
-        dispatch_gemm<0>(L, BM, WAVES, cfg.block_k, cfg.bmode);
+        dispatch_gemm<0>(L, BM, wv1, bk1, cfg.bmode, pf_gemm, bn1);
       else
-        dispatch_gemm<1>(L, BM, WAVES, cfg.block_k, cfg.bmode);
+        dispatch_gemm<1>(L, BM, wv1, bk1, cfg.bmode, pf_gemm, bn1);
     }
     tock(3, timed);
 
@@ -2888,42 +4587,47 @@ int main(int argc, char** argv) {
     //    fused gemm1 epilogue). Reads the interleaved rows, keeps the OLD
     //    per-row y quantization.
     tick(4, timed && stage_active[4]);
-    if (cfg.pipeline_separate) {
+    if (cfg.pipeline_separate && want(4)) {
       size_t sh = ((size_t)I + 256) * sizeof(float);
       HIP_LAUNCH(hipLaunchKernelGGL(moe_silu_mul_quant_kernel, dim3(total),
-                                    dim3(256), sh, 0, d_inter_p, d_yq_p, d_ys_p,
-                                    I));
+                                    dim3(256), sh, g_stream, d_inter_p,
+                                    d_yq_p, d_ys_p, I));
     }
     tock(4, timed && stage_active[4]);
 
-    HIP_CHECK(hipMemset(d_ck2, 0, 8));
+    if (cks_expert >= 0)
+      HIP_CHECK(hipMemsetAsync(d_ck2, 0, 8, g_stream));
 
     // 6. down GEMM: K=inter, N=hidden, A = y_q in slot order.
     //    Fused: per-32 A scales (stride I/32), per-32-K flush; variant A
     //    atomicAdd-s into out (zeroed here, inside this stage's span);
     //    variant B writes bf16 partials.
     tick(5, timed);
-    {
-      dim3 grid(nblocks_max, N2 / BLOCK_N);
+    if (want(5)) {
+      dim3 grid(nblocks_max, N2 / bn2);
       if (!cfg.pipeline_separate && !cfg.reduce_bf16)
-        HIP_CHECK(hipMemsetAsync(d_out_p, 0, (size_t)M * K * 4, 0));
+        HIP_CHECK(hipMemsetAsync(d_out_p, 0, (size_t)M * K * 4, g_stream));
       void* c2 = cfg.pipeline_separate ? (void*)d_eout_p
-                 : cfg.reduce_bf16 ? d_eout_bf_p : d_c_unused;
+                 : cfg.reduce_bf16 ? d_eout_bf_p
+                 : ABL_E2         ? (void*)d_abl_p
+                                  : d_c_unused;
       const float* as2 = cfg.pipeline_separate ? d_ys_p : d_ys32_p;
       const int as_stride = cfg.pipeline_separate ? 1 : (I / 32);
       auto L = [&](auto kern, dim3 blk) {
+        report_occupancy("down", kern, blk.x);
         HIP_LAUNCH(hipLaunchKernelGGL(
-            kern, grid, blk, 0, 0, d_yq_p, as2, as_stride, d_w2,
-            d_w2s, d_sorted, d_bexpert, d_brow0, d_bnrows, d_nblocks, c2, I, N2,
-            Ng2, topk, 1, R.checksum_expert, d_ck2, nullptr, nullptr, d_out_p,
+            kern, grid, blk, 0, g_stream, d_yq_p, as2, as_stride, d_w2,
+            d_w2s, cfg.wlayout, cfg.wpad, d_sorted, d_bexpert, d_brow0, d_bnrows,
+            d_nblocks, c2, I, N2,
+            Ng2, topk, 1, cks_expert, d_ck2, nullptr, nullptr, d_out_p,
             d_topkw, d_inv));
       };
       if (cfg.pipeline_separate)
-        dispatch_gemm<0>(L, BM, WAVES, cfg.block_k, cfg.bmode);
+        dispatch_gemm<0>(L, BM, wv2, bk2, cfg.bmode, pf_gemm, bn2);
       else if (cfg.reduce_bf16)
-        dispatch_gemm<3>(L, BM, WAVES, cfg.block_k, cfg.bmode);
+        dispatch_gemm<3>(L, BM, wv2, bk2, cfg.bmode, pf_gemm, bn2);
       else
-        dispatch_gemm<2>(L, BM, WAVES, cfg.block_k, cfg.bmode);
+        dispatch_gemm<2>(L, BM, wv2, bk2, cfg.bmode, pf_gemm, bn2);
     }
     tock(5, timed);
 
@@ -2932,15 +4636,15 @@ int main(int argc, char** argv) {
     //    Fused variant A: the reduction IS the gemm2 epilogue; nothing to
     //    launch here — and with skip-tick NOTHING is timed either.
     tick(6, timed && stage_active[6]);
-    if (cfg.pipeline_separate || cfg.reduce_bf16) {
+    if ((cfg.pipeline_separate || cfg.reduce_bf16) && want(6)) {
       dim3 grid(M, (K + 255) / 256);
       if (cfg.pipeline_separate) {
         HIP_LAUNCH(hipLaunchKernelGGL(
-            moe_reduce_kernel<float>, grid, dim3(256), 0, 0, d_eout_p, d_topkw,
+            moe_reduce_kernel<float>, grid, dim3(256), 0, g_stream, d_eout_p, d_topkw,
             d_inv, d_out_p, K, topk));
       } else {
         HIP_LAUNCH(hipLaunchKernelGGL(
-            moe_reduce_kernel<__hip_bfloat16>, grid, dim3(256), 0, 0,
+            moe_reduce_kernel<__hip_bfloat16>, grid, dim3(256), 0, g_stream,
             reinterpret_cast<const __hip_bfloat16*>(d_eout_bf_p), d_topkw, d_inv,
             d_out_p, K, topk));
       }
@@ -3026,6 +4730,132 @@ int main(int argc, char** argv) {
            pctile(total_incl_router, 0.9));
   }
 
+  // ---- WAVE 6: the serving protocols, measured on the SAME pipeline ------
+  // Two numbers, both per CALL of the whole layer (router included, since
+  // this harness launches it):
+  //   amortized  — `reps` calls queued back-to-back, one event pair around
+  //                the block. The host cost per call is whatever the C++
+  //                harness pays (a fixed, small number of hipLaunchKernelGGL
+  //                calls), NOT a Python/Triton dispatch cost.
+  //   graph      — the whole pipeline captured into a hipGraph and replayed
+  //                `reps` times: the regime a captured serving step runs in.
+  // The campaign's target table is the graph column (MICROBENCH-TP2-VS-BF16
+  // §3): a wall loop measures the host, a graph measures the GPU pipeline.
+  if (cfg.bench_graph) {
+    const int reps = cfg.bench_graph_reps;
+    // A created stream, not the legacy default one: hipStreamBeginCapture on
+    // stream 0 is not a legal capture.
+    HIP_CHECK(hipStreamCreateWithFlags(&g_stream, hipStreamNonBlocking));
+    // One full rep first: it fills d_topk/d_topkw with a deterministic
+    // routing that every following expert-path-only rep reads unchanged (the
+    // op receives them the same way).
+    run_rep(false, true);
+    for (int i = 0; i < 5; i++)
+      run_rep(false, false);
+    HIP_CHECK(hipStreamSynchronize(g_stream));
+
+    hipEvent_t ga0, ga1;
+    HIP_CHECK(hipEventCreate(&ga0));
+    HIP_CHECK(hipEventCreate(&ga1));
+    HIP_CHECK(hipEventRecord(ga0, g_stream));
+    for (int i = 0; i < reps; i++)
+      run_rep(false, false);
+    HIP_CHECK(hipEventRecord(ga1, g_stream));
+    HIP_CHECK(hipStreamSynchronize(g_stream));
+    float amort_ms = 0.0f;
+    HIP_CHECK(hipEventElapsedTime(&amort_ms, ga0, ga1));
+    printf("AMORTIZED reps=%d ms_per_call=%.4f\n", reps, amort_ms / reps);
+
+    // Capture. Everything run_rep launches is stream-0 and asynchronous
+    // (the only host syncs were the two checksum memsets, now async and
+    // gated), so the whole rep is capturable.
+    hipGraph_t graph = nullptr;
+    HIP_CHECK(hipStreamBeginCapture(g_stream, hipStreamCaptureModeRelaxed));
+    run_rep(false, false);
+    HIP_CHECK(hipStreamEndCapture(g_stream, &graph));
+    hipGraphExec_t gexec = nullptr;
+    HIP_CHECK(hipGraphInstantiate(&gexec, graph, nullptr, nullptr, 0));
+    for (int i = 0; i < 5; i++)
+      HIP_CHECK(hipGraphLaunch(gexec, g_stream));
+    HIP_CHECK(hipStreamSynchronize(g_stream));
+    hipEvent_t gg0, gg1;
+    HIP_CHECK(hipEventCreate(&gg0));
+    HIP_CHECK(hipEventCreate(&gg1));
+    HIP_CHECK(hipEventRecord(gg0, g_stream));
+    for (int i = 0; i < reps; i++)
+      HIP_CHECK(hipGraphLaunch(gexec, g_stream));
+    HIP_CHECK(hipEventRecord(gg1, g_stream));
+    HIP_CHECK(hipStreamSynchronize(g_stream));
+    float graph_ms = 0.0f;
+    HIP_CHECK(hipEventElapsedTime(&graph_ms, gg0, gg1));
+    printf("GRAPH reps=%d ms_per_call=%.4f  (EXPERT PATH: no router, the production shape)\n", reps, graph_ms / reps);
+    size_t nnodes = 0;
+    HIP_CHECK(hipGraphGetNodes(graph, nullptr, &nnodes));
+    printf("GRAPH nodes=%zu\n", nnodes);
+    HIP_CHECK(hipGraphExecDestroy(gexec));
+    HIP_CHECK(hipGraphDestroy(graph));
+    HIP_CHECK(hipEventDestroy(ga0));
+    HIP_CHECK(hipEventDestroy(ga1));
+    HIP_CHECK(hipEventDestroy(gg0));
+    HIP_CHECK(hipEventDestroy(gg1));
+    HIP_CHECK(hipStreamDestroy(g_stream));
+    g_stream = 0;
+  }
+
+  // ---- WAVE 6: per-stage graph timing (true GPU cost per stage) ----------
+  if (cfg.bench_graph_stages) {
+    HIP_CHECK(hipStreamCreateWithFlags(&g_stream, hipStreamNonBlocking));
+    if (align_fused) {
+      // nothing extra: the fused align needs no pre-zeroed counts
+    }
+    run_rep(false, true); // one full rep: valid schedule, valid y_q/out
+    HIP_CHECK(hipStreamSynchronize(g_stream));
+    const char* snames[7] = {"router(topk)", "align",
+                             "act_quant",   "gemm1(gate_up)",
+                             "silu_mul",    "gemm2(down)",
+                             "reduce"};
+    // A stage is timed only when this pipeline launches it at all.
+    const bool present[7] = {true,
+                             true,
+                             true,
+                             true,
+                             cfg.pipeline_separate,
+                             true,
+                             cfg.pipeline_separate || cfg.reduce_bf16};
+    for (int st = 0; st < 7; st++) {
+      if (!present[st])
+        continue;
+      hipGraph_t g = nullptr;
+      hipGraphExec_t ge = nullptr;
+      HIP_CHECK(hipStreamBeginCapture(g_stream, hipStreamCaptureModeRelaxed));
+      run_rep(false, st == 0, st);
+      HIP_CHECK(hipStreamEndCapture(g_stream, &g));
+      HIP_CHECK(hipGraphInstantiate(&ge, g, nullptr, nullptr, 0));
+      for (int i = 0; i < 5; i++)
+        HIP_CHECK(hipGraphLaunch(ge, g_stream));
+      HIP_CHECK(hipStreamSynchronize(g_stream));
+      const int reps = cfg.bench_graph_reps;
+      hipEvent_t e0, e1;
+      HIP_CHECK(hipEventCreate(&e0));
+      HIP_CHECK(hipEventCreate(&e1));
+      HIP_CHECK(hipEventRecord(e0, g_stream));
+      for (int i = 0; i < reps; i++)
+        HIP_CHECK(hipGraphLaunch(ge, g_stream));
+      HIP_CHECK(hipEventRecord(e1, g_stream));
+      HIP_CHECK(hipStreamSynchronize(g_stream));
+      float ms = 0.0f;
+      HIP_CHECK(hipEventElapsedTime(&ms, e0, e1));
+      printf("GRAPHSTAGE %-14s ms_per_call=%.4f  (reps=%d)\n", snames[st],
+             ms / reps, reps);
+      HIP_CHECK(hipGraphExecDestroy(ge));
+      HIP_CHECK(hipGraphDestroy(g));
+      HIP_CHECK(hipEventDestroy(e0));
+      HIP_CHECK(hipEventDestroy(e1));
+    }
+    HIP_CHECK(hipStreamDestroy(g_stream));
+    g_stream = 0;
+  }
+
   // ---- copy back and verify (one sync, after all reps; routing is
   // deterministic so the final rep's schedule/output is representative) ----
   HIP_CHECK(hipDeviceSynchronize());
@@ -3059,6 +4889,33 @@ int main(int argc, char** argv) {
   HIP_CHECK(hipMemcpy(&h_ck2, d_ck2, 8, hipMemcpyDeviceToHost));
 
   bool ok = true;
+
+  // ---- --dump-mid: every intermediate, for a byte-level A/B between builds
+  if (!cfg.dump_mid.empty()) {
+    auto dumpb = [&](const char* suffix, const void* src, size_t bytes) {
+      std::string path = cfg.dump_mid + suffix;
+      FILE* f = fopen(path.c_str(), "wb");
+      if (!f) {
+        fprintf(stderr, "cannot open %s\n", path.c_str());
+        exit(2);
+      }
+      std::vector<char> buf(bytes);
+      HIP_CHECK(hipMemcpy(buf.data(), src, bytes, hipMemcpyDeviceToHost));
+      fwrite(buf.data(), 1, bytes, f);
+      fclose(f);
+      printf("dump-mid: %s (%zu bytes)\n", path.c_str(), bytes);
+    };
+    dumpb(".xq.bin", d_xq, (size_t)M * K);
+    dumpb(".xs.bin", d_xscale, (size_t)M * 4);
+    dumpb(".sorted.bin", d_sorted, (size_t)total * 4);
+    dumpb(".inv.bin", d_inv, (size_t)total * 4);
+    dumpb(".bexpert.bin", d_bexpert, (size_t)nblocks_h * 4);
+    dumpb(".brow0.bin", d_brow0, (size_t)nblocks_h * 4);
+    dumpb(".bnrows.bin", d_bnrows, (size_t)nblocks_h * 4);
+    dumpb(".yq.bin", d_yq_p, (size_t)total * I);
+    dumpb(".ys.bin", cfg.pipeline_separate ? (void*)d_ys_p : (void*)d_ys32_p,
+          (size_t)total * (cfg.pipeline_separate ? 4 : (I / 32) * 4));
+  }
 
   // --dump-out: the final out [M, K] fp32 (determinism / cross-process diff)
   if (!cfg.dump_out.empty()) {

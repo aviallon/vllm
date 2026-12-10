@@ -2,8 +2,9 @@
 // SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 //
 // vLLM-facing wrapper for the hardware-verified standalone W4A8 MoE kernel
-// (w4a8-moe-gfx90a @ bdc00f0, kernel/moe_w4a8.hip vendored verbatim next to
-// this file as moe_w4a8_gfx90a_kernel.hip). gfx90a / MI210 only.
+// (w4a8-moe-gfx90a branch transposed-layout-v1 @ 9276edf8d9, wave 12,
+// kernel/moe_w4a8.hip vendored verbatim next to this file as
+// moe_w4a8_gfx90a_kernel.hip, sha256 2168d5db...). gfx90a / MI210 only.
 //
 // The vendored file is the campaign artifact: its device kernels, its M-aware
 // rule helpers (pick_pipeline_separate / pick_bmode_auto / pick_block_m /
@@ -26,18 +27,29 @@
 //     (PERF-P2B-REPORT.md §6/§8.1); beyond it the separate pipeline takes
 //     over exactly as the harness runs it.
 //
-// Layout contract (the kernel's public format, unchanged):
+// Layout contract (the kernel's public format):
 //   x          [M, K]           fp32 (the wrapper casts bf16/fp16 input up)
-//   w13        [E, 2I, K/2]     uint8, 2 int4 codes/byte ALONG K, low nibble
-//                               = even k, KERNEL nibble convention (code>=0 ?
-//                               code : code+16, moe_w4a8.hip:1934; decoded by
-//                               moe_dq4 (nib^8)-8, :179). Rows are in the
-//                               kernel's INTERNAL interleaved order
-//                               (w13_phys_row: gate j at row 2j, up j at
-//                               2j+1) — the seam's packing branch applies that
-//                               permutation at load time.
-//   w13_scale  [E, 2I, K/128]   fp32, same row order as w13
-//   w2         [E, K, I/2]      uint8, same nibble convention, NOT permuted
+//   w13        uint8, 2 int4 codes/byte ALONG K, low nibble = even k, KERNEL
+//                               nibble convention (code>=0 ? code : code+16,
+//                               moe_w4a8.hip:3001-3005; decoded by moe_dq4
+//                               (nib^8)-8, :179). Rows are in the kernel's
+//                               INTERNAL interleaved order (w13_phys_row: gate
+//                               j at row 2j, up j at 2j+1) — the seam's packing
+//                               branch applies that permutation at load time.
+//                               SHAPE DEPENDS ON THE LAYOUT (weight_layout, the
+//                               kernel's --wlayout):
+//                                 V1 [E, 2I, K/2]              row-major
+//                                 V2 [E, (2I)/RB, nkt*RB*KBB]  tile-transposed
+//                                 V5 [E, (2I)/RB, region + wpad]  V2 + a hole
+//                               (FORMAT-V2.md §2.1, FORMAT-V5.md §1). The
+//                               buffer is validated by NUMEL against the
+//                               layout's own size, so a wrong layout is a
+//                               loud throw, not a silent wrong-row read.
+//   w13_scale  [E, 2I, K/128]   fp32, same row order as w13, IN EVERY LAYOUT —
+//                               the scales are the shape source below, because
+//                               the packed buffer's shape is layout-dependent.
+//   w2         uint8, same nibble convention, NOT permuted: V1 [E, K, I/2],
+//                               V2/V5 [E, K/RB, nkt*RB*KBB (+ wpad)]
 //   w2_scale   [E, K, I/128]    fp32
 //   topk_ids   [M, topk]        int32, topk_weights [M, topk] fp32
 //   out        [M, K]           any float dtype (gemm2 accumulates fp32,
@@ -89,6 +101,27 @@ namespace gfx90a_w4a8 {
 
 constexpr int kBlockN = BLOCK_N; // 64, from the vendored file
 constexpr int kGroupK = GROUP_K; // 128, from the vendored file
+
+// Weight-layout ids: the vendored kernel's own --wlayout argument values
+// (0 = V1 row-major, every wave up to 7; 1 = V2 tile-transposed; 4 = V5, V2's
+// bytes plus a per-row-block-region pad). One binary reads all three: the
+// layout is a kernel argument, so an A/B differs only by address arithmetic.
+constexpr int64_t kLayoutV1 = 0;
+constexpr int64_t kLayoutV2 = 1;
+constexpr int64_t kLayoutV5 = 4;
+
+// Bytes the packed buffer must hold under a layout: V1 keeps one row of K/2
+// bytes per output row; the tiled layouts group rows into (RB x KBB) blocks,
+// and V5 adds `wpad` writable-but-never-read bytes to every (expert, row-block)
+// region (FORMAT-V5.md §4).
+static inline int64_t w_buffer_numel(int64_t layout, int64_t E, int64_t N,
+                                     int64_t K, int64_t wpad) {
+  const int64_t row_bytes = K / 2;
+  if (layout == kLayoutV1) return E * N * row_bytes;
+  constexpr int64_t RB = W_V2_RB, KBB = W_V2_KB / 2;
+  const int64_t nrb = N / RB, region = (row_bytes / KBB) * RB * KBB;
+  return E * nrb * (region + (layout == kLayoutV5 ? wpad : 0));
+}
 
 static inline int64_t align256(int64_t x) {
   return (x + 255) & ~static_cast<int64_t>(255);
@@ -159,7 +192,7 @@ void moe_w4a8_moe_gfx90a(
     const at::Tensor& w13_scale, // [E, 2I, K/128] fp32, interleaved rows
     const at::Tensor& w2,    // [E, K, I/2] uint8, KERNEL nibble convention
     const at::Tensor& w2_scale, // [E, K, I/128] fp32
-    int64_t topk) {
+    int64_t topk, int64_t weight_layout, int64_t wpad) {
 #ifndef __HIP__MOE_W4A8_GFX90A__
   TORCH_CHECK(false, "moe_w4a8_moe_gfx90a: this build has no gfx90a W4A8 "
                      "MoE kernel (compiled without __gfx90a__)");
@@ -199,17 +232,27 @@ void moe_w4a8_moe_gfx90a(
   TORCH_CHECK(w13.is_contiguous() && w2.is_contiguous() &&
               w13_scale.is_contiguous() && w2_scale.is_contiguous(),
               "weight tensors must be contiguous");
+  TORCH_CHECK(weight_layout == vllm::gfx90a_w4a8::kLayoutV1 ||
+              weight_layout == vllm::gfx90a_w4a8::kLayoutV2 ||
+              weight_layout == vllm::gfx90a_w4a8::kLayoutV5,
+              "weight_layout must be 0 (V1), 1 (V2) or 4 (V5), got ",
+              weight_layout);
+  TORCH_CHECK(wpad >= 0 && wpad % 128 == 0,
+              "wpad must be a non-negative multiple of 128 B, got ", wpad);
+  TORCH_CHECK(w13_scale.dim() == 3 && w2_scale.dim() == 3,
+              "weight scales must be 3-D [E, N, K/group]");
 
   const int M = static_cast<int>(x.size(0));
   const int K = static_cast<int>(x.size(1));
-  const int E = static_cast<int>(w13.size(0));
-  const int N1 = static_cast<int>(w13.size(1)); // 2I
+  // The scales carry the logical shape in every layout (see the header).
+  const int E = static_cast<int>(w13_scale.size(0));
+  const int N1 = static_cast<int>(w13_scale.size(1)); // 2I
   const int I = N1 / 2;
-  const int N2 = static_cast<int>(w2.size(1)); // K (hidden)
+  const int N2 = static_cast<int>(w2_scale.size(1)); // K (hidden)
   const int topk_i = static_cast<int>(topk);
-  TORCH_CHECK(w13.size(2) * 2 == K, "w13 packed K mismatch");
+  TORCH_CHECK(N1 == 2 * I && N1 > 0, "w13 scale rows must be 2*I > 0");
+  TORCH_CHECK(w2_scale.size(0) == E, "w2 scale expert count mismatch");
   TORCH_CHECK(N2 == K, "w2 output dim must equal hidden K");
-  TORCH_CHECK(w2.size(2) * 2 == I, "w2 packed I mismatch");
   TORCH_CHECK(w13_scale.size(2) == K / vllm::gfx90a_w4a8::kGroupK &&
               w2_scale.size(2) == I / vllm::gfx90a_w4a8::kGroupK,
               "weight scale group count mismatch (group 128)");
@@ -220,6 +263,27 @@ void moe_w4a8_moe_gfx90a(
               N2 % vllm::gfx90a_w4a8::kBlockN == 0,
               "N must be a multiple of BLOCK_N=64");
   TORCH_CHECK(M > 0, "M must be positive");
+  {
+    // The tiled layouts' divisibility contracts (FORMAT-V2.md §2.3): checked,
+    // never assumed — a non-tiling shape would be an out-of-range offset.
+    using namespace vllm::gfx90a_w4a8;
+    if (weight_layout != kLayoutV1) {
+      TORCH_CHECK(N1 % W_V2_RB == 0 && N2 % W_V2_RB == 0 &&
+                      K % W_V2_KB == 0 && I % W_V2_KB == 0,
+                  "layout v2/v5 needs N % ", W_V2_RB, " == 0 (N1=", N1,
+                  ", N2=", N2, ") and K % ", W_V2_KB, " == 0 (K=", K,
+                  ", I=", I, ")");
+    }
+    const int64_t pad = (weight_layout == kLayoutV5) ? wpad : 0;
+    TORCH_CHECK(w13.numel() == w_buffer_numel(weight_layout, E, N1, K, pad),
+                "w13 packed buffer is ", w13.numel(), " bytes but layout ",
+                weight_layout, " with wpad=", pad, " needs ",
+                w_buffer_numel(weight_layout, E, N1, K, pad));
+    TORCH_CHECK(w2.numel() == w_buffer_numel(weight_layout, E, N2, I, pad),
+                "w2 packed buffer is ", w2.numel(), " bytes but layout ",
+                weight_layout, " with wpad=", pad, " needs ",
+                w_buffer_numel(weight_layout, E, N2, I, pad));
+  }
 
   cudaStream_t stream = at::cuda::getCurrentCUDAStream();
   const long total_l = static_cast<long>(M) * topk_i;
@@ -236,9 +300,28 @@ void moe_w4a8_moe_gfx90a(
                : pick_block_m(total, E);
   const int WAVES = pick_waves(BM, /*override_waves=*/0);
   const int block_k = 64; // the harness default (wave-3 tile)
+  // The wave-6/8/10 shipped prefetch depth, keyed on the layout: PF=6 at the
+  // 8-slot decode, else PF=1 under the tiled layouts and PF=2 under V1 — the
+  // tiled layouts make the block's K-loop ONE sequential stream, so the deep
+  // ring stops paying and costs resident blocks (FORMAT-V2.md §5, measured
+  // 15-18 % under V2).
+  const int pf =
+      (total <= 8) ? 6 : (weight_layout != vllm::gfx90a_w4a8::kLayoutV1 ? 1 : 2);
+  // The wave-7/9/10 shipped tile widths, per GEMM: the down GEMM's 128-col
+  // tile pays from 256 slots (a 256-col tile is BEATEN by 128 there), and the
+  // gate_up 128-col tile only exists under V5 and starts at 512 slots (§10).
+  const bool wide_down = (BM == 16) && (total >= 256) && !separate;
+  const bool wide_up = (BM == 16) &&
+                       (weight_layout == vllm::gfx90a_w4a8::kLayoutV5) &&
+                       (total >= 512);
+  const int bn1 = wide_up ? 128 : 64;
+  const int bn2 = wide_down ? 128 : 64;
   const int nblocks_max = (total + BM - 1) / BM + E;
   const int Ng1 = K / vllm::gfx90a_w4a8::kGroupK;
   const int Ng2 = I / vllm::gfx90a_w4a8::kGroupK;
+  const int wlayout_i = static_cast<int>(weight_layout);
+  const int wpad_i = static_cast<int>(
+      weight_layout == vllm::gfx90a_w4a8::kLayoutV5 ? wpad : 0);
 
   // Belt-and-suspenders: every instantiation this run will dispatch is
   // validated with the kernel's own matrix gate BEFORE launch, so a bad
@@ -247,14 +330,14 @@ void moe_w4a8_moe_gfx90a(
   {
     const int g1_epi = separate ? 0 : 1;
     const int g2_epi = separate ? 0 : 2; // reduce_bf16=false -> variant A
-    TORCH_CHECK(gemm_combo_valid(BM, WAVES, block_k, bmode, g1_epi),
+    TORCH_CHECK(gemm_combo_valid(BM, WAVES, block_k, bmode, g1_epi, bn1),
                 "moe_w4a8_moe_gfx90a: no gemm1 instantiation for (BM=", BM,
                 ", WAVES=", WAVES, ", BK=", block_k, ", MODE=", bmode,
-                ", EPI=", g1_epi, ")");
-    TORCH_CHECK(gemm_combo_valid(BM, WAVES, block_k, bmode, g2_epi),
+                ", EPI=", g1_epi, ", BN=", bn1, ")");
+    TORCH_CHECK(gemm_combo_valid(BM, WAVES, block_k, bmode, g2_epi, bn2),
                 "moe_w4a8_moe_gfx90a: no gemm2 instantiation for (BM=", BM,
                 ", WAVES=", WAVES, ", BK=", block_k, ", MODE=", bmode,
-                ", EPI=", g2_epi, ")");
+                ", EPI=", g2_epi, ", BN=", bn2, ")");
   }
 
   using namespace vllm::gfx90a_w4a8;
@@ -350,19 +433,19 @@ void moe_w4a8_moe_gfx90a(
   //   fused    (EPI 1): epilogue emits y_q + per-32 y_scale; C unused.
   //   separate (EPI 0): writes the fp32 intermediate to C=inter; y_scale unused.
   {
-    dim3 grid(nblocks_max, N1 / kBlockN);
+    dim3 grid(nblocks_max, N1 / bn1);
     void* c1 = separate ? static_cast<void*>(d_inter) : d_c_unused;
     float* ys1 = separate ? nullptr : d_ys32;
     auto L = [&](auto kern, dim3 blk) {
       hipLaunchKernelGGL(kern, grid, blk, 0, stream, d_xq, d_xscale, 1, d_w13,
-                         d_w13s, d_sorted, d_bexpert, d_brow0, d_bnrows,
-                         d_nblocks, c1, K, N1, Ng1, topk_i, 0, -1, d_ck1, d_yq,
-                         ys1, nullptr, nullptr, nullptr);
+                         d_w13s, wlayout_i, wpad_i, d_sorted, d_bexpert, d_brow0,
+                         d_bnrows, d_nblocks, c1, K, N1, Ng1, topk_i, 0, -1,
+                         d_ck1, d_yq, ys1, nullptr, nullptr, nullptr);
     };
     if (separate)
-      dispatch_gemm<0>(L, BM, WAVES, block_k, bmode);
+      dispatch_gemm<0>(L, BM, WAVES, block_k, bmode, pf, bn1);
     else
-      dispatch_gemm<1>(L, BM, WAVES, block_k, bmode);
+      dispatch_gemm<1>(L, BM, WAVES, block_k, bmode, pf, bn1);
   }
 
   // ---- silu-mul + quant: SEPARATE pipeline only. Reads the interleaved
@@ -379,7 +462,7 @@ void moe_w4a8_moe_gfx90a(
   //   separate (EPI 0): per-ROW A scales (stride 1), writes fp32 expert
   //            partials to C=eout (out is filled by the reduce below).
   {
-    dim3 grid(nblocks_max, N2 / kBlockN);
+    dim3 grid(nblocks_max, N2 / bn2);
     if (!separate)
       W4A8_GFX90A_CHECK(hipMemsetAsync(
           d_out, 0, static_cast<size_t>(M) * K * 4, stream));
@@ -388,14 +471,14 @@ void moe_w4a8_moe_gfx90a(
     const int as_stride = separate ? 1 : (I / 32);
     auto L = [&](auto kern, dim3 blk) {
       hipLaunchKernelGGL(kern, grid, blk, 0, stream, d_yq, as2, as_stride,
-                         d_w2, d_w2s, d_sorted, d_bexpert, d_brow0, d_bnrows,
-                         d_nblocks, c2, I, N2, Ng2, topk_i, 1, -1, d_ck2,
-                         nullptr, nullptr, d_out, d_topkw, d_inv);
+                         d_w2, d_w2s, wlayout_i, wpad_i, d_sorted, d_bexpert,
+                         d_brow0, d_bnrows, d_nblocks, c2, I, N2, Ng2, topk_i,
+                         1, -1, d_ck2, nullptr, nullptr, d_out, d_topkw, d_inv);
     };
     if (separate)
-      dispatch_gemm<0>(L, BM, WAVES, block_k, bmode);
+      dispatch_gemm<0>(L, BM, WAVES, block_k, bmode, pf, bn2);
     else
-      dispatch_gemm<2>(L, BM, WAVES, block_k, bmode);
+      dispatch_gemm<2>(L, BM, WAVES, block_k, bmode, pf, bn2);
   }
 
   // ---- weighted reduction: SEPARATE pipeline only (fp32 expert partials ->
