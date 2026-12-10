@@ -69,9 +69,13 @@ Two passes agree to within 0.5 % on F1/F2 (0.811/0.813, 1.036/1.042,
 with itself by 4 % between passes (0.927 vs 0.969) — prefill on this node is the
 noisy form, see §6.
 
-Aggregate output throughput (not per user): F2a BF16 293.3 vs W4A8 308.1 tok/s
-(1.05×), F2b BF16 756.5 vs W4A8 667.7 tok/s (0.88× — the c=32 run's own tail,
-ITL p99 41.1 vs 65.5 ms, is the widest spread of the set; see §8).
+Aggregate output throughput (not per user) tells the same story once the tail
+is removed: F2a BF16 293.3/290.1 vs W4A8 308.1/303.3 tok/s (1.05×/1.05×), F2b
+BF16 756.5/763.9 vs W4A8 667.7/**768.0** tok/s. The pass-1 c=32 aggregate
+(0.88×) does NOT reproduce: that run carried a tail (ITL p99 65.5 ms against
+the BF16 arm's 41.1) that pass 2 does not have (W4A8 p99 40.5 vs BF16 40.9).
+The per-user p50 is the stable metric at c=32; the aggregate of one pass is
+not.
 
 Request error rate is 0.0 % in every cell of every arm.
 
