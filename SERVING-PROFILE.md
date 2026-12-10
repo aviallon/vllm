@@ -192,6 +192,10 @@ flags, back-to-back, only `--disable-custom-all-reduce` added:
 | c=1, osl 256, ITL p50 | **11.770 ms** | 12.436 ms | **+0.666 ms/step (+5.7 %)** |
 | c=8, osl 128, ITL p50 | **21.283 ms** | 24.509 ms | **+3.226 ms/step (+15.2 %)** |
 
+The two launches' own backend lines prove the variable that moved: base reads
+`for group 'tp:0' → Using ['CUSTOM', 'PYNCCL']`, and with the flag it reads
+`for group 'tp:0' → Using ['PYNCCL']` — nothing else changed between them.
+
 Two independent instruments agree here, which is the reason to believe both: the
 trace prices the custom AR at **0.717 ms/step** and the A/B measures **0.666
 ms/step** — 8 % apart, on different runs.
