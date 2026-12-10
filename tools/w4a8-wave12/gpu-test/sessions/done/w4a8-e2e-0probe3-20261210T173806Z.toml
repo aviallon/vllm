@@ -1,0 +1,28 @@
+# One-off probe: does a session pod see the node's model store through the
+# harness' host_mounts, and is a GPU granted? The name is spent on the question.
+owner = "aviallon"
+gpus = 1
+lock_clocks = false
+image = "y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-05ebd35c43-justai121@sha256:649411d4e0de241baa44275be6bcfaa536d1d668ef5a33bb1730839918f9f9bf"
+active_deadline_seconds = 600
+results = true
+cpu = "2"
+memory = "8Gi"
+
+host_mounts = [
+  { path = "/srv/models", mount_path = "/srv/models", read_only = true },
+]
+
+script = '''
+set -uo pipefail
+echo "=== /srv/models ==="
+ls /srv/models | head -8
+echo "=== Qwen4 dirs ==="
+ls -d /srv/models/Qwen4-35B-A3B* 2>&1
+for d in /srv/models/Qwen4-35B-A3B /srv/models/Qwen4-35B-A3B-W4A8; do
+  echo "--- $d"; ls "$d"/*.safetensors 2>/dev/null | wc -l; du -sh "$d" 2>/dev/null
+done
+echo "=== ro proof (writes must fail) ==="
+touch /srv/models/canary 2>&1 | head -1
+echo "PROBE_DONE"
+'''
