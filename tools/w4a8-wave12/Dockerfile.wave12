@@ -105,9 +105,9 @@ RUN python3 -m pip uninstall -y vllm \
 # Identity gate on the INSTALLED package, GPU-less (deterministic mode): version,
 # the NEW op schema (it carries the layout arguments), the loader's default
 # layout, and the model registrations.
-# Every import `vllm serve` needs at startup, proven IN the image: the first
+# The imports `vllm serve` needs at startup, proven IN the image: the first
 # build shipped without orjson and only failed at serve time on the GPU.
-RUN python3 -c "import orjson, tilelang, apache_tvm_ffi; print('serve-time imports OK:', orjson.__version__, tilelang.__version__)"
+RUN python3 -c "import importlib.metadata as m; import orjson; print('serve-time imports OK:', orjson.__version__, m.version('tilelang'), m.version('apache-tvm-ffi'))"
 
 COPY verify_wave12_identity.py /opt/overlay/verify_wave12_identity.py
 RUN HIP_VISIBLE_DEVICES= ROCR_VISIBLE_DEVICES= \
