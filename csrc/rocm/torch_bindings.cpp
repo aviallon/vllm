@@ -139,12 +139,13 @@ TORCH_LIBRARY_EXPAND(TORCH_EXTENSION_NAME, rocm_ops) {
 
 #ifdef VLLM_ROCM_W4A8_GFX90A
   // Fused W4A8 (int4 group-128 weights x dynamic per-token int8 activations)
-  // MoE for gfx90a/MI210, M <= 8 (the vendored campaign kernel; see
-  // moe_w4a8_gfx90a.cu for the layout contract).
+  // MoE for gfx90a/MI210, all M (the vendored campaign kernel; see
+  // moe_w4a8_gfx90a.cu for the layout contract). weight_layout is the kernel's
+  // --wlayout id (0 = V1, 1 = V2, 4 = V5 + wpad bytes per row-block region).
   rocm_ops.def(
       "moe_w4a8_moe_gfx90a(Tensor! out, Tensor x, Tensor topk_ids, "
       "Tensor topk_weights, Tensor w13, Tensor w13_scale, Tensor w2, "
-      "Tensor w2_scale, int topk) -> ()");
+      "Tensor w2_scale, int topk, int weight_layout, int wpad) -> ()");
   rocm_ops.impl("moe_w4a8_moe_gfx90a", torch::kCUDA, &moe_w4a8_moe_gfx90a);
 #endif
 

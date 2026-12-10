@@ -11,7 +11,7 @@ nibble convention + internal w13 row interleave, applied at load time) feeds
 the single routed-expert path:
 
 * every M -> the vendored campaign kernel (`csrc/rocm/moe_w4a8_gfx90a.cu`
-  wrapping w4a8-moe-gfx90a @ bdc00f0 `kernel/moe_w4a8.hip`). The kernel's
+  wrapping w4a8-moe-gfx90a @ 9276edf8d9 `kernel/moe_w4a8.hip`, wave 12). The kernel's
   INTERNAL M-aware rule (fused/separate pipeline, MODE, BM — the wrapper
   drives it through the vendored pick_*/dispatch_gemm) is the scaling
   mechanism; M <= 512 lands in the fused band where the kernel wins (2.62x at
@@ -40,6 +40,9 @@ from vllm.logger import init_logger
 from vllm.model_executor.layers.fused_moe.activation import MoEActivation
 from vllm.model_executor.layers.fused_moe.experts.triton_moe import (
     TritonWNA16Experts,
+)
+from vllm.model_executor.layers.fused_moe.oracle.w4a8_int8 import (
+    w4a8_weight_layout,
 )
 from vllm.model_executor.layers.quantization.utils.quant_utils import (
     GroupShape,
@@ -148,6 +151,10 @@ class Gfx90aW4A8Int8Experts(TritonWNA16Experts):
             "Gfx90aW4A8Int8Experts: expects unquantized inputs (the kernel "
             "quantizes activations internally)"
         )
+        # The packed-buffer layout the loader materialised, read from the SAME
+        # source (w4a8_weight_layout) the loader used: the op validates the
+        # buffer against it, so a mismatch is a loud throw.
+        _, weight_layout, wpad = w4a8_weight_layout()
         ops.moe_w4a8_moe_gfx90a(
             output,
             hidden_states,
@@ -158,4 +165,6 @@ class Gfx90aW4A8Int8Experts(TritonWNA16Experts):
             w2,
             self.w2_scale,
             topk_ids.size(1),
+            weight_layout,
+            wpad,
         )

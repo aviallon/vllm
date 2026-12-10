@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
+import functools
+import os
 from enum import Enum
 
 import torch
@@ -26,6 +28,53 @@ from vllm.platforms import current_platform
 logger = init_logger(__name__)
 
 
+# The gfx90a kernel reads one of THREE packed-weight layouts of the SAME codes
+# (FORMAT-V2.md §8: the checkpoint never carried the kernel's byte order — the
+# layout is a load-time buffer arrangement, so switching it changes no
+# checkpoint):
+#   v1  row-major [E, N, K/2], one output row contiguous along K (waves <= 7);
+#   v2  tile-transposed [E, N/RB, nkt*RB*KBB], RB=64 rows x KBB=32 bytes;
+#   v5  v2 plus `pad` bytes per (expert, row-block) region — a hole that moves
+#       each region's start off the DRAM channel lattice (FORMAT-V5.md §2).
+# The id is the vendored kernel's own --wlayout argument, so loader and kernel
+# cannot disagree without the op refusing the buffer size.
+_W4A8_LAYOUT_IDS = {"v1": 0, "v2": 1, "v5": 4}
+_W4A8_LAYOUT_DEFAULT = "v5"  # the shipped campaign default (FORMAT-V5.md)
+_W4A8_WPAD_DEFAULT = 512  # W_V5_PAD in the vendored kernel
+_W4A8_V2_RB = 64  # W_V2_RB
+_W4A8_V2_KBB = 32  # W_V2_KB / 2 (bytes per contiguous block)
+
+
+@functools.lru_cache(maxsize=1)
+def w4a8_weight_layout() -> tuple[str, int, int]:
+    """(layout name, kernel --wlayout id, pad bytes) for the gfx90a kernel.
+
+    VLLM_W4A8_WEIGHT_LAYOUT selects the packed-buffer arrangement and
+    VLLM_W4A8_WPAD the v5 hole (a multiple of 128 B, 0 reproduces v2). Both
+    the loader (which materialises the buffer) and the experts class (which
+    passes the id to the op) read THIS function, so the two sides cannot
+    drift; the op then validates the buffer's numel against the layout.
+    """
+    name = os.environ.get("VLLM_W4A8_WEIGHT_LAYOUT", _W4A8_LAYOUT_DEFAULT)
+    name = name.strip().lower()
+    if name not in _W4A8_LAYOUT_IDS:
+        raise ValueError(
+            f"VLLM_W4A8_WEIGHT_LAYOUT={name!r} is not one of "
+            f"{sorted(_W4A8_LAYOUT_IDS)} (the gfx90a kernel's packed-weight "
+            "layouts; see FORMAT-V2.md / FORMAT-V5.md)"
+        )
+    pad = 0
+    if name == "v5":
+        raw = os.environ.get("VLLM_W4A8_WPAD", str(_W4A8_WPAD_DEFAULT))
+        pad = int(raw)
+        if pad < 0 or pad % 128:
+            raise ValueError(
+                f"VLLM_W4A8_WPAD={raw!r} must be a non-negative multiple of "
+                "128 B (the v5 region hole)"
+            )
+    return name, _W4A8_LAYOUT_IDS[name], pad
+
+
 class W4A8Int8MoeBackend(Enum):
     CPU_INT4 = "CPU_INT4"
     # No compute backend: requantization sources only dequantize weights.
@@ -40,8 +89,7 @@ def _get_priority_backends(
 
     CPU INT4 (KleidiAI) on Arm CPUs; the hardware-verified standalone HIP
     kernel (w4a8-moe-gfx90a campaign) on gfx90a/MI210. The HIP backend serves
-    M <= 8 tokens; larger batches are routed to the Triton W4A16 path inside
-    the experts class (same packed checkpoint).
+    every M through that one kernel (operator decision B).
     """
     if current_platform.is_cpu():
         return [W4A8Int8MoeBackend.CPU_INT4]
@@ -318,9 +366,9 @@ def convert_to_w4a8_int8_moe_format(
 #
 #   "w4a16_offset" (Triton W4A16 / GPTQ):  nibble = code + 8,
 #       decoded by the W4A16 kernel as (nib - 8)  (fused_moe.py:274, b_zp_num=8).
-#   "kernel" (the campaign HIP kernel, vendored moe_w4a8.hip @ bdc00f0):
+#   "kernel" (the campaign HIP kernel, vendored moe_w4a8.hip @ 9276edf):
 #       nibble = code if code >= 0 else code + 16   (quant_weight_row,
-#       moe_w4a8.hip:1934; the ±7 clamp at :1932 keeps -8 out of the nibble
+#       moe_w4a8.hip:3001; the ±7 clamp at :2999 keeps -8 out of the nibble
 #       space), decoded by moe_dq4 as (nib ^ 8) - 8   (moe_w4a8.hip:179).
 #
 # The two nibble values are XOR-8 apart (kernel_nib == w4a16_nib ^ 8 for every
@@ -344,7 +392,7 @@ def _pack_int4_rows_to_uint8(
         convention: which consumer's nibble convention to emit —
             "w4a16_offset" (nibble = code + 8; the Triton W4A16 path) or
             "kernel" (nibble = code if code >= 0 else code + 16; the campaign
-            HIP kernel, moe_w4a8.hip:1934). See the module comment above for
+            HIP kernel, moe_w4a8.hip:3001). See the module comment above for
             why the two are not interchangeable.
 
     Returns:
@@ -374,6 +422,34 @@ def _w13_interleave_index(i: int, device: torch.device) -> torch.Tensor:
     ).flatten()
 
 
+def _to_w4a8_tiled(packed: torch.Tensor, n: int, k: int, pad: int) -> torch.Tensor:
+    """V1 -> the tiled (V2, or V5 when pad > 0) byte arrangement.
+
+    A pure permutation of the packed buffer: the nibbles, the w13 row
+    interleave and the scales are untouched, only where the bytes live moves
+    (FORMAT-V2.md §3). `[E][n][kb]` becomes `[E][n/RB][kb/KBB][n%RB][kb%KBB]`,
+    flattened to one contiguous block per (expert, row-block) region; `pad`
+    appends never-read bytes to every region (V5, FORMAT-V5.md §1).
+    """
+    rb, kbb = _W4A8_V2_RB, _W4A8_V2_KBB
+    assert n % rb == 0 and (k // 2) % kbb == 0, (
+        f"layout v2/v5 needs N % {rb} == 0 and K % {2 * kbb} == 0, got N={n}, K={k}"
+    )
+    e, nrb, nkt = packed.shape[0], n // rb, (k // 2) // kbb
+    region = nkt * rb * kbb
+    blocks = (
+        packed.contiguous()
+        .view(e, nrb, rb, nkt, kbb)  # [e][row-block][row][k-block][byte]
+        .permute(0, 1, 3, 2, 4)  # -> [e][row-block][k-block][row][byte]
+        .reshape(e, nrb, region)
+    )
+    if pad == 0:
+        return blocks
+    out = torch.zeros((e, nrb, region + pad), dtype=packed.dtype, device=packed.device)
+    out[:, :, :region] = blocks
+    return out
+
+
 def convert_to_w4a8_int8_moe_format_gfx90a(
     w13_weight: torch.Tensor,
     w2_weight: torch.Tensor,
@@ -383,9 +459,12 @@ def convert_to_w4a8_int8_moe_format_gfx90a(
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """Pack the CT W4A8-Int8 checkpoint weights for the gfx90a HIP kernel.
 
-    Returns (w13_packed, w2_packed, w13_scale, w2_scale):
+    Returns (w13_packed, w2_packed, w13_scale, w2_scale) in the layout
+    VLLM_W4A8_WEIGHT_LAYOUT selects (default v5, the campaign's shipped one):
+    V1 keeps the row-major shapes below, the tiled layouts return
+    [E, N/RB, region] (plus the v5 pad) — same byte count order, same codes.
 
-    * w13_packed [E, 2I, H/2] uint8 — the kernel's OWN nibble convention
+    * w13_packed [E, 2I, H/2] uint8 (V1) — the kernel's OWN nibble convention
       (KERNEL_CONVENTION: nibble = code if code >= 0 else code + 16, decoded
       by moe_dq4 (nib^8)-8 — NOT the W4A16 offset convention; see the module
       comment on _pack_int4_rows_to_uint8) with rows PERMUTED to the kernel's
@@ -409,7 +488,7 @@ def convert_to_w4a8_int8_moe_format_gfx90a(
     assert h % group_size == 0 and i % group_size == 0
 
     # KERNEL_CONVENTION — the vendored kernel decodes (nib^8)-8 over codes
-    # packed code>=0?code:code+16 (moe_w4a8.hip:1934/179). The W4A16 offset
+    # packed code>=0?code:code+16 (moe_w4a8.hip:3001/179). The W4A16 offset
     # convention (code+8) is XOR-8 apart and the kernel misreads it (the
     # 1460% deviation root cause, INTEGRATION-REPORT.md §6d).
     w13_packed = _pack_int4_rows_to_uint8(
@@ -426,6 +505,13 @@ def convert_to_w4a8_int8_moe_format_gfx90a(
     # for this backend, so this is a no-op cast guard, not a conversion.
     w13_scale = w13_scale.to(torch.float32)
     w2_scale = w2_weight_scale.to(torch.float32)
+
+    # Packed-buffer layout (see w4a8_weight_layout). A pure permutation of the
+    # bytes above: same codes, same row order, same scales.
+    layout, _, pad = w4a8_weight_layout()
+    if layout != "v1":
+        w13_packed = _to_w4a8_tiled(w13_packed, n1, h, pad)
+        w2_packed = _to_w4a8_tiled(w2_packed, h, i, pad)
     return w13_packed, w2_packed, w13_scale, w2_scale
 
 

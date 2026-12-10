@@ -94,13 +94,16 @@ void rdna_prefill_attn(int64_t config, torch::Tensor& q,
                        int64_t head_group);
 
 // gfx90a W4A8 MoE (the vendored campaign kernel, wrapper in
-// moe_w4a8_gfx90a.cu). M <= 8 only; see the wrapper header for the layout
-// contract (interleaved w13 rows, fp32 group-128 scales).
+// moe_w4a8_gfx90a.cu). All M; see the wrapper header for the layout contract
+// (interleaved w13 rows, fp32 group-128 scales, packed-weight layout selected
+// by weight_layout: 0 = V1 row-major, 1 = V2 tile-transposed, 4 = V5 with a
+// per-region pad of wpad bytes).
 void moe_w4a8_moe_gfx90a(
     at::Tensor& out, const at::Tensor& x, const at::Tensor& topk_ids,
     const at::Tensor& topk_weights, const at::Tensor& w13,
     const at::Tensor& w13_scale, const at::Tensor& w2,
-    const at::Tensor& w2_scale, int64_t topk);
+    const at::Tensor& w2_scale, int64_t topk, int64_t weight_layout,
+    int64_t wpad);
 
 void paged_attention(
     torch::Tensor& out, torch::Tensor& exp_sums, torch::Tensor& max_logits,
