@@ -1,0 +1,43 @@
+# evidence-c8af9ecc87/build-c8af9ecc87.log — reduced to the failing tail: the four findings it documents are
+# in E2E-QWEN4-W4A8.md §5; the full log was ~1.9 MB of docker build output.
+
+Unpacking numactl (2.0.14-3ubuntu2) ...
+Setting up numactl (2.0.14-3ubuntu2) ...
+/usr/bin/numactl
+time="2026-12-10T18:40:59+01:00" level=warning msg="SHELL is not supported for OCI image format, [/bin/bash -c] will be ignored. Must use `docker` format"
+--> 4dc4b444ba76
+[2/2] STEP 4/7: COPY --from=builder /out/wheels/ /tmp/wheels/
+time="2026-12-10T18:40:59+01:00" level=warning msg="SHELL is not supported for OCI image format, [/bin/bash -c] will be ignored. Must use `docker` format"
+--> 1f448e36128a
+[2/2] STEP 5/7: RUN python3 -m pip uninstall -y vllm  && python3 -m pip install --no-deps --no-cache-dir /tmp/wheels/*.whl  && rm -rf /tmp/wheels /root/.cache/pip
+Found existing installation: vllm 0.31.1rc1.dev296+gfe4df3df0.rocm100
+Uninstalling vllm-0.31.1rc1.dev296+gfe4df3df0.rocm100:
+  Successfully uninstalled vllm-0.31.1rc1.dev296+gfe4df3df0.rocm100
+WARNING: Running pip as the 'root' user can result in broken permissions and conflicting behaviour with the system package manager, possibly rendering your system unusable. It is recommended to use a virtual environment instead: https://pip.pypa.io/warnings/venv. Use the --root-user-action option if you know what you are doing and want to suppress this warning.
+Processing /tmp/wheels/vllm-0.31.1rc0+c8af9ecc87-cp312-cp312-linux_x86_64.whl
+Installing collected packages: vllm
+Successfully installed vllm-0.31.1rc0+c8af9ecc87
+WARNING: Running pip as the 'root' user can result in broken permissions and conflicting behaviour with the system package manager, possibly rendering your system unusable. It is recommended to use a virtual environment instead: https://pip.pypa.io/warnings/venv. Use the --root-user-action option if you know what you are doing and want to suppress this warning.
+
+[notice] A new release of pip is available: 26.2.1 -> 26.3.1
+[notice] To update, run: python3 -m pip install --upgrade pip
+time="2026-12-10T18:41:10+01:00" level=warning msg="SHELL is not supported for OCI image format, [/bin/bash -c] will be ignored. Must use `docker` format"
+--> 9c39a4320b21
+[2/2] STEP 6/7: COPY verify_wave12_identity.py /opt/overlay/verify_wave12_identity.py
+time="2026-12-10T18:41:12+01:00" level=warning msg="SHELL is not supported for OCI image format, [/bin/bash -c] will be ignored. Must use `docker` format"
+--> be48f15f9dbd
+[2/2] STEP 7/7: RUN HIP_VISIBLE_DEVICES= ROCR_VISIBLE_DEVICES=       python3 /opt/overlay/verify_wave12_identity.py "${VLLM_VERSION}"
+Optional module torchcodec.decoders is installed but failed to import: No module named 'torchcodec'
+vllm version OK: 0.31.1rc0+c8af9ecc87
+op schema OK (topk, weight_layout, wpad): _rocm_C::moe_w4a8_moe_gfx90a(Tensor($0! -> ) out, Tensor x, Tensor topk_ids, Tensor topk_weights, Tensor w13, Tensor w13_scale, Tensor w2, Tensor w2_scale, int topk, int weight_layout, int wpad) -> ()
+loader default layout OK: v5 (id 4, pad 512)
+layout numel OK: w13 V5 135266304 vs V1 134217728 (+0.78 %, documented +0.78 %)
+layout numel OK: w2 V5 71303168 vs V1 67108864 (+6.25 %, documented +6.25 %)
+registrations OK: Qwen4ExpForCausalLM, Qwen4ExpForConditionalGeneration, Qwen4MoeForConditionalGeneration, Qwen4ExpMTP
+numa_wrapper.sh packaged OK
+device probe: get_device_properties stubbed to gfx90a for the GPU-less import
+[2/2] COMMIT vllm-gfx90a:wave12-c8af9ecc87
+time="2026-12-10T18:41:21+01:00" level=warning msg="SHELL is not supported for OCI image format, [/bin/bash -c] will be ignored. Must use `docker` format"
+--> fe458cc886db
+Successfully tagged localhost/vllm-gfx90a:wave12-c8af9ecc87
+fe458cc886db1d8e55883e2f901d3a3b94c7fa882faedaa8d8d8c8d69fd11f58

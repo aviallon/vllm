@@ -93,10 +93,20 @@ echo "F2b_RC=$?"
 # shared prefix and no warmup: a COLD prefill measurement. The metric is
 # prompt_tokens / TTFT, never aiperf's run-amortised Input Token Throughput.
 FORM_F3 = """
-# A ~6k-token prompt is CHUNKED by the 4 096 max-num-batched-tokens, so it
-# exercises the MoE kernel's SEPARATE pipeline (BM=64, MODE 2) that the short
-# smoke above never reaches — under decision B that path ships unexercised, and
-# a broken one would write a garbage KV cache. The answer must be coherent.
+echo "=== F3 prefill (c=1, isl 734003 = 70% of max-model-len, osl <=64, cold) ==="
+timeout -k 10 3000 /work/av/bin/aiperf profile \\
+@COMMON@ \\
+  --concurrency 1 --request-count 1 --isl 734003 --isl-stddev 0 --osl 64 \\
+  --extra-inputs min_tokens:64 \\
+  --output-artifact-dir /results/@TAG@-f3-prefill > /results/@TAG@-f3-prefill.log 2>&1
+echo "F3_RC=$?"
+"""
+
+# f0 is the coherence probe only (~6k-token prompt, chunked by the 4 096
+# max-num-batched-tokens, so it walks the MoE kernel's SEPARATE pipeline): no
+# aiperf, no measurement — it is the numeric gate that a broken long-prefill
+# path would fail loudly instead of quietly writing a garbage KV cache.
+FORM_F0 = """
 echo "=== deep smoke: ~6k-token prompt (separate MoE pipeline) + greedy answer ==="
 python3 - <<'DEEPEOF'
 import json
@@ -107,7 +117,7 @@ filler = (
     "shipping manifests, port duties, and the names of the clerks who signed "
     "them. "
 )
-prompt = filler * 200 + "\nQuestion: what is 17*23? Answer:"
+prompt = filler * 200 + "\\nQuestion: what is 17*23? Answer:"
 body = json.dumps(
     {
         "model": "qwen4-speed",
@@ -123,22 +133,21 @@ req = urllib.request.Request(
 )
 with urllib.request.urlopen(req, timeout=1800) as r:
     d = json.load(r)
+txt = d["choices"][0]["text"]
 print("DEEP_PROMPT_TOKENS:", d.get("usage", {}).get("prompt_tokens"))
-print("DEEP_GENERATED:", d["choices"][0]["text"][:400])
+print("DEEP_391_PRESENT:", "391" in txt)
+print("DEEP_GENERATED:", txt[:300])
 DEEPEOF
 echo "DEEP_SMOKE_RC=$?"
-
-echo "=== F3 prefill (c=1, isl 734003 = 70% of max-model-len, osl <=64, cold) ==="
-timeout -k 10 3000 /work/av/bin/aiperf profile \\
-@COMMON@ \\
-  --concurrency 1 --request-count 1 --isl 734003 --isl-stddev 0 --osl 64 \\
-  --extra-inputs min_tokens:64 \\
-  --output-artifact-dir /results/@TAG@-f3-prefill > /results/@TAG@-f3-prefill.log 2>&1
-echo "F3_RC=$?"
 """
 
-FORM_MODES = {"f1": "interactivity", "f2": "interactivity", "f3": "throughput"}
-FORMS = {"f1": FORM_F1, "f2": FORM_F2, "f3": FORM_F3}
+FORM_MODES = {
+    "f0": "throughput",
+    "f1": "interactivity",
+    "f2": "interactivity",
+    "f3": "throughput",
+}
+FORMS = {"f0": FORM_F0, "f1": FORM_F1, "f2": FORM_F2, "f3": FORM_F3}
 
 SERVE_BLOCK = """
 echo "=== vllm serve arm=@ARM@ mode=@MODE@ (forms @FORMS_NAMES@) ==="
@@ -217,8 +226,8 @@ lock_clocks = false
 image = "@IMAGE@"
 active_deadline_seconds = @DEADLINE@
 results = true
-cpu = "24"
-memory = "120Gi"
+cpu = "@CPU@"
+memory = "@MEMORY@"
 shm_size = "16Gi"
 
 host_mounts = [
@@ -359,6 +368,11 @@ def main() -> int:
     ap.add_argument("--forms", default="f1,f2,f3")
     ap.add_argument("--tag", default="aiperf")
     ap.add_argument("--deadline", default="9000")
+    # The gpu-test ClusterQueue holds 32 cpu / 128Gi for the WHOLE cohort and
+    # every pod carries 50m/128Mi of overhead, so a second co-tenant session
+    # leaves ~22 cpu / ~94Gi: the numbers are arguments, not a sed on the TOML.
+    ap.add_argument("--cpu", default="22")
+    ap.add_argument("--memory", default="94Gi")
     a = ap.parse_args()
     picked = [f.strip() for f in a.forms.split(",") if f.strip()]
     unknown = [f for f in picked if f not in FORMS]
@@ -384,6 +398,8 @@ def main() -> int:
         .replace("@AIPERF@", AIPERF)
         .replace("@TAG@", a.tag)
         .replace("@DEADLINE@", str(a.deadline))
+        .replace("@CPU@", a.cpu)
+        .replace("@MEMORY@", a.memory)
         .replace("@FORMS_LIST@", ",".join(picked))
         .replace("@SERVE_BLOCKS@", serve_blocks)
     )
