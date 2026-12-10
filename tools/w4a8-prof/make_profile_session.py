@@ -79,6 +79,7 @@ def one(url, prompt, osl, res, idx):
         headers={"Content-Type": "application/json"},
     )
     t0 = time.perf_counter()
+    m0 = time.monotonic_ns()
     ts = []
     usage = {}
     with urllib.request.urlopen(req, timeout=3600) as r:
@@ -98,7 +99,8 @@ def one(url, prompt, osl, res, idx):
             ch = j.get("choices") or [{}]
             if ch[0].get("text"):
                 ts.append(time.perf_counter())
-    res[idx] = {"t0": t0, "ts": ts, "usage": usage}
+                mlast = time.monotonic_ns()
+    res[idx] = {"t0": t0, "ts": ts, "usage": usage, "m0": m0, "mlast": mlast}
 
 
 def main():
@@ -155,6 +157,12 @@ def main():
         "prompt_tokens": [r["usage"].get("prompt_tokens") for r in res if r],
         "req_t0_rel": [round(r["t0"] - t_start, 4) for r in res if r],
         "req_end_rel": [round(r["ts"][-1] - t_start, 4) for r in res if r and r["ts"]],
+        # The trace's Start_Timestamp is the same monotonic clock, so these two
+        # numbers are what lets the analysis slice decode windows out of a
+        # whole-lifetime trace.
+        "req_mono_ns": [
+            {"t0": r["m0"], "t_last": r["mlast"]} for r in res if r and r["ts"]
+        ],
     }
     print(json.dumps(out, indent=2))
     with open(a.out, "w") as f:
@@ -178,16 +186,10 @@ CLIENTEOF
 
 echo "=== identity ==="
 python3 - <<'IDEOF'
-import importlib.metadata as m
-
 import torch
 import vllm
 
-print("vllm", vllm.__version__)
-try:
-    print("torch", torch.__version__)
-except Exception:
-    pass
+print("vllm", vllm.__version__, "| torch", torch.__version__)
 print("device_count", torch.cuda.device_count())
 for i in range(torch.cuda.device_count()):
     p = torch.cuda.get_device_properties(i)
@@ -198,18 +200,16 @@ try:
     )
 
     print("W4A8_LAYOUT:", w4a8_weight_layout())
-except Exception as e:  # bf16 arm has no seam
+except Exception as e:  # the bf16 arm has no seam to read
     print("W4A8_LAYOUT: n/a", type(e).__name__)
-print("rocm-smi:", __import__("subprocess").run(
-    ["rocm-smi", "--showproductname"], capture_output=True, text=True).stdout[:400])
 IDEOF
 
 echo "=== GPU clocks BEFORE (lock_clocks=false) ==="
 rocm-smi --showclocks --showtemp --showuse --showmeminfo vram > /results/clocks-before.txt 2>&1
-tail -20 /results/clocks-before.txt
+grep -E "sclk|mclk" /results/clocks-before.txt | head -4
 
 (
-  for i in $(seq 1 600); do
+  for i in $(seq 1 900); do
     echo "--- $(date -u +%FT%TZ)"
     rocm-smi --showuse --showmeminfo vram --showtemp --showclocks 2>&1
     sleep 5
@@ -223,128 +223,104 @@ export VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS=0
 export PYTHONDONTWRITEBYTECODE=1
 unset VLLM_LOGGING_LEVEL
 
-echo "=== vllm serve @MODE@ ==="
-echo "SERVE_ARGS @SERVE@ --performance-mode interactivity"
-vllm serve "$MODEL" @SERVE@ --performance-mode interactivity > /results/serve.log 2>&1 &
-SERVE_PID=$!
-ok=0
-for i in $(seq 1 900); do
-  if curl -sf http://127.0.0.1:8123/health >/dev/null 2>&1; then ok=1; break; fi
-  if ! kill -0 "$SERVE_PID" 2>/dev/null; then echo "SERVE_DIED_EARLY"; break; fi
-  sleep 2
-done
-echo "SERVE_HEALTH_OK=$ok"
-if [ "$ok" != 1 ]; then tail -60 /results/serve.log; exit 1; fi
-
-grep -nE "Initializing a V1 LLM engine|GPU KV cache size|Maximum concurrency" /results/serve.log | cut -c1-400
-grep -nE "all-reduce backends|custom allreduce|CustomAllreduce|MoE backend|moe  " /results/serve.log | cut -c1-300 | head -10
-rocm-smi --showclocks --showtemp --showuse --showmeminfo vram > /results/clocks-loaded.txt 2>&1
-
-echo "=== process tree (who holds the GPUs) ==="
-ps -eo pid,ppid,rss,etime,cmd --sort=pid | grep -E 'vllm|EngineCore|resource_tracker|multiprocessing' | grep -v grep | cut -c1-220
-rocm-smi --showpids 2>&1 | head -20 || true
-EC=$(pgrep -f 'VLLM::EngineCore' | head -1)
-echo "ENGINE_CORE_PID=$EC"
-pgrep -P "$EC" | tr '\n' ' ' | sed 's/^/ENGINE_CORE_CHILDREN=/'
-echo
-
-echo "=== warmup: one short completion (fills cudagraphs, not measured) ==="
-python3 /work/client.py --conc 1 --osl 48 --isl-filler 26 --out /results/client-warmup.json
-
-echo "=== UNPROFILED ITL, c=1 (wall reference for the trace) ==="
-python3 /work/client.py --conc 1 --osl 256 --isl-filler 26 --out /results/client-c1.json
-
-echo "=== UNPROFILED ITL, c=8 ==="
-python3 /work/client.py --conc 8 --osl 256 --isl-filler 26 --out /results/client-c8.json
-
-echo "=== UNPROFILED ITL, c=32 ==="
-python3 /work/client.py --conc 32 --osl 128 --isl-filler 26 --out /results/client-c32.json
-
-# ---------------------------------------------------------------- profiling
-# rocprofv3 --attach on EACH GPU worker (children of EngineCore). The window is
-# bounded INSIDE the tool by --attach-duration-msec; killing the profiler with
-# SIGKILL would write an empty trace, so nothing here ever SIGKILLs it.
-WPIDS=$(pgrep -P "$EC" | tr '\n' ' ')
-echo "WORKER_PIDS=$WPIDS"
-profile_window() {
-  tag="$1"; dur="$2"; conc="$3"; osl="$4"; delay="$5"
-  rm -rf "/results/trace-$tag"; mkdir -p "/results/trace-$tag"
-  rpids=""
-  i=0
-  for w in $WPIDS; do
-    mkdir -p "/results/trace-$tag/r$i"
-    echo "--- attach: tag=$tag rank=$i pid=$w dur=${dur}ms conc=$conc osl=$osl delay=${delay}s"
-    rocprofv3 --attach "$w" --attach-children=false --kernel-trace \
-        --memory-copy-trace -f csv -d "/results/trace-$tag/r$i" \
-        --output-file "$tag-r$i" --attach-duration-msec "$dur" \
-        --attach-sync-output --log-level warning \
-        > "/results/trace-$tag/r$i/attach.log" 2>&1 &
-    rpids="$rpids $!"
-    i=$((i+1))
+# ---------------------------------------------------------------------------
+# One serve launch. `trace=1` wraps the server in rocprofv3 (attaching to a
+# live process is impossible here: the rocprofiler-register build in this
+# image creates no 'rocp-bg-attach' thread even with ROCP_TOOL_ATTACH=1, so the
+# profiler must be the PARENT and the workers inherit it).
+# `trace=0` is the unprofiled reference: profiling inflates the wall time, so
+# every wall number quoted comes from an untraced serve.
+# ---------------------------------------------------------------------------
+run_serve() {
+  tag="$1"; mode="$2"; extra="$3"; trace="$4"; forms="$5"
+  echo "=== vllm serve tag=$tag mode=$mode trace=$trace extra='$extra' forms=$forms"
+  if [ "$trace" = 1 ]; then
+    rm -rf "/results/trace-$tag"; mkdir -p "/results/trace-$tag"
+    setsid rocprofv3 --kernel-trace -f csv -d "/results/trace-$tag" \
+        --log-level fatal -- \
+        vllm serve "$MODEL" @SERVE@ $extra --performance-mode "$mode" \
+        > /dev/null 2>&1 &
+  else
+    vllm serve "$MODEL" @SERVE@ $extra --performance-mode "$mode" \
+        > "/results/serve-$tag.log" 2>&1 &
+  fi
+  SRV=$!
+  ok=0
+  for i in $(seq 1 1200); do
+    if curl -sf http://127.0.0.1:8123/health >/dev/null 2>&1; then ok=1; break; fi
+    if ! kill -0 "$SRV" 2>/dev/null; then echo "SERVE_DIED_EARLY tag=$tag"; break; fi
+    sleep 2
   done
-  sleep "$delay"
-  python3 /work/client.py --conc "$conc" --osl "$osl" --isl-filler 26 \
-      --out "/results/client-trace-$tag.json"
-  for p in $rpids; do
-    wait "$p"; echo "TRACE_RC_$tag=$?"
-    if kill -0 "$p" 2>/dev/null; then
-      echo "PROFILER_STILL_RUNNING_$tag pid=$p (SIGTERM to finalize)"
-      kill -TERM "$p" 2>/dev/null
-      wait "$p" 2>/dev/null
-    fi
-  done
-  find "/results/trace-$tag" -type f | head -20
-  du -sh "/results/trace-$tag"
+  echo "SERVE_HEALTH_OK=$tag:$ok"
+  if [ "$ok" != 1 ]; then
+    tail -40 "/results/serve-$tag.log" 2>/dev/null
+    return 1
+  fi
+  if [ "$trace" != 1 ]; then
+    grep -nE "all-reduce backends|GPU KV cache size" "/results/serve-$tag.log" | cut -c1-260
+    pgrep -a '^VLLM::Worker_TP' | cut -c1-40
+    rocm-smi --showclocks --showtemp --showuse --showmeminfo vram \
+        > "/results/clocks-$tag-loaded.txt" 2>&1
+  fi
+
+  echo "--- warmup tag=$tag (fills cudagraphs; not a measurement)"
+  python3 /work/client.py --conc 1 --osl 48 --isl-filler 26 \
+      --out "/results/client-$tag-warmup.json" | tail -8
+
+  case "$forms" in
+    *c1*) echo "--- c=1 tag=$tag"
+          python3 /work/client.py --conc 1 --osl 256 --isl-filler 26 \
+              --out "/results/client-$tag-c1.json" | tail -14 ;;
+  esac
+  case "$forms" in
+    *c8*) echo "--- c=8 tag=$tag"
+          python3 /work/client.py --conc 8 --osl 128 --isl-filler 26 \
+              --out "/results/client-$tag-c8.json" | tail -14 ;;
+  esac
+  case "$forms" in
+    *c32*) echo "--- c=32 tag=$tag"
+           python3 /work/client.py --conc 32 --osl 96 --isl-filler 26 \
+               --out "/results/client-$tag-c32.json" | tail -14 ;;
+  esac
+
+  # Traced serve: SIGTERM the process GROUP so rocprofv3 finalises its own
+  # output. A SIGKILL to the wrapper writes an empty trace.
+  if [ "$trace" = 1 ]; then
+    kill -TERM -- "-$SRV" 2>/dev/null
+    for i in $(seq 1 60); do kill -0 "$SRV" 2>/dev/null || break; sleep 2; done
+    kill -0 "$SRV" 2>/dev/null && { echo "PROFILER_STILL_RUNNING"; kill -TERM "$SRV"; }
+    sleep 5
+    find "/results/trace-$tag" -name '*.csv' | while read -r f; do
+      printf 'TRACE_FILE %s rows=%s\n' "$f" "$(wc -l < "$f")"
+    done
+    du -sh "/results/trace-$tag"
+  else
+    kill "$SRV" 2>/dev/null
+  fi
+  wait "$SRV" 2>/dev/null
+  sleep 8
+  echo "SERVE_STOPPED=$tag"
 }
 
-# c=1: 200 tokens at ~12 ms ITL = 2.4 s of decode; window 10 s from the attach,
-# client starts at 3 s so the attach setup and the prefill are inside it.
-profile_window c1 10000 1 200 3
-# c=8: 8 x 128 tokens at ~24 ms ITL = 3.1 s.
-profile_window c8 10000 8 128 3
+# 1. the unprofiled wall reference: this is where every ITL number comes from
+run_serve base interactivity "" 0 c1,c8,c32
+# 2. the custom-all-reduce A/B: same checkpoint, same flags, PYNCCL only
+run_serve noar interactivity "--disable-custom-all-reduce" 0 c1,c8
+@TRACE_BLOCK@
 
 echo "=== GPU clocks AFTER ==="
 rocm-smi --showclocks --showtemp --showuse --showmeminfo vram > /results/clocks-after.txt 2>&1
 kill "$SAMPLER" 2>/dev/null
-
-echo "=== per-kernel rollup (top 60 by total GPU time, per rank file) ==="
-python3 - <<'SUM'
-import csv
-import collections
-import glob
-import os
-
-for d in sorted(glob.glob("/results/trace-*")):
-    for f in sorted(glob.glob(os.path.join(d, "*kernel_trace*.csv"))):
-        tot = collections.Counter()
-        cnt = collections.Counter()
-        n = 0
-        with open(f, newline="") as fh:
-            rd = csv.DictReader(fh)
-            for row in rd:
-                name = row.get("Kernel_Name") or row.get("KernelName") or "?"
-                try:
-                    dur = float(row.get("End_Timestamp", 0)) - float(
-                        row.get("Start_Timestamp", 0)
-                    )
-                except ValueError:
-                    continue
-                tot[name] += dur
-                cnt[name] += 1
-                n += 1
-        print(f"--- {f}: {n} dispatches")
-        for name, t in tot.most_common(60):
-            print(f"  {t/1e3:12.3f} ms  n={cnt[name]:7d}  {name[:110]}")
-SUM
-
-kill "$SERVE_PID" 2>/dev/null
-wait "$SERVE_PID" 2>/dev/null
 echo "=== files ==="
 ls -la /results
 echo "=== ARM $ARM DONE ==="
 exit 0
 '''
 
+TRACE_BLOCK = '''# 3. the traced serve: the whole lifetime is traced once, and the analysis
+# slices the decode windows out of it by monotonic timestamp (the client
+# records time.monotonic_ns(), the trace's Start_Timestamp is the same clock).
+run_serve trace interactivity "" 1 c1,c8'''
 TEMPLATE = """\
 # Qwen4-35B-A3B serving decomposition, arm = @ARM@, image @IMAGE@.
 # One launch of `vllm serve` (E2E flags, TP=2), unprofiled ITL at c=1/8/32, then
@@ -377,6 +353,16 @@ def main() -> int:
     ap.add_argument("--image", required=True, help="TAG (repo prefix is added)")
     ap.add_argument("--tag", default=None)
     ap.add_argument("--deadline", default="7200")
+    ap.add_argument(
+        "--extra-serve",
+        default="",
+        help="extra flags appended to every serve command line",
+    )
+    ap.add_argument(
+        "--no-trace",
+        action="store_true",
+        help="skip the traced serve (wall ITL and the AR A/B only)",
+    )
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
 
@@ -388,8 +374,9 @@ def main() -> int:
         .replace("@ARM@", a.arm)
         .replace("@TAG@", tag)
         .replace("@IMAGE@", image)
-        .replace("@SERVE@", SERVE_COMMON)
+        .replace("@SERVE@", SERVE_COMMON + (" " + a.extra_serve if a.extra_serve else ""))
         .replace("@CLIENT@", CLIENT.strip("\n"))
+        .replace("@TRACE_BLOCK@", "echo TRACE_SKIPPED" if a.no_trace else TRACE_BLOCK)
     )
     if "'''" in body:
         raise SystemExit("session body would break the TOML literal string")
