@@ -241,3 +241,14 @@ is a few percent *because* the MoE is a small share of the step at these batches
 and the W4A8 op carries per-call overhead the kernel table does not price. Until
 that is decomposed, no further MoE-kernel work should be justified by the kernel
 table alone.
+
+## 9. Delivery state
+
+| item | state |
+|---|---|
+| integration | branch `w4a8-vendor-v1`, merged into `gfx90a` (fast-forward, no new merge commit; the 8 commits are GPG-signed) and pushed to `git@github.com:aviallon/vllm.git` |
+| wheel | `vllm 0.31.1rc0+987685cbd8` from `gfx90a`-lineage tree `987685cbd8` |
+| image to USE | `v0.31.1rc0-987685cbd8-justai124@sha256:1957b55fc0e9137c126e2b1d459fed3e6999f44aa7629f8176bcc9c4d8b7ab2b` (also tagged `w4a8-wave12-e2e-987685cbd8`) |
+| image NOT to use | `v0.31.1rc0-c8af9ecc87-justai122` (also `w4a8-wave12-e2e-c8af9ecc87`) — same kernel and layout, but built before the `orjson`/`tilelang` pins: `vllm serve` cannot import it. Its wheel is otherwise identical; it is left in the registry only because deleting a tag is the operator's call, and it must be treated as superseded |
+| sessions | `w4a8-e2e-{w4a8-4,w4a8-p2,bf16-1,bf16-p2}` — all `done`, claims deleted, results on the node under `/srv/gpu-test-sessions/` and copied to `~/.local/share/w4a8-e2e-evidence/` |
+| regression gate for a future kernel | serve once with `VLLM_W4A8_WEIGHT_LAYOUT=v1` and once with the default `v5`: a wrong layout is silent numeric nonsense, so the gate is the greedy `Paris` probe, not the throughput |
