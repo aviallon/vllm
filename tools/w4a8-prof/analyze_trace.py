@@ -31,32 +31,37 @@ import sys
 # helper kernels (moe_hist/schedule/scatter/act_quant/reduce/silu_mul_quant)
 # are part of the MoE op and must not fall into the generic elementwise bucket.
 RULES: list[tuple[str, str]] = [
+    # Ordered: the first rule that matches wins, so a name that belongs to two
+    # families is claimed by the more specific one. Every name used here was
+    # read out of a real trace of this model, not guessed: `wvSplitK_hf_sml_`
+    # is hipBLASLt's skinny-GEMM (the dense linears at decode), the `moe_*`
+    # names are the vendored W4A8 wrapper's own helper kernels (part of the MoE
+    # op, not generic elementwise), and `triton_*_unquantized_gemm_*` are
+    # inductor epilogues fused around the shared-expert MLP.
     # --- collectives -------------------------------------------------------
-    ("allreduce-custom", r"cross_device_reduce"),
-    ("allreduce-custom", r"custom_ar|quick_all_reduce|quickreduce"),
-    ("allreduce-rccl", r"ncclDevKernel|ncclKernel|RCCL|rccl|ReduceScatter|AllGather"),
-    ("allreduce-rccl", r"(?i)\ball_?reduce\b|\breduce_scatter\b"),
-    # --- the W4A8 MoE op (vendored kernel + its wrapper's helper kernels) --
+    ("allreduce-custom", r"cross_device_reduce|custom_ar|quick_all_reduce|quickreduce"),
+    ("allreduce-rccl", r"ncclDevKernel|ncclKernel|RCCL|rccl"),
+    # --- the W4A8 MoE op: gemms, helper kernels, router --------------------
     ("moe-w4a8", r"moe_hist|moe_schedule|moe_scatter|moe_act_quant|moe_reduce|moe_silu"),
     ("moe-w4a8", r"moe_gemm|moe_w4a8|w4a8"),
+    ("moe-w4a8", r"topkGating|topk_softmax|sigmoid_kernel_cuda"),
     # --- any other MoE backend (the BF16 arm's Triton chain) ---------------
-    ("moe-other", r"fused_moe|moe_align|topk_softmax|moe_sum|grouped_gemm|moe_"),
-    # --- attention ---------------------------------------------------------
-    ("attention", r"paged_attention|unified_attention|flash_attn|mha_fwd|decode_mha"),
-    ("attention", r"gdn|qsa|linear_attn|chunk_gated|gated_delta|causal_conv"),
-    ("attention", r"attention|_attn"),
-    # --- dense linear (hipBLASLt / Tensile / rocBLAS / torch) --------------
-    ("linear", r"Cijk_|hipblaslt|rocblas|blas"),
-    ("linear", r"gemm|matmul|cutlass|skinny"),
+    ("moe-other", r"fused_moe|moe_align|moe_sum|_grouped_gemma|moe_"),
+    # --- attention (QSA sparse paged, GDN linear attention, softmax mask) --
+    ("attention", r"_qsa_|qsa_|paged|mha_fwd|decode_mha|flash_attn|attn"),
+    ("attention", r"gdn|gated_delta|causal_conv1d"),
+    ("attention", r"masked_fill|topKPerRowDecode|expand_qsa"),
+    # --- the multi-hyperconnection seam ------------------------------------
+    ("hc-seam", r"_hc_"),
+    # --- dense linear: hipBLASLt Tensile, rocBLAS, inductor gemm fusions ---
+    ("linear", r"wvSplitK|Cijk_|hipblaslt|rocblas|unquantized_gemm"),
+    ("linear", r"gemm|matmul|cutlass|skinny|silu_slice|mul_silu"),
     # --- copies and dtype casts (the W4A8 op's per-call overhead) ----------
-    ("copy-cast", r"copy|_to_copy|fillBuffer|copyBuffer|memset|MemSet|memcpy"),
-    # --- norms, rope, activations, routing, small elementwise --------------
+    ("copy-cast", r"fillBuffer|copyBuffer|memset|memcpy|_to_copy|FillFunctor|copy"),
+    # --- norms, rope, small elementwise, inductor norm/AR fusions ----------
     ("norm-ew", r"rms_norm|layer_norm|norm"),
-    ("norm-ew", r"rotary|rope"),
-    ("norm-ew", r"silu|gelu|act_|sigmoid|mul"),
-    ("norm-ew", r"topk|sort|argsort|index|gather|scatter|cat|split|pad|slice"),
-    ("norm-ew", r"elementwise|vectorized|reduce|broadcast|zeros|arange|where"),
-    ("norm-ew", r"convert|cast|quant|dequant|scale|add|sum|clamp|abs|exp|max|min"),
+    ("norm-ew", r"rotary|rope|silu|gelu|sigmoid|clamp|abs"),
+    ("norm-ew", r"triton|elementwise|vectorized|unrolled|reduce|where|sort|index|gather"),
 ]
 
 COMPILED = [(bucket, re.compile(pat)) for bucket, pat in RULES]

@@ -80,6 +80,31 @@ def summarise(rows, label: str) -> dict:
     }
 
 
+def occupancy(rows) -> tuple[int, int]:
+    """Union of the dispatch intervals, and the largest idle gap inside it.
+
+    Summing durations overcounts as soon as the step runs kernels on more than
+    one stream (the shared-expert stream, the sampler), which is exactly what
+    this model does. The union is the time the GPU was actually busy; the
+    complement is launch/idle time, which is what a step pays when it is
+    dispatch-bound rather than bandwidth-bound.
+    """
+    if not rows:
+        return 0, 0
+    merged = 0
+    gap_max = 0
+    cur_lo, cur_hi = rows[0][1], rows[0][2]
+    for _, start, end in rows[1:]:
+        if start > cur_hi:
+            merged += cur_hi - cur_lo
+            gap_max = max(gap_max, start - cur_hi)
+            cur_lo, cur_hi = start, end
+        else:
+            cur_hi = max(cur_hi, end)
+    merged += cur_hi - cur_lo
+    return merged, gap_max
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("trace")
@@ -109,12 +134,18 @@ def main() -> int:
 
     steps = keep
     s = summarise(rows, "window")
+    occ_ns, gap_ns = occupancy(rows)
     total = sum(s["per"].values()) or 1
     wall_ms = keep * itl
     busy_ms = s["busy"] / 1e6
-    print(f"\nGPU busy {busy_ms:.2f} ms over {wall_ms:.2f} ms of wall"
-          f" ({100 * busy_ms / wall_ms:.1f} %); idle+launch ="
-          f" {wall_ms - busy_ms:.2f} ms")
+    occ_ms = occ_ns / 1e6
+    print(f"\nsum of kernel durations {busy_ms:.2f} ms ({busy_ms / steps:.3f} ms/step)"
+          f" over {steps} steps")
+    print(f"occupancy (interval union) {occ_ms:.2f} ms -> {occ_ms / steps:.3f} ms/step"
+          f" of a {wall_ms / steps:.2f} ms wall step ({100 * occ_ms / wall_ms:.1f} %)")
+    print(f"largest single gap inside the window {gap_ns / 1e6:.3f} ms")
+    print(f"idle + launch (wall - occupancy) {wall_ms - occ_ms:.2f} ms total,"
+          f" {wall_ms / steps - occ_ms / steps:.3f} ms/step")
     print(f"\n{'bucket':<18} {'ms/step':>9} {'%busy':>7} {'n/step':>7} {'us/call':>8}  top kernels")
     for b, t in s["per"].most_common():
         tops = ", ".join(
