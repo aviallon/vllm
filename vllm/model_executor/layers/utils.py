@@ -451,8 +451,9 @@ def lmhead_skinny_guard_permits(weight: torch.Tensor, n: int) -> bool:
     GEMM.
 
     n == 1 always keeps wvSplitK: the n=1 kernel variant shows no
-    pathology on large weights, and its fall-through would be a numerics
-    change with no speed win, so single-row calls stay on the stock path.
+    pathology on large weights, so single-row calls stay on the skinny
+    path. rocm_unquantized_gemm then prefers LLMM1 over it for a weight
+    above the cap, where a single row streams faster (see use_llmm1 there).
 
     Returns True (keep wvSplitK) when n <= 1 or the weight is under the
     cap; otherwise returns False after emitting a census WARNING (once per
@@ -598,6 +599,13 @@ def rocm_unquantized_gemm_impl(
         and lmhead_skinny_guard_permits(weight, n)
     )
 
+    # A single row against a weight too large for the memory-side cache is the
+    # one case where wvSplitK loses to LLMM1: on lm_head's shape
+    # ([124160, 2048], 508.6 MB) LLMM1 streams at 1295 GB/s against wvSplitK's
+    # 1005, and LLMM1 loses at every smaller shape (measured on MI210/gfx90a,
+    # tools/w4a8-dense-gate). So it only takes the single-row calls the weight
+    # cap above already refuses, and the cap stays the one place that number
+    # lives.
     use_llmm1 = (
         skinny_gemm_enabled
         and weight.is_contiguous()
@@ -605,7 +613,13 @@ def rocm_unquantized_gemm_impl(
         and m % 4 == 0
         and n == 1
         and k <= 8192
+        and weight.nbytes > _skinny_gemm_max_weight_bytes()
     )
+
+    if use_llmm1:
+        x_view = x.reshape(-1, x.size(-1)).contiguous()
+        out = ops.LLMM1(weight, x_view, 4)
+        return out.reshape(*x.shape[:-1], weight.shape[0])
 
     if use_wvsplitk:
         # The skinny kernels assume contiguous K elements. A shape-preserving
@@ -613,11 +627,6 @@ def rocm_unquantized_gemm_impl(
         # Note: Only build that view inside the branches that consume it.
         x_view = x.reshape(-1, x.size(-1)).contiguous()
         out = ops.wvSplitK(weight, x_view, cu_count, bias)
-        return out.reshape(*x.shape[:-1], weight.shape[0])
-
-    if use_llmm1:
-        x_view = x.reshape(-1, x.size(-1)).contiguous()
-        out = ops.LLMM1(weight, x_view, 4)
         return out.reshape(*x.shape[:-1], weight.shape[0])
 
     # A GEMM with a single output feature (weight [1, K]) is pathological
