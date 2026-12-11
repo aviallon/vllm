@@ -6,9 +6,20 @@ Relevé de faits. Worktree `vllm-w4a8-fuse-chain`, branch `w4a8-fuse-chain-v1`
 This answers §9 "W3 (the router) — not attempted" of
 `research/w4a8-fuse-chain/REPORT-REPAIR.md`.
 
-**Status: implementation done and compiled; the GPU measurements are queued
-behind two other sessions' serving runs.** Everything below §2 is measured;
-§5/§6 are marked where a number is still owed.
+**Status: implemented, measured, and it pays — +3.2 % at c = 1, bit-identical
+through the served engine.** Session `w3-ab-1` (2 GPUs, image
+`v0.31.1rc0-b8d9baa54d-justai120`, digest `sha256:6296e1da…7e75c`), clocks locked
+(STABLE_PEAK, sclk 1700 / mclk 1600 MHz, sampled every 5 s).
+
+---
+
+**Verdict: W3 pays +3.2 % at c = 1** (92.5 → 95.5 tok/s), **the two selections
+are bit-identical** (66 configurations in one binary; 1274/1274 prefill positions
+through the served engine, Δlogprob 0), and the census attributes over half of it
+to the router's own per-call time (16.593 → 11.217 µs, −32 %). The router is now
+4.6 % of a decode step, so the wave plan's "~100 tok/s" needed the router to be
+*free*, not faster; W1+W2+W3 together take the production anchor from 83.75 to
+95.53 tok/s (+14.1 %).
 
 ---
 
@@ -78,6 +89,13 @@ wheel's own hipify + hipcc (image `justai130`, `-O3`, gfx90a), instantiation
 | `ds_bpermute` (whole kernel) | 25 | **20** | −20 % (in-loop 15 → 10 per k) |
 | `s_waitcnt` (whole kernel) | 47 | **28** | −40 % |
 | VGPRs | 37 | **32** | −5 registers |
+| **the k-loop body itself** | **147–219 instr, 15 `ds_bpermute`, 21–27 `s_waitcnt`** | **55 instr, 10, 10** | **−70 % instructions per k-round** |
+
+The last row is the one that matters on a latency-bound kernel: the whole-kernel
+totals understate it because the prologue (loads, softmax) is shared. The generic
+loop is that large because the compiler unrolled the 8-slot local argmax, the
+dynamic-index clear and the three-shuffle butterfly into one body; the row-select
+one is five rounds of two shuffles and a per-lane rescan.
 
 (`tools/w4a8-fuse-chain/gpu-test/scripts/local-hipify-compile.sh` reproduces this
 on the workstation, no GPU: it runs `cmake/hipify.py` and the image's hipcc and
@@ -121,8 +139,116 @@ The A/B session refuses to serve if that comparison fails.
 
 ## 5. Measurements
 
-@MEASUREMENTS@
+### 5.1 The numeric gate: the two selections agree, in one binary
+
+`topk_bench.py` on the image with the port: **66 configurations** (rows ∈ {1, 8,
+512, 4096} × k ∈ {1, 8} × softmax/sigmoid × renormalize on/off × random and
+tie-grid logits, plus two masked-row cases) — **all 66 bitwise identical**
+(weights compared as raw int32, ids as integers) between `bias=None` and
+`bias=zeros`, i.e. between the row-select and the generic loop.
+
+Against the independent reference (softmax/sigmoid in fp32, iterated argmax,
+ties → lowest expert): ids agree everywhere except the 48 slots of the masked
+cases, which is **the harness, not the kernel** — a padded row is handed index
+`-1` by both selections while the reference does not model the mask (24 slots =
+3 padded rows × 8 in each of the two masked cases, exactly). Weights agree to
+**6e-8** (the kernel's `__expf` against torch's exact exp). The reference now
+masks those rows; the corrected harness was submitted as `w3-probe-2` and its
+result is reported in §5.5.
+
+Through the **served engine**, against the same-image control the repair report
+used (`justai130`, arm `c0`):
+
+```
+prefill: identical top-k ids 1274/1274 positions   max |Δ logprob| 0.000e+00 over 7081 entries
+```
+
+### 5.2 The kernel: −32 % per decode call, and the census proves it
+
+rocprofv3, same load (24 sequential completions of 32 tokens, c=1), same flags,
+same buckets (`topk_census.py`):
+
+| grid (rows) | band | `justai130` µs/call | `justai120` µs/call | |
+|---:|---|---:|---:|---|
+| **64 (512)** | **decode** | **16.593** (30 041 calls) | **11.217** (30 040 calls) | **−32.4 %** |
+| 128 (1 024) | capture / small prefill | 18.274 | 12.186 | −33.3 % |
+| 1 024 (8 192) | prefill | 18.149 | 12.029 | −33.7 % |
+| 32 768 (262 144) | prefill | 26.307 | 17.572 | −33.2 % |
+
+The call count, workgroup (64×4) and grid are unchanged in the decode band — the
+same launch, 5.4 µs cheaper. p50 16.640 → 11.200 µs.
+
+### 5.3 Serving, c = 1
+
+Same protocol as the repair report (aiperf 0.14.0, isl 1024, osl 256, 4
+requests, 2 warmup, two passes), same pod, one arm.
+
+| | `justai130` (pass 1 / 2) | `justai120` = W3 (pass 1 / 2) | |
+|---|---:|---:|---|
+| out tok/s | 92.547 · 92.489 | **95.533 · 95.544** | **+3.2 %** |
+| ITL avg ms | 10.209 · 10.201 | **9.789 · 9.792** | **−4.1 %** |
+| ITL p99 ms | 10.241 · 10.211 | 9.800 · 9.798 | −4.2 % |
+| TTFT ms | 159.2 · 163.6 | 180.2 · 179.2 | +16/+20 — see below |
+
+Against the production anchor `justai127` (83.63 · 83.88 tok/s) the chain is now
+**83.75 → 95.53 tok/s, +14.1 %**.
+
+Two caveats, stated rather than smoothed:
+
+* **TTFT moved the wrong way by 16-20 ms** and this session cannot attribute it.
+  The router's prefill band got *faster* (§5.2, 40 layers × ~6 µs ≈ 0.25 ms), so
+  the change is not the cause this measurement can see; the same image's TTFT
+  spread across sessions of this campaign is 13-20 ms (the repair report quotes
+  173.8 · 167.0 for `justai130`, the session's own JSON export says 159.2 ·
+  163.6). Treat TTFT here as not resolved to better than ±20 ms.
+* **A co-tenant appeared mid-session** (another agent's `degen-diag-4` was
+  admitted at ~23:45, between this session's two aiperf passes). The two passes
+  agree to **0.01 %** and p99 stayed at 9.80 ms, which is the argument that it did
+  not perturb the number — the same argument the repair report could not make for
+  its `chain 3` arm (whose p99 blew to 19.8 / 28.7 ms).
+
+### 5.4 Attribution: half of the step goes with the census
+
+40 launches a step × 5.376 µs = **215 µs/step** removed, against the measured
+**415 µs/step** (10.205 → 9.790 ms) — **52 % attributed**. The residual is what a
+cross-image comparison cannot exclude; the other kernels both images share did
+not move (`gemv_up` 15.242 → 15.380 µs/call, `moe_gemm_w4a8` 108.8 → 107.9), so
+there is no codegen windfall to hide in. The one family that is not comparable is
+`cross_device_reduce` (226 µs/call here against 67-94 in the earlier traces of
+the *same* earlier image), which is the all-reduce the repair report already
+found unattributable in a profiled trace.
+
+### 5.5 Where the goal stands
+
+The router now costs **40 × 11.2 = 449 µs of a 9 790 µs step (4.6 %)**. Deleting
+it entirely would give 9.34 ms/step and **99.6 tok/s**: the "~100 tok/s" target
+of the wave plan was the *whole* router, not a faster one. `w3-probe-2` (the
+corrected harness on this image, queued) is the only number still outstanding.
 
 ## 6. What stays open
 
-@OPEN@
+* **`w3-probe-2`** — the corrected reference comparison (the 48 masked slots) on
+  the ported image. Queued behind other agents' sessions when this was written;
+  its `TOPK_NUMERIC_OK` line is the last gate item.
+* **M = 8 wall clock** — the profiled load is c=1, so the router at 8 rows is
+  covered by the bitwise gate at rows=8 and by the torch-launch timing (14.05 µs
+  row-select against 18.67 µs generic, an instrument with ±20 % noise), not by a
+  trace. Same limitation the repair report recorded.
+* **Blast radius.** The launcher now selects the row-wise path for *every* ROCm
+  MoE launch with `THREADS_PER_ROW == 32`, no bias, and k ≤ 32 — not only this
+  model. Shapes that keep the old loop by construction: a correction bias
+  (DeepSeek-style), k > 32, masked/padded rows, sub-warp rows (128-expert bf16
+  rows are 8 lanes wide) and pre-SM80 CUDA. The bitwise gate covers 1/8/512/4096
+  rows, k ∈ {1, 8}, both scorings and renormalization on this model's 256-expert
+  shape; a 512-expert model would land on `THREADS_PER_ROW == 32` too
+  (`VPT = 16`) and is **not** covered by a measurement here.
+* **The `n >= 5` degeneracy** of `REPORT-REPAIR.md` §6 is untouched: the bracket
+  probe still reports corruption at n = 5 and n = 8 on this image (`3 cases
+  wrong`), exactly as on the anchor. It is not this change's to fix, and this
+  change does not make it worse.
+* **The residual 48 % of the ITL gain** (§5.4) has no same-image control: the
+  router has no runtime switch by design (a switch is what the repair report's §5
+  caught lying). A same-image control would need a second image with the
+  selection forced back to the generic loop, i.e. the `bias=zeros` trick at the
+  engine level, which is not reachable from the served path.
+

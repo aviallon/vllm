@@ -1,0 +1,47 @@
+# W3 router/top-k session — the shipped image (justai130), 1 GPU
+#
+# # W3 replaces the generic k-round butterfly in `topkGating` with the CUDA path's
+# one-row-per-lane-group selection. Before writing it, measure what the shipped
+# kernel spends: the census gives 16.6 us per decode call (512 rows) against a
+# ~2.6 us launch floor, and nothing attributes that gap. Same binary,
+# `bias=zeros` forces the generic loop and `bias=None` the fast path, so the
+# timing and the bitwise comparison of the two selections come out of one build.
+
+owner = "aviallon"
+gpus = 1
+lock_clocks = true
+image = "y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-b8d9baa54d-justai120@sha256:6296e1da25ad1d2ccc077e46b97b8e51b4889c343ada606cdd3d58fa49b7e75c"
+active_deadline_seconds = 3600
+results = true
+cpu = "4"
+memory = "16Gi"
+ttl_seconds_after_finished = 86400
+
+script = '''
+set -uo pipefail
+mkdir -p /work /results
+export HSA_ENABLE_IPC_MODE_LEGACY=0
+
+echo "=== identity ==="
+date -u +%FT%TZ
+python3 -c 'import torch;print("device_count",torch.cuda.device_count());
+[print(i,torch.cuda.get_device_properties(i).name,getattr(torch.cuda.get_device_properties(i),"gcnArchName","?")) for i in range(torch.cuda.device_count())]'
+python3 -c 'import importlib.metadata as m;print("vllm",m.version("vllm"))'
+rocm-smi --showclocks 2>&1 | grep -E "sclk|mclk" | head -4
+
+python3 -c "import base64,lzma,sys;sys.stdout.buffer.write(lzma.decompress(base64.b64decode(sys.stdin.read())))" > /work/topk_bench.py <<'B64'
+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
+B64
+echo "93f8f8f5a4273260757f72b66bcb783ec344b559d8b6ac431503e98e0d3e3d08  /work/topk_bench.py" | sha256sum -c -
+
+echo "=== the router: numerics + timing decomposition ==="
+timeout -k 10 1200 python3 /work/topk_bench.py --out /results/topk-bench.json
+echo "TOPK_BENCH_RC=$?"
+
+rocm-smi --showclocks 2>&1 | grep -E "sclk|mclk" | head -4
+'''
+
+# LAST in the file on purpose: a key after a table header belongs to that table.
+[env]
+HSA_ENABLE_IPC_MODE_LEGACY = "0"
+PYTHONDONTWRITEBYTECODE = "1"
