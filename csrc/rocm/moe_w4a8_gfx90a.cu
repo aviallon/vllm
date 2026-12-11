@@ -428,9 +428,11 @@ void moe_w4a8_moe_gfx90a(
   // allocation, so the accumulator zeroing already covers it.
   const bool direct_out =
       (out.scalar_type() == at::kBFloat16) && (chain & 1) && use_gemv;
-  auto out_f32 = at::empty({static_cast<int64_t>(M) * K + (direct_out ? 8 : 0)},
-                           x.options().dtype(at::kFloat));
-  float* d_out = out_f32.data_ptr<float>();
+  // Flat on purpose: the arrival counter takes a slot past the tile, so a
+  // consumer that needs 2-D must view it rather than lean on broadcasting.
+  auto acc = at::empty({static_cast<int64_t>(M) * K + (direct_out ? 8 : 0)},
+                       x.options().dtype(at::kFloat));
+  float* d_out = acc.data_ptr<float>();
   int* d_ctr = direct_out ? reinterpret_cast<int*>(d_out + (size_t)M * K) : nullptr;
   const int n_zero = direct_out ? (M * K + 8) : (M * K);
 
@@ -630,7 +632,7 @@ void moe_w4a8_moe_gfx90a(
   // W1b folded this into the down GEMV for the decode band; everywhere else
   // (the GEMM band, fp16/fp32 callers) the copy stays.
   if (!direct_out)
-    out.copy_(out_f32);
+    out.copy_(acc.view({M, K}));
 
   auto err = hipGetLastError();
   TORCH_CHECK(err == hipSuccess, "moe_w4a8_moe_gfx90a: device error: ",
