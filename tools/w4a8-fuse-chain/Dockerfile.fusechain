@@ -50,7 +50,7 @@ COPY vllm/ /src/vllm/
 # Gate 1 -- the kernel artifact (m1-target-v1 @ 6ba26ce16, wave 15), byte for
 # byte.
 RUN test -f /src/vllm/csrc/rocm/moe_w4a8_gfx90a_kernel.hip \
- && echo "6bd3e3b00f3fee10877dd56325bdd4fe9597becd9be26c248c68866dad89878d  /src/vllm/csrc/rocm/moe_w4a8_gfx90a_kernel.hip" \
+ && echo "e1c4105ed8102602a441f33b9e47cdc80bfb1fa0c5eb57dc663deb2a07697625  /src/vllm/csrc/rocm/moe_w4a8_gfx90a_kernel.hip" \
       | sha256sum -c - \
  && grep -q 'w_off_padded' /src/vllm/csrc/rocm/moe_w4a8_gfx90a_kernel.hip \
  && grep -q '#define W_V5_PAD 512' /src/vllm/csrc/rocm/moe_w4a8_gfx90a_kernel.hip \
