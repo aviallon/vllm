@@ -149,6 +149,23 @@ TORCH_LIBRARY_EXPAND(TORCH_EXTENSION_NAME, rocm_ops) {
   rocm_ops.impl("moe_w4a8_moe_gfx90a", torch::kCUDA, &moe_w4a8_moe_gfx90a);
 #endif
 
+#ifdef VLLM_ROCM_DENSE_GEMM_GFX90A
+  // Dense bf16 GEMM for gfx90a/MI210 at the n = 6..8 decode shapes the shipped
+  // dispatcher serves through hipBLASLt (the vendored campaign kernel; see
+  // dense_gemm_bf16_gfx90a.cu). Shape-keyed: the caller's measured table picks
+  // the shapes, the kernel's own measured plan table picks the configuration.
+  rocm_ops.def("dense_gemm_bf16_gfx90a(Tensor! out, Tensor x, Tensor w) -> ()");
+  rocm_ops.impl("dense_gemm_bf16_gfx90a", torch::kCUDA,
+                &dense_gemm_bf16_gfx90a);
+  rocm_ops.def("dense_gemm_bf16_gfx90a_prewarm(Tensor w, int n) -> int[]");
+  rocm_ops.impl("dense_gemm_bf16_gfx90a_prewarm", torch::kCUDA,
+                &dense_gemm_bf16_gfx90a_prewarm);
+  // No tensor argument, so no dispatch key to hang it on: the schema with a
+  // function pointer IS the catch-all registration (the rdna_*_configs pattern).
+  rocm_ops.def("dense_gemm_bf16_gfx90a_stats() -> int[]",
+               &dense_gemm_bf16_gfx90a_stats);
+#endif
+
   // Custom attention op
   // Compute the attention between an input query and the cached
   // keys/values using PagedAttention.

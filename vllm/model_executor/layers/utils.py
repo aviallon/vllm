@@ -26,6 +26,40 @@ logger = init_logger(__name__)
 # One-shot activation log (prod branch proof, deployment verification 2026-10-25).
 _UNIT_OUTPUT_LOGGED = [False]
 
+# The measured path-N route (gfx90a dense bf16 MFMA, DENSE-MFMA-NOPAD-REPORT.md).
+# (M, K) as the weight presents them, i.e. (weight.shape[0], weight.shape[1]).
+# These are the 11 families §4.1 measures path N to win at n = 6, 7 and 8; §6
+# excludes lm_head [124160, 2048] (19 % of the step's bytes, 1.04x slower),
+# ple.kv_proj [10240, 2048] (1.04x) and mixer.down [256, 8192] (1.02-1.10x).
+# The table is the rule: an unlisted shape keeps the shipped fall-through.
+_PATH_N_SHAPES = frozenset(
+    {
+        (272, 8192),  # hc.inject
+        (8192, 256),  # hc.up
+        (256, 2048),  # mlp.gate
+        (1, 2048),  # shared_expert_gate
+        (512, 2048),  # shared_expert.gate_up
+        (2048, 256),  # shared_expert.down
+        (6144, 2048),  # gdn.in_proj_qkvz
+        (32, 2048),  # gdn.in_proj_ba
+        (2048, 2048),  # out_proj
+        (4608, 2048),  # qsa.qkv_proj
+        (640, 2048),  # qsa.index_qk_proj
+    }
+)
+# The band path N was measured in (§4.2). Outside it the shipped dispatcher is
+# untouched: c=1 keeps LLMM1 for lm_head and wvSplitK for the rest.
+_PATH_N_MIN_TOKENS = 6
+_PATH_N_MAX_TOKENS = 8
+# The token count the split-K workspace is sized for: the widest routed band,
+# so every routed call finds the buffer already grown.
+_PATH_N_WARM_N = _PATH_N_MAX_TOKENS
+# (M, K) pairs whose workspace is already sized. The kernel's split-K scratch
+# is process-global and grown with hipMalloc, which is illegal inside a graph
+# capture, so it is sized on the first call for a routed shape that is NOT in
+# the path-N band — i.e. during the profile run's prefill, before any capture.
+_PATH_N_WARMED: set[tuple[int, int]] = set()
+
 
 def get_token_bin_counts_and_mask(
     tokens: torch.Tensor,
@@ -537,6 +571,49 @@ def rocm_unquantized_gemm_impl(
     if use_skinny_reduce_counting:
         x_view = x.reshape(-1, x.size(-1)).contiguous()
         return ops.wvSplitKrc(x_view, weight, cu_count, bias)
+
+    # Path N: the vendored gfx90a MFMA kernel for the n = 6..8 decode shapes the
+    # fall-through below serves through hipBLASLt/aiter. It is placed here, ahead
+    # of every other fall-through and behind nothing but the gfx950 skinny path
+    # (which is n >= 10 and a different arch), so what it replaces is unambiguous:
+    # the whole GEMM fall-through, not a skinny kernel. The shapes are the
+    # measured table (_PATH_N_SHAPES); at n outside 6..8 the only thing that
+    # happens is one workspace sizing per shape, on the model's first full
+    # forward (the profile run's prefill) and therefore before any capture. The
+    # kernel's split-K scratch is otherwise grown with hipMalloc, which is
+    # illegal inside a capture.
+    if (
+        envs.VLLM_ROCM_DENSE_GEMM_PATH_N
+        and on_gfx90a()
+        and bias is None
+        and x.dtype == torch.bfloat16
+        and weight.dtype == torch.bfloat16
+        and weight.is_contiguous()
+        and weight.dim() == 2
+        and (m, k) in _PATH_N_SHAPES
+    ):
+        if _PATH_N_MIN_TOKENS <= n <= _PATH_N_MAX_TOKENS and k % 16 == 0:
+            x_view = x.reshape(-1, k)
+            # The kernel loads 16 bytes at a time; a sliced activation view is
+            # the only way to be misaligned here, and refusing it on the host
+            # costs nothing (no sync) while the kernel would have to throw.
+            if x_view.data_ptr() % 16 == 0:
+                out = ops.dense_gemm_bf16_gfx90a(x_view, weight)
+                return out.view(*x.shape[:-1], m)
+        if (m, k) not in _PATH_N_WARMED:
+            need = ops.dense_gemm_bf16_gfx90a_prewarm(weight, _PATH_N_WARM_N)
+            _PATH_N_WARMED.add((m, k))
+            logger.info(
+                "dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): "
+                "weight [%d,%d] routed at n=%d..%d, split-K workspace %d B "
+                "(%d counters) sized ahead of capture",
+                m,
+                k,
+                _PATH_N_MIN_TOKENS,
+                _PATH_N_MAX_TOKENS,
+                need[0],
+                need[1],
+            )
 
     # gfx1250's aiter gemm_a16w16 uses the gluon backend, which requires
     # K % 256 == 0 (it walks K with fixed-size descriptors and won't pad a

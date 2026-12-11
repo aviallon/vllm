@@ -820,6 +820,37 @@ def moe_w4a8_moe_gfx90a(
     )
 
 
+def dense_gemm_bf16_gfx90a(x: torch.Tensor, weight: torch.Tensor) -> torch.Tensor:
+    """Dense bf16 GEMM through the vendored gfx90a campaign kernel (path N).
+
+    x [n, K] bf16, weight [M, K] bf16, no bias; returns [n, M] bf16. K % 16 ==
+    0 and n in 1..32 are the kernel's contract. The shapes the dispatch sends
+    here are the measured ones (see the routing table in
+    csrc/rocm/dense_gemm_bf16_gfx90a.cu's header and layers/utils.py); the
+    kernel's own measured plan table picks the tile, the burst depth and the
+    split-K.
+    """
+    out = x.new_empty((x.size(0), weight.size(0)))
+    torch.ops._rocm_C.dense_gemm_bf16_gfx90a(out, x, weight)
+    return out
+
+
+def dense_gemm_bf16_gfx90a_prewarm(weight: torch.Tensor, n: int) -> list[int]:
+    """Size the path-N split-K workspace for `weight` at `n` tokens.
+
+    Must happen before graph capture: the kernel's scratch is process-global
+    and grown with hipMalloc, which is illegal inside a capture. Returns
+    [scratch bytes, counter slots] the plan needs. See
+    csrc/rocm/dense_gemm_bf16_gfx90a.cu.
+    """
+    return torch.ops._rocm_C.dense_gemm_bf16_gfx90a_prewarm(weight, n)
+
+
+def dense_gemm_bf16_gfx90a_stats() -> list[int]:
+    """[MT, split-K, burst depth, grid] the last path-N launch chose."""
+    return torch.ops._rocm_C.dense_gemm_bf16_gfx90a_stats()
+
+
 # cutlass
 def cutlass_scaled_mm_supports_fp4(cuda_device_capability: int) -> bool:
     return torch.ops._C.cutlass_scaled_mm_supports_fp4(cuda_device_capability)

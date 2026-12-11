@@ -1402,6 +1402,38 @@ if(VLLM_GPU_LANG STREQUAL "HIP")
     message(STATUS "W4A8 gfx90a TU compile options: ${_VLLM_W4A8_OPTS}")
   endif()
 
+  # The dense bf16 GEMM (path N) is the same shape of artifact: a vendored
+  # gfx90a/CDNA2-only campaign kernel, byte-frozen and sha256-gated in the image
+  # build, compiled as its own OBJECT library at the campaign's -O3.
+  set(VLLM_ROCM_HAS_DENSE_GEMM_GFX90A OFF)
+  if("gfx90a" IN_LIST VLLM_GPU_ARCHES)
+    set(VLLM_ROCM_HAS_DENSE_GEMM_GFX90A ON)
+    set(VLLM_DENSE_GEMM_SRC "csrc/rocm/dense_gemm_bf16_gfx90a.cu")
+    hipify_sources_target(VLLM_DENSE_GEMM_HIP_SRCS _rocm_C_dense_gemm
+                          "${VLLM_DENSE_GEMM_SRC}")
+    unset(_VLLM_LAST_HIPIFY_TARGET)
+    add_library(_rocm_C_dense_gemm OBJECT ${VLLM_DENSE_GEMM_HIP_SRCS})
+    add_dependencies(_rocm_C_dense_gemm hipify_all)
+    set_source_files_properties(${VLLM_DENSE_GEMM_HIP_SRCS} PROPERTIES
+      LANGUAGE ${VLLM_GPU_LANG})
+    set_target_properties(_rocm_C_dense_gemm PROPERTIES
+      ${VLLM_GPU_LANG}_ARCHITECTURES "gfx90a"
+      POSITION_INDEPENDENT_CODE ON)
+    target_include_directories(_rocm_C_dense_gemm PRIVATE
+      ${CMAKE_CURRENT_BINARY_DIR}/csrc)
+    target_compile_options(_rocm_C_dense_gemm PRIVATE
+      $<$<COMPILE_LANGUAGE:${VLLM_GPU_LANG}>:${VLLM_ROCM_EXT_FLAGS}>
+      $<$<COMPILE_LANGUAGE:${VLLM_GPU_LANG}>:-O3>
+      $<$<COMPILE_LANGUAGE:${VLLM_GPU_LANG}>:-Wno-unused-variable>
+      $<$<COMPILE_LANGUAGE:${VLLM_GPU_LANG}>:-Wno-unused-function>)
+    target_compile_definitions(_rocm_C_dense_gemm PRIVATE
+      "-DTORCH_EXTENSION_NAME=_rocm_C" "-DVLLM_ROCM_DENSE_GEMM_GFX90A")
+    target_link_libraries(_rocm_C_dense_gemm PRIVATE torch)
+    get_target_property(_VLLM_DENSE_GEMM_OPTS _rocm_C_dense_gemm COMPILE_OPTIONS)
+    message(STATUS "dense GEMM gfx90a TU compile options: "
+                   "${_VLLM_DENSE_GEMM_OPTS}")
+  endif()
+
   define_extension_target(
     _rocm_C
     DESTINATION vllm
@@ -1449,6 +1481,10 @@ if(VLLM_GPU_LANG STREQUAL "HIP")
   if(VLLM_ROCM_HAS_W4A8_GFX90A)
     target_compile_definitions(_rocm_C PRIVATE VLLM_ROCM_W4A8_GFX90A)
     target_link_libraries(_rocm_C PRIVATE _rocm_C_w4a8)
+  endif()
+  if(VLLM_ROCM_HAS_DENSE_GEMM_GFX90A)
+    target_compile_definitions(_rocm_C PRIVATE VLLM_ROCM_DENSE_GEMM_GFX90A)
+    target_link_libraries(_rocm_C PRIVATE _rocm_C_dense_gemm)
   endif()
 endif()
 

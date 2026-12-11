@@ -111,6 +111,7 @@ if TYPE_CHECKING:
     VLLM_MOE_MEGAKERNEL_TREE_TABLE: bool = True
     VLLM_ROCM_INT8_SKINNY_N_TILES: bool = False
     VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION: bool = False
+    VLLM_ROCM_DENSE_GEMM_PATH_N: bool = False
     VLLM_ROCM_FLA_PACKED_DECODE_NUM_WARPS: int = 1
     VLLM_GPU_SYNC_CHECK: Literal["warn", "error"] | None = None
     MAX_JOBS: str | None = None
@@ -789,6 +790,15 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # differs (bf16 operands, fp32 products and accumulator kept).
     "VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION": lambda: bool(
         int(os.getenv("VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION", "0") or 0)
+    ),
+    # Route the n = 6..8 dense bf16 linears whose (M, K) the campaign measured
+    # to the vendored gfx90a MFMA kernel (path N) instead of the tgemm/
+    # hipBLASLt fall-through. Default OFF = the shipped dispatcher, so the A/B
+    # is one image and one env var. The routed shapes are the measured table
+    # minus the three families path N loses on (lm_head, ple.kv_proj,
+    # mixer.down); see layers/utils.py and DENSE-MFMA-NOPAD-REPORT.md §6.
+    "VLLM_ROCM_DENSE_GEMM_PATH_N": lambda: bool(
+        int(os.getenv("VLLM_ROCM_DENSE_GEMM_PATH_N", "0") or 0)
     ),
     # num_warps of the FLA packed-decode GDN kernel (fused_recurrent.py:443).
     # Default 1 = shipped value; 2 doubles the in-flight loads (register
