@@ -30,12 +30,17 @@ crossover (`TARGETS-PROGRESS.md` §15.3/§15.7, branch `m1-target-v1` @
 `6ba26ce16`): the GEMV wins by 1.46× at M=1, 1.52× at M=2, 1.15× at M=3,
 1.16× at M=4; M=5…7 is a tie band whose sign flips with the routing seed;
 the GEMM wins from M=8 (0.96× at M=8, 0.74× at M=32). `total <= 32` is the
-same condition written in slots (M·topk at topk=8).
+same condition written in slots (M·topk at topk=8). Those ratios are measured
+on the **topk=8 diagonal** only — the mechanism is `slots/E` collision density,
+so at a different topk the crossover moves and this threshold is not the
+measured one.
 
 Commit `7ad37d6a` adds the build gate that would have caught a silent
-regression: `Dockerfile.wave12` gate 1b now greps the band expression itself,
-so an image built from a tree whose band shrank back to `M == 1` fails the
-build instead of shipping.
+regression: `Dockerfile.wave12` gate 1b greps the band expression itself, so an
+image built from a tree whose band shrank back to `M == 1` fails the build
+instead of shipping. That gate was tightened afterwards into its own gate 1c
+(anchored on the `use_gemv =` assignment, loud on failure) and is verified in
+both directions — see §3 and §6.
 
 ## 2. Re-validation — the three ports sub-388 had only run at M=1 and M=8
 
@@ -55,8 +60,8 @@ Sessions `w4a8-m4-band-art-1` and `-art-2` (image `justai125`, then `justai126`;
 Both passes return `VERIFY_M*_RC=0` and `VERDICT: PASS` for all five rows
 (`art-1/session.log`, `art-2/session.log`). The int8 down-GEMV input is
 **bit-identical** to the reference at every M, which is the property the
-shfl-before-fold design exists for; the fp64 comparison sits three orders of
-magnitude inside its gate.
+shfl-before-fold design exists for; the fp64 comparison sits ~190× inside its
+gate (two orders of magnitude).
 
 **Why the harness's `--gemv-force on` arm, and what it proves.** The standalone
 harness does not include the host wrapper, and the vendored kernel still ships
@@ -68,7 +73,9 @@ require. At M=2…4 that is the same two kernels, the same grid, the same
 
 ### 2.2 Exact-integer oracle (`--checksum on`, session `art-2`)
 
-Device vs the harness's host emulator on **both** GEMMs, at E=16/topk=8:
+Device vs the harness's host emulator, on the accumulator of each of the layer's
+**two GEMMs** (at M≤4 those are the two GEMV kernels' accumulators), at
+E=16/topk=8:
 
 | M | gate_up checksum | down checksum | determinism (2 runs) |
 |---|---|---|---|
@@ -110,10 +117,12 @@ hidden=2048/inter=256, `--bench-graph-reps 300`, µs per layer:
 | 2 | 43.4 | 43.1 | 43.4–43.8 | inside |
 | 3 | 62.2 | 62.7 | 61.4–62.5 | inside |
 | 4 | 70.3 | 70.9 | 70.2–70.5 | inside |
-| **8 (GEMM)** | **111.7** | **112.3** | **111–112** | **inside** |
+| **8 (GEMM)** | **111.7** | **112.3** | **111–112** | **inside / +0.3 µs** |
 
 M=8 stays on the GEMM path (trace above) and its timing is on wave-15's own
-number, so nothing the widening can reach regressed.
+number (pass 1 inside the quoted band, pass 2 0.3 µs above its top, i.e. 0.3 %
+— the 1.5 % session-to-session spread the wave-15 report states), so nothing
+the widening can reach regressed.
 
 ### 2.5 CPU seam suite
 
@@ -132,7 +141,8 @@ change; the suite is run as the regression it is.
 | layers / size | 47 layers, 16 930 913 570 bytes |
 | built from | `gfx90a`-lineage tree `7ad37d6a2e738d965a4cbf3ccffa5a8a414bdd3c`, on the workstation (podman), `MAX_JOBS=6` |
 | in-pod identity | `vllm 0.31.1rc0+7ad37d6a2e`, `W4A8_LAYOUT: ('v5', 4, 512)`, op schema with `weight_layout`/`wpad` |
-| build gates | kernel sha256 `8ae2e285…`, V5 address path, `wlayout_i/wpad_i` args, GEMV kernels vendored + launched, **band `(M <= 4) && (total <= 32)`**, layout plumbing, merge lineage |
+| build gates (as built) | kernel sha256 `8ae2e285…`, V5 address path, `wlayout_i/wpad_i` args, GEMV kernels vendored + launched, **band `(M <= 4) && (total <= 32)`** (gate 1b), layout plumbing, merge lineage |
+| build gate after the build | the band check was split into its own gate 1c, anchored on the `use_gemv =` assignment (so a comment cannot satisfy it) and loud on failure. It was verified against this tree (passes) and against the pre-change tree (fails); it did not run in this build, which used the in-gate form |
 
 `justai124` (`sha256:1957b55f…`) and `justai125` (`sha256:7a8f31d6…`) are
 untouched; `justai126` is the next free numero (the build script re-checks the
@@ -217,23 +227,29 @@ unchanged from wave-12's 2.27×.
 
 ### 5.2 What the widening does and does not change in these numbers
 
-* **The three standard forms do not exercise M=2…4.** `--concurrency 1` gives
-  M=1 (one decode row per step) and `--concurrency 8/32` give M=8/32, so the
-  F1…F3 cells above run exactly the paths they ran before the widening: M=1
-  through the GEMV (already shipped by wave 15) and M≥8 through the GEMM. The
-  ratios therefore measure **the BM=1 GEMV band's serving effect versus BF16**
-  — which is the question this campaign exists to answer — and **not** the
-  M=2…4 widening. A `--concurrency 2,3,4` sweep is the only form that would
-  show the widening, and it is not one of the three mandatory forms.
-* Against the wave-12 anchor (same flags, same node, same harness, only the
-  kernel differs; wave-12's F1 ran 8 requests, this campaign's 4): the c=1
-  ratio moves from **0.811–0.813×** to **0.867–0.879×** (ITL 12.12→11.29-11.32
+* **The three standard forms exercise M=2…4 only transiently.** In steady
+  state `--concurrency 1` gives M=1 and `--concurrency 8/32` give M=8/32, so the
+  F1…F3 cells above run, step for step, the paths they ran before the widening:
+  M=1 through the GEMV (already shipped by wave 15) and M≥8 through the GEMM.
+  The widened band is hit only where the batch ramps or drains (staggered
+  request arrival and teardown at c=8/c=32), so its effect is inside these
+  numbers but not measurable from them. The ratios therefore measure **the
+  GEMV band's serving effect versus BF16** — which is the question this
+  campaign exists to answer — and not the M=2…4 widening. A
+  `--concurrency 2,3,4` sweep is the form that would isolate the widening, and
+  it is not one of the three mandatory forms.
+* Against the wave-12 anchor (same flags, same node, same harness) the c=1
+  ratio moves from **0.811–0.813×** to **0.867–0.879×** (ITL 12.12 → 11.29–11.32
   ms), c=8 from **1.036–1.042×** to **1.042–1.062×**, c=32 from
   **1.018–1.012×** to **1.027–1.012×**, prefill from **0.927–0.969×** to
-  **0.945–0.961×**. The c=1 gain (0.811 → 0.87, i.e. +7 %) is the wave-14/15
-  M=1 GEMV showing up in serving for the first time; c=8/c=32/prefill are
-  parity within the noise floor the wave-12 report states (±3–4 % cross-session,
-  F3 the noisiest form).
+  **0.945–0.961×**. c=8/c=32/prefill are parity within the noise floor the
+  wave-12 report states (±3–4 % cross-session, F3 the noisiest form).
+  **The c=1 gain (0.811 → 0.87, +7 %) is attributed to the sequence
+  wave-12 kernel → wave-15 kernel + GEMV band, and NOT verified as such**: the
+  two campaigns are different images on different days, and this campaign's F1
+  also runs 4 measured requests against wave-12's 8, so a protocol difference
+  is confounded with the kernel. The in-image discriminator would be
+  `MOE_GEMV_M1=0` in one arm of the new image; it was not run.
 * The remaining c=1 penalty (0.87×) is the known one: at M=1 the W4A8 kernel is
   fast (27–28 µs/layer) but the op also copies `x` to fp32, allocates a
   workspace and copies `out_f32` back, and the MoE is a small share of a decode
@@ -266,6 +282,22 @@ unchanged from wave-12's 2.27×.
    in this session were this, not a deletion — the pod was alive and writing
    its log the whole time. Monitoring now goes through this session's own
    `port_forward_ssh` tunnel.
+5. **A wave-15 comment in the wrapper described the wrong band.** It said the
+   band was "gated exactly as the harness gates it", which stopped being true
+   the moment the wrapper shipped `M <= 4` while the harness's `main()` still
+   defaults to `M == 1`. Both kernel bodies are M-generic, so nothing was
+   wrong at runtime, but a future A/B of "the shipped rule" run through the
+   harness would measure the narrower band. The comment now says which band is
+   which (a comment-only edit, so the compiled code — and the `__LINE__` the
+   error macro prints — is unchanged).
+6. **Stale `M=1` wording left in the packaged tree.**
+   `vllm/model_executor/layers/fused_moe/experts/w4a8_hip_gfx90a_moe.py`
+   (`since wave 14 the M=1 row … runs the dedicated streaming GEMV`) and
+   `tests/quantization/test_w4a8_int8_gfx90a_seam.py` (`the M=1 GEMV decodes
+   with the same moe_dq4`) remain literally true but no longer describe the
+   whole band. Not edited here on purpose: `vllm/` is packaged into the wheel,
+   so touching it would break the image's provenance for a comment. Fix with
+   the next rebuild, not before.
 
 ## 7. Delivery state
 

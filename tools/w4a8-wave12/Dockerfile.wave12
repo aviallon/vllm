@@ -54,19 +54,25 @@ RUN test -f /src/vllm/csrc/rocm/moe_w4a8_gfx90a_kernel.hip \
  && grep -q 'wlayout_i, wpad_i' /src/vllm/csrc/rocm/moe_w4a8_gfx90a.cu \
  && echo "kernel gates OK (sha256 + V5 address path + wlayout/wpad args)"
 
-# Gate 1b -- the GEMV is vendored, dispatched, and at the band it is shipped
-# with. A tree that carries the two kernels without wiring them (or wires
-# kernels the artifact does not define) builds and serves, and silently never
-# runs the BM=1 path; a tree whose band silently shrank back to M==1 loses the
-# M=2..4 rows. Fail here, before the compile.
+# Gate 1b -- the GEMV is vendored AND dispatched. A tree that carries the two
+# kernels without wiring them (or wires kernels the artifact does not define)
+# builds and serves, and silently never runs the BM=1 path: fail here, before
+# the compile. Gate 1c below pins the band the two are dispatched at.
 RUN grep -q 'moe_gemv_up_kernel' /src/vllm/csrc/rocm/moe_w4a8_gfx90a_kernel.hip \
  && grep -q 'moe_gemv_down_kernel' /src/vllm/csrc/rocm/moe_w4a8_gfx90a_kernel.hip \
  && grep -q '#define MOE_GEMV_M1 1' /src/vllm/csrc/rocm/moe_w4a8_gfx90a_kernel.hip \
  && grep -q 'moe_sdot4' /src/vllm/csrc/rocm/moe_w4a8_gfx90a_kernel.hip \
  && grep -q 'moe_gemv_up_kernel<kGemvGmax>' /src/vllm/csrc/rocm/moe_w4a8_gfx90a.cu \
  && grep -q 'hipLaunchKernelGGL(moe_gemv_down_kernel' /src/vllm/csrc/rocm/moe_w4a8_gfx90a.cu \
- && grep -qE '\(M <= 4\) *&& *\(total <= 32\) *&&$' /src/vllm/csrc/rocm/moe_w4a8_gfx90a.cu \
- && echo "GEMV gates OK (kernels vendored + launched, band M<=4)"
+ && echo "GEMV gates OK (kernels vendored + launched)"
+
+# Gate 1c -- the band itself, anchored on the assignment so a comment cannot
+# satisfy it, and loud on failure: a bare `grep -q` that returns 1 builds a
+# whole image and prints nothing about why the CMD stopped.
+RUN grep -qE 'use_gemv *=.*\(M <= 4\) *&& *\(total <= 32\)' \
+      /src/vllm/csrc/rocm/moe_w4a8_gfx90a.cu \
+ || { echo "gate 1c FAILED: the wrapper's GEMV band is not (M <= 4) && (total <= 32)" >&2; exit 1; }
+RUN echo "band gate OK (GEMV while M <= 4, i.e. total <= 32 slots at topk=8)"
 
 # Gate 2 -- the loader can produce the layout the kernel reads.
 RUN grep -q '_W4A8_LAYOUT_IDS = {"v1": 0, "v2": 1, "v5": 4}' \

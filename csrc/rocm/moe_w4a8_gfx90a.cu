@@ -334,14 +334,14 @@ void moe_w4a8_moe_gfx90a(
   const int wpad_i = static_cast<int>(
       weight_layout == vllm::gfx90a_w4a8::kLayoutV5 ? wpad : 0);
 
-  // ---- the GEMV band, gated exactly as the harness gates it ----
-  // (TARGETS-PROGRESS.md §14/§15.1). Every clause is a HARD requirement of the
-  // kernels, not a tuning preference: the shape clauses are the divisibility
-  // the in-flight batch (a compile-time GMAX) and the GEMV's per-32 folds are
-  // built on; the fused atomic pipeline is the one whose epilogue the down GEMV
-  // replaces. The M clause is the only tuning one: both kernel bodies loop over
-  // the rows their schedule block owns, so M <= 4 is wave 15's crossover, not a
-  // kernel limit.
+  // ---- the GEMV band: wave 15's crossover, not the harness's default ----
+  // (TARGETS-PROGRESS.md §14/§15.1, §15.7). Every clause but M is a HARD
+  // requirement of the kernels: the shape clauses are the divisibility the
+  // in-flight batch (a compile-time GMAX) and the GEMV's per-32 folds are built
+  // on; the fused atomic pipeline is the one whose epilogue the down GEMV
+  // replaces. The M clause is the only tuning one, and the harness's main()
+  // still defaults to the narrower template band; both kernel bodies loop over
+  // the rows their schedule block owns, so M <= 4 is a measured threshold.
   constexpr int kGemvGmax = MOE_GEMV_GMAX_DFLT;
   const bool gemv_shape = (N1 % W_V2_RB == 0) && (N2 % W_V2_RB == 0) &&
                           (K % (128 * kGemvGmax) == 0) && (K % 128 == 0) &&
