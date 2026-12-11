@@ -119,7 +119,8 @@ def build_impls():
         Impl(
             "wvSplitK",
             lambda x, w, n, m, k: ops.wvSplitK(w, x, cu, None),
-            lambda m, k, n: n <= 5 and (m == 1 or m > 8),
+            # mirrors utils.py:591-616, gfx90a's n==5 exclusion included
+            lambda m, k, n: 0 < n <= 5 and n != 5 and (m == 1 or m > 8),
             "csrc/rocm/skinny_gemms_wvsplitk.cu; N_in switch covers 1..5 only",
             reach="today",
         )
@@ -315,21 +316,24 @@ def main() -> int:
     print("impls: " + ", ".join(f"{i.name}{'(dead)' if i.dead else ''}" for i in impls))
 
     rows = []
+    import csv
+
     csv_path = os.path.join(RESULTS, "dense-gate.csv")
-    with open(csv_path, "w") as fcsv:
-        fcsv.write(
-            "module,M,K,n,impl,applies,status,us_cold,us_hot,gbs_cold,"
-            "weight_MB,reps,rel_err\n"
-        )
+    fcsv = open(csv_path, "w", newline="")
+    cw = csv.writer(fcsv)
+    cw.writerow(
+        "module M K n impl applies status us_cold us_hot gbs_cold "
+        "weight_MB reps rel_err".split()
+    )
 
     for (m, k), aliases in DISTINCT.items():
         label = "/".join(aliases)
         # chunked so a 508 MB weight never needs a 1 GB fp32 staging buffer
         w = torch.empty(m, k, dtype=torch.bfloat16, device=device)
         for r0 in range(0, m, 8192):
-            rows = min(8192, m - r0)
-            w[r0 : r0 + rows] = torch.randn(
-                rows, k, dtype=torch.float32, device=device
+            nrows = min(8192, m - r0)
+            w[r0 : r0 + nrows] = torch.randn(
+                nrows, k, dtype=torch.float32, device=device
             ).bfloat16()
         mb = w.numel() * 2 / 1e6
         print(f"\n=== {label}  M={m} K={k}  ({mb:.2f} MB of weight) ===")
@@ -338,6 +342,7 @@ def main() -> int:
             ref = ref_out(x, w)
             for impl in impls:
                 status, us_cold, us_hot, gbs, err = "", "", "", "", ""
+                reps = ""
                 applies = bool(impl.applies(m, k, n))
                 if impl.dead:
                     status = impl.dead
@@ -382,10 +387,22 @@ def main() -> int:
                         rel_err=err,
                     )
                 )
-                fcsv.write(
-                    f"{label},{m},{k},{n},{impl.name},{int(applies)},{status!r},"
-                    f"{us_cold},{us_hot},{gbs if gbs == '' else f'{gbs:.0f}'},"
-                    f"{mb:.2f},,{err}\n"
+                cw.writerow(
+                    [
+                        label,
+                        m,
+                        k,
+                        n,
+                        impl.name,
+                        int(applies),
+                        status,
+                        f"{us_cold:.3f}" if us_cold != "" else "",
+                        f"{us_hot:.3f}" if us_hot != "" else "",
+                        f"{gbs:.0f}" if gbs != "" else "",
+                        f"{mb:.2f}",
+                        reps if us_cold != "" else "",
+                        err,
+                    ]
                 )
                 fcsv.flush()
                 if us_cold != "":
@@ -448,6 +465,8 @@ def main() -> int:
             gain = f"{ship_us / best['us_cold']:.2f}x" if ship_us else "?"
             if best["impl"] == ship_name:
                 verdict = "shipped already best"
+            elif best["impl"] == "wvSplitK":
+                verdict = "ONE-LINE -> wvSplitK (drop the n==5 exclusion)"
             else:
                 verdict = f"{reach_by_name[best['impl']].upper()} -> {best['impl']}"
             print(
@@ -484,6 +503,7 @@ def main() -> int:
             f" ({(tot_ship - tot_best) / 1e3:+.3f} ms)"
         )
 
+    fcsv.close()
     print(f"\nwrote {csv_path}")
     print(f"total runtime {time.time() - t_start:.0f} s")
     return 0
