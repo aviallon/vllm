@@ -125,6 +125,61 @@ echo "=== artifacts ==="
 ls -la /results 2>/dev/null || true
 """
 
+DIAG = """\
+set -u
+cd /work
+base64 -d > utils_patched.py <<'B64EOF1'
+__B64_UTILS__
+B64EOF1
+base64 -d > test_guard_patched.py <<'B64EOF2'
+__B64_TEST__
+B64EOF2
+SHIPPED=/usr/local/lib/python3.12/dist-packages/vllm/model_executor/layers/utils.py
+PYCACHE=$(dirname $SHIPPED)/__pycache__
+cat > /work/pred.py <<'PYEOF'
+import inspect
+import torch
+import vllm.model_executor.layers.utils as vu
+
+src = inspect.getsource(vu)
+print("  module file      :", vu.__file__)
+print("  patched predicate:", "weight.nbytes > _skinny_gemm_max_weight_bytes()" in src)
+code = vu.rocm_unquantized_gemm_impl.__code__
+print("  code firstlineno :", code.co_firstlineno, " names:", len(code.co_names))
+cap = vu._skinny_gemm_max_weight_bytes()
+w = torch.zeros(32320, 5120, dtype=torch.bfloat16, device="cuda")
+x = torch.zeros(1, 5120, dtype=torch.bfloat16, device="cuda")
+n = x.numel() // x.size(-1)
+m, k = w.shape
+print(f"  cap={cap} weight={w.nbytes} over_cap={w.nbytes > cap} "
+      f"m%4={m % 4} k={k} n={n} contig={w.is_contiguous()} "
+      f"skinny_env={vu.envs.VLLM_ROCM_USE_SKINNY_GEMM}")
+calls = {"n": 0}
+orig = vu.ops.LLMM1
+def spy(*a):
+    calls["n"] += 1
+    return orig(*a)
+vu.ops.LLMM1 = spy
+try:
+    vu.rocm_unquantized_gemm_impl(x, w, None)
+finally:
+    vu.ops.LLMM1 = orig
+print("  LLMM1 calls     :", calls["n"], "(want 1 with the patch, 0 without)")
+PYEOF
+echo "=== BASELINE (stock image) ==="
+python3 /work/pred.py
+echo "=== install the patch, drop the bytecode cache, re-check ==="
+cp utils_patched.py $SHIPPED
+rm -rf "$PYCACHE"
+python3 /work/pred.py
+echo "=== the three tests, patched ==="
+mkdir -p /work/tests/model_executor/layers
+cp test_guard_patched.py /work/tests/model_executor/layers/test_lmhead_skinny_gemm_guard.py
+cd /work && timeout 1800 python3 -m pytest -q -p no:randomly \
+  tests/model_executor/layers/test_lmhead_skinny_gemm_guard.py -k "llmm1 or n5_big or no_op" 2>&1 | tail -14
+echo "=== gate rc=$? ==="
+"""
+
 
 def embed(raw: bytes) -> str:
     b64 = base64.b64encode(raw).decode()
@@ -133,14 +188,16 @@ def embed(raw: bytes) -> str:
 
 def main() -> None:
     out = sys.argv[1]
+    which = sys.argv[2] if len(sys.argv) > 2 else "fix"
     here = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     utils = open(f"{here}/vllm/model_executor/layers/utils.py", "rb").read()
     test = open(
         f"{here}/tests/model_executor/layers/test_lmhead_skinny_gemm_guard.py", "rb"
     ).read()
     val = open(f"{here}/tools/w4a8-dense-gate/validate_dispatcher_fix.py", "rb").read()
+    base = SCRIPT if which == "fix" else DIAG
     script = (
-        SCRIPT.replace("__B64_UTILS__", embed(utils))
+        base.replace("__B64_UTILS__", embed(utils))
         .replace("__B64_TEST__", embed(test))
         .replace("__B64_VALIDATE__", embed(val))
     )
