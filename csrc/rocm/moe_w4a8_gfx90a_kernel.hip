@@ -3424,6 +3424,13 @@ __global__ void __launch_bounds__(512, 1)
   }
 
   // ---- the row must be rounded once: the last arriving block does it ----
+  // The barrier is NOT decoration: the epilogue's atomics are issued by the
+  // s == 0 lane of each group, so without it thread 0 can vote "this block is
+  // done" while its own block's other lanes still have an atomic in flight —
+  // and the last block then rounds a partially accumulated row. Measured as
+  // 87.5 % of the output wrong at M=1 with the vote unfenced (session
+  // fuse-chain-kernel-6); this is the canonical threadFenceReduction order.
+  __syncthreads();
   __shared__ int s_last;
   __threadfence();
   // Every block with b < *num_blocks_p issues work and therefore votes, so the
