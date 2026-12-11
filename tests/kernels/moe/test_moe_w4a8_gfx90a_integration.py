@@ -178,11 +178,20 @@ def pack_for_op(w13_q, w2_q, w13_s, w2_s):
 
 def run_op(x, topk_ids, topk_weights, w13_q, w2_q, w13_s, w2_s):
     from vllm import _custom_ops
+    from vllm.model_executor.layers.fused_moe.oracle.w4a8_int8 import (
+        w4a8_weight_layout,
+    )
 
     p13, p2, s13, s2 = pack_for_op(w13_q, w2_q, w13_s, w2_s)
+    # The packer materialises whatever layout w4a8_weight_layout() selects (v5
+    # by default since wave 12), and the op validates the buffer's numel against
+    # the id it is handed: pass the loader's own id/pad, as
+    # Gfx90aW4A8Int8Experts does. Omitting them meant the op was asked to read v5
+    # bytes as v1 and refused every call, which is why this suite could not run.
+    _, layout, pad = w4a8_weight_layout()
     out = torch.empty_like(x)
     _custom_ops.moe_w4a8_moe_gfx90a(
-        out, x, topk_ids, topk_weights, p13, s13, p2, s2, TOPK
+        out, x, topk_ids, topk_weights, p13, s13, p2, s2, TOPK, layout, pad
     )
     return out
 
