@@ -477,10 +477,14 @@ void moe_w4a8_moe_gfx90a(
     void* c1 = separate ? static_cast<void*>(d_inter) : d_c_unused;
     float* ys1 = separate ? nullptr : d_ys32;
     auto L = [&](auto kern, dim3 blk) {
+      // The wave-13/14 kernel's last two parameters are the split-K degree and
+      // its completion flag. Default arguments do not exist in a kernel launch
+      // expression, so they are passed explicitly: no split-K here (ksplit = 1),
+      // which is the unsplit path this wrapper has always driven.
       hipLaunchKernelGGL(kern, grid, blk, 0, stream, d_xq, d_xscale, 1, d_w13,
                          d_w13s, wlayout_i, wpad_i, d_sorted, d_bexpert, d_brow0,
                          d_bnrows, d_nblocks, c1, K, N1, Ng1, topk_i, 0, -1,
-                         d_ck1, d_yq, ys1, nullptr, nullptr, nullptr);
+                         d_ck1, d_yq, ys1, nullptr, nullptr, nullptr, 1, nullptr);
     };
     if (separate)
       dispatch_gemm<0>(L, BM, WAVES, block_k, bmode, pf, bn1);
@@ -523,7 +527,7 @@ void moe_w4a8_moe_gfx90a(
                            d_w2, d_w2s, wlayout_i, wpad_i, d_sorted, d_bexpert,
                            d_brow0, d_bnrows, d_nblocks, c2, I, N2, Ng2,
                            topk_i, 1, -1, d_ck2, nullptr, nullptr, d_out,
-                           d_topkw, d_inv);
+                           d_topkw, d_inv, 1, nullptr);
       };
       if (separate)
         dispatch_gemm<0>(L, BM, WAVES, block_k, bmode, pf, bn2);
