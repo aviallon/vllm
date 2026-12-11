@@ -311,7 +311,8 @@ git@github.com:aviallon/vllm.git gfx90a`) — the OAuth https token has no
 ### 7.1 The record
 
 ```
-$ git log --oneline origin/gfx90a -7
+$ git log --oneline origin/gfx90a -9
+5bc0432ea7 docs(w4a8): the numbers the gate actually printed, and one wrong subject
 849ae13142 docs(w4a8): commit the numerics spec that actually ran
 9cf5bd5264 chore(w4a8): drop a path-N spec rendered with a placeholder image
 0d047a43b6 docs(w4a8): the served A/B on both checkpoints, and the greedy battery
@@ -322,8 +323,10 @@ f99ba367c8 perf(rocm): route the n=6..8 dense bf16 linears to path N
 109301b2e5 feat(rocm): vendor the gfx90a dense bf16 MFMA kernel, path N
 ```
 
-`git ls-remote origin gfx90a` → `849ae13142…`, i.e. the remote tip is the local
-tip (`git rev-list --left-right --count origin/gfx90a...HEAD` → `0  0`).
+The tip at hand-over is `5bc0432ea7`; `git ls-remote origin gfx90a` returned it
+and `git rev-list --left-right --count origin/gfx90a...HEAD` → `0  0` at the
+moment of the push. (A `git log` transcription in a document is stale as soon as
+it is written — the check to re-run is the two commands, not this block.)
 `42b3d6bea7` is what the image was built from; the two commits after it touch
 only `tools/w4a8-dense-pathn/` (`git diff --stat 42b3d6bea7..HEAD -- vllm csrc
 cmake CMakeLists.txt setup.py requirements.txt` is empty), so the served runtime
