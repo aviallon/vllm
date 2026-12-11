@@ -122,24 +122,26 @@ def w4a16_decode(packed: torch.Tensor) -> torch.Tensor:
 
 
 # --- The campaign HIP kernel's OWN nibble convention, reimplemented from the
-# vendored ground-truth SOURCE TEXT (w4a8-moe-gfx90a @ 9276edf8d9,
-# kernel/moe_w4a8.hip, sha256 2168d5db...), NOT from memory:
-#   quant_weight_row (line 2984):
-#     line 2997-2998: c = (int)lrintf(w / s)          (round-to-nearest)
-#     line 2999-3000: c = clamp(c, -7, 7)             (-8 is clamped AWAY;
+# vendored ground-truth SOURCE TEXT (w4a8-moe-gfx90a @ 6ba26cea16, branch
+# m1-target-v1, kernel/moe_w4a8.hip, sha256 8ae2e285...), NOT from memory:
+#   quant_weight_row (line 3668):
+#     line 3681-3682: c = (int)lrintf(w / s)          (round-to-nearest)
+#     line 3683-3684: c = clamp(c, -7, 7)             (-8 is clamped AWAY;
 #                                                       the code range is
 #                                                       [-7, 7], so the
 #                                                       unreachable -8 never
 #                                                       reaches a nibble)
-#     line 3001-3002: n = c < 0 ? c + 16 : c          (THE kernel convention)
-#     line 3003-3005: byte = n0 | (n1 << 4)           (low nibble = even k)
+#     line 3685-3686: n = c < 0 ? c + 16 : c          (THE kernel convention)
+#     line 3687-3688: byte = n0 | (n1 << 4)           (low nibble = even k)
 #   moe_dq4 (line 179):     (nib ^ 8) - 8             (THE kernel decode)
 #   GEMM use: moe_dq4(b0 & 15), moe_dq4(b0 >> 4), ...
+# Both conventions are wave-12-era arithmetic and are UNCHANGED by wave 13-15:
+# the M=1 GEMV decodes with the same moe_dq4 and folds with moe_sdot4.
 # This is NOT the W4A16 offset convention above; the two are XOR-8 apart
 # (kernel_nib == w4a16_nib ^ 8 for every code) — see
 # test_nibble_conventions_ground_truth and INTEGRATION-REPORT.md §6/§8.
 KERNEL_DECODE_SOURCE = "moe_w4a8.hip:179  moe_dq4(int nib) { return (nib ^ 8) - 8; }"
-KERNEL_PACK_SOURCE = "moe_w4a8.hip:3001  int n0 = c0 < 0 ? c0 + 16 : c0;"
+KERNEL_PACK_SOURCE = "moe_w4a8.hip:3685  int n0 = c0 < 0 ? c0 + 16 : c0;"
 
 
 def kernel_pack_nib(code: int) -> int:
