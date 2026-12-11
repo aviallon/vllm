@@ -451,8 +451,9 @@ def lmhead_skinny_guard_permits(weight: torch.Tensor, n: int) -> bool:
     GEMM.
 
     n == 1 always keeps wvSplitK: the n=1 kernel variant shows no
-    pathology on large weights, and its fall-through would be a numerics
-    change with no speed win, so single-row calls stay on the stock path.
+    pathology on large weights, so single-row calls stay on the skinny
+    path. rocm_unquantized_gemm then prefers LLMM1 over it for a weight
+    above the cap, where a single row streams faster (see use_llmm1 there).
 
     Returns True (keep wvSplitK) when n <= 1 or the weight is under the
     cap; otherwise returns False after emitting a census WARNING (once per
@@ -598,6 +599,16 @@ def rocm_unquantized_gemm_impl(
         and lmhead_skinny_guard_permits(weight, n)
     )
 
+    # LLMM1 takes a single row, and two disjoint sets of shapes want it. The
+    # first is the one the skinny block cannot serve at all: wvSplitK needs
+    # m == 1 or m > 8, so for 2 <= m <= 8 LLMM1 is the only skinny kernel.
+    # The second is a weight too large for the memory-side cache, where one
+    # row over it streams faster through LLMM1: measured on lm_head's shape
+    # ([124160, 2048], 508.6 MB) 1295 GB/s against wvSplitK's 1028 (MI210/
+    # gfx90a, tools/w4a8-dense-gate). That is one measured point either side of
+    # the cap (1.04x slower at 42 MB, 1.26x faster at 508.6 MB), so the cap
+    # decides it rather than an interpolated crossover. LLMM1 loses on every
+    # shape between those two, and wvSplitK keeps them.
     use_llmm1 = (
         skinny_gemm_enabled
         and weight.is_contiguous()
@@ -605,7 +616,13 @@ def rocm_unquantized_gemm_impl(
         and m % 4 == 0
         and n == 1
         and k <= 8192
+        and (not (m == 1 or m > 8) or weight.nbytes > _skinny_gemm_max_weight_bytes())
     )
+
+    if use_llmm1:
+        x_view = x.reshape(-1, x.size(-1)).contiguous()
+        out = ops.LLMM1(weight, x_view, 4)
+        return out.reshape(*x.shape[:-1], weight.shape[0])
 
     if use_wvsplitk:
         # The skinny kernels assume contiguous K elements. A shape-preserving
@@ -613,11 +630,6 @@ def rocm_unquantized_gemm_impl(
         # Note: Only build that view inside the branches that consume it.
         x_view = x.reshape(-1, x.size(-1)).contiguous()
         out = ops.wvSplitK(weight, x_view, cu_count, bias)
-        return out.reshape(*x.shape[:-1], weight.shape[0])
-
-    if use_llmm1:
-        x_view = x.reshape(-1, x.size(-1)).contiguous()
-        out = ops.LLMM1(weight, x_view, 4)
         return out.reshape(*x.shape[:-1], weight.shape[0])
 
     # A GEMM with a single output feature (weight [1, K]) is pathological
