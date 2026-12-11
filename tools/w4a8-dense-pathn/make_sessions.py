@@ -215,7 +215,7 @@ python3 -c 'import torch; print("device_count", torch.cuda.device_count()); [pri
 python3 /work/identity.py
 echo "checkpoint:"; du -sh "$MODEL"; ls "$MODEL"/*.safetensors | wc -l
 sha256sum "$MODEL"/tokenizer_config.json "$MODEL"/tokenization_qwen4.py "$MODEL"/tiktoken.model 2>/dev/null
-python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); print(sys.argv[1], c["max_position_embeddings"])' "$MODEL"
+python3 -c 'import json,os,sys; d=sys.argv[1]; c=json.load(open(os.path.join(d,"config.json"))); print(d, c["max_position_embeddings"])' "$MODEL"
 df -h /dev/shm | tail -1
 
 echo "=== GPU clocks/temp BEFORE any GPU work (lock_clocks=false) ==="
@@ -291,10 +291,10 @@ python3 -c 'import torch; print("device_count", torch.cuda.device_count()); [pri
 echo "=== A. the vendored artifact, unpacked and sha256-checked ==="
 echo "@KERNEL_B64@" | base64 -d | xz -d > /work/dense_gemm_bf16.hip
 echo "@KERNEL_SHA@  /work/dense_gemm_bf16.hip" | sha256sum -c -
-echo "@P_seam@" | base64 -d > /work/seam_numerics.py
-echo "@P_probe@" | base64 -d > /work/probe_once.py
-echo "@P_classify@" | base64 -d > /work/classify_trace.py
-echo "@P_identity@" | base64 -d > /work/identity.py
+echo "@P_seam@" | base64 -d | xz -d > /work/seam_numerics.py
+echo "@P_probe@" | base64 -d | xz -d > /work/probe_once.py
+echo "@P_classify@" | base64 -d | xz -d > /work/classify_trace.py
+echo "@P_identity@" | base64 -d | xz -d > /work/identity.py
 python3 -c 'import ast,sys; [ast.parse(open(f).read()) for f in sys.argv[1:]]' \
   /work/seam_numerics.py /work/probe_once.py /work/classify_trace.py /work/identity.py \
   && echo "PAYLOADS_PARSE_OK"
@@ -325,6 +325,7 @@ echo "PASS lines: $(grep -cE "PASS" /results/selftest-n-noscratch.log)"
 grep -E "FAIL|MISMATCH" /results/selftest-n-noscratch.log | head -5
 
 echo "=== B. the PRODUCTION seam: rocm_unquantized_gemm_impl, both arms ==="
+export VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION=1   # the deployment baseline: ON in both arms
 python3 /work/seam_numerics.py > /results/seam-numerics.log 2>&1
 echo "SEAM_NUMERICS_RC=$?"
 cat /results/seam-numerics.log
@@ -429,12 +430,12 @@ def build_serve(arm: str, model: str, image: str, forms: list[str], tag: str, ar
     )
     out = out.replace(
         'python3 /work/identity.py',
-        'echo "' + blob(SESSION_DIR / "identity.py") + '" | base64 -d > /work/identity.py\n'
+        'echo "' + blob(SESSION_DIR / "identity.py") + '" | base64 -d | xz -d > /work/identity.py\n'
         "python3 /work/identity.py",
     )
     out = out.replace(
         'python3 /work/summarize.py',
-        'echo "' + blob(SESSION_DIR / "summarize.py") + '" | base64 -d > /work/summarize.py\n'
+        'echo "' + blob(SESSION_DIR / "summarize.py") + '" | base64 -d | xz -d > /work/summarize.py\n'
         "python3 /work/summarize.py",
     )
     return out

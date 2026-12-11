@@ -1,0 +1,462 @@
+# Qwen4-35B-A3B SPEED, arm = w4a8, on the PATH-N wheel (y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-42b3d6bea7-justai127@sha256:b82e22547031546555d39397948b29b725f4ab9f17143a3646576384ad4f265c), TP=2 on
+# 2x MI210 (gfx90a). ONE pod, ONE checkpoint, and the two routing arms started
+# one after the other with the SAME serve flags and the SAME aiperf seed — the
+# only difference is VLLM_ROCM_DENSE_GEMM_PATH_N, which is what makes this an
+# A/B rather than an inter-session comparison.
+#
+# Measured surface: the session-local server INSIDE the pod
+# (http://127.0.0.1:8123) — the pod's own serving engine, not a public API.
+#
+# lock_clocks=false: clocks are not lockable in-session, so rocm-smi snapshots
+# are taken before load and after each arm, plus a 5 s sampler for the whole run
+# (/results/gpu-sample.txt), so every number carries its conditions.
+owner = "aviallon"
+gpus = 2
+lock_clocks = false
+image = "y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-42b3d6bea7-justai127@sha256:b82e22547031546555d39397948b29b725f4ab9f17143a3646576384ad4f265c"
+active_deadline_seconds = 14400
+ttl_seconds_after_finished = 3600
+results = true
+cpu = "22"
+memory = "94Gi"
+shm_size = "16Gi"
+
+host_mounts = [
+  { path = "/srv/models", mount_path = "/srv/models", read_only = true },
+]
+
+env = { VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS = "0" }
+
+script = '''
+set -uo pipefail
+mkdir -p /work /results
+MODEL="/srv/models/Qwen4-35B-A3B-W4A8"
+ARM="w4a8"
+echo "=== arm=$ARM model=$MODEL forms=f1,f2,f3 tag=pathn-w4a8 ==="
+[ -f "$MODEL/config.json" ] || { echo "FATAL: $MODEL/config.json absent (host_mounts not applied)"; exit 1; }
+
+echo "=== identity (path-N wheel) ==="
+python3 -c 'import torch; print("device_count", torch.cuda.device_count()); [print(i, torch.cuda.get_device_properties(i).name, getattr(torch.cuda.get_device_properties(i),"gcnArchName","?"), round(torch.cuda.get_device_properties(i).total_memory/2**30,1), "GiB") for i in range(torch.cuda.device_count())]'
+echo "/Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4AV6ArddABFoDkyGU4iS5WNrdz570ImRWloC9frtjkv8avy0MxTlK3yf12OeUfEroQpqQtTa1BixCOgE7lBtyLLk2PFW28z8NRz3kzu8DqNMAi54xihHz1soZBBGWekiocT60kZnBYFB3voHcADuT810GDOomo3Lr4JoMJHle+vxOyYMzkCIGaX2mw3wtE4wpqTuhTZiN1NknF50Pd8qibpHrALMyPhn3HW65WywC3gxxloQ9+snPaqNl6lZ2g+8sxutXfG0qFcRAaP4owEHY+KFIrnAkO2kiYMNyRsm7+HwE2DVi7wtySXSGzjDCYIVuPOWEYh9/8hW/guDZdFTtt3w6/GVSHgLLw42DlSgppaV+ceG3aOPHnMQKkuTS5TRU4PhLbEthCOs+PJio5RXnOnhnV8iDI7wwuUAeRKJfHfkM0cUdvY500aHw+2YxcbypwAC7bHiGaefeFWfaguMhiNhDOZN+gKxK40sPrCLPvvXAwoWI3dves8eEl/3LRfOnxXsoHYoDWvoZnv0rmURspJOjHpIlj/J+T303JkEn0Rb7/G1NbHLm3Y2okW3mI9Kqw981iaXTYrpF8M3JHspfBTckJgGRc+u1s3GhCcLtalcCbmCH9Rb5PqWwMetI4W2wPq61h5Gv51jCFrZJCgblNloPNqUvfuZ3Wx+aRA0coo22fCC3P33DRB8avPP8mFrkGgIo7fLYOXPP55Qhf2NgN3Q2lWtg3OR440J75SamnkXQwVNwNThv6WxLV1HP0pw35ReM+vfFHfi0uLWu9TZR6nr4JtHf6v9dMdO1wEMeBN72pKbKCGsXdHXE+/LueVkCQixqERLqDiblsauHcmsdxYw8t6RRaWHlvmt+czibvEcUvS6+j8dlXAKpoZ1HII2YSOYm0Eb0ZuIvcHiovA+tJNx4+V8bsDhIMsyYoQAAACkhmvAlJ8hRwAB0wX7CgAAXCHvw7HEZ/sCAAAAAARZWg==" | base64 -d > /work/identity.py
+python3 /work/identity.py
+echo "checkpoint:"; du -sh "$MODEL"; ls "$MODEL"/*.safetensors | wc -l
+sha256sum "$MODEL"/tokenizer_config.json "$MODEL"/tokenization_qwen4.py "$MODEL"/tiktoken.model 2>/dev/null
+python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); print(sys.argv[1], c["max_position_embeddings"])' "$MODEL"
+df -h /dev/shm | tail -1
+
+echo "=== GPU clocks/temp BEFORE any GPU work (lock_clocks=false) ==="
+rocm-smi --showclocks --showtemp --showuse --showmeminfo vram > /results/clocks-before.txt 2>&1
+cat /results/clocks-before.txt
+
+echo "=== aiperf client (aiperf==0.14.0) ==="
+uv venv /work/av --python 3.12 --system-site-packages > /results/aiperf-install.log 2>&1
+VIRTUAL_ENV=/work/av uv pip install aiperf==0.14.0 >> /results/aiperf-install.log 2>&1
+echo "AIPERF_INSTALL_RC=$?"
+tail -2 /results/aiperf-install.log
+/work/av/bin/aiperf --version
+
+(
+  for i in $(seq 1 3600); do
+    echo "--- $(date -u +%FT%TZ)"
+    rocm-smi --showuse --showmeminfo vram --showtemp --showclocks 2>&1
+    sleep 5
+  done
+) > /results/gpu-sample.txt 2>&1 &
+SAMPLER=$!
+echo "SAMPLER_PID=$SAMPLER"
+
+export HSA_ENABLE_IPC_MODE_LEGACY=0
+export VLLM_WORKER_MULTIPROC_METHOD=spawn
+export PYTHONDONTWRITEBYTECODE=1
+export VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION=1
+unset VLLM_LOGGING_LEVEL
+
+FORM_FAILED=0
+
+echo "=== vllm serve arm=w4a8 flag=0 mode=interactivity (forms f1,f2) ==="
+export VLLM_ROCM_DENSE_GEMM_PATH_N=0
+echo "ROUTING_ENV VLLM_ROCM_DENSE_GEMM_PATH_N=$VLLM_ROCM_DENSE_GEMM_PATH_N VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION=1"
+vllm serve "$MODEL" --tensor-parallel-size 2 --trust-remote-code --served-model-name qwen4-speed --port 8123 --max-num-seqs 128 --async-scheduling --enable-prefix-caching --seed 42 --generation-config=auto --gpu-memory-utilization 0.95 --max-num-batched-tokens 4096 --optimization-level 3 -cc.cudagraph_mode=FULL_DECODE_ONLY --max-cudagraph-capture-size 256 -cc.pass_config.fuse_norm_quant=True --performance-mode interactivity > /results/serve-interactivity-flag0.log 2>&1 &
+SERVE_PID=$!
+ok=0
+for i in $(seq 1 900); do
+  if curl -sf http://127.0.0.1:8123/health >/dev/null 2>&1; then ok=1; break; fi
+  if ! kill -0 "$SERVE_PID" 2>/dev/null; then echo "SERVE_DIED_EARLY flag=0 mode=interactivity"; break; fi
+  sleep 2
+done
+echo "SERVE_HEALTH_OK=interactivity-flag0:$ok"
+if [ "$ok" = 1 ]; then
+  grep -nE "Initializing a V1 LLM engine|GPU KV cache size|Maximum concurrency|Memory after warmup" /results/serve-interactivity-flag0.log | cut -c1-260
+  echo "--- path-N routing evidence (the seam's own one-shot lines) ---"
+  grep -nE "dense GEMM path N ACTIVE" /results/serve-interactivity-flag0.log | cut -c1-260
+  echo "--- cuBLAS/graph capture line (the arm that does NOT route) ---"
+  if [ "0" = "1" ]; then
+    echo "routed_shapes=$(grep -c 'dense GEMM path N ACTIVE' /results/serve-interactivity-flag0.log)"
+  else
+    echo "routed_shapes=0 (flag 0: the shipped dispatcher, by construction)"
+  fi
+  rocm-smi --showclocks --showtemp --showuse --showmeminfo vram > /results/clocks-loaded-interactivity-flag0.txt 2>&1
+
+  echo "=== smoke: one greedy completion through /v1/completions ==="
+  python3 - <<'SRVEOF'
+import json
+import urllib.request
+
+body = json.dumps(
+    {
+        "model": "qwen4-speed",
+        "prompt": "The capital of France is",
+        "temperature": 0.0,
+        "max_tokens": 32,
+    }
+).encode()
+req = urllib.request.Request(
+    "http://127.0.0.1:8123/v1/completions",
+    data=body,
+    headers={"Content-Type": "application/json"},
+)
+with urllib.request.urlopen(req, timeout=300) as r:
+    d = json.load(r)
+t = d["choices"][0]["text"]
+print("SMOKE_GENERATED:", t)
+print("SMOKE_OK" if t.strip() else "SMOKE_EMPTY")
+SRVEOF
+  echo "SMOKE_RC=$?"
+
+echo "=== F1 single stream (c=1, 4 requests, isl~1k, osl 512) pass 1 ==="
+timeout -k 10 1800 /work/av/bin/aiperf profile \
+--model qwen4-speed --streaming --endpoint-type completions --tokenizer "$MODEL" --tokenizer-trust-remote-code --url http://127.0.0.1:8123 --use-server-token-count --random-seed 1234 --ui none --export-level summary \
+  --concurrency 1 --request-count 4 --isl 1024 --osl 512 --warmup-request-count 2 \
+  --shared-system-prompt-length 256 --extra-inputs min_tokens:512 \
+  --output-artifact-dir /results/pathn-w4a8-flag0-f1-c1-p1 > /results/pathn-w4a8-flag0-f1-c1-p1.log 2>&1
+echo "F1_P1_RC=$?"
+
+echo "=== F1 single stream (c=1, 4 requests, isl~1k, osl 512) pass 2 ==="
+timeout -k 10 1800 /work/av/bin/aiperf profile \
+--model qwen4-speed --streaming --endpoint-type completions --tokenizer "$MODEL" --tokenizer-trust-remote-code --url http://127.0.0.1:8123 --use-server-token-count --random-seed 1234 --ui none --export-level summary \
+  --concurrency 1 --request-count 4 --isl 1024 --osl 512 --warmup-request-count 2 \
+  --shared-system-prompt-length 256 --extra-inputs min_tokens:512 \
+  --output-artifact-dir /results/pathn-w4a8-flag0-f1-c1-p2 > /results/pathn-w4a8-flag0-f1-c1-p2.log 2>&1
+echo "F1_P2_RC=$?"
+
+echo "=== F2a concurrent (c=8, 32 requests, isl~1k, osl 256) pass 1 ==="
+timeout -k 10 1800 /work/av/bin/aiperf profile \
+--model qwen4-speed --streaming --endpoint-type completions --tokenizer "$MODEL" --tokenizer-trust-remote-code --url http://127.0.0.1:8123 --use-server-token-count --random-seed 1234 --ui none --export-level summary \
+  --concurrency 8 --request-count 32 --isl 1024 --osl 256 --warmup-request-count 8 \
+  --shared-system-prompt-length 256 --extra-inputs min_tokens:256 \
+  --output-artifact-dir /results/pathn-w4a8-flag0-f2-c8-p1 > /results/pathn-w4a8-flag0-f2-c8-p1.log 2>&1
+echo "F2A_P1_RC=$?"
+
+echo "=== F2b concurrent (c=32, 128 requests, isl~1k, osl 256) pass 1 ==="
+timeout -k 10 2400 /work/av/bin/aiperf profile \
+--model qwen4-speed --streaming --endpoint-type completions --tokenizer "$MODEL" --tokenizer-trust-remote-code --url http://127.0.0.1:8123 --use-server-token-count --random-seed 1234 --ui none --export-level summary \
+  --concurrency 32 --request-count 128 --isl 1024 --osl 256 --warmup-request-count 32 \
+  --shared-system-prompt-length 256 --extra-inputs min_tokens:256 \
+  --output-artifact-dir /results/pathn-w4a8-flag0-f2-c32-p1 > /results/pathn-w4a8-flag0-f2-c32-p1.log 2>&1
+echo "F2B_P1_RC=$?"
+
+echo "=== F2a concurrent (c=8, 32 requests, isl~1k, osl 256) pass 2 ==="
+timeout -k 10 1800 /work/av/bin/aiperf profile \
+--model qwen4-speed --streaming --endpoint-type completions --tokenizer "$MODEL" --tokenizer-trust-remote-code --url http://127.0.0.1:8123 --use-server-token-count --random-seed 1234 --ui none --export-level summary \
+  --concurrency 8 --request-count 32 --isl 1024 --osl 256 --warmup-request-count 8 \
+  --shared-system-prompt-length 256 --extra-inputs min_tokens:256 \
+  --output-artifact-dir /results/pathn-w4a8-flag0-f2-c8-p2 > /results/pathn-w4a8-flag0-f2-c8-p2.log 2>&1
+echo "F2A_P2_RC=$?"
+
+echo "=== F2b concurrent (c=32, 128 requests, isl~1k, osl 256) pass 2 ==="
+timeout -k 10 2400 /work/av/bin/aiperf profile \
+--model qwen4-speed --streaming --endpoint-type completions --tokenizer "$MODEL" --tokenizer-trust-remote-code --url http://127.0.0.1:8123 --use-server-token-count --random-seed 1234 --ui none --export-level summary \
+  --concurrency 32 --request-count 128 --isl 1024 --osl 256 --warmup-request-count 32 \
+  --shared-system-prompt-length 256 --extra-inputs min_tokens:256 \
+  --output-artifact-dir /results/pathn-w4a8-flag0-f2-c32-p2 > /results/pathn-w4a8-flag0-f2-c32-p2.log 2>&1
+echo "F2B_P2_RC=$?"
+
+else
+  echo "FATAL: serve (flag=0 mode=interactivity) never became healthy"
+  tail -60 /results/serve-interactivity-flag0.log
+  FORM_FAILED=1
+fi
+kill "$SERVE_PID" 2>/dev/null
+wait "$SERVE_PID" 2>/dev/null
+sleep 15
+rocm-smi --showmeminfo vram > /results/vram-after-interactivity-flag0.txt 2>&1
+echo "SERVE_STOPPED=interactivity-flag0"
+
+echo "=== vllm serve arm=w4a8 flag=1 mode=interactivity (forms f1,f2) ==="
+export VLLM_ROCM_DENSE_GEMM_PATH_N=1
+echo "ROUTING_ENV VLLM_ROCM_DENSE_GEMM_PATH_N=$VLLM_ROCM_DENSE_GEMM_PATH_N VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION=1"
+vllm serve "$MODEL" --tensor-parallel-size 2 --trust-remote-code --served-model-name qwen4-speed --port 8123 --max-num-seqs 128 --async-scheduling --enable-prefix-caching --seed 42 --generation-config=auto --gpu-memory-utilization 0.95 --max-num-batched-tokens 4096 --optimization-level 3 -cc.cudagraph_mode=FULL_DECODE_ONLY --max-cudagraph-capture-size 256 -cc.pass_config.fuse_norm_quant=True --performance-mode interactivity > /results/serve-interactivity-flag1.log 2>&1 &
+SERVE_PID=$!
+ok=0
+for i in $(seq 1 900); do
+  if curl -sf http://127.0.0.1:8123/health >/dev/null 2>&1; then ok=1; break; fi
+  if ! kill -0 "$SERVE_PID" 2>/dev/null; then echo "SERVE_DIED_EARLY flag=1 mode=interactivity"; break; fi
+  sleep 2
+done
+echo "SERVE_HEALTH_OK=interactivity-flag1:$ok"
+if [ "$ok" = 1 ]; then
+  grep -nE "Initializing a V1 LLM engine|GPU KV cache size|Maximum concurrency|Memory after warmup" /results/serve-interactivity-flag1.log | cut -c1-260
+  echo "--- path-N routing evidence (the seam's own one-shot lines) ---"
+  grep -nE "dense GEMM path N ACTIVE" /results/serve-interactivity-flag1.log | cut -c1-260
+  echo "--- cuBLAS/graph capture line (the arm that does NOT route) ---"
+  if [ "1" = "1" ]; then
+    echo "routed_shapes=$(grep -c 'dense GEMM path N ACTIVE' /results/serve-interactivity-flag1.log)"
+  else
+    echo "routed_shapes=0 (flag 0: the shipped dispatcher, by construction)"
+  fi
+  rocm-smi --showclocks --showtemp --showuse --showmeminfo vram > /results/clocks-loaded-interactivity-flag1.txt 2>&1
+
+  echo "=== smoke: one greedy completion through /v1/completions ==="
+  python3 - <<'SRVEOF'
+import json
+import urllib.request
+
+body = json.dumps(
+    {
+        "model": "qwen4-speed",
+        "prompt": "The capital of France is",
+        "temperature": 0.0,
+        "max_tokens": 32,
+    }
+).encode()
+req = urllib.request.Request(
+    "http://127.0.0.1:8123/v1/completions",
+    data=body,
+    headers={"Content-Type": "application/json"},
+)
+with urllib.request.urlopen(req, timeout=300) as r:
+    d = json.load(r)
+t = d["choices"][0]["text"]
+print("SMOKE_GENERATED:", t)
+print("SMOKE_OK" if t.strip() else "SMOKE_EMPTY")
+SRVEOF
+  echo "SMOKE_RC=$?"
+
+echo "=== F1 single stream (c=1, 4 requests, isl~1k, osl 512) pass 1 ==="
+timeout -k 10 1800 /work/av/bin/aiperf profile \
+--model qwen4-speed --streaming --endpoint-type completions --tokenizer "$MODEL" --tokenizer-trust-remote-code --url http://127.0.0.1:8123 --use-server-token-count --random-seed 1234 --ui none --export-level summary \
+  --concurrency 1 --request-count 4 --isl 1024 --osl 512 --warmup-request-count 2 \
+  --shared-system-prompt-length 256 --extra-inputs min_tokens:512 \
+  --output-artifact-dir /results/pathn-w4a8-flag1-f1-c1-p1 > /results/pathn-w4a8-flag1-f1-c1-p1.log 2>&1
+echo "F1_P1_RC=$?"
+
+echo "=== F1 single stream (c=1, 4 requests, isl~1k, osl 512) pass 2 ==="
+timeout -k 10 1800 /work/av/bin/aiperf profile \
+--model qwen4-speed --streaming --endpoint-type completions --tokenizer "$MODEL" --tokenizer-trust-remote-code --url http://127.0.0.1:8123 --use-server-token-count --random-seed 1234 --ui none --export-level summary \
+  --concurrency 1 --request-count 4 --isl 1024 --osl 512 --warmup-request-count 2 \
+  --shared-system-prompt-length 256 --extra-inputs min_tokens:512 \
+  --output-artifact-dir /results/pathn-w4a8-flag1-f1-c1-p2 > /results/pathn-w4a8-flag1-f1-c1-p2.log 2>&1
+echo "F1_P2_RC=$?"
+
+echo "=== F2a concurrent (c=8, 32 requests, isl~1k, osl 256) pass 1 ==="
+timeout -k 10 1800 /work/av/bin/aiperf profile \
+--model qwen4-speed --streaming --endpoint-type completions --tokenizer "$MODEL" --tokenizer-trust-remote-code --url http://127.0.0.1:8123 --use-server-token-count --random-seed 1234 --ui none --export-level summary \
+  --concurrency 8 --request-count 32 --isl 1024 --osl 256 --warmup-request-count 8 \
+  --shared-system-prompt-length 256 --extra-inputs min_tokens:256 \
+  --output-artifact-dir /results/pathn-w4a8-flag1-f2-c8-p1 > /results/pathn-w4a8-flag1-f2-c8-p1.log 2>&1
+echo "F2A_P1_RC=$?"
+
+echo "=== F2b concurrent (c=32, 128 requests, isl~1k, osl 256) pass 1 ==="
+timeout -k 10 2400 /work/av/bin/aiperf profile \
+--model qwen4-speed --streaming --endpoint-type completions --tokenizer "$MODEL" --tokenizer-trust-remote-code --url http://127.0.0.1:8123 --use-server-token-count --random-seed 1234 --ui none --export-level summary \
+  --concurrency 32 --request-count 128 --isl 1024 --osl 256 --warmup-request-count 32 \
+  --shared-system-prompt-length 256 --extra-inputs min_tokens:256 \
+  --output-artifact-dir /results/pathn-w4a8-flag1-f2-c32-p1 > /results/pathn-w4a8-flag1-f2-c32-p1.log 2>&1
+echo "F2B_P1_RC=$?"
+
+echo "=== F2a concurrent (c=8, 32 requests, isl~1k, osl 256) pass 2 ==="
+timeout -k 10 1800 /work/av/bin/aiperf profile \
+--model qwen4-speed --streaming --endpoint-type completions --tokenizer "$MODEL" --tokenizer-trust-remote-code --url http://127.0.0.1:8123 --use-server-token-count --random-seed 1234 --ui none --export-level summary \
+  --concurrency 8 --request-count 32 --isl 1024 --osl 256 --warmup-request-count 8 \
+  --shared-system-prompt-length 256 --extra-inputs min_tokens:256 \
+  --output-artifact-dir /results/pathn-w4a8-flag1-f2-c8-p2 > /results/pathn-w4a8-flag1-f2-c8-p2.log 2>&1
+echo "F2A_P2_RC=$?"
+
+echo "=== F2b concurrent (c=32, 128 requests, isl~1k, osl 256) pass 2 ==="
+timeout -k 10 2400 /work/av/bin/aiperf profile \
+--model qwen4-speed --streaming --endpoint-type completions --tokenizer "$MODEL" --tokenizer-trust-remote-code --url http://127.0.0.1:8123 --use-server-token-count --random-seed 1234 --ui none --export-level summary \
+  --concurrency 32 --request-count 128 --isl 1024 --osl 256 --warmup-request-count 32 \
+  --shared-system-prompt-length 256 --extra-inputs min_tokens:256 \
+  --output-artifact-dir /results/pathn-w4a8-flag1-f2-c32-p2 > /results/pathn-w4a8-flag1-f2-c32-p2.log 2>&1
+echo "F2B_P2_RC=$?"
+
+else
+  echo "FATAL: serve (flag=1 mode=interactivity) never became healthy"
+  tail -60 /results/serve-interactivity-flag1.log
+  FORM_FAILED=1
+fi
+kill "$SERVE_PID" 2>/dev/null
+wait "$SERVE_PID" 2>/dev/null
+sleep 15
+rocm-smi --showmeminfo vram > /results/vram-after-interactivity-flag1.txt 2>&1
+echo "SERVE_STOPPED=interactivity-flag1"
+
+echo "=== vllm serve arm=w4a8 flag=0 mode=throughput (forms f3) ==="
+export VLLM_ROCM_DENSE_GEMM_PATH_N=0
+echo "ROUTING_ENV VLLM_ROCM_DENSE_GEMM_PATH_N=$VLLM_ROCM_DENSE_GEMM_PATH_N VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION=1"
+vllm serve "$MODEL" --tensor-parallel-size 2 --trust-remote-code --served-model-name qwen4-speed --port 8123 --max-num-seqs 128 --async-scheduling --enable-prefix-caching --seed 42 --generation-config=auto --gpu-memory-utilization 0.95 --max-num-batched-tokens 4096 --optimization-level 3 -cc.cudagraph_mode=FULL_DECODE_ONLY --max-cudagraph-capture-size 256 -cc.pass_config.fuse_norm_quant=True --performance-mode throughput > /results/serve-throughput-flag0.log 2>&1 &
+SERVE_PID=$!
+ok=0
+for i in $(seq 1 900); do
+  if curl -sf http://127.0.0.1:8123/health >/dev/null 2>&1; then ok=1; break; fi
+  if ! kill -0 "$SERVE_PID" 2>/dev/null; then echo "SERVE_DIED_EARLY flag=0 mode=throughput"; break; fi
+  sleep 2
+done
+echo "SERVE_HEALTH_OK=throughput-flag0:$ok"
+if [ "$ok" = 1 ]; then
+  grep -nE "Initializing a V1 LLM engine|GPU KV cache size|Maximum concurrency|Memory after warmup" /results/serve-throughput-flag0.log | cut -c1-260
+  echo "--- path-N routing evidence (the seam's own one-shot lines) ---"
+  grep -nE "dense GEMM path N ACTIVE" /results/serve-throughput-flag0.log | cut -c1-260
+  echo "--- cuBLAS/graph capture line (the arm that does NOT route) ---"
+  if [ "0" = "1" ]; then
+    echo "routed_shapes=$(grep -c 'dense GEMM path N ACTIVE' /results/serve-throughput-flag0.log)"
+  else
+    echo "routed_shapes=0 (flag 0: the shipped dispatcher, by construction)"
+  fi
+  rocm-smi --showclocks --showtemp --showuse --showmeminfo vram > /results/clocks-loaded-throughput-flag0.txt 2>&1
+
+  echo "=== smoke: one greedy completion through /v1/completions ==="
+  python3 - <<'SRVEOF'
+import json
+import urllib.request
+
+body = json.dumps(
+    {
+        "model": "qwen4-speed",
+        "prompt": "The capital of France is",
+        "temperature": 0.0,
+        "max_tokens": 32,
+    }
+).encode()
+req = urllib.request.Request(
+    "http://127.0.0.1:8123/v1/completions",
+    data=body,
+    headers={"Content-Type": "application/json"},
+)
+with urllib.request.urlopen(req, timeout=300) as r:
+    d = json.load(r)
+t = d["choices"][0]["text"]
+print("SMOKE_GENERATED:", t)
+print("SMOKE_OK" if t.strip() else "SMOKE_EMPTY")
+SRVEOF
+  echo "SMOKE_RC=$?"
+
+echo "=== F3 prefill (c=1, isl 734003 = 70% of max-model-len, osl<=64, cold) pass 1 ==="
+timeout -k 10 3600 /work/av/bin/aiperf profile \
+--model qwen4-speed --streaming --endpoint-type completions --tokenizer "$MODEL" --tokenizer-trust-remote-code --url http://127.0.0.1:8123 --use-server-token-count --random-seed 1234 --ui none --export-level summary \
+  --concurrency 1 --request-count 1 --isl 734003 --isl-stddev 0 --osl 64 \
+  --extra-inputs min_tokens:64 \
+  --output-artifact-dir /results/pathn-w4a8-flag0-f3-prefill-p1 > /results/pathn-w4a8-flag0-f3-prefill-p1.log 2>&1
+echo "F3_P1_RC=$?"
+
+echo "=== F3 prefill (c=1, isl 734003 = 70% of max-model-len, osl<=64, cold) pass 2 ==="
+timeout -k 10 3600 /work/av/bin/aiperf profile \
+--model qwen4-speed --streaming --endpoint-type completions --tokenizer "$MODEL" --tokenizer-trust-remote-code --url http://127.0.0.1:8123 --use-server-token-count --random-seed 1234 --ui none --export-level summary \
+  --concurrency 1 --request-count 1 --isl 734003 --isl-stddev 0 --osl 64 \
+  --extra-inputs min_tokens:64 \
+  --output-artifact-dir /results/pathn-w4a8-flag0-f3-prefill-p2 > /results/pathn-w4a8-flag0-f3-prefill-p2.log 2>&1
+echo "F3_P2_RC=$?"
+
+else
+  echo "FATAL: serve (flag=0 mode=throughput) never became healthy"
+  tail -60 /results/serve-throughput-flag0.log
+  FORM_FAILED=1
+fi
+kill "$SERVE_PID" 2>/dev/null
+wait "$SERVE_PID" 2>/dev/null
+sleep 15
+rocm-smi --showmeminfo vram > /results/vram-after-throughput-flag0.txt 2>&1
+echo "SERVE_STOPPED=throughput-flag0"
+
+echo "=== vllm serve arm=w4a8 flag=1 mode=throughput (forms f3) ==="
+export VLLM_ROCM_DENSE_GEMM_PATH_N=1
+echo "ROUTING_ENV VLLM_ROCM_DENSE_GEMM_PATH_N=$VLLM_ROCM_DENSE_GEMM_PATH_N VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION=1"
+vllm serve "$MODEL" --tensor-parallel-size 2 --trust-remote-code --served-model-name qwen4-speed --port 8123 --max-num-seqs 128 --async-scheduling --enable-prefix-caching --seed 42 --generation-config=auto --gpu-memory-utilization 0.95 --max-num-batched-tokens 4096 --optimization-level 3 -cc.cudagraph_mode=FULL_DECODE_ONLY --max-cudagraph-capture-size 256 -cc.pass_config.fuse_norm_quant=True --performance-mode throughput > /results/serve-throughput-flag1.log 2>&1 &
+SERVE_PID=$!
+ok=0
+for i in $(seq 1 900); do
+  if curl -sf http://127.0.0.1:8123/health >/dev/null 2>&1; then ok=1; break; fi
+  if ! kill -0 "$SERVE_PID" 2>/dev/null; then echo "SERVE_DIED_EARLY flag=1 mode=throughput"; break; fi
+  sleep 2
+done
+echo "SERVE_HEALTH_OK=throughput-flag1:$ok"
+if [ "$ok" = 1 ]; then
+  grep -nE "Initializing a V1 LLM engine|GPU KV cache size|Maximum concurrency|Memory after warmup" /results/serve-throughput-flag1.log | cut -c1-260
+  echo "--- path-N routing evidence (the seam's own one-shot lines) ---"
+  grep -nE "dense GEMM path N ACTIVE" /results/serve-throughput-flag1.log | cut -c1-260
+  echo "--- cuBLAS/graph capture line (the arm that does NOT route) ---"
+  if [ "1" = "1" ]; then
+    echo "routed_shapes=$(grep -c 'dense GEMM path N ACTIVE' /results/serve-throughput-flag1.log)"
+  else
+    echo "routed_shapes=0 (flag 0: the shipped dispatcher, by construction)"
+  fi
+  rocm-smi --showclocks --showtemp --showuse --showmeminfo vram > /results/clocks-loaded-throughput-flag1.txt 2>&1
+
+  echo "=== smoke: one greedy completion through /v1/completions ==="
+  python3 - <<'SRVEOF'
+import json
+import urllib.request
+
+body = json.dumps(
+    {
+        "model": "qwen4-speed",
+        "prompt": "The capital of France is",
+        "temperature": 0.0,
+        "max_tokens": 32,
+    }
+).encode()
+req = urllib.request.Request(
+    "http://127.0.0.1:8123/v1/completions",
+    data=body,
+    headers={"Content-Type": "application/json"},
+)
+with urllib.request.urlopen(req, timeout=300) as r:
+    d = json.load(r)
+t = d["choices"][0]["text"]
+print("SMOKE_GENERATED:", t)
+print("SMOKE_OK" if t.strip() else "SMOKE_EMPTY")
+SRVEOF
+  echo "SMOKE_RC=$?"
+
+echo "=== F3 prefill (c=1, isl 734003 = 70% of max-model-len, osl<=64, cold) pass 1 ==="
+timeout -k 10 3600 /work/av/bin/aiperf profile \
+--model qwen4-speed --streaming --endpoint-type completions --tokenizer "$MODEL" --tokenizer-trust-remote-code --url http://127.0.0.1:8123 --use-server-token-count --random-seed 1234 --ui none --export-level summary \
+  --concurrency 1 --request-count 1 --isl 734003 --isl-stddev 0 --osl 64 \
+  --extra-inputs min_tokens:64 \
+  --output-artifact-dir /results/pathn-w4a8-flag1-f3-prefill-p1 > /results/pathn-w4a8-flag1-f3-prefill-p1.log 2>&1
+echo "F3_P1_RC=$?"
+
+echo "=== F3 prefill (c=1, isl 734003 = 70% of max-model-len, osl<=64, cold) pass 2 ==="
+timeout -k 10 3600 /work/av/bin/aiperf profile \
+--model qwen4-speed --streaming --endpoint-type completions --tokenizer "$MODEL" --tokenizer-trust-remote-code --url http://127.0.0.1:8123 --use-server-token-count --random-seed 1234 --ui none --export-level summary \
+  --concurrency 1 --request-count 1 --isl 734003 --isl-stddev 0 --osl 64 \
+  --extra-inputs min_tokens:64 \
+  --output-artifact-dir /results/pathn-w4a8-flag1-f3-prefill-p2 > /results/pathn-w4a8-flag1-f3-prefill-p2.log 2>&1
+echo "F3_P2_RC=$?"
+
+else
+  echo "FATAL: serve (flag=1 mode=throughput) never became healthy"
+  tail -60 /results/serve-throughput-flag1.log
+  FORM_FAILED=1
+fi
+kill "$SERVE_PID" 2>/dev/null
+wait "$SERVE_PID" 2>/dev/null
+sleep 15
+rocm-smi --showmeminfo vram > /results/vram-after-throughput-flag1.txt 2>&1
+echo "SERVE_STOPPED=throughput-flag1"
+
+echo "=== GPU clocks/temp AFTER the arms ==="
+rocm-smi --showclocks --showtemp --showuse --showmeminfo vram > /results/clocks-after-forms.txt 2>&1
+cat /results/clocks-after-forms.txt
+
+echo "=== SUMMARY (parsed from each form's aiperf JSON export) ==="
+echo "/Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4Ao2BIJdABFoEM6m3BOzUyxf7vURi51lGpK0qNq5Ujk0JAE6rvl19fVrTc16kOj3mB1CRLD80uABS9A1e7oVpQVrLxAm2GBnM046XNcYv0bRkc9THfw81/Lxf7DUQhlpv1ileo0wKIImYzMY1MXkiCvRSJeMqTAIkVSlNtqXm7eSjZZiurinaGPr6NgfedTaMilSyhKZAUxGv/JTNFGor/jNcUqD2z8JChf2qX/+DKN7bbWrkzHxYLtVBMuZqNAR7fmAesvF4oqhKyaAygFxm+Lgu1a1oy4eV7El9nJqCYLTZgiMr3jYlInkhpsBnF2VSGs7SnGnTsZn3Z6wyRf6pU37WSTxdQeZaFvG9PLRe92bvvZjX8TMlgQPTl5vj4YVRzWpWqfRbf69uZd7jb/eZ5Kpe1d39Ds56LnYw3kh+AtyPoWuVsHzb/zytUUj274QYhoHm/OS4sOCUYt/SASHeP8tjZDHY7AU5/Jn8KMrgw/fmAVegYuNpwOS5LT584M+7QuHzJ8BhyZ/fsrNg5PN8rKptSIUJ4FInVjN6ZDtvEmx1742PDLiwuA8Flz0+oSy9RWcHtbDFQf77I3JuxPnGCGiKXc9zAp/gI/LnHJnMaUP02P2B+TLXxa2iTJ5O3ZJDRr9ngiCFBYP451fBT+PXmoT94crWcgq5JVvZSierJbzaYNak9aCQxMMRQYpiZqRO+sgwApSNKb76tyknEC9TkYaGCLxmFoqNxMKRZD/rDqYnRJ1/rkH4CwCPTTij9XuO9xdoa1LqRk+d7c/Yj5ZUUp4qd0dV/6Ym3HBS0LUhAegVoiy0+FBTGHJhnwJ1sKKBRFP8GjdioJY5c/MWSEHXox+4mY8UoikXHxDQDNHQw+z4cZJrgZfGwyja04O+LP4ZGLApQeBQzdkJ9fTq1G6X6TwJf2njSquWyCA9j1Znzys+sZ57HqyWJ/VX+/zyAGW+sTaO0/jYj6lkJ7tUOsMiwN0OLPpIWyn38G5ecayVxqCLYAgEWaV6sH3JvtECfsaBDBVb+CuERao930ZEEJ0mxQ54bH6dckT+gRqKae0BkMSTBocf/qnyYtdqESmqI9Ligu27aYP0id7yNZqpeizJqGkNkBCCB9i4U2vAi1hR14oH3QczMbKgzDvYmb9AVuZZBOrcElfivCUjwjRwfrccTksR7WTKl3rz0flrEbvCx5PTdRIss/rPWhYQEu6oLsRanU0ITos5bVyryO5VEyIk+WAbwnH+4yA6xjUuKwDixNm4n+KiS9vJQkZ3MStCUkJYl2EvoF9lbTWEkjDZCd59eQ+Jmk2AYCrJO8hS7SgQMk6LJWwtQf0HJ2lcxqHyIZUL8FeteM+HHKKWuWwd4ZYgRpdT0nGiril2vxZJL4Lsi6+sNwd76XP3qHImZ672PhhLFuZNVbajkRoksqDSPzI89EMqFycRoETe/BstpANP6OrB/FAAutGD5wWCSYbixc3JmnhA+J78uN3VWcuFUJcnDNaTc2MM9hxbe/ny8+WRqvi6HfPaGYaIuoirlUMEguA/Eus9ps2kT8AAAAArHDw2Bjx9DIAAZ4JtxQAABC8o3KxxGf7AgAAAAAEWVo=" | base64 -d > /work/summarize.py
+python3 /work/summarize.py
+
+kill "$SAMPLER" 2>/dev/null
+echo "sampler stopped"
+echo "=== session files ==="
+ls -la /results
+echo "=== ARM $ARM DONE (form_failed=$FORM_FAILED) ==="
+exit 0
+'''

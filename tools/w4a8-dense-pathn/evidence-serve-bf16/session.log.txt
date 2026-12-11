@@ -1,0 +1,310 @@
+=== gpu-test-session/gpu-test-pathn-serve-bf16-2 start 2026-12-11T13:08:29Z ===
+session=gpu-test-pathn-serve-bf16-2 gpus=2 host=gpu-test-pathn-serve-bf16-2-2bdq8
+granted BDFs (DRA claim, exclusive to this pod):
+  0000:43:00.0
+  0000:63:00.0
+=== arm=bf16 model=/srv/models/Qwen4-35B-A3B forms=f1,f2,f3 tag=pathn-bf16 ===
+=== identity (path-N wheel) ===
+device_count 2
+0 AMD Instinct MI210 gfx90a:sramecc+:xnack- 64.0 GiB
+1 AMD Instinct MI210 gfx90a:sramecc+:xnack- 64.0 GiB
+SyntaxError: Non-UTF-8 code starting with '\xfd' in file /work/identity.py on line 1, but no encoding declared; see https://peps.python.org/pep-0263/ for details
+checkpoint:
+106G	/srv/models/Qwen4-35B-A3B
+33
+905ca410d792e6ac350c8b3047f49ea51ab5e9a2e83f054226a68cf458112d15  /srv/models/Qwen4-35B-A3B/tokenizer_config.json
+ce4252e2cbc736892abbb28b20270c3aa72246c42699367d926de1128e6eaa18  /srv/models/Qwen4-35B-A3B/tokenization_qwen4.py
+0962a705e31bbe4a227efd28017240ad97378a5aeb16ea0fa0b818048dda7315  /srv/models/Qwen4-35B-A3B/tiktoken.model
+Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+IsADirectoryError: [Errno 21] Is a directory: '/srv/models/Qwen4-35B-A3B'
+tmpfs            16G     0   16G   0% /dev/shm
+=== GPU clocks/temp BEFORE any GPU work (lock_clocks=false) ===
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 50.0
+GPU[0]		: Temperature (Sensor junction) (C): 53.0
+GPU[0]		: Temperature (Sensor memory) (C): 61.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 60.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 60.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 61.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 60.0
+GPU[1]		: Temperature (Sensor edge) (C): 44.0
+GPU[1]		: Temperature (Sensor junction) (C): 44.0
+GPU[1]		: Temperature (Sensor memory) (C): 40.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 40.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 37.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 39.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 39.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (800Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (800Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3830258444
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 3854469603
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 10981376
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 10981376
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+=== aiperf client (aiperf==0.14.0) ===
+AIPERF_INSTALL_RC=0
+ + zipp==4.1.2
+ + zstandard==0.26.0
+0.14.0
+SAMPLER_PID=238
+=== vllm serve arm=bf16 flag=0 mode=interactivity (forms f1,f2) ===
+ROUTING_ENV VLLM_ROCM_DENSE_GEMM_PATH_N=0 VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION=1
+SERVE_HEALTH_OK=interactivity-flag0:1
+27:(EngineCore pid=534) INFO 12-11 13:09:45 [core.py:162] Initializing a V1 LLM engine (v0.31.1rc0+42b3d6bea7) with config: model='/srv/models/Qwen4-35B-A3B', speculative_config=None, tokenizer='/srv/models/Qwen4-35B-A3B', skip_tokenizer_init=False, tokenizer_
+171:(Worker_TP1 pid=636) INFO 12-11 13:13:13 [extensible_kv_cache.py:736] Memory after warmup: 20.32 GiB free, 0.02 GiB committed to the KV cache, 1.68 GiB kept for transient activations (1.22 GiB allocated at peak, 1.68 GiB of torch reservation growth); 1512 
+172:(Worker_TP0 pid=637) INFO 12-11 13:13:13 [extensible_kv_cache.py:736] Memory after warmup: 20.32 GiB free, 0.02 GiB committed to the KV cache, 1.68 GiB kept for transient activations (1.22 GiB allocated at peak, 1.68 GiB of torch reservation growth); 1512 
+173:(EngineCore pid=534) INFO 12-11 13:13:13 [kv_cache_utils.py:1218] GPU KV cache size: 1,622,770 tokens, Maximum concurrency for 1,048,576 tokens per request: 1.55x
+--- path-N routing evidence (the seam's own one-shot lines) ---
+--- cuBLAS/graph capture line (the arm that does NOT route) ---
+routed_shapes=0 (flag 0: the shipped dispatcher, by construction)
+=== smoke: one greedy completion through /v1/completions ===
+SMOKE_GENERATED:  Paris. The capital of France is not London. Therefore, the capital of France is not London.
+
+This is an example of a **valid** logical argument
+SMOKE_OK
+SMOKE_RC=0
+=== F1 single stream (c=1, 4 requests, isl~1k, osl 512) pass 1 ===
+F1_P1_RC=0
+=== F1 single stream (c=1, 4 requests, isl~1k, osl 512) pass 2 ===
+F1_P2_RC=0
+=== F2a concurrent (c=8, 32 requests, isl~1k, osl 256) pass 1 ===
+F2A_P1_RC=0
+=== F2b concurrent (c=32, 128 requests, isl~1k, osl 256) pass 1 ===
+F2B_P1_RC=0
+=== F2a concurrent (c=8, 32 requests, isl~1k, osl 256) pass 2 ===
+F2A_P2_RC=0
+=== F2b concurrent (c=32, 128 requests, isl~1k, osl 256) pass 2 ===
+F2B_P2_RC=0
+SERVE_STOPPED=interactivity-flag0
+=== vllm serve arm=bf16 flag=1 mode=interactivity (forms f1,f2) ===
+ROUTING_ENV VLLM_ROCM_DENSE_GEMM_PATH_N=1 VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION=1
+SERVE_HEALTH_OK=interactivity-flag1:1
+27:(EngineCore pid=3400) INFO 12-11 13:20:00 [core.py:162] Initializing a V1 LLM engine (v0.31.1rc0+42b3d6bea7) with config: model='/srv/models/Qwen4-35B-A3B', speculative_config=None, tokenizer='/srv/models/Qwen4-35B-A3B', skip_tokenizer_init=False, tokenizer
+193:(Worker_TP1 pid=3503) INFO 12-11 13:23:26 [extensible_kv_cache.py:736] Memory after warmup: 20.31 GiB free, 0.02 GiB committed to the KV cache, 1.68 GiB kept for transient activations (1.22 GiB allocated at peak, 1.68 GiB of torch reservation growth); 1511
+194:(Worker_TP0 pid=3501) INFO 12-11 13:23:26 [extensible_kv_cache.py:736] Memory after warmup: 20.31 GiB free, 0.02 GiB committed to the KV cache, 1.68 GiB kept for transient activations (1.22 GiB allocated at peak, 1.68 GiB of torch reservation growth); 1511
+195:(EngineCore pid=3400) INFO 12-11 13:23:26 [kv_cache_utils.py:1218] GPU KV cache size: 1,621,697 tokens, Maximum concurrency for 1,048,576 tokens per request: 1.55x
+--- path-N routing evidence (the seam's own one-shot lines) ---
+134:(Worker_TP0 pid=3501) INFO 12-11 13:21:08 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [272,8192] routed at n=6..8, split-K workspace 38912 B (18 counters) sized ahead of capture
+135:(Worker_TP0 pid=3501) INFO 12-11 13:21:08 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [8192,256] routed at n=6..8, split-K workspace 0 B (0 counters) sized ahead of capture
+136:(Worker_TP0 pid=3501) INFO 12-11 13:21:08 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [6144,2048] routed at n=6..8, split-K workspace 0 B (0 counters) sized ahead of capture
+137:(Worker_TP0 pid=3501) INFO 12-11 13:21:08 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [32,2048] routed at n=6..8, split-K workspace 12288 B (3 counters) sized ahead of capture
+141:(Worker_TP1 pid=3503) INFO 12-11 13:21:08 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [272,8192] routed at n=6..8, split-K workspace 38912 B (18 counters) sized ahead of capture
+142:(Worker_TP1 pid=3503) INFO 12-11 13:21:08 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [8192,256] routed at n=6..8, split-K workspace 0 B (0 counters) sized ahead of capture
+143:(Worker_TP1 pid=3503) INFO 12-11 13:21:08 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [6144,2048] routed at n=6..8, split-K workspace 0 B (0 counters) sized ahead of capture
+144:(Worker_TP1 pid=3503) INFO 12-11 13:21:08 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [32,2048] routed at n=6..8, split-K workspace 12288 B (3 counters) sized ahead of capture
+146:(Worker_TP0 pid=3501) INFO 12-11 13:22:28 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [2048,2048] routed at n=6..8, split-K workspace 266240 B (65 counters) sized ahead of capture
+147:(Worker_TP0 pid=3501) INFO 12-11 13:22:28 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [256,2048] routed at n=6..8, split-K workspace 36864 B (17 counters) sized ahead of capture
+148:(Worker_TP0 pid=3501) INFO 12-11 13:22:28 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [512,2048] routed at n=6..8, split-K workspace 69632 B (17 counters) sized ahead of capture
+149:(Worker_TP1 pid=3503) INFO 12-11 13:22:29 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [2048,2048] routed at n=6..8, split-K workspace 266240 B (65 counters) sized ahead of capture
+150:(Worker_TP1 pid=3503) INFO 12-11 13:22:29 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [256,2048] routed at n=6..8, split-K workspace 36864 B (17 counters) sized ahead of capture
+151:(Worker_TP1 pid=3503) INFO 12-11 13:22:29 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [512,2048] routed at n=6..8, split-K workspace 69632 B (17 counters) sized ahead of capture
+152:(Worker_TP0 pid=3501) INFO 12-11 13:22:30 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [2048,256] routed at n=6..8, split-K workspace 0 B (0 counters) sized ahead of capture
+153:(Worker_TP0 pid=3501) INFO 12-11 13:22:30 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [1,2048] routed at n=6..8, split-K workspace 0 B (0 counters) sized ahead of capture
+155:(Worker_TP1 pid=3503) INFO 12-11 13:22:31 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [2048,256] routed at n=6..8, split-K workspace 0 B (0 counters) sized ahead of capture
+156:(Worker_TP1 pid=3503) INFO 12-11 13:22:31 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [1,2048] routed at n=6..8, split-K workspace 0 B (0 counters) sized ahead of capture
+157:(Worker_TP0 pid=3501) INFO 12-11 13:22:33 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [4608,2048] routed at n=6..8, split-K workspace 299008 B (145 counters) sized ahead of capture
+158:(Worker_TP1 pid=3503) INFO 12-11 13:22:33 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [4608,2048] routed at n=6..8, split-K workspace 299008 B (145 counters) sized ahead of capture
+180:(Worker_TP0 pid=3501) INFO 12-11 13:22:43 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [640,2048] routed at n=6..8, split-K workspace 45056 B (41 counters) sized ahead of capture
+181:(Worker_TP1 pid=3503) INFO 12-11 13:22:43 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [640,2048] routed at n=6..8, split-K workspace 45056 B (41 counters) sized ahead of capture
+--- cuBLAS/graph capture line (the arm that does NOT route) ---
+routed_shapes=22
+=== smoke: one greedy completion through /v1/completions ===
+SMOKE_GENERATED:  Paris. The capital of France is not London. Therefore, the capital of France is not London.
+
+This is an example of a **valid** logical argument
+SMOKE_OK
+SMOKE_RC=0
+=== F1 single stream (c=1, 4 requests, isl~1k, osl 512) pass 1 ===
+F1_P1_RC=0
+=== F1 single stream (c=1, 4 requests, isl~1k, osl 512) pass 2 ===
+F1_P2_RC=0
+=== F2a concurrent (c=8, 32 requests, isl~1k, osl 256) pass 1 ===
+F2A_P1_RC=0
+=== F2b concurrent (c=32, 128 requests, isl~1k, osl 256) pass 1 ===
+F2B_P1_RC=0
+=== F2a concurrent (c=8, 32 requests, isl~1k, osl 256) pass 2 ===
+F2A_P2_RC=0
+=== F2b concurrent (c=32, 128 requests, isl~1k, osl 256) pass 2 ===
+F2B_P2_RC=0
+SERVE_STOPPED=interactivity-flag1
+=== vllm serve arm=bf16 flag=0 mode=throughput (forms f3) ===
+ROUTING_ENV VLLM_ROCM_DENSE_GEMM_PATH_N=0 VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION=1
+SERVE_HEALTH_OK=throughput-flag0:1
+27:(EngineCore pid=6244) INFO 12-11 13:30:03 [core.py:162] Initializing a V1 LLM engine (v0.31.1rc0+42b3d6bea7) with config: model='/srv/models/Qwen4-35B-A3B', speculative_config=None, tokenizer='/srv/models/Qwen4-35B-A3B', skip_tokenizer_init=False, tokenizer
+172:(Worker_TP0 pid=6344) INFO 12-11 13:33:21 [extensible_kv_cache.py:736] Memory after warmup: 20.52 GiB free, 0.02 GiB committed to the KV cache, 1.68 GiB kept for transient activations (1.22 GiB allocated at peak, 1.68 GiB of torch reservation growth); 1529
+173:(Worker_TP1 pid=6345) INFO 12-11 13:33:21 [extensible_kv_cache.py:736] Memory after warmup: 20.52 GiB free, 0.02 GiB committed to the KV cache, 1.68 GiB kept for transient activations (1.22 GiB allocated at peak, 1.68 GiB of torch reservation growth); 1529
+174:(EngineCore pid=6244) INFO 12-11 13:33:21 [kv_cache_utils.py:1218] GPU KV cache size: 1,641,016 tokens, Maximum concurrency for 1,048,576 tokens per request: 1.56x
+--- path-N routing evidence (the seam's own one-shot lines) ---
+--- cuBLAS/graph capture line (the arm that does NOT route) ---
+routed_shapes=0 (flag 0: the shipped dispatcher, by construction)
+=== smoke: one greedy completion through /v1/completions ===
+SMOKE_GENERATED:  Paris. The capital of France is not London. Therefore, the capital of France is not London.
+
+This is an example of a **valid** logical argument
+SMOKE_OK
+SMOKE_RC=0
+=== F3 prefill (c=1, isl 734003 = 70% of max-model-len, osl<=64, cold) pass 1 ===
+F3_P1_RC=0
+=== F3 prefill (c=1, isl 734003 = 70% of max-model-len, osl<=64, cold) pass 2 ===
+F3_P2_RC=0
+SERVE_STOPPED=throughput-flag0
+=== vllm serve arm=bf16 flag=1 mode=throughput (forms f3) ===
+ROUTING_ENV VLLM_ROCM_DENSE_GEMM_PATH_N=1 VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION=1
+SERVE_HEALTH_OK=throughput-flag1:1
+27:(EngineCore pid=7419) INFO 12-11 13:36:37 [core.py:162] Initializing a V1 LLM engine (v0.31.1rc0+42b3d6bea7) with config: model='/srv/models/Qwen4-35B-A3B', speculative_config=None, tokenizer='/srv/models/Qwen4-35B-A3B', skip_tokenizer_init=False, tokenizer
+193:(Worker_TP1 pid=7520) INFO 12-11 13:39:51 [extensible_kv_cache.py:736] Memory after warmup: 20.51 GiB free, 0.02 GiB committed to the KV cache, 1.68 GiB kept for transient activations (1.22 GiB allocated at peak, 1.68 GiB of torch reservation growth); 1529
+194:(Worker_TP0 pid=7518) INFO 12-11 13:39:51 [extensible_kv_cache.py:736] Memory after warmup: 20.51 GiB free, 0.02 GiB committed to the KV cache, 1.68 GiB kept for transient activations (1.22 GiB allocated at peak, 1.68 GiB of torch reservation growth); 1529
+195:(EngineCore pid=7419) INFO 12-11 13:39:51 [kv_cache_utils.py:1218] GPU KV cache size: 1,641,016 tokens, Maximum concurrency for 1,048,576 tokens per request: 1.56x
+--- path-N routing evidence (the seam's own one-shot lines) ---
+134:(Worker_TP1 pid=7520) INFO 12-11 13:37:44 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [272,8192] routed at n=6..8, split-K workspace 38912 B (18 counters) sized ahead of capture
+138:(Worker_TP1 pid=7520) INFO 12-11 13:37:44 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [8192,256] routed at n=6..8, split-K workspace 0 B (0 counters) sized ahead of capture
+139:(Worker_TP0 pid=7518) INFO 12-11 13:37:44 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [272,8192] routed at n=6..8, split-K workspace 38912 B (18 counters) sized ahead of capture
+140:(Worker_TP1 pid=7520) INFO 12-11 13:37:44 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [6144,2048] routed at n=6..8, split-K workspace 0 B (0 counters) sized ahead of capture
+141:(Worker_TP1 pid=7520) INFO 12-11 13:37:44 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [32,2048] routed at n=6..8, split-K workspace 12288 B (3 counters) sized ahead of capture
+142:(Worker_TP0 pid=7518) INFO 12-11 13:37:45 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [8192,256] routed at n=6..8, split-K workspace 0 B (0 counters) sized ahead of capture
+143:(Worker_TP0 pid=7518) INFO 12-11 13:37:45 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [6144,2048] routed at n=6..8, split-K workspace 0 B (0 counters) sized ahead of capture
+144:(Worker_TP0 pid=7518) INFO 12-11 13:37:45 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [32,2048] routed at n=6..8, split-K workspace 12288 B (3 counters) sized ahead of capture
+146:(Worker_TP0 pid=7518) INFO 12-11 13:39:05 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [2048,2048] routed at n=6..8, split-K workspace 266240 B (65 counters) sized ahead of capture
+147:(Worker_TP0 pid=7518) INFO 12-11 13:39:05 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [256,2048] routed at n=6..8, split-K workspace 36864 B (17 counters) sized ahead of capture
+148:(Worker_TP0 pid=7518) INFO 12-11 13:39:05 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [512,2048] routed at n=6..8, split-K workspace 69632 B (17 counters) sized ahead of capture
+149:(Worker_TP1 pid=7520) INFO 12-11 13:39:05 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [2048,2048] routed at n=6..8, split-K workspace 266240 B (65 counters) sized ahead of capture
+150:(Worker_TP1 pid=7520) INFO 12-11 13:39:05 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [256,2048] routed at n=6..8, split-K workspace 36864 B (17 counters) sized ahead of capture
+151:(Worker_TP1 pid=7520) INFO 12-11 13:39:05 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [512,2048] routed at n=6..8, split-K workspace 69632 B (17 counters) sized ahead of capture
+152:(Worker_TP0 pid=7518) INFO 12-11 13:39:07 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [2048,256] routed at n=6..8, split-K workspace 0 B (0 counters) sized ahead of capture
+153:(Worker_TP0 pid=7518) INFO 12-11 13:39:07 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [1,2048] routed at n=6..8, split-K workspace 0 B (0 counters) sized ahead of capture
+155:(Worker_TP1 pid=7520) INFO 12-11 13:39:07 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [2048,256] routed at n=6..8, split-K workspace 0 B (0 counters) sized ahead of capture
+156:(Worker_TP1 pid=7520) INFO 12-11 13:39:07 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [1,2048] routed at n=6..8, split-K workspace 0 B (0 counters) sized ahead of capture
+157:(Worker_TP1 pid=7520) INFO 12-11 13:39:09 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [4608,2048] routed at n=6..8, split-K workspace 299008 B (145 counters) sized ahead of capture
+158:(Worker_TP0 pid=7518) INFO 12-11 13:39:09 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [4608,2048] routed at n=6..8, split-K workspace 299008 B (145 counters) sized ahead of capture
+180:(Worker_TP0 pid=7518) INFO 12-11 13:39:19 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [640,2048] routed at n=6..8, split-K workspace 45056 B (41 counters) sized ahead of capture
+181:(Worker_TP1 pid=7520) INFO 12-11 13:39:19 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [640,2048] routed at n=6..8, split-K workspace 45056 B (41 counters) sized ahead of capture
+--- cuBLAS/graph capture line (the arm that does NOT route) ---
+routed_shapes=22
+=== smoke: one greedy completion through /v1/completions ===
+SMOKE_GENERATED:  Paris. The capital of France is not London. Therefore, the capital of France is not London.
+
+This is an example of a **valid** logical argument
+SMOKE_OK
+SMOKE_RC=0
+=== F3 prefill (c=1, isl 734003 = 70% of max-model-len, osl<=64, cold) pass 1 ===
+F3_P1_RC=0
+=== F3 prefill (c=1, isl 734003 = 70% of max-model-len, osl<=64, cold) pass 2 ===
+F3_P2_RC=0
+SERVE_STOPPED=throughput-flag1
+=== GPU clocks/temp AFTER the arms ===
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 52.0
+GPU[0]		: Temperature (Sensor junction) (C): 55.0
+GPU[0]		: Temperature (Sensor memory) (C): 62.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 62.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 61.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 62.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 61.0
+GPU[1]		: Temperature (Sensor edge) (C): 51.0
+GPU[1]		: Temperature (Sensor junction) (C): 51.0
+GPU[1]		: Temperature (Sensor memory) (C): 46.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 46.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 43.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 45.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 45.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (800Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (800Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3904389414
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 3929269722
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 10981376
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 10981376
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+=== SUMMARY (parsed from each form's aiperf JSON export) ===
+SyntaxError: Non-UTF-8 code starting with '\xfd' in file /work/summarize.py on line 1, but no encoding declared; see https://peps.python.org/pep-0263/ for details
+sampler stopped
+=== session files ===
+total 1856
+drwxr-xr-x 1 root root   2752 Dec 11 13:42 .
+drwxr-xr-x 1 root root     46 Dec 11 13:08 ..
+-rw-r--r-- 1 root root   4478 Dec 11 13:08 aiperf-install.log
+-rw-r--r-- 1 root root   2128 Dec 11 13:42 clocks-after-forms.txt
+-rw-r--r-- 1 root root   2128 Dec 11 13:08 clocks-before.txt
+-rw-r--r-- 1 root root   2134 Dec 11 13:13 clocks-loaded-interactivity-flag0.txt
+-rw-r--r-- 1 root root   2134 Dec 11 13:23 clocks-loaded-interactivity-flag1.txt
+-rw-r--r-- 1 root root   2134 Dec 11 13:33 clocks-loaded-throughput-flag0.txt
+-rw-r--r-- 1 root root   2134 Dec 11 13:40 clocks-loaded-throughput-flag1.txt
+-rw-r--r-- 1 root root 853303 Dec 11 13:42 gpu-sample.txt
+drwxr-xr-x 1 root root    388 Dec 11 13:14 pathn-bf16-flag0-f1-c1-p1
+-rw-r--r-- 1 root root  26928 Dec 11 13:14 pathn-bf16-flag0-f1-c1-p1.log
+drwxr-xr-x 1 root root    388 Dec 11 13:14 pathn-bf16-flag0-f1-c1-p2
+-rw-r--r-- 1 root root  27371 Dec 11 13:14 pathn-bf16-flag0-f1-c1-p2.log
+drwxr-xr-x 1 root root    388 Dec 11 13:17 pathn-bf16-flag0-f2-c32-p1
+-rw-r--r-- 1 root root  39639 Dec 11 13:17 pathn-bf16-flag0-f2-c32-p1.log
+drwxr-xr-x 1 root root    388 Dec 11 13:19 pathn-bf16-flag0-f2-c32-p2
+-rw-r--r-- 1 root root  44444 Dec 11 13:19 pathn-bf16-flag0-f2-c32-p2.log
+drwxr-xr-x 1 root root    388 Dec 11 13:15 pathn-bf16-flag0-f2-c8-p1
+-rw-r--r-- 1 root root  31970 Dec 11 13:15 pathn-bf16-flag0-f2-c8-p1.log
+drwxr-xr-x 1 root root    388 Dec 11 13:17 pathn-bf16-flag0-f2-c8-p2
+-rw-r--r-- 1 root root  32001 Dec 11 13:17 pathn-bf16-flag0-f2-c8-p2.log
+drwxr-xr-x 1 root root    338 Dec 11 13:35 pathn-bf16-flag0-f3-prefill-p1
+-rw-r--r-- 1 root root  27170 Dec 11 13:35 pathn-bf16-flag0-f3-prefill-p1.log
+drwxr-xr-x 1 root root    338 Dec 11 13:35 pathn-bf16-flag0-f3-prefill-p2
+-rw-r--r-- 1 root root  27014 Dec 11 13:35 pathn-bf16-flag0-f3-prefill-p2.log
+drwxr-xr-x 1 root root    388 Dec 11 13:24 pathn-bf16-flag1-f1-c1-p1
+-rw-r--r-- 1 root root  26953 Dec 11 13:24 pathn-bf16-flag1-f1-c1-p1.log
+drwxr-xr-x 1 root root    388 Dec 11 13:25 pathn-bf16-flag1-f1-c1-p2
+-rw-r--r-- 1 root root  27074 Dec 11 13:25 pathn-bf16-flag1-f1-c1-p2.log
+drwxr-xr-x 1 root root    388 Dec 11 13:27 pathn-bf16-flag1-f2-c32-p1
+-rw-r--r-- 1 root root  38958 Dec 11 13:27 pathn-bf16-flag1-f2-c32-p1.log
+drwxr-xr-x 1 root root    388 Dec 11 13:29 pathn-bf16-flag1-f2-c32-p2
+-rw-r--r-- 1 root root  40461 Dec 11 13:29 pathn-bf16-flag1-f2-c32-p2.log
+drwxr-xr-x 1 root root    388 Dec 11 13:26 pathn-bf16-flag1-f2-c8-p1
+-rw-r--r-- 1 root root  29613 Dec 11 13:26 pathn-bf16-flag1-f2-c8-p1.log
+drwxr-xr-x 1 root root    388 Dec 11 13:27 pathn-bf16-flag1-f2-c8-p2
+-rw-r--r-- 1 root root  29864 Dec 11 13:27 pathn-bf16-flag1-f2-c8-p2.log
+drwxr-xr-x 1 root root    338 Dec 11 13:41 pathn-bf16-flag1-f3-prefill-p1
+-rw-r--r-- 1 root root  27913 Dec 11 13:41 pathn-bf16-flag1-f3-prefill-p1.log
+drwxr-xr-x 1 root root    338 Dec 11 13:42 pathn-bf16-flag1-f3-prefill-p2
+-rw-r--r-- 1 root root  27014 Dec 11 13:42 pathn-bf16-flag1-f3-prefill-p2.log
+-rw-r--r-- 1 root root 142343 Dec 11 13:19 serve-interactivity-flag0.log
+-rw-r--r-- 1 root root 145460 Dec 11 13:29 serve-interactivity-flag1.log
+-rw-r--r-- 1 root root  72026 Dec 11 13:35 serve-throughput-flag0.log
+-rw-r--r-- 1 root root  76497 Dec 11 13:42 serve-throughput-flag1.log
+-rw-r--r-- 1 root root  23099 Dec 11 13:42 session.log
+-rw-r--r-- 1 root root    550 Dec 11 13:19 vram-after-interactivity-flag0.txt
+-rw-r--r-- 1 root root    550 Dec 11 13:29 vram-after-interactivity-flag1.txt
+-rw-r--r-- 1 root root    550 Dec 11 13:36 vram-after-throughput-flag0.txt
+-rw-r--r-- 1 root root    550 Dec 11 13:42 vram-after-throughput-flag1.txt
+=== ARM bf16 DONE (form_failed=0) ===

@@ -1,0 +1,116 @@
+/work/dense_gemm_bf16.hip:819:22: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+  819 |     if (g_scratch) { hipFree(g_scratch); g_scratch = nullptr; g_scratch_bytes = 0; }
+      |                      ^~~~~~~~~~~~~~~~~~
+/work/dense_gemm_bf16.hip:828:18: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+  828 |     if (g_cnt) { hipFree(g_cnt); g_cnt = nullptr; g_cnt_slots = 0; }
+      |                  ^~~~~~~~~~~~~~
+/work/dense_gemm_bf16.hip:835:7: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+  835 |       hipFree(g_cnt);
+      |       ^~~~~~~~~~~~~~
+/work/dense_gemm_bf16.hip:1625:7: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+ 1625 |       hipFree(dx); hipFree(dw); hipFree(dy);
+      |       ^~~~~~~~~~~
+/work/dense_gemm_bf16.hip:1625:20: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+ 1625 |       hipFree(dx); hipFree(dw); hipFree(dy);
+      |                    ^~~~~~~~~~~
+/work/dense_gemm_bf16.hip:1625:33: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+ 1625 |       hipFree(dx); hipFree(dw); hipFree(dy);
+      |                                 ^~~~~~~~~~~
+/work/dense_gemm_bf16.hip:1668:7: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+ 1668 |       hipFree(dw); hipFree(dx); hipFree(dy);
+      |       ^~~~~~~~~~~
+/work/dense_gemm_bf16.hip:1668:20: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+ 1668 |       hipFree(dw); hipFree(dx); hipFree(dy);
+      |                    ^~~~~~~~~~~
+/work/dense_gemm_bf16.hip:1668:33: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+ 1668 |       hipFree(dw); hipFree(dx); hipFree(dy);
+      |                                 ^~~~~~~~~~~
+/work/dense_gemm_bf16.hip:1711:7: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+ 1711 |       hipFree(dw); hipFree(dx); hipFree(dy);
+      |       ^~~~~~~~~~~
+/work/dense_gemm_bf16.hip:1711:20: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+ 1711 |       hipFree(dw); hipFree(dx); hipFree(dy);
+      |                    ^~~~~~~~~~~
+/work/dense_gemm_bf16.hip:1711:33: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+ 1711 |       hipFree(dw); hipFree(dx); hipFree(dy);
+      |                                 ^~~~~~~~~~~
+/work/dense_gemm_bf16.hip:1752:7: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+ 1752 |       hipFree(dw);
+      |       ^~~~~~~~~~~
+/work/dense_gemm_bf16.hip:1794:7: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+ 1794 |       hipFree(dw); hipFree(dx); hipFree(dy);
+      |       ^~~~~~~~~~~
+/work/dense_gemm_bf16.hip:1794:20: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+ 1794 |       hipFree(dw); hipFree(dx); hipFree(dy);
+      |                    ^~~~~~~~~~~
+/work/dense_gemm_bf16.hip:1794:33: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+ 1794 |       hipFree(dw); hipFree(dx); hipFree(dy);
+      |                                 ^~~~~~~~~~~
+/work/dense_gemm_bf16.hip:1916:7: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+ 1916 |       hipFree(dx); hipFree(dw); hipFree(dy);
+      |       ^~~~~~~~~~~
+/work/dense_gemm_bf16.hip:1916:20: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+ 1916 |       hipFree(dx); hipFree(dw); hipFree(dy);
+      |                    ^~~~~~~~~~~
+/work/dense_gemm_bf16.hip:1916:33: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+ 1916 |       hipFree(dx); hipFree(dw); hipFree(dy);
+      |                                 ^~~~~~~~~~~
+19 warnings generated when compiling for gfx90a.
+/work/dense_gemm_bf16.hip:819:22: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+  819 |     if (g_scratch) { hipFree(g_scratch); g_scratch = nullptr; g_scratch_bytes = 0; }
+      |                      ^~~~~~~~~~~~~~~~~~
+/work/dense_gemm_bf16.hip:828:18: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+  828 |     if (g_cnt) { hipFree(g_cnt); g_cnt = nullptr; g_cnt_slots = 0; }
+      |                  ^~~~~~~~~~~~~~
+/work/dense_gemm_bf16.hip:835:7: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+  835 |       hipFree(g_cnt);
+      |       ^~~~~~~~~~~~~~
+/work/dense_gemm_bf16.hip:1625:7: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+ 1625 |       hipFree(dx); hipFree(dw); hipFree(dy);
+      |       ^~~~~~~~~~~
+/work/dense_gemm_bf16.hip:1625:20: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+ 1625 |       hipFree(dx); hipFree(dw); hipFree(dy);
+      |                    ^~~~~~~~~~~
+/work/dense_gemm_bf16.hip:1625:33: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+ 1625 |       hipFree(dx); hipFree(dw); hipFree(dy);
+      |                                 ^~~~~~~~~~~
+/work/dense_gemm_bf16.hip:1668:7: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+ 1668 |       hipFree(dw); hipFree(dx); hipFree(dy);
+      |       ^~~~~~~~~~~
+/work/dense_gemm_bf16.hip:1668:20: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+ 1668 |       hipFree(dw); hipFree(dx); hipFree(dy);
+      |                    ^~~~~~~~~~~
+/work/dense_gemm_bf16.hip:1668:33: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+ 1668 |       hipFree(dw); hipFree(dx); hipFree(dy);
+      |                                 ^~~~~~~~~~~
+/work/dense_gemm_bf16.hip:1711:7: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+ 1711 |       hipFree(dw); hipFree(dx); hipFree(dy);
+      |       ^~~~~~~~~~~
+/work/dense_gemm_bf16.hip:1711:20: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+ 1711 |       hipFree(dw); hipFree(dx); hipFree(dy);
+      |                    ^~~~~~~~~~~
+/work/dense_gemm_bf16.hip:1711:33: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+ 1711 |       hipFree(dw); hipFree(dx); hipFree(dy);
+      |                                 ^~~~~~~~~~~
+/work/dense_gemm_bf16.hip:1752:7: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+ 1752 |       hipFree(dw);
+      |       ^~~~~~~~~~~
+/work/dense_gemm_bf16.hip:1794:7: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+ 1794 |       hipFree(dw); hipFree(dx); hipFree(dy);
+      |       ^~~~~~~~~~~
+/work/dense_gemm_bf16.hip:1794:20: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+ 1794 |       hipFree(dw); hipFree(dx); hipFree(dy);
+      |                    ^~~~~~~~~~~
+/work/dense_gemm_bf16.hip:1794:33: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+ 1794 |       hipFree(dw); hipFree(dx); hipFree(dy);
+      |                                 ^~~~~~~~~~~
+/work/dense_gemm_bf16.hip:1916:7: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+ 1916 |       hipFree(dx); hipFree(dw); hipFree(dy);
+      |       ^~~~~~~~~~~
+/work/dense_gemm_bf16.hip:1916:20: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+ 1916 |       hipFree(dx); hipFree(dw); hipFree(dy);
+      |                    ^~~~~~~~~~~
+/work/dense_gemm_bf16.hip:1916:33: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+ 1916 |       hipFree(dx); hipFree(dw); hipFree(dy);
+      |                                 ^~~~~~~~~~~
+19 warnings generated when compiling for host.

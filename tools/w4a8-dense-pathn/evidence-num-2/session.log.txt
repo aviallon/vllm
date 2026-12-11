@@ -1,0 +1,161 @@
+=== gpu-test-session/gpu-test-pathn-num-2 start 2026-12-11T13:06:06Z ===
+session=gpu-test-pathn-num-2 gpus=1 host=gpu-test-pathn-num-2-lqbs2
+granted BDFs (DRA claim, exclusive to this pod):
+  0000:63:00.0
+=== path-N numerics start 2026-12-11T13:06:06Z ===
+device_count 1
+0 AMD Instinct MI210 gfx90a:sramecc+:xnack-
+=== A. the vendored artifact, unpacked and sha256-checked ===
+/work/dense_gemm_bf16.hip: OK
+PAYLOADS_PARSE_OK
+=== A1. identity, in-pod, on the installed package ===
+Optional module torchcodec.decoders is installed but failed to import: No module named 'torchcodec'
+vllm 0.31.1rc0+42b3d6bea7
+dist: vllm 0.31.1rc0+42b3d6bea7 | orjson 3.13.0
+platform rocm on_gfx90a True
+dense_gemm_bf16_gfx90a {'': _rocm_C::dense_gemm_bf16_gfx90a(Tensor($0! -> ) out, Tensor x, Tensor w) -> ()}
+dense_gemm_bf16_gfx90a_prewarm {'': _rocm_C::dense_gemm_bf16_gfx90a_prewarm(Tensor w, int n) -> int[]}
+stats {'': _rocm_C::dense_gemm_bf16_gfx90a_stats() -> int[]}
+routed shapes 11 [(1, 2048), (32, 2048), (256, 2048), (272, 8192), (512, 2048), (640, 2048), (2048, 256), (2048, 2048), (4608, 2048), (6144, 2048), (8192, 256)]
+band 6 .. 8
+switch default False
+baseline flag False
+stats before any call [0, 0, 0, 0]
+IDENTITY_RC=0
+=== A2. rebuild with the IMAGE's own hipcc, at the campaign's -O3 ===
+HIP version: 7.15.26333-0000000
+AMD clang version 23.0.0git (https://github.com/ROCm/llvm-project.git 8f497e0992fb7513f7f78a6f6b6f1056c375e961)
+BUILD_RC=0
+      |                    ^~~~~~~~~~~
+/work/dense_gemm_bf16.hip:1916:33: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+ 1916 |       hipFree(dx); hipFree(dw); hipFree(dy);
+      |                                 ^~~~~~~~~~~
+19 warnings generated when compiling for host.
+-rwxr-xr-x 1 root root 468456 Dec 11 13:06 /work/dense_gemm_bf16
+=== A3. the kernel's OWN self-test, path N (126 cells vs its in-kernel fp64) ===
+SELFTEST_N_RC=0
+PASS lines: 140
+# selftest: 0 FAIL
+CSV,lm_head,124160,2048,6,N,8,4,4000,1.2392e-01,2.1608e-03,1.6975e-02,0.999998633,PASS
+CSV,lm_head,124160,2048,7,N,8,4,4000,1.2451e-01,2.0548e-03,1.6972e-02,0.999998725,PASS
+CSV,lm_head,124160,2048,8,N,8,4,4000,1.2393e-01,2.0100e-03,1.7589e-02,0.999998622,PASS
+CSV,lm_head,124160,2048,16,N,8,4,4000,1.2419e-01,1.9708e-03,1.7360e-02,0.999998597,PASS
+CSV,lm_head,124160,2048,32,N,8,4,4000,1.2476e-01,2.0707e-03,1.6593e-02,0.999998696,PASS
+# selftest: 0 FAIL
+=== A4. the split-K fallback (no scratch), the same cells ===
+SELFTEST_N_NOSCRATCH_RC=0
+PASS lines: 140
+# selftest: 0 FAIL
+=== B. the PRODUCTION seam: rocm_unquantized_gemm_impl, both arms ===
+SEAM_NUMERICS_RC=0
+Optional module torchcodec.decoders is installed but failed to import: No module named 'torchcodec'
+           shape  n |      f0 cos    f0 rel |      f1 cos    f1 rel |  same routed
+W1211 13:07:05.030688     157 queue_controller.cpp:170] [queue-intercept] device-memory ring-buffer requested but profiling requires system-memory InterceptQueue; falling back to system-memory ring for agent 1223885456 (priority and CU-mask from the descriptor are not preserved)
+       (1, 2048)  4 |  0.99999919  1.48e-03 |  0.99999919  1.48e-03 |  True  False
+       (1, 2048)  6 |  0.99999857  2.09e-03 |  0.99999857  2.09e-03 |  True   True
+       (1, 2048)  7 |  0.99999866  1.95e-03 |  0.99999866  1.95e-03 |  True   True
+       (1, 2048)  8 |  0.99999890  1.96e-03 |  0.99999890  1.96e-03 |  True   True
+      (32, 2048)  4 |  0.99999864  2.24e-03 |  0.99999864  2.24e-03 |  True  False
+      (32, 2048)  6 |  0.99999860  2.31e-03 |  0.99999860  2.31e-03 |  True   True
+      (32, 2048)  7 |  0.99999830  1.83e-03 |  0.99999830  1.83e-03 |  True   True
+      (32, 2048)  8 |  0.99999873  2.75e-03 |  0.99999873  2.75e-03 |  True   True
+     (256, 2048)  4 |  0.99999865  2.14e-03 |  0.99999865  2.14e-03 |  True  False
+     (256, 2048)  6 |  0.99999872  1.96e-03 |  0.99999872  1.96e-03 |  True   True
+     (256, 2048)  7 |  0.99999870  2.32e-03 |  0.99999870  2.32e-03 | False   True
+     (256, 2048)  8 |  0.99999861  2.59e-03 |  0.99999861  2.59e-03 | False   True
+     (272, 8192)  4 |  0.99999851  2.58e-03 |  0.99999851  2.58e-03 |  True  False
+     (272, 8192)  6 |  0.99999850  2.66e-03 |  0.99999850  2.66e-03 | False   True
+     (272, 8192)  7 |  0.99999857  2.86e-03 |  0.99999857  2.86e-03 |  True   True
+     (272, 8192)  8 |  0.99999868  2.55e-03 |  0.99999868  2.55e-03 |  True   True
+     (512, 2048)  4 |  0.99999870  2.50e-03 |  0.99999870  2.50e-03 |  True  False
+     (512, 2048)  6 |  0.99999863  2.67e-03 |  0.99999863  2.67e-03 | False   True
+     (512, 2048)  7 |  0.99999857  2.44e-03 |  0.99999857  2.44e-03 | False   True
+     (512, 2048)  8 |  0.99999864  2.93e-03 |  0.99999864  2.93e-03 | False   True
+     (640, 2048)  4 |  0.99999857  2.96e-03 |  0.99999857  2.96e-03 |  True  False
+     (640, 2048)  6 |  0.99999863  3.07e-03 |  0.99999863  3.07e-03 | False   True
+     (640, 2048)  7 |  0.99999857  2.86e-03 |  0.99999857  2.86e-03 | False   True
+     (640, 2048)  8 |  0.99999866  2.64e-03 |  0.99999866  2.64e-03 |  True   True
+     (2048, 256)  4 |  0.99999864  1.95e-03 |  0.99999864  1.95e-03 |  True  False
+     (2048, 256)  6 |  0.99999859  1.96e-03 |  0.99999859  1.96e-03 | False   True
+     (2048, 256)  7 |  0.99999861  3.16e-03 |  0.99999861  3.16e-03 | False   True
+     (2048, 256)  8 |  0.99999861  1.89e-03 |  0.99999861  1.89e-03 | False   True
+    (2048, 2048)  4 |  0.99999865  3.03e-03 |  0.99999865  3.03e-03 |  True  False
+    (2048, 2048)  6 |  0.99999859  2.50e-03 |  0.99999859  2.50e-03 | False   True
+    (2048, 2048)  7 |  0.99999862  2.34e-03 |  0.99999862  2.34e-03 | False   True
+    (2048, 2048)  8 |  0.99999863  2.75e-03 |  0.99999863  2.75e-03 | False   True
+    (4608, 2048)  4 |  0.99999861  2.81e-03 |  0.99999861  2.81e-03 |  True  False
+    (4608, 2048)  6 |  0.99999862  2.32e-03 |  0.99999862  2.32e-03 | False   True
+    (4608, 2048)  7 |  0.99999861  2.68e-03 |  0.99999861  2.68e-03 | False   True
+    (4608, 2048)  8 |  0.99999862  2.59e-03 |  0.99999862  2.59e-03 | False   True
+    (6144, 2048)  4 |  0.99999862  2.59e-03 |  0.99999862  2.59e-03 |  True  False
+    (6144, 2048)  6 |  0.99999862  2.33e-03 |  0.99999862  2.33e-03 | False   True
+    (6144, 2048)  7 |  0.99999863  2.76e-03 |  0.99999863  2.76e-03 | False   True
+    (6144, 2048)  8 |  0.99999862  2.21e-03 |  0.99999862  2.21e-03 | False   True
+     (8192, 256)  4 |  0.99999863  3.37e-03 |  0.99999863  3.37e-03 |  True  False
+     (8192, 256)  6 |  0.99999863  1.58e-03 |  0.99999863  1.58e-03 | False   True
+     (8192, 256)  7 |  0.99999863  3.11e-03 |  0.99999863  3.11e-03 | False   True
+     (8192, 256)  8 |  0.99999863  3.34e-03 |  0.99999863  3.34e-03 | False   True
+lm_head skinny-GEMM guard engaged: weight (124160, 2048) (508559360 bytes) exceeds the weight cap 268435456 (VLLM_SKINNY_GEMM_MAX_WEIGHT_BYTES, or the hardware memory-side cache size when unset) at n=4; skipping wvSplitK for the generic GEMM fall-through
+  (124160, 2048)  4 |  0.99999864  2.27e-03 |  0.99999864  2.27e-03 |  True  False
+  (124160, 2048)  6 |  0.99999863  2.21e-03 |  0.99999863  2.21e-03 |  True  False
+  (124160, 2048)  7 |  0.99999863  1.96e-03 |  0.99999863  1.96e-03 |  True  False
+  (124160, 2048)  8 |  0.99999863  2.25e-03 |  0.99999863  2.25e-03 |  True  False
+   (10240, 2048)  4 |  0.99999864  2.61e-03 |  0.99999864  2.61e-03 |  True  False
+   (10240, 2048)  6 |  0.99999863  2.13e-03 |  0.99999863  2.13e-03 |  True  False
+   (10240, 2048)  7 |  0.99999864  2.58e-03 |  0.99999864  2.58e-03 |  True  False
+   (10240, 2048)  8 |  0.99999864  2.44e-03 |  0.99999864  2.44e-03 |  True  False
+     (256, 8192)  4 |  0.99999846  2.78e-03 |  0.99999846  2.78e-03 |  True  False
+     (256, 8192)  6 |  0.99999857  3.10e-03 |  0.99999857  3.10e-03 |  True  False
+     (256, 8192)  7 |  0.99999861  2.59e-03 |  0.99999861  2.59e-03 |  True  False
+     (256, 8192)  8 |  0.99999869  2.85e-03 |  0.99999869  2.85e-03 |  True  False
+stats after a routed call (MT, split-K, burst, grid): [2, 4, 4, 64]
+VERDICT: FAIL
+  FAILURE: path N did not run at (1, 2048) n=6 (outputs identical)
+  FAILURE: path N did not run at (1, 2048) n=7 (outputs identical)
+  FAILURE: path N did not run at (1, 2048) n=8 (outputs identical)
+  FAILURE: path N did not run at (32, 2048) n=6 (outputs identical)
+  FAILURE: path N did not run at (32, 2048) n=7 (outputs identical)
+  FAILURE: path N did not run at (32, 2048) n=8 (outputs identical)
+  FAILURE: path N did not run at (256, 2048) n=6 (outputs identical)
+  FAILURE: path N did not run at (272, 8192) n=7 (outputs identical)
+  FAILURE: path N did not run at (272, 8192) n=8 (outputs identical)
+  FAILURE: path N did not run at (640, 2048) n=8 (outputs identical)
+=== C. proof of use: rocprofv3 kernel names, both arms ===
+--- flag=0
+ROCPROF_FLAG0_RC=0
+path-N kernel names in the trace:
+  NO_TRACE_FILE /results/prof-flag0-kernels.csv
+probe output:
+stats (MT, split-K, burst, grid): [0, 0, 0, 0]
+W1211 13:07:21.873018     190 simple_timer.cpp:55] [rocprofv3] 'python3 /work/probe_once.py' ::     9.927349 sec
+E1211 13:07:21.884808     190 output_stream.cpp:110] Opened result file: /results/prof-flag0/gpu-test-pathn-num-2-lqbs2/190_kernel_trace.csv
+E1211 13:07:21.892970     190 output_stream.cpp:110] Opened result file: /results/prof-flag0/gpu-test-pathn-num-2-lqbs2/190_agent_info.csv
+W1211 13:07:21.893253     190 simple_timer.cpp:55] [rocprofv3] output generation ::     0.012775 sec
+W1211 13:07:21.894744     190 simple_timer.cpp:55] [rocprofv3] tool finalization ::     0.014288 sec
+--- flag=1
+ROCPROF_FLAG1_RC=0
+path-N kernel names in the trace:
+  NO_TRACE_FILE /results/prof-flag1-kernels.csv
+probe output:
+stats (MT, split-K, burst, grid): [2, 1, 8, 192]
+W1211 13:07:32.719395     232 simple_timer.cpp:55] [rocprofv3] 'python3 /work/probe_once.py' ::    10.112242 sec
+E1211 13:07:32.729389     232 output_stream.cpp:110] Opened result file: /results/prof-flag1/gpu-test-pathn-num-2-lqbs2/232_kernel_trace.csv
+E1211 13:07:32.737473     232 output_stream.cpp:110] Opened result file: /results/prof-flag1/gpu-test-pathn-num-2-lqbs2/232_agent_info.csv
+W1211 13:07:32.737760     232 simple_timer.cpp:55] [rocprofv3] output generation ::     0.012838 sec
+W1211 13:07:32.738714     232 simple_timer.cpp:55] [rocprofv3] tool finalization ::     0.013812 sec
+=== session files ===
+total 80
+drwxr-xr-x 1 root root   348 Dec 11 13:07 .
+drwxr-xr-x 1 root root    34 Dec 11 13:06 ..
+-rw-r--r-- 1 root root  8896 Dec 11 13:06 kernel-build.log
+drwxr-xr-x 1 root root    52 Dec 11 13:07 prof-flag0
+-rw-r--r-- 1 root root     0 Dec 11 13:07 prof-flag0-kernels.csv
+-rw-r--r-- 1 root root  1552 Dec 11 13:07 prof-flag0.log
+drwxr-xr-x 1 root root    52 Dec 11 13:07 prof-flag1
+-rw-r--r-- 1 root root     0 Dec 11 13:07 prof-flag1-kernels.csv
+-rw-r--r-- 1 root root  1556 Dec 11 13:07 prof-flag1.log
+-rw-r--r-- 1 root root  6129 Dec 11 13:07 seam-numerics.log
+-rw-r--r-- 1 root root 20660 Dec 11 13:06 selftest-n-noscratch.log
+-rw-r--r-- 1 root root 12706 Dec 11 13:06 selftest-n.log
+-rw-r--r-- 1 root root 10387 Dec 11 13:07 session.log
+=== path-N numerics DONE ===

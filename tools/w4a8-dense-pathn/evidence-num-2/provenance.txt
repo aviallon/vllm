@@ -1,0 +1,12 @@
+session:  gpu-test-pathn-num-2 (Kueue queue gpu-test, 1x MI210 0000:63:00.0, gfx90a:sramecc+:xnack-)
+image:    y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-42b3d6bea7-justai127@sha256:b82e22547031546555d39397948b29b725f4ab9f17143a3646576384ad4f265c
+vllm:     0.31.1rc0+42b3d6bea7   (branch dense-pathn-integration-v1)
+kernel:   csrc/rocm/dense_gemm_bf16_gfx90a_kernel.hip sha256 e7b39c00c4b469dd49fc4a34bbf60f1186ad57966a462ba11ea5f1ca765f8c4d
+          (checked in-pod before the rebuild: "dense_gemm_bf16.hip: OK")
+files:
+  kernel-build.log           hipcc -O3 rebuild of the vendored kernel with the IMAGE's own hipcc (BUILD_RC=0)
+  selftest-n.log             the kernel's own --selftest --path n: 140 cells, 0 FAIL
+  selftest-n-noscratch.log   the same with --no-scratch (split-K fallback): 140 cells, 0 FAIL
+  seam-numerics.log          rocm_unquantized_gemm_impl, both arms, 14 shapes x n=4,6,7,8 vs fp64
+  trace-flag0-kernel_trace.csv  rocprofv3 --kernel-trace of probe_once.py, VLLM_ROCM_DENSE_GEMM_PATH_N=0
+  trace-flag1-kernel_trace.csv  the same script, VLLM_ROCM_DENSE_GEMM_PATH_N=1

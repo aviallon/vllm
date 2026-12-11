@@ -1,0 +1,9 @@
+image:        y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-42b3d6bea7-justai127   (= w4a8-pathn-e2e-42b3d6bea7, local vllm-gfx90a:pathn-42b3d6bea7)
+vllm branch:  dense-pathn-integration-v1
+vllm commit:  42b3d6bea79a5943a3020cf15226d1377523aa31
+kernel:       csrc/rocm/dense_gemm_bf16_gfx90a_kernel.hip sha256 e7b39c00... (dense-mfma-nopad-v1, a1d5692+5)
+kernel:       csrc/rocm/moe_w4a8_gfx90a_kernel.hip sha256 8ae2e285... (wave 15, 6ba26ce16)
+dispatch:     VLLM_ROCM_DENSE_GEMM_PATH_N default 0 (A/B switch), band n=6..8
+base image:   docker.io/vllm/vllm-openai-rocm@sha256:94e39a6e8237e21877efb70c8a33485557c051eac892cdee425483a7f5c0257f
+VLLM_VERSION 0.31.1rc0+42b3d6bea7   MAX_JOBS 4   PYTORCH_ROCM_ARCH=gfx90a
+built-at:     2026-12-11T13:54:20+01:00

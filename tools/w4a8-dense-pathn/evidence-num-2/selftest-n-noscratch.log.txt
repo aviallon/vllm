@@ -1,0 +1,283 @@
+# device: AMD Instinct MI210 (104 CUs, 1700000 Hz)
+# no-scratch hc.inject n=1 plan mt=2 u=2 nks=1 gm=9
+CSV,shape,M,K,n,path,lpr,mt,samples,max_abs,rel_of_maxy,mean_abs,cosine,verdict
+CSV,hc.inject,272,8192,1,N,8,1,272,1.7889e-01,2.3224e-03,3.1423e-02,0.999998851,PASS
+# no-scratch hc.inject n=2 plan mt=2 u=2 nks=1 gm=9
+CSV,hc.inject,272,8192,2,N,8,1,544,2.4470e-01,2.8763e-03,3.6222e-02,0.999998711,PASS
+# no-scratch hc.inject n=3 plan mt=2 u=2 nks=1 gm=9
+CSV,hc.inject,272,8192,3,N,8,1,816,2.4099e-01,2.7627e-03,3.2534e-02,0.999998596,PASS
+# no-scratch hc.inject n=4 plan mt=2 u=2 nks=1 gm=9
+CSV,hc.inject,272,8192,4,N,8,1,1088,2.3306e-01,2.5019e-03,3.6192e-02,0.999998589,PASS
+# no-scratch hc.inject n=5 plan mt=2 u=2 nks=1 gm=9
+CSV,hc.inject,272,8192,5,N,8,1,1360,2.3874e-01,2.5692e-03,3.6169e-02,0.999998573,PASS
+# no-scratch hc.inject n=6 plan mt=1 u=2 nks=1 gm=17
+CSV,hc.inject,272,8192,6,N,8,1,1632,2.4470e-01,2.6333e-03,3.4389e-02,0.999998557,PASS
+# no-scratch hc.inject n=7 plan mt=1 u=2 nks=1 gm=17
+CSV,hc.inject,272,8192,7,N,8,1,1904,2.4806e-01,2.6629e-03,3.6028e-02,0.999998411,PASS
+# no-scratch hc.inject n=8 plan mt=1 u=2 nks=1 gm=17
+CSV,hc.inject,272,8192,8,N,8,1,2176,2.4806e-01,2.6694e-03,3.3042e-02,0.999998636,PASS
+# no-scratch hc.inject n=16 plan mt=1 u=2 nks=1 gm=17
+CSV,hc.inject,272,8192,16,N,8,1,4000,2.4806e-01,2.2128e-03,3.3839e-02,0.999998636,PASS
+# no-scratch hc.inject n=32 plan mt=4 u=2 nks=1 gm=5
+CSV,hc.inject,272,8192,32,N,8,1,4000,4.2326e-01,3.0325e-03,3.3026e-02,0.999998630,PASS
+# no-scratch hc.up n=1 plan mt=2 u=2 nks=1 gm=256
+CSV,hc.up,8192,256,1,N,8,4,4000,5.9512e-02,3.2158e-03,6.1087e-03,0.999998607,PASS
+# no-scratch hc.up n=2 plan mt=2 u=2 nks=1 gm=256
+CSV,hc.up,8192,256,2,N,8,4,4000,6.0516e-02,3.2700e-03,6.2007e-03,0.999998627,PASS
+# no-scratch hc.up n=3 plan mt=2 u=2 nks=1 gm=256
+CSV,hc.up,8192,256,3,N,8,4,4000,6.0202e-02,3.2656e-03,5.8692e-03,0.999998664,PASS
+# no-scratch hc.up n=4 plan mt=2 u=2 nks=1 gm=256
+CSV,hc.up,8192,256,4,N,8,4,4000,5.3597e-02,2.8637e-03,6.1104e-03,0.999998596,PASS
+# no-scratch hc.up n=5 plan mt=2 u=2 nks=1 gm=256
+CSV,hc.up,8192,256,5,N,8,4,4000,5.6218e-02,2.8649e-03,5.9383e-03,0.999998669,PASS
+# no-scratch hc.up n=6 plan mt=2 u=2 nks=1 gm=256
+CSV,hc.up,8192,256,6,N,8,4,4000,4.8672e-02,2.1998e-03,5.9983e-03,0.999998658,PASS
+# no-scratch hc.up n=7 plan mt=2 u=2 nks=1 gm=256
+CSV,hc.up,8192,256,7,N,8,4,4000,5.9512e-02,3.0868e-03,6.1809e-03,0.999998599,PASS
+# no-scratch hc.up n=8 plan mt=2 u=2 nks=1 gm=256
+CSV,hc.up,8192,256,8,N,8,4,4000,4.7528e-02,1.9880e-03,5.9675e-03,0.999998652,PASS
+# no-scratch hc.up n=16 plan mt=2 u=2 nks=1 gm=256
+CSV,hc.up,8192,256,16,N,8,4,4000,6.1222e-02,3.2302e-03,5.8989e-03,0.999998553,PASS
+# no-scratch hc.up n=32 plan mt=4 u=2 nks=1 gm=128
+CSV,hc.up,8192,256,32,N,8,4,4000,5.4503e-02,2.7143e-03,5.7459e-03,0.999998708,PASS
+# no-scratch mixer.down n=1 plan mt=2 u=2 nks=1 gm=8
+CSV,mixer.down,256,8192,1,N,8,1,256,2.2614e-01,2.4585e-03,3.6864e-02,0.999998604,PASS
+# no-scratch mixer.down n=2 plan mt=2 u=2 nks=1 gm=8
+CSV,mixer.down,256,8192,2,N,8,1,512,2.2614e-01,2.1635e-03,3.2573e-02,0.999998799,PASS
+# no-scratch mixer.down n=3 plan mt=2 u=2 nks=1 gm=8
+CSV,mixer.down,256,8192,3,N,8,1,768,2.2614e-01,2.1635e-03,3.4071e-02,0.999998665,PASS
+# no-scratch mixer.down n=4 plan mt=2 u=2 nks=1 gm=8
+CSV,mixer.down,256,8192,4,N,8,1,1024,2.2843e-01,2.1855e-03,3.2736e-02,0.999998832,PASS
+# no-scratch mixer.down n=5 plan mt=2 u=2 nks=1 gm=8
+CSV,mixer.down,256,8192,5,N,8,1,1280,1.9298e-01,1.8463e-03,3.4694e-02,0.999998766,PASS
+# no-scratch mixer.down n=6 plan mt=1 u=4 nks=1 gm=16
+CSV,mixer.down,256,8192,6,N,8,1,1536,2.2843e-01,2.2085e-03,3.6114e-02,0.999998659,PASS
+# no-scratch mixer.down n=7 plan mt=1 u=4 nks=1 gm=16
+CSV,mixer.down,256,8192,7,N,8,1,1792,2.4459e-01,2.3648e-03,3.4833e-02,0.999998652,PASS
+# no-scratch mixer.down n=8 plan mt=1 u=4 nks=1 gm=16
+CSV,mixer.down,256,8192,8,N,8,1,2048,2.4924e-01,2.3845e-03,3.5213e-02,0.999998658,PASS
+# no-scratch mixer.down n=16 plan mt=1 u=4 nks=1 gm=16
+CSV,mixer.down,256,8192,16,N,8,1,4000,2.4924e-01,2.2710e-03,3.5518e-02,0.999998665,PASS
+# no-scratch mixer.down n=32 plan mt=2 u=2 nks=1 gm=8
+CSV,mixer.down,256,8192,32,N,8,1,4000,2.4796e-01,2.2593e-03,3.3608e-02,0.999998681,PASS
+# no-scratch mlp.gate n=1 plan mt=1 u=2 nks=1 gm=16
+CSV,mlp.gate,256,2048,1,N,8,1,256,1.1535e-01,2.4902e-03,2.1195e-02,0.999998121,PASS
+# no-scratch mlp.gate n=2 plan mt=1 u=2 nks=1 gm=16
+CSV,mlp.gate,256,2048,2,N,8,1,512,1.2259e-01,2.9607e-03,1.7831e-02,0.999998420,PASS
+# no-scratch mlp.gate n=3 plan mt=1 u=2 nks=1 gm=16
+CSV,mlp.gate,256,2048,3,N,8,1,768,1.1535e-01,2.4902e-03,1.6529e-02,0.999998470,PASS
+# no-scratch mlp.gate n=4 plan mt=1 u=2 nks=1 gm=16
+CSV,mlp.gate,256,2048,4,N,8,1,1024,1.2259e-01,2.5737e-03,1.8049e-02,0.999998449,PASS
+# no-scratch mlp.gate n=5 plan mt=1 u=2 nks=1 gm=16
+CSV,mlp.gate,256,2048,5,N,8,1,1280,1.2016e-01,2.5228e-03,1.7068e-02,0.999998580,PASS
+# no-scratch mlp.gate n=6 plan mt=1 u=4 nks=1 gm=16
+CSV,mlp.gate,256,2048,6,N,8,1,1536,1.2016e-01,2.5228e-03,1.7428e-02,0.999998446,PASS
+# no-scratch mlp.gate n=7 plan mt=1 u=4 nks=1 gm=16
+CSV,mlp.gate,256,2048,7,N,8,1,1792,1.2279e-01,2.6508e-03,1.7738e-02,0.999998472,PASS
+# no-scratch mlp.gate n=8 plan mt=1 u=4 nks=1 gm=16
+CSV,mlp.gate,256,2048,8,N,8,1,2048,1.1943e-01,2.1232e-03,1.7227e-02,0.999998479,PASS
+# no-scratch mlp.gate n=16 plan mt=1 u=4 nks=1 gm=16
+CSV,mlp.gate,256,2048,16,N,8,1,4000,1.2382e-01,2.2011e-03,1.7732e-02,0.999998543,PASS
+# no-scratch mlp.gate n=32 plan mt=1 u=2 nks=1 gm=16
+CSV,mlp.gate,256,2048,32,N,8,1,4000,1.2469e-01,2.4198e-03,1.6803e-02,0.999998507,PASS
+# no-scratch shared_expert_gate n=1 plan mt=1 u=2 nks=1 gm=1
+CSV,shared_expert_gate,1,2048,1,N,8,1,16,1.3241e-03,1.2006e-03,1.3241e-03,1.000000000,PASS
+# no-scratch shared_expert_gate n=2 plan mt=1 u=2 nks=1 gm=1
+CSV,shared_expert_gate,1,2048,2,N,8,1,16,2.7576e-02,1.9054e-03,1.4450e-02,0.999999972,PASS
+# no-scratch shared_expert_gate n=3 plan mt=1 u=2 nks=1 gm=1
+CSV,shared_expert_gate,1,2048,3,N,8,1,16,2.7576e-02,1.8450e-03,1.2545e-02,0.999999293,PASS
+# no-scratch shared_expert_gate n=4 plan mt=1 u=2 nks=1 gm=1
+CSV,shared_expert_gate,1,2048,4,N,8,1,16,2.7576e-02,1.8450e-03,1.2359e-02,0.999999181,PASS
+# no-scratch shared_expert_gate n=5 plan mt=1 u=2 nks=1 gm=1
+CSV,shared_expert_gate,1,2048,5,N,8,1,16,3.1825e-02,1.4244e-03,1.4797e-02,0.999999460,PASS
+# no-scratch shared_expert_gate n=6 plan mt=1 u=4 nks=1 gm=1
+CSV,shared_expert_gate,1,2048,6,N,8,1,16,3.1825e-02,1.4244e-03,1.5672e-02,0.999999428,PASS
+# no-scratch shared_expert_gate n=7 plan mt=1 u=4 nks=1 gm=1
+CSV,shared_expert_gate,1,2048,7,N,8,1,18,3.1825e-02,1.4244e-03,1.3941e-02,0.999999428,PASS
+# no-scratch shared_expert_gate n=8 plan mt=1 u=4 nks=1 gm=1
+CSV,shared_expert_gate,1,2048,8,N,8,1,16,3.1825e-02,1.4244e-03,1.2487e-02,0.999999427,PASS
+# no-scratch shared_expert_gate n=16 plan mt=1 u=4 nks=1 gm=1
+CSV,shared_expert_gate,1,2048,16,N,8,1,24,5.9131e-02,1.9362e-03,1.7415e-02,0.999998666,PASS
+# no-scratch shared_expert_gate n=32 plan mt=1 u=2 nks=1 gm=1
+CSV,shared_expert_gate,1,2048,32,N,8,1,40,5.9131e-02,1.8762e-03,1.3691e-02,0.999998921,PASS
+# no-scratch shared_expert.gate_up n=1 plan mt=1 u=2 nks=1 gm=32
+CSV,shared_expert.gate_up,512,2048,1,N,8,1,512,1.1246e-01,1.9995e-03,1.7222e-02,0.999998704,PASS
+# no-scratch shared_expert.gate_up n=2 plan mt=1 u=2 nks=1 gm=32
+CSV,shared_expert.gate_up,512,2048,2,N,8,1,1024,1.2023e-01,2.1375e-03,1.6946e-02,0.999998620,PASS
+# no-scratch shared_expert.gate_up n=3 plan mt=1 u=2 nks=1 gm=32
+CSV,shared_expert.gate_up,512,2048,3,N,8,1,1536,1.2477e-01,2.2183e-03,1.7927e-02,0.999998475,PASS
+# no-scratch shared_expert.gate_up n=4 plan mt=1 u=2 nks=1 gm=32
+CSV,shared_expert.gate_up,512,2048,4,N,8,1,2048,1.2115e-01,2.1541e-03,1.7688e-02,0.999998553,PASS
+# no-scratch shared_expert.gate_up n=5 plan mt=1 u=2 nks=1 gm=32
+CSV,shared_expert.gate_up,512,2048,5,N,8,1,2560,1.2127e-01,2.1561e-03,1.7324e-02,0.999998655,PASS
+# no-scratch shared_expert.gate_up n=6 plan mt=2 u=4 nks=1 gm=16
+CSV,shared_expert.gate_up,512,2048,6,N,8,1,3072,1.2477e-01,2.2218e-03,1.7266e-02,0.999998556,PASS
+# no-scratch shared_expert.gate_up n=7 plan mt=2 u=4 nks=1 gm=16
+CSV,shared_expert.gate_up,512,2048,7,N,8,1,3584,1.2127e-01,1.9853e-03,1.6794e-02,0.999998649,PASS
+# no-scratch shared_expert.gate_up n=8 plan mt=2 u=4 nks=1 gm=16
+CSV,shared_expert.gate_up,512,2048,8,N,8,1,4000,1.2023e-01,1.8605e-03,1.7178e-02,0.999998632,PASS
+# no-scratch shared_expert.gate_up n=16 plan mt=2 u=4 nks=1 gm=16
+CSV,shared_expert.gate_up,512,2048,16,N,8,1,4000,1.2194e-01,1.8870e-03,1.7128e-02,0.999998617,PASS
+# no-scratch shared_expert.gate_up n=32 plan mt=2 u=2 nks=1 gm=16
+CSV,shared_expert.gate_up,512,2048,32,N,8,1,4000,1.2477e-01,1.9309e-03,1.6672e-02,0.999998601,PASS
+# no-scratch shared_expert.down n=1 plan mt=1 u=2 nks=1 gm=128
+CSV,shared_expert.down,2048,256,1,N,8,1,2048,5.0425e-02,2.2764e-03,5.7617e-03,0.999998718,PASS
+# no-scratch shared_expert.down n=2 plan mt=1 u=2 nks=1 gm=128
+CSV,shared_expert.down,2048,256,2,N,8,1,4000,5.0425e-02,2.2764e-03,5.7703e-03,0.999998687,PASS
+# no-scratch shared_expert.down n=3 plan mt=1 u=2 nks=1 gm=128
+CSV,shared_expert.down,2048,256,3,N,8,1,4000,3.1099e-02,1.4039e-03,5.6789e-03,0.999998682,PASS
+# no-scratch shared_expert.down n=4 plan mt=1 u=2 nks=1 gm=128
+CSV,shared_expert.down,2048,256,4,N,8,1,4000,5.0425e-02,2.7295e-03,5.9608e-03,0.999998627,PASS
+# no-scratch shared_expert.down n=5 plan mt=1 u=2 nks=1 gm=128
+CSV,shared_expert.down,2048,256,5,N,8,1,4000,5.3518e-02,2.4160e-03,5.7922e-03,0.999998640,PASS
+# no-scratch shared_expert.down n=6 plan mt=1 u=2 nks=1 gm=128
+CSV,shared_expert.down,2048,256,6,N,8,1,4000,5.1984e-02,2.6933e-03,6.0495e-03,0.999998597,PASS
+# no-scratch shared_expert.down n=7 plan mt=1 u=2 nks=1 gm=128
+CSV,shared_expert.down,2048,256,7,N,8,1,4000,5.1111e-02,2.4089e-03,5.8720e-03,0.999998646,PASS
+# no-scratch shared_expert.down n=8 plan mt=1 u=2 nks=1 gm=128
+CSV,shared_expert.down,2048,256,8,N,8,1,4000,6.0818e-02,2.7456e-03,6.0525e-03,0.999998648,PASS
+# no-scratch shared_expert.down n=16 plan mt=1 u=2 nks=1 gm=128
+CSV,shared_expert.down,2048,256,16,N,8,1,4000,5.9867e-02,2.7269e-03,6.1475e-03,0.999998601,PASS
+# no-scratch shared_expert.down n=32 plan mt=1 u=2 nks=1 gm=128
+CSV,shared_expert.down,2048,256,32,N,8,1,4000,5.9420e-02,2.5736e-03,5.9636e-03,0.999998605,PASS
+# no-scratch gdn.in_proj_qkvz n=1 plan mt=4 u=4 nks=1 gm=96
+CSV,gdn.in_proj_qkvz,6144,2048,1,N,8,4,4000,1.2373e-01,2.3475e-03,1.7236e-02,0.999998506,PASS
+# no-scratch gdn.in_proj_qkvz n=2 plan mt=4 u=4 nks=1 gm=96
+CSV,gdn.in_proj_qkvz,6144,2048,2,N,8,4,4000,2.4210e-01,3.4714e-03,1.7162e-02,0.999998618,PASS
+# no-scratch gdn.in_proj_qkvz n=3 plan mt=4 u=4 nks=1 gm=96
+CSV,gdn.in_proj_qkvz,6144,2048,3,N,8,4,4000,1.2104e-01,2.2043e-03,1.7022e-02,0.999998623,PASS
+# no-scratch gdn.in_proj_qkvz n=4 plan mt=4 u=4 nks=1 gm=96
+CSV,gdn.in_proj_qkvz,6144,2048,4,N,8,4,4000,1.2498e-01,2.1020e-03,1.6626e-02,0.999998598,PASS
+# no-scratch gdn.in_proj_qkvz n=5 plan mt=4 u=4 nks=1 gm=96
+CSV,gdn.in_proj_qkvz,6144,2048,5,N,8,4,4000,1.2377e-01,2.3454e-03,1.6645e-02,0.999998619,PASS
+# no-scratch gdn.in_proj_qkvz n=6 plan mt=2 u=8 nks=1 gm=192
+CSV,gdn.in_proj_qkvz,6144,2048,6,N,8,4,4000,1.2485e-01,2.0118e-03,1.6802e-02,0.999998686,PASS
+# no-scratch gdn.in_proj_qkvz n=7 plan mt=2 u=8 nks=1 gm=192
+CSV,gdn.in_proj_qkvz,6144,2048,7,N,8,4,4000,1.2477e-01,2.4233e-03,1.6799e-02,0.999998708,PASS
+# no-scratch gdn.in_proj_qkvz n=8 plan mt=2 u=8 nks=1 gm=192
+CSV,gdn.in_proj_qkvz,6144,2048,8,N,8,4,4000,1.2462e-01,2.0960e-03,1.7117e-02,0.999998575,PASS
+# no-scratch gdn.in_proj_qkvz n=16 plan mt=2 u=8 nks=1 gm=192
+CSV,gdn.in_proj_qkvz,6144,2048,16,N,8,4,4000,1.2433e-01,2.0577e-03,1.6785e-02,0.999998664,PASS
+# no-scratch gdn.in_proj_qkvz n=32 plan mt=4 u=4 nks=1 gm=96
+CSV,gdn.in_proj_qkvz,6144,2048,32,N,8,4,4000,1.2438e-01,2.2325e-03,1.6818e-02,0.999998647,PASS
+# no-scratch gdn.in_proj_ba n=1 plan mt=1 u=2 nks=1 gm=2
+CSV,gdn.in_proj_ba,32,2048,1,N,8,1,41,1.1733e-01,2.5442e-03,2.6473e-02,0.999998260,PASS
+# no-scratch gdn.in_proj_ba n=2 plan mt=1 u=2 nks=1 gm=2
+CSV,gdn.in_proj_ba,32,2048,2,N,8,1,82,1.1733e-01,2.5442e-03,2.2987e-02,0.999998563,PASS
+# no-scratch gdn.in_proj_ba n=3 plan mt=1 u=2 nks=1 gm=2
+CSV,gdn.in_proj_ba,32,2048,3,N,8,1,123,1.1733e-01,2.5442e-03,2.0686e-02,0.999998556,PASS
+# no-scratch gdn.in_proj_ba n=4 plan mt=1 u=2 nks=1 gm=2
+CSV,gdn.in_proj_ba,32,2048,4,N,8,1,164,1.1733e-01,2.5442e-03,2.1816e-02,0.999998172,PASS
+# no-scratch gdn.in_proj_ba n=5 plan mt=1 u=2 nks=1 gm=2
+CSV,gdn.in_proj_ba,32,2048,5,N,8,1,173,1.1733e-01,2.5442e-03,2.1629e-02,0.999998183,PASS
+# no-scratch gdn.in_proj_ba n=6 plan mt=1 u=2 nks=1 gm=2
+CSV,gdn.in_proj_ba,32,2048,6,N,8,1,192,1.2073e-01,2.4205e-03,2.2201e-02,0.999998111,PASS
+# no-scratch gdn.in_proj_ba n=7 plan mt=1 u=2 nks=1 gm=2
+CSV,gdn.in_proj_ba,32,2048,7,N,8,1,224,1.1733e-01,2.5442e-03,2.0112e-02,0.999998232,PASS
+# no-scratch gdn.in_proj_ba n=8 plan mt=1 u=2 nks=1 gm=2
+CSV,gdn.in_proj_ba,32,2048,8,N,8,1,256,1.1733e-01,2.5442e-03,1.9564e-02,0.999998289,PASS
+# no-scratch gdn.in_proj_ba n=16 plan mt=1 u=2 nks=1 gm=2
+CSV,gdn.in_proj_ba,32,2048,16,N,8,1,512,1.2073e-01,2.4205e-03,2.0991e-02,0.999998195,PASS
+# no-scratch gdn.in_proj_ba n=32 plan mt=1 u=2 nks=1 gm=2
+CSV,gdn.in_proj_ba,32,2048,32,N,8,1,1024,1.1733e-01,2.5442e-03,1.8546e-02,0.999998445,PASS
+# no-scratch out_proj n=1 plan mt=2 u=2 nks=1 gm=64
+CSV,out_proj,2048,2048,1,N,8,1,2048,1.2063e-01,2.3675e-03,1.6850e-02,0.999998594,PASS
+# no-scratch out_proj n=2 plan mt=4 u=2 nks=1 gm=32
+CSV,out_proj,2048,2048,2,N,8,1,4000,1.2248e-01,2.1377e-03,1.6737e-02,0.999998584,PASS
+# no-scratch out_proj n=3 plan mt=4 u=2 nks=1 gm=32
+CSV,out_proj,2048,2048,3,N,8,1,4000,1.2078e-01,2.2284e-03,1.6818e-02,0.999998587,PASS
+# no-scratch out_proj n=4 plan mt=4 u=2 nks=1 gm=32
+CSV,out_proj,2048,2048,4,N,8,1,4000,1.2078e-01,1.9725e-03,1.6878e-02,0.999998650,PASS
+# no-scratch out_proj n=5 plan mt=4 u=2 nks=1 gm=32
+CSV,out_proj,2048,2048,5,N,8,1,4000,1.2345e-01,2.1132e-03,1.7069e-02,0.999998644,PASS
+# no-scratch out_proj n=6 plan mt=2 u=4 nks=1 gm=64
+CSV,out_proj,2048,2048,6,N,8,1,4000,1.2078e-01,2.2053e-03,1.6964e-02,0.999998648,PASS
+# no-scratch out_proj n=7 plan mt=2 u=4 nks=1 gm=64
+CSV,out_proj,2048,2048,7,N,8,1,4000,1.2248e-01,2.2364e-03,1.6741e-02,0.999998615,PASS
+# no-scratch out_proj n=8 plan mt=2 u=4 nks=1 gm=64
+CSV,out_proj,2048,2048,8,N,8,1,4000,1.2426e-01,2.0294e-03,1.6914e-02,0.999998620,PASS
+# no-scratch out_proj n=16 plan mt=2 u=4 nks=1 gm=64
+CSV,out_proj,2048,2048,16,N,8,1,4000,1.2478e-01,2.2784e-03,1.6459e-02,0.999998625,PASS
+# no-scratch out_proj n=32 plan mt=4 u=2 nks=1 gm=32
+CSV,out_proj,2048,2048,32,N,8,1,4000,1.2494e-01,2.2007e-03,1.6768e-02,0.999998708,PASS
+# no-scratch qsa.qkv_proj n=1 plan mt=4 u=2 nks=1 gm=72
+CSV,qsa.qkv_proj,4608,2048,1,N,8,2,4000,1.2488e-01,2.0385e-03,1.7829e-02,0.999998606,PASS
+# no-scratch qsa.qkv_proj n=2 plan mt=4 u=2 nks=1 gm=72
+CSV,qsa.qkv_proj,4608,2048,2,N,8,2,4000,1.2488e-01,2.1069e-03,1.6983e-02,0.999998634,PASS
+# no-scratch qsa.qkv_proj n=3 plan mt=4 u=4 nks=1 gm=72
+CSV,qsa.qkv_proj,4608,2048,3,N,8,2,4000,1.2458e-01,2.0336e-03,1.7006e-02,0.999998588,PASS
+# no-scratch qsa.qkv_proj n=4 plan mt=4 u=4 nks=1 gm=72
+CSV,qsa.qkv_proj,4608,2048,4,N,8,2,4000,1.2414e-01,2.0945e-03,1.7178e-02,0.999998625,PASS
+# no-scratch qsa.qkv_proj n=5 plan mt=4 u=4 nks=1 gm=72
+CSV,qsa.qkv_proj,4608,2048,5,N,8,2,4000,1.2157e-01,1.9760e-03,1.6741e-02,0.999998690,PASS
+# no-scratch qsa.qkv_proj n=6 plan mt=2 u=8 nks=1 gm=144
+CSV,qsa.qkv_proj,4608,2048,6,N,8,2,4000,1.2488e-01,2.0385e-03,1.6786e-02,0.999998675,PASS
+# no-scratch qsa.qkv_proj n=7 plan mt=2 u=8 nks=1 gm=144
+CSV,qsa.qkv_proj,4608,2048,7,N,8,2,4000,1.2254e-01,2.3833e-03,1.7100e-02,0.999998640,PASS
+# no-scratch qsa.qkv_proj n=8 plan mt=2 u=8 nks=1 gm=144
+CSV,qsa.qkv_proj,4608,2048,8,N,8,2,4000,1.2412e-01,2.0378e-03,1.6837e-02,0.999998625,PASS
+# no-scratch qsa.qkv_proj n=16 plan mt=2 u=8 nks=1 gm=144
+CSV,qsa.qkv_proj,4608,2048,16,N,8,2,4000,1.2442e-01,2.3704e-03,1.7004e-02,0.999998623,PASS
+# no-scratch qsa.qkv_proj n=32 plan mt=4 u=4 nks=1 gm=72
+CSV,qsa.qkv_proj,4608,2048,32,N,8,2,4000,1.2413e-01,2.1395e-03,1.7022e-02,0.999998633,PASS
+# no-scratch qsa.index_qk_proj n=1 plan mt=1 u=2 nks=1 gm=40
+CSV,qsa.index_qk_proj,640,2048,1,N,8,1,640,1.2012e-01,2.8457e-03,1.7937e-02,0.999998571,PASS
+# no-scratch qsa.index_qk_proj n=2 plan mt=1 u=2 nks=1 gm=40
+CSV,qsa.index_qk_proj,640,2048,2,N,8,1,1280,1.2122e-01,2.3753e-03,1.6106e-02,0.999998784,PASS
+# no-scratch qsa.index_qk_proj n=3 plan mt=1 u=2 nks=1 gm=40
+CSV,qsa.index_qk_proj,640,2048,3,N,8,1,1920,1.2122e-01,2.2762e-03,1.7061e-02,0.999998656,PASS
+# no-scratch qsa.index_qk_proj n=4 plan mt=1 u=2 nks=1 gm=40
+CSV,qsa.index_qk_proj,640,2048,4,N,8,1,2560,1.2122e-01,2.2762e-03,1.6852e-02,0.999998652,PASS
+# no-scratch qsa.index_qk_proj n=5 plan mt=1 u=2 nks=1 gm=40
+CSV,qsa.index_qk_proj,640,2048,5,N,8,1,3200,1.2320e-01,2.4141e-03,1.6721e-02,0.999998620,PASS
+# no-scratch qsa.index_qk_proj n=6 plan mt=1 u=8 nks=1 gm=40
+CSV,qsa.index_qk_proj,640,2048,6,N,8,1,3840,1.2122e-01,2.3633e-03,1.7605e-02,0.999998568,PASS
+# no-scratch qsa.index_qk_proj n=7 plan mt=1 u=8 nks=1 gm=40
+CSV,qsa.index_qk_proj,640,2048,7,N,8,1,4000,1.2012e-01,2.0399e-03,1.7733e-02,0.999998574,PASS
+# no-scratch qsa.index_qk_proj n=8 plan mt=1 u=8 nks=1 gm=40
+CSV,qsa.index_qk_proj,640,2048,8,N,8,1,4000,1.2067e-01,2.0493e-03,1.7912e-02,0.999998589,PASS
+# no-scratch qsa.index_qk_proj n=16 plan mt=1 u=8 nks=1 gm=40
+CSV,qsa.index_qk_proj,640,2048,16,N,8,1,4000,1.2376e-01,1.9594e-03,1.7047e-02,0.999998598,PASS
+# no-scratch qsa.index_qk_proj n=32 plan mt=2 u=2 nks=1 gm=20
+CSV,qsa.index_qk_proj,640,2048,32,N,8,1,4000,1.2186e-01,2.3817e-03,1.7056e-02,0.999998612,PASS
+# no-scratch ple.kv_proj n=1 plan mt=4 u=4 nks=1 gm=160
+CSV,ple.kv_proj,10240,2048,1,N,8,4,4000,1.2352e-01,2.1923e-03,1.6925e-02,0.999998639,PASS
+# no-scratch ple.kv_proj n=2 plan mt=4 u=4 nks=1 gm=160
+CSV,ple.kv_proj,10240,2048,2,N,8,4,4000,1.2275e-01,2.0444e-03,1.6778e-02,0.999998655,PASS
+# no-scratch ple.kv_proj n=3 plan mt=4 u=4 nks=1 gm=160
+CSV,ple.kv_proj,10240,2048,3,N,8,4,4000,1.2448e-01,2.1537e-03,1.7261e-02,0.999998611,PASS
+# no-scratch ple.kv_proj n=4 plan mt=4 u=4 nks=1 gm=160
+CSV,ple.kv_proj,10240,2048,4,N,8,4,4000,1.2212e-01,1.9198e-03,1.7106e-02,0.999998567,PASS
+# no-scratch ple.kv_proj n=5 plan mt=4 u=4 nks=1 gm=160
+CSV,ple.kv_proj,10240,2048,5,N,8,4,4000,1.2470e-01,2.3897e-03,1.7153e-02,0.999998650,PASS
+# no-scratch ple.kv_proj n=6 plan mt=2 u=8 nks=1 gm=320
+CSV,ple.kv_proj,10240,2048,6,N,8,4,4000,1.2068e-01,1.8973e-03,1.6445e-02,0.999998731,PASS
+# no-scratch ple.kv_proj n=7 plan mt=2 u=8 nks=1 gm=320
+CSV,ple.kv_proj,10240,2048,7,N,8,4,4000,1.2448e-01,2.0705e-03,1.7058e-02,0.999998663,PASS
+# no-scratch ple.kv_proj n=8 plan mt=2 u=8 nks=1 gm=320
+CSV,ple.kv_proj,10240,2048,8,N,8,4,4000,1.2398e-01,2.3094e-03,1.7462e-02,0.999998585,PASS
+# no-scratch ple.kv_proj n=16 plan mt=2 u=8 nks=1 gm=320
+CSV,ple.kv_proj,10240,2048,16,N,8,4,4000,1.2415e-01,2.3615e-03,1.7380e-02,0.999998565,PASS
+# no-scratch ple.kv_proj n=32 plan mt=4 u=4 nks=1 gm=160
+CSV,ple.kv_proj,10240,2048,32,N,8,4,4000,1.2454e-01,2.2113e-03,1.6934e-02,0.999998678,PASS
+# no-scratch lm_head n=1 plan mt=4 u=4 nks=1 gm=1940
+CSV,lm_head,124160,2048,1,N,8,4,4000,1.2458e-01,2.4410e-03,1.6830e-02,0.999998651,PASS
+# no-scratch lm_head n=2 plan mt=4 u=4 nks=1 gm=1940
+CSV,lm_head,124160,2048,2,N,8,4,4000,1.2492e-01,2.3089e-03,1.7365e-02,0.999998680,PASS
+# no-scratch lm_head n=3 plan mt=4 u=4 nks=1 gm=1940
+CSV,lm_head,124160,2048,3,N,8,4,4000,1.2495e-01,1.9972e-03,1.7384e-02,0.999998555,PASS
+# no-scratch lm_head n=4 plan mt=4 u=4 nks=1 gm=1940
+CSV,lm_head,124160,2048,4,N,8,4,4000,1.2499e-01,2.2600e-03,1.6991e-02,0.999998733,PASS
+# no-scratch lm_head n=5 plan mt=4 u=4 nks=1 gm=1940
+CSV,lm_head,124160,2048,5,N,8,4,4000,1.2290e-01,2.4082e-03,1.6992e-02,0.999998643,PASS
+# no-scratch lm_head n=6 plan mt=2 u=8 nks=1 gm=3880
+CSV,lm_head,124160,2048,6,N,8,4,4000,1.2392e-01,2.1608e-03,1.6975e-02,0.999998633,PASS
+# no-scratch lm_head n=7 plan mt=2 u=8 nks=1 gm=3880
+CSV,lm_head,124160,2048,7,N,8,4,4000,1.2451e-01,2.0548e-03,1.6972e-02,0.999998725,PASS
+# no-scratch lm_head n=8 plan mt=2 u=8 nks=1 gm=3880
+CSV,lm_head,124160,2048,8,N,8,4,4000,1.2393e-01,2.0100e-03,1.7589e-02,0.999998622,PASS
+# no-scratch lm_head n=16 plan mt=2 u=8 nks=1 gm=3880
+CSV,lm_head,124160,2048,16,N,8,4,4000,1.2419e-01,1.9708e-03,1.7360e-02,0.999998597,PASS
+# no-scratch lm_head n=32 plan mt=4 u=4 nks=1 gm=1940
+CSV,lm_head,124160,2048,32,N,8,4,4000,1.2476e-01,2.0707e-03,1.6593e-02,0.999998696,PASS
+# selftest: 0 FAIL

@@ -6,9 +6,13 @@ arithmetic. Three assertions, each of which can fail:
 
   1. every shape matches fp64 (cosine, max deviation) in BOTH arms: path N is a
      summation-order change, not a different answer;
-  2. a routed shape's output CHANGES between the arms (so path N really ran),
-     while an excluded shape's and an out-of-band n's output is bit-identical
-     (so the table and the band really hold);
+  2. an excluded shape's and an out-of-band n's output is bit-identical between
+     the arms (so the table and the band really hold). The POSITIVE direction is
+     only counted, not required: two different summation orders, both fp32
+     accurate to ~1e-7, round to the same bf16 most of the time — measured, 9 of
+     the 11 routed shapes change and 2 do not. The real proof that path N ran is
+     the rocprofv3 kernel name, which the session takes separately; a green byte
+     comparison here would be a claim this test cannot support either way.
   3. `dense_gemm_bf16_gfx90a_stats()` — the kernel's own report — names the plan
      after a routed call.
 """
@@ -48,6 +52,7 @@ def metrics(y: torch.Tensor, r: torch.Tensor) -> tuple[float, float]:
 
 
 failures = []
+changed: list[tuple[int, int, int]] = []
 print(
     f"{'shape':>16} {'n':>2} | {'f0 cos':>11} {'f0 rel':>9} | "
     f"{'f1 cos':>11} {'f1 rel':>9} | {'same':>5} {'routed':>6}"
@@ -74,10 +79,15 @@ for m, k in ROUTED + EXCLUDED:
             failures.append(f"flag0 off-reference at {(m, k)} n={n}")
         if cos1 < COS_GATE or rel1 > REL_GATE:
             failures.append(f"flag1 off-reference at {(m, k)} n={n}")
-        if routed and same:
-            failures.append(f"path N did not run at {(m, k)} n={n} (outputs identical)")
+        if routed and not same:
+            changed.append((m, k, n))
         if not routed and not same:
             failures.append(f"{(m, k)} n={n} was routed, and should not have been")
+
+print(
+    f"routed shapes whose output changed between the arms: {len(changed)}"
+    f" of {sum(1 for m, k in ROUTED for n in (6, 7, 8))}"
+)
 
 # The kernel's own report, after a routed call at flag = 1.
 arm(1)
@@ -91,7 +101,6 @@ if stats == [0, 0, 0, 0]:
     failures.append("dense_gemm_bf16_gfx90a_stats() reports no launch")
 
 arm(0)
-ops.dense_gemm_bf16_gfx90a_prewarm  # keep the import surface exercised
 print("VERDICT:", "PASS" if not failures else "FAIL")
 for f in failures:
     print("  FAILURE:", f)

@@ -8,6 +8,7 @@ import glob
 import json
 import os
 import re
+import sys
 
 FIELDS = [
     ("output_token_throughput", "out_tok/s"),
@@ -22,12 +23,15 @@ FIELDS = [
     ("prefill_throughput_per_user", "prefill_tok/s/user"),
 ]
 
-NAME = re.compile(r"-(?P<form>f\d+-[a-z0-9]+)-p(?P<pas>\d+)-flag(?P<flag>[01])$")
+NAME = re.compile(r"-flag(?P<flag>[01])-(?P<form>f\d+-[a-z0-9]+)-p(?P<pas>\d+)$")
+
+
+ROOT = sys.argv[1] if len(sys.argv) > 1 else "/results"
 
 
 def collect():
     runs = []
-    for d in sorted(glob.glob("/results/*-flag[01]")):
+    for d in sorted(glob.glob(os.path.join(ROOT, "*-flag[01]-*"))):
         js = glob.glob(os.path.join(d, "profile_export_aiperf.json"))
         m = NAME.search(os.path.basename(d))
         if not js or not m:
