@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 #
-# The wave-12 W4A8 image: branch w4a8-vendor-v1 (gfx90a + the wave-12 vendored
-# kernel + the V5 packed-weight layout the kernel reads by default).
+# The W4A8 image: branch gfx90a + the wave-15 vendored kernel (BM=1 GEMV on
+# top of wave-12's V5 packed-weight layout).
 #
 # HARNESS ADAPTATION of tools/rebase-prep/evidence/gpu-validation/Dockerfile.merged:
 #   - same base by digest, same one-arch build, same uninstall+install swap;
@@ -9,10 +9,11 @@
 #     E2E must exercise the same tree);
 #   - the MoE tile-table stage is DROPPED: that table is the Triton W4A16 int4
 #     tuning for dsv41, and this image's MoE path is the vendored HIP kernel;
-#   - NEW gates pin the wave-12 artifact itself: the vendored kernel's sha256,
-#     its V5 address path, its --wlayout/--wpad kernel arguments, and the
-#     loader's layout switch. A wheel built from a tree whose kernel is not the
-#     one the E2E claims to measure fails HERE, before the compile.
+#   - NEW gates pin the artifact itself: the vendored kernel's sha256, its V5
+#     address path, its --wlayout/--wpad kernel arguments, the loader's layout
+#     switch, and (gate 1b) the M=1 GEMV both vendored and launched. A wheel
+#     built from a tree whose kernel is not the one the E2E claims to measure
+#     fails HERE, before the compile.
 #
 ARG NIGHTLY=docker.io/vllm/vllm-openai-rocm@sha256:94e39a6e8237e21877efb70c8a33485557c051eac892cdee425483a7f5c0257f
 
@@ -43,14 +44,26 @@ RUN curl -fsSL --retry 3 \
 
 COPY vllm/ /src/vllm/
 
-# Gate 1 -- the wave-12 kernel artifact, byte for byte.
+# Gate 1 -- the kernel artifact (m1-target-v1 @ 6ba26ce16, wave 15), byte for
+# byte.
 RUN test -f /src/vllm/csrc/rocm/moe_w4a8_gfx90a_kernel.hip \
- && echo "2168d5db34241de1fed7bc5f5eff1a1855eefa0354956e997940f5b3f3478892  /src/vllm/csrc/rocm/moe_w4a8_gfx90a_kernel.hip" \
+ && echo "8ae2e285723de8cbad3b6a7298effe6a89e9334711f36f1401aa87fbd907215a  /src/vllm/csrc/rocm/moe_w4a8_gfx90a_kernel.hip" \
       | sha256sum -c - \
  && grep -q 'w_off_padded' /src/vllm/csrc/rocm/moe_w4a8_gfx90a_kernel.hip \
  && grep -q '#define W_V5_PAD 512' /src/vllm/csrc/rocm/moe_w4a8_gfx90a_kernel.hip \
  && grep -q 'wlayout_i, wpad_i' /src/vllm/csrc/rocm/moe_w4a8_gfx90a.cu \
- && echo "wave-12 kernel gates OK (sha256 + V5 address path + wlayout/wpad args)"
+ && echo "kernel gates OK (sha256 + V5 address path + wlayout/wpad args)"
+
+# Gate 1b -- the M=1 GEMV is vendored AND dispatched. A tree that carries the
+# two kernels without wiring them (or wires kernels the artifact does not
+# define) builds and serves, and silently never runs the BM=1 path: fail here.
+RUN grep -q 'moe_gemv_up_kernel' /src/vllm/csrc/rocm/moe_w4a8_gfx90a_kernel.hip \
+ && grep -q 'moe_gemv_down_kernel' /src/vllm/csrc/rocm/moe_w4a8_gfx90a_kernel.hip \
+ && grep -q '#define MOE_GEMV_M1 1' /src/vllm/csrc/rocm/moe_w4a8_gfx90a_kernel.hip \
+ && grep -q 'moe_sdot4' /src/vllm/csrc/rocm/moe_w4a8_gfx90a_kernel.hip \
+ && grep -q 'moe_gemv_up_kernel<kGemvGmax>' /src/vllm/csrc/rocm/moe_w4a8_gfx90a.cu \
+ && grep -q 'hipLaunchKernelGGL(moe_gemv_down_kernel' /src/vllm/csrc/rocm/moe_w4a8_gfx90a.cu \
+ && echo "M=1 GEMV gates OK (kernels vendored + launched)"
 
 # Gate 2 -- the loader can produce the layout the kernel reads.
 RUN grep -q '_W4A8_LAYOUT_IDS = {"v1": 0, "v2": 1, "v5": 4}' \

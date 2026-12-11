@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# build-wave12.sh -- build the wave-12 W4A8 vLLM image on the WORKSTATION
-# (podman), optionally push it to Harbor, and prove the registry digest.
+# build-wave12.sh -- build the W4A8 vLLM image on the WORKSTATION (podman),
+# optionally push it to Harbor, and prove the registry digest.
 #
 # HARNESS ADAPTATION of tools/rebase-prep/evidence/gpu-validation/build-merged.sh
 # (2026-12-09): same context-by-git-archive, same one-arch wheel build, same
 # uninstall+install swap, same tag-allocation and digest proof. Differences:
-#   * the tree is branch w4a8-vendor-v1 and the artifact is the wave-12 vendored
-#     kernel + V5 layout (the Dockerfile gates the kernel's sha256);
+#   * the artifact is the vendored W4A8 kernel (now wave 15: V5 layout + the
+#     M=1 dedicated GEMV) and the Dockerfile gates the kernel's sha256 and the
+#     GEMV's dispatch;
 #   * no MoE table stage (this model's MoE path is the HIP kernel);
 #   * SHA10 is the tree's HEAD (the tree must be clean and on the branch), and
 #     the provenance file records it next to the tag.
@@ -18,7 +19,7 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 WT="${WT:-$(git -C "$HERE" rev-parse --show-toplevel)}"
-BRANCH="${BRANCH:-w4a8-vendor-v1}"
+BRANCH="${BRANCH:-w4a8-bm1-integration-v1}"
 NN="${NN:-120}"
 PUSH="${PUSH:-0}"
 PODMAN="${PODMAN:-podman}"
@@ -56,8 +57,8 @@ test ! -e "$CTX/vllm/.git" || die "the context carries a .git"
 
 VLLM_VERSION="$BASE_VERSION+$SHA10"
 TAG_MAIN="v$BASE_VERSION-$SHA10-justai$NN"
-TAG_DESC="w4a8-wave12-e2e-$SHA10"
-LOCAL="vllm-gfx90a:wave12-$SHA10"
+TAG_DESC="w4a8-bm1-e2e-$SHA10"
+LOCAL="vllm-gfx90a:bm1-$SHA10"
 
 if [ "$PUSH" = "1" ]; then
   test -r "$REGISTRY_PASSWORD_FILE" || die "no readable registry password file"
@@ -76,7 +77,7 @@ fi
   echo "image:        $REPO:$TAG_MAIN   (= $TAG_DESC, local $LOCAL)"
   echo "vllm branch:  $BRANCH"
   echo "vllm commit:  $HEAD_COMMIT"
-  echo "kernel:       csrc/rocm/moe_w4a8_gfx90a_kernel.hip sha256 2168d5db... (wave 12, 9276edf8d9)"
+  echo "kernel:       csrc/rocm/moe_w4a8_gfx90a_kernel.hip sha256 8ae2e285... (wave 15, 6ba26ce16)"
   echo "layouts:      VLLM_W4A8_WEIGHT_LAYOUT=v5 default (id 4, pad 512)"
   echo "base image:   $NIGHTLY"
   echo "VLLM_VERSION $VLLM_VERSION   MAX_JOBS $MAX_JOBS   PYTORCH_ROCM_ARCH=gfx90a"

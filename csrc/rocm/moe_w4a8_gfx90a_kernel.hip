@@ -1004,10 +1004,33 @@ __global__ void moe_prep_kernel(const float* __restrict__ x,
                                 int32_t* __restrict__ block_row0,
                                 int32_t* __restrict__ block_nrows,
                                 int* __restrict__ num_blocks_out, int E,
-                                int total, int BM) {
+                                int total, int BM,
+                                float* __restrict__ zout, int zn,
+                                float* __restrict__ zint, int zn2) {
   extern __shared__ int sm[];
   const int tid = threadIdx.x;
   const int NT = blockDim.x;
+
+  // WAVE 13 (M=1): the fused gemm2 accumulates into `out` with atomics, so
+  // `out` has to be zeroed first — and at M=1 that separate 8 KiB memset node
+  // measured 4.2 us of a 52.5 us layer (rocprofv3 kernel-trace, graph replay:
+  // the memset is pure node overhead at that size). It rides along here
+  // instead, spread over the launch's own blocks: the align block and the M
+  // quantizer blocks all have spare store bandwidth, and prep is already the
+  // first kernel of the layer, i.e. strictly before the atomics.
+  if (zout != nullptr) {
+    const int stride = gridDim.x * NT;
+    for (int i = blockIdx.x * NT + tid; i < zn; i += stride)
+      zout[i] = 0.0f;
+  }
+  // Same contract for the split-K gemm1's fp32 partial buffer (EPI 4
+  // accumulates into it): it is [slots, N1] fp32 and must be zero before the
+  // first atomic. 16 KiB at M=1, i.e. one store per 8 threads here.
+  if (zint != nullptr) {
+    const int stride = gridDim.x * NT;
+    for (int i = blockIdx.x * NT + tid; i < zn2; i += stride)
+      zint[i] = 0.0f;
+  }
 
   if (blockIdx.x == 0) {
     // ---- align, verbatim from moe_align_fused_kernel (see its comment) ----
@@ -1027,6 +1050,16 @@ __global__ void moe_prep_kernel(const float* __restrict__ x,
       blk[e] = (cnt[e] + BM - 1) / BM;
     }
     __syncthreads();
+    // WAVE 13 (M=1): the SAME two-level warp scan the standalone align kernel
+    // has carried since wave 11, ported here — this copy was still the wave-6
+    // Hillis-Steele, i.e. 2*log2(E) = 16 barriers on ONE workgroup, and at M=1
+    // that single workgroup IS the whole kernel's critical path (the trace
+    // measured the fused prep at 8.6 us of a 52.5 us layer). Three barriers,
+    // then the block table is filled expert-parallel instead of by a per-block
+    // binary search over the prefix.
+    int* wsr = sm + 4 * E;      // [32] per-warp row totals
+    int* wsb = wsr + 32;        // [32] per-warp block totals
+#if MOE_PREP_OLD_SCAN
     for (int s = 1; s < E; s <<= 1) {
       int vr = 0, vb = 0;
       if (tid < E && tid >= s) {
@@ -1067,6 +1100,74 @@ __global__ void moe_prep_kernel(const float* __restrict__ x,
       block_nrows[b] = rem < BM ? rem : BM;
     }
     __syncthreads();
+#else
+    {
+      const int lane = tid & 31, w = tid >> 5;
+      const int nw = (E + 31) >> 5;
+      int rv = (tid < E) ? rows[tid] : 0;
+      int bv = (tid < E) ? blk[tid] : 0;
+#pragma unroll
+      for (int off = 1; off < 32; off <<= 1) {
+        const int rr = __shfl_up(rv, off), bb = __shfl_up(bv, off);
+        if (lane >= off) {
+          rv += rr;
+          bv += bb;
+        }
+      }
+      if (lane == 31 && w < nw) {
+        wsr[w] = rv;
+        wsb[w] = bv;
+      }
+      __syncthreads();
+      if (tid < 32) {
+        int sr = (tid < nw) ? wsr[tid] : 0;
+        int sb = (tid < nw) ? wsb[tid] : 0;
+#pragma unroll
+        for (int off = 1; off < 32; off <<= 1) {
+          const int rr = __shfl_up(sr, off), bb = __shfl_up(sb, off);
+          if (lane >= off) {
+            sr += rr;
+            sb += bb;
+          }
+        }
+        wsr[tid] = sr;
+        wsb[tid] = sb;
+      }
+      __syncthreads();
+      if (tid < E) {
+        const int br = (w > 0) ? wsr[w - 1] : 0;
+        const int bb2 = (w > 0) ? wsb[w - 1] : 0;
+        rows[tid] = rv + br;
+        blk[tid] = bv + bb2;
+      }
+      __syncthreads();
+      // Inclusive -> exclusive, then the table: expert e owns blocks
+      // [blk[e], blk[e]+nb). No search, no second scan.
+      for (int e = tid; e < E; e += NT) {
+        const int nb = (cnt[e] + BM - 1) / BM;
+        rows[e] -= cnt[e];
+        blk[e] -= nb;
+        offsets[e] = rows[e];
+        cur[e] = rows[e];
+      }
+      __syncthreads();
+      if (tid == 0)
+        *num_blocks_out =
+            (E > 0) ? blk[E - 1] + (cnt[E - 1] + BM - 1) / BM : 0;
+      for (int e = tid; e < E; e += NT) {
+        const int nb = (cnt[e] + BM - 1) / BM;
+        const int base = blk[e];
+        for (int k = 0; k < nb; k++) {
+          const int b = base + k;
+          const int rem = cnt[e] - k * BM;
+          block_expert[b] = e;
+          block_row0[b] = rows[e] + k * BM;
+          block_nrows[b] = rem < BM ? rem : BM;
+        }
+      }
+      __syncthreads();
+    }
+#endif
     for (int i = tid; i < total; i += NT) {
       int e = topk_ids[i];
       int pos = atomicAdd(&cur[e], 1);
@@ -1101,6 +1202,7 @@ __global__ void moe_prep_kernel(const float* __restrict__ x,
     for (int k = tid; k < K; k += NT)
       m = fmaxf(m, fabsf(row[k]));
   }
+#if MOE_ACTRED_OLD
   float* red = reinterpret_cast<float*>(sm); // [NT] scratch
   red[tid] = m;
   __syncthreads();
@@ -1117,6 +1219,29 @@ __global__ void moe_prep_kernel(const float* __restrict__ x,
   }
   __syncthreads();
   m = fmaxf(fmaxf(p4[0], p4[1]), fmaxf(p4[2], p4[3]));
+#else
+  // WAVE 13 (M=1): warp-shuffle maximum, then one cross-warp pass. The wave-6
+  // form handed the reduction to FOUR threads that each walked NT/4 = 64
+  // strided LDS words in a dependent `fmaxf` chain (#LDS latency x 64, i.e.
+  // ~2000 cycles of a 10 us prep kernel at M=1, where this launch is one of
+  // two blocks in the whole grid). Five shuffles inside each warp plus a
+  // 32-word LDS pass that every thread folds in parallel is the same maximum
+  // in the same fmaxf order per lane... and it is the same value either way:
+  // a maximum is associative and exact.
+  float* p4 = reinterpret_cast<float*>(sm); // [nwarp] per-warp maxima
+  float mw = m;
+#pragma unroll
+  for (int st = 16; st > 0; st >>= 1)
+    mw = fmaxf(mw, __shfl_xor(mw, st));
+  const int nwarp = NT >> 5;
+  if ((tid & 31) == 0 && (tid >> 5) < 32)
+    p4[tid >> 5] = mw;
+  __syncthreads();
+  float m2 = 0.0f;
+  for (int i = 0; i < nwarp; i++)
+    m2 = fmaxf(m2, p4[i]);
+  m = m2;
+#endif
   float s = m / 127.0f;
   if (s == 0.0f)
     s = 1.0f;
@@ -1242,8 +1367,23 @@ typedef int v4si __attribute__((ext_vector_type(4)));
 // PF=2/3 deepen the LDS ring (NSLOT = PF+1) and keep PF tiles outstanding.
 // It applies to MODE==0 only (the decode band's B-tile strategy); MODE 1/2
 // (prefill) and the DMA staging variant keep PF=1.
+//
+// WAVE 13 (M=1): PF_CAP is the ring depth a cell is willing to spend, and 4
+// was chosen for the residency-bound band (a deeper ring costs resident
+// blocks). At M=1 the grid is 64 blocks on 104 CUs — ONE block per CU — so
+// residency is not the currency there and the ring may take the whole 64 KiB
+// of LDS instead. That is a BUILD arm (-DMOE_PF_CAP=16), never a silent bump:
+// the shipped cells keep 4.
 #ifndef MOE_PF
 #define MOE_PF 1
+#endif
+#ifndef MOE_PF_CAP
+#define MOE_PF_CAP 4
+#endif
+// WAVE 13 (M=1): 0 = the wave-6 rule (the fused down GEMM keeps PF=1);
+// 1 = the down GEMM may use the ring too (its 4 K-tiles then fit whole).
+#ifndef MOE_PF_DOWN
+#define MOE_PF_DOWN 0
 #endif
 // WAVE 9 — the occupancy cap (TARGETS-PROGRESS.md §9). Measured: achieved
 // bandwidth tracks the bytes a CU keeps in flight (blocks/CU x tile bytes), and
@@ -1276,6 +1416,45 @@ typedef int v4si __attribute__((ext_vector_type(4)));
 // separate launches (A/B arm).
 #ifndef MOE_PREP_FUSED
 #define MOE_PREP_FUSED 1
+#endif
+// WAVE 13 (M=1): the atomic-target zeroing rides inside the fused prep launch
+// instead of a separate memset node. At M=1 the memset is 8 KiB and measured
+// 4.2 us of a 52.5 us layer (rocprofv3 kernel-trace under graph replay: the
+// node is all overhead at that size, not bandwidth). 0 = the wave-6..12 path
+// (the standalone memset), kept as the A/B arm.
+#ifndef MOE_OUT_ZERO_IN_PREP
+#define MOE_OUT_ZERO_IN_PREP 1
+#endif
+// WAVE 13 (M=1): the fused prep's block 0 scan — 0 = the wave-6 Hillis-Steele
+// (2*log2(E) barriers on one workgroup), 1 = the two-level warp scan the
+// standalone align kernel has shipped since wave 11.
+#ifndef MOE_PREP_OLD_SCAN
+#define MOE_PREP_OLD_SCAN 0
+#endif
+// WAVE 13: the split-K gemm1 epilogue's silu. 1 = __expf (hardware, ~2 ulp),
+// 0 = the precise expf the fused epilogue and the harness reference share.
+// A/B arm: the numerics gate decides which one ships.
+#ifndef MOE_SILU_FAST
+#define MOE_SILU_FAST 0
+#endif
+// WAVE 13: 1 = the last K-split block of the gate_up GEMM runs the silu +
+// per-32-group quantize for its own group (the split then costs NO extra
+// launch); 0 = the standalone moe_silu_quant32_kernel node, kept as the A/B.
+#ifndef MOE_SILU_IN_GEMM
+#define MOE_SILU_IN_GEMM 0
+#endif
+// WAVE 13: 0 = the warp-shuffle activation-max reduction in the input
+// quantizer, 1 = the wave-6 four-thread strided walk. A/B arm; the value is
+// identical (a maximum), the dependent chain is not.
+#ifndef MOE_ACTRED_OLD
+#define MOE_ACTRED_OLD 0
+#endif
+// WAVE 14 (M=1, operator-authorized 2026-12-10): 1 = the dedicated streaming
+// GEMV replaces BOTH tiled GEMMs (and the silu_quant32 node) in the M=1 band;
+// 0 = the wave-13 path verbatim, which is the A/B arm of the same session.
+// The runtime override is --gemv off, so one binary can measure both sides.
+#ifndef MOE_GEMV_M1
+#define MOE_GEMV_M1 1
 #endif
 // WAVE 6: 1 = the A fragments are read DIRECTLY from global (x_q / y_q) instead
 // of being staged through LDS. Motivation: the A tile is 1/3 of the staged
@@ -1387,6 +1566,11 @@ typedef int v4si __attribute__((ext_vector_type(4)));
 //   1: fused gemm1 — silu-mul + per-32-group int8 quantization epilogue
 //      (y_q [slots, I] + y_scale [slots, I/32]); A = x_q per-row scale,
 //      flush per 128 (the x scale is constant within a weight group).
+//   4 (WAVE 13, M=1 split-K): EPI 0's per-row-scale/per-128-flush K-loop, but
+//      the epilogue ACCUMULATES the fp32 partial into C instead of writing it,
+//      because the K range is split across blockIdx.z and the parts are summed
+//      by the atomics. The partial is already scaled (as * ws per group), so
+//      fp32 addition across blocks is exactly the single-block sum.
 //   2: fused gemm2 variant A — accf * topk_weight[flat] atomicAdd-ed into
 //      out [M, N] fp32 (zeroed by the host); per-32 A scales staged in LDS,
 //      flush per 32-K with W_scale prefetched a K16 ahead.
@@ -1481,7 +1665,8 @@ __global__ void __launch_bounds__(WAVES * 64, MINW > 0 ? MINW : 1)
     int a_is_slot, int checksum_expert, unsigned long long* __restrict__ checksum,
     int8_t* __restrict__ y_q, float* __restrict__ y_scale,
     float* __restrict__ out, const float* __restrict__ topk_weights,
-    const int32_t* __restrict__ inv_slot) {
+    const int32_t* __restrict__ inv_slot, int ksplit = 1,
+    int* __restrict__ ks_done = nullptr) {
   constexpr int NW_M = BM / 16;          // row-waves (MFMA M=16 atom)
   constexpr int NW_N = WAVES / NW_M;     // col-waves
   constexpr int NF = BNV / (16 * NW_N); // column fragments per wave
@@ -1546,10 +1731,17 @@ __global__ void __launch_bounds__(WAVES * 64, MINW > 0 ? MINW : 1)
       (MODE == 0) ? (BK / 2 + BPAD) : (BK + 4); // 4-B multiples only
   constexpr int LDS_SLOT = BM * BK + BNV * BCOLS_C + (BK / 32) * BM * 4;
   constexpr int PF_MAX_LDS = 65536 / LDS_SLOT - 1;
-  constexpr int PF_WANT = (USE_DMA || MODE != 0 || EPI == 2 || EPI == 3)
+  // WAVE 13 (M=1): EPI 2/3 (the fused down GEMM) was excluded from the ring
+  // by wave 6 without a measurement — it was lumped in with "prefill and DMA"
+  // and its K-loop is only T = K/BK = 4 tiles long at the serving shapes, i.e.
+  // exactly the case a ring covers whole. The exclusion is now a BUILD arm
+  // (-DMOE_PF_DOWN=1), so the shipped path stays the measured one and the A/B
+  // is a cell for cell comparison against it.
+  constexpr int PF_WANT = (USE_DMA || MODE != 0 ||
+                           (EPI_IS_DOWN && MOE_PF_DOWN == 0))
                               ? 1
                               : (PFV < 1 ? 1 : PFV);
-  constexpr int PF_CAP = 4;
+  constexpr int PF_CAP = MOE_PF_CAP;
   constexpr int PF = (PF_WANT < (PF_MAX_LDS < PF_CAP ? PF_MAX_LDS : PF_CAP))
                          ? PF_WANT
                          : (PF_MAX_LDS < PF_CAP ? PF_MAX_LDS : PF_CAP);
@@ -1667,7 +1859,7 @@ __global__ void __launch_bounds__(WAVES * 64, MINW > 0 ? MINW : 1)
     // per-row A scale staging — only the per-row-flush instantiations
     // (EPI 0/1) use sAs; the fused gemm2 (EPI 2/3) stages its per-32 scales
     // in sSc through the pipelined phases instead.
-    if constexpr (EPI == 0 || EPI == 1) {
+    if constexpr (EPI == 0 || EPI == 1 || EPI == 4) {
       float as = 0.0f;
       if (tid < nrows) {
         if (a_is_slot) {
@@ -1691,6 +1883,28 @@ __global__ void __launch_bounds__(WAVES * 64, MINW > 0 ? MINW : 1)
   const int* A32 = reinterpret_cast<const int*>(A);
   const int a_row_stride = K / 4; // K is a multiple of 64
   const int T = K / BK;           // K-tiles
+  // ---- WAVE 13 (M=1): SPLIT-K -------------------------------------------------
+  // At M=1 the grid carries 8 rows, so gate_up can only fill N1/BNV x 8 = 64
+  // blocks on 104 CUs while its K-loop is 32 tiles long: measured, the loop
+  // runs 40 % of the CUs and processes one 2 KiB tile per ~0.9 us per CU, and
+  // the same kernel at M=8 (4x the blocks) does the same tile in 0.47 us. The
+  // lever is therefore PARALLELISM ACROSS K, not prefetch and not bytes (a
+  // no-global-reads build is only 11 % faster at M=1, and every geometry arm
+  // of wave 13 is slower — TARGETS-PROGRESS §13).
+  //
+  // The split is legal because a block's accumulator is ALREADY scaled per
+  // weight group when it is flushed (accf += accg * (a_scale * w_scale)), so
+  // partials over disjoint K ranges add in fp32 to the single-block sum. That
+  // is why EPI 2 (the fused down GEMM, atomic-add) needs nothing but the tile
+  // range, and EPI 4 is EPI 0 plus the same atomic.
+  //
+  // Tiles are is the ABSOLUTE K-tile index everywhere below (the ring parity,
+  // every scale index and the flush's group index are all functions of it),
+  // so the split only moves the loop's START and END.
+  const int t_split = (ksplit > 0) ? ksplit : 1;
+  const int tiles_per_block = T / t_split;
+  const int tile0 = (int)blockIdx.z * tiles_per_block;
+  const int tile_end = tile0 + tiles_per_block;
 
   // WAVE 8: the ONE addressing change of the V2 layout. Every B load in this
   // kernel goes through w_off(), which encodes (e, n, byte-in-row) — so the
@@ -1860,8 +2074,8 @@ __global__ void __launch_bounds__(WAVES * 64, MINW > 0 ? MINW : 1)
   if constexpr (USE_DMA) {
 #pragma unroll
     for (int j = 0; j < MOE_DMA_P; j++)
-      if (j < T)
-        dma_issue(j, j % NSLOT);
+      if (j < tiles_per_block)
+        dma_issue(tile0 + j, (tile0 + j) % NSLOT);
     if constexpr (EPI == 2 || EPI == 3) {
       // scales for tiles 0..DP-1 (VGPR path — small, guarded, the same
       // formula as the in-loop loader)
@@ -1871,54 +2085,61 @@ __global__ void __launch_bounds__(WAVES * 64, MINW > 0 ? MINW : 1)
         int r = rem / NSUB;
         int s = rem % NSUB;
         float val = 0.0f;
-        if (tile < T && r < nrows && s < a_scale_stride)
-          val = A_scale[(size_t)(row0 + r) * a_scale_stride + tile * NSUB + s];
-        sSc[tile % NSLOT][s][r] = val;
+        if (tile < tiles_per_block && r < nrows && s < a_scale_stride)
+          val = A_scale[(size_t)(row0 + r) * a_scale_stride +
+                        (tile0 + tile) * NSUB + s];
+        sSc[(tile0 + tile) % NSLOT][s][r] = val;
       }
     }
   } else {
   {
     if constexpr (!A_GLOBAL) {
+      // WAVE 13 split-K: the prologue stages THIS block's first tile
+      // (tile0), not tile 0 — both the A dwords and the B bytes are offset
+      // by the block's own K origin.
+      const int k0dw = tile0 * (BK / 4);
       for (int j = tid; j < BM * (BK / 4); j += NT) {
         int r = j / (BK / 4);
         int ci = j % (BK / 4);
         int val = 0;
         if (r < nrows) {
           if (a_is_slot) {
-            val = A32[(size_t)(row0 + r) * a_row_stride + ci];
+            val = A32[(size_t)(row0 + r) * a_row_stride + k0dw + ci];
           } else {
-            val = A32[(size_t)(sSorted[r] / topk_div) * a_row_stride + ci];
+            val =
+                A32[(size_t)(sSorted[r] / topk_div) * a_row_stride + k0dw + ci];
           }
         } // tail rows stay zero
-        reinterpret_cast<int*>(atile(0)[r])[ci] = val;
+        reinterpret_cast<int*>(atile(tile0 % NSLOT)[r])[ci] = val;
       }
     }
     for (int j = tid; j < BNV * (BK / 8); j += NT) {
       int n = j / (BK / 8);
       int cb = (j % (BK / 8)) * 4; // byte offset within the packed row
-      int p = *reinterpret_cast<const int*>(wb(n0 + n, cb));
+      int p = *reinterpret_cast<const int*>(
+          wblk + (wboff[j / NT] + tile0 * wtile_dw));
       if constexpr (MODE == 0) {
-        reinterpret_cast<int*>(&u.t.b[0][n][0])[cb >> 2] = p;
+        reinterpret_cast<int*>(&u.t.b[tile0 % NSLOT][n][0])[cb >> 2] = p;
       } else {
         uint32_t lo, hi;
         moe_bdec8((uint32_t)p, lo, hi);
-        int* drow = reinterpret_cast<int*>(&u.t.b[0][n][0]);
+        int* drow = reinterpret_cast<int*>(&u.t.b[tile0 % NSLOT][n][0]);
         drow[cb >> 1] = (int)lo;      // decoded k = 2cb .. 2cb+3
         drow[(cb >> 1) + 1] = (int)hi; // decoded k = 2cb+4 .. 2cb+7
       }
     }
     if constexpr (EPI == 2 || EPI == 3) {
-      // tile 0 covers subgroups sg = 0 .. NSUB-1 (a_scale_stride is
-      // I/32 >= NSUB for the per-32 format at the campaign shapes; the
-      // guard keeps a misuse an OOB-free zero instead of a fault — the
-      // hbm1y lesson).
+      // the block's first tile covers subgroups sg = t0*NSUB .. +NSUB-1
+      // (a_scale_stride is I/32 >= NSUB for the per-32 format at the campaign
+      // shapes; the guard keeps a misuse an OOB-free zero instead of a fault —
+      // the hbm1y lesson).
       for (int j = tid; j < NSUB * BM; j += NT) {
         int r = j / NSUB;
         int s = j % NSUB;
         float val = 0.0f;
-        if (r < nrows && s < a_scale_stride)
-          val = A_scale[(size_t)(row0 + r) * a_scale_stride + s];
-        sSc[0][s][r] = val;
+        if (r < nrows && tile0 * NSUB + s < a_scale_stride)
+          val = A_scale[(size_t)(row0 + r) * a_scale_stride + tile0 * NSUB + s];
+        sSc[tile0 % NSLOT][s][r] = val;
       }
     }
   }
@@ -2105,8 +2326,8 @@ __global__ void __launch_bounds__(WAVES * 64, MINW > 0 ? MINW : 1)
   if constexpr (DEEP_PF) {
 #pragma unroll
     for (int j = 1; j < PF; j++)
-      if (j < T)
-        pf_load(j, j % NRS);
+      if (j < tiles_per_block)
+        pf_load(tile0 + j, (tile0 + j) % NRS);
   }
 
   // WAVE-4 lever 6 (unroll-artifact cleanup): for <32,E0/E1,W8> the compiler
@@ -2125,7 +2346,7 @@ __global__ void __launch_bounds__(WAVES * 64, MINW > 0 ? MINW : 1)
 // the DMA variant), so a PF>1 build leaves the prefill instantiations at the
 // wave-4 unroll_count(1) they were measured with.
 #pragma clang loop unroll_count(NRS)
-  for (int t = 0; t < T; t++) {
+  for (int t = tile0; t < tile_end; t++) {
     // Ring slots. USE_DMA: DP deep, issue target (t+DP)%NSLOT. Otherwise the
     // tile CONSUMED here is slot t%NSLOT and the tile STORED here (tile t+1)
     // goes to slot (t+1)%NSLOT.
@@ -2133,8 +2354,8 @@ __global__ void __launch_bounds__(WAVES * 64, MINW > 0 ? MINW : 1)
     const int sslot = (t + 1) % NSLOT;             // store slot (non-DMA)
     const int nxt = USE_DMA ? ((t + DP) % NSLOT) : sslot;
     const int ktile = t * BK;
-    const bool has_next = (t + 1 < T);
-    const bool issued = USE_DMA ? (t + DP < T) : (t + PF < T);
+    const bool has_next = (t + 1 < tile_end);
+    const bool issued = USE_DMA ? (t + DP < tile_end) : (t + PF < tile_end);
     // MODE 1: the decoded B tile is SINGLE-buffered -> phase C must not
     // overwrite it while any thread still reads it in phase B (the extra
     // barrier below). MODE 0/2: B follows the A-tile ring like wave 3.
@@ -2576,6 +2797,65 @@ __global__ void __launch_bounds__(WAVES * 64, MINW > 0 ? MINW : 1)
           E[(size_t)(row0 + r) * N + n0 + (wc * NF + f) * 16 + ncol] =
               __float2bfloat16(accf[f][i]);
       }
+  } else if constexpr (EPI == 4) {
+    // WAVE 13 (M=1 split-K): the fp32 partial ACCUMULATES — the K range is
+    // split across blockIdx.z and C was zeroed before the launch, so the
+    // atomic fp32 adds reconstruct exactly the single-block sum (see the
+    // split-K note at the top of the K-loop). Non-deterministic in order, like
+    // EPI 2, and gated the same way (fp32-noise tolerance, never bitwise).
+    float* Cf = reinterpret_cast<float*>(C);
+#pragma unroll
+    for (int f = 0; f < NF; f++)
+#pragma unroll
+      for (int i = 0; i < 4; i++) {
+        int r = wr * 16 + (q << 2) + i;
+        if (r < nrows)
+          moe_atomic_add_f32(
+              Cf + (size_t)(row0 + r) * N + n0 + (wc * NF + f) * 16 + ncol,
+              accf[f][i]);
+      }
+#if MOE_SILU_IN_GEMM
+    // ---- THE LAST K-SPLIT BLOCK RUNS THE QUANTIZER ----
+    // The split cost one extra kernel launch (measured 4.2 us of a 46.8 us
+    // layer at M=1, i.e. almost all of it the per-node floor, not work). The
+    // quantize of a 32-j group needs ALL of that group's K, so it can only run
+    // once every split block has added its partial — and "the last one to
+    // arrive" is exactly that condition. A per-(block.x, block.y) counter is
+    // incremented after a threadfence that publishes the atomics; the block
+    // that sees ksplit-1 owns the group's 32 j for all nrows rows of the
+    // block, which is the same span the standalone kernel handled.
+    if (ks_done != nullptr) {
+      __syncthreads(); // every wave's atomics issued before the fence
+      __shared__ int s_last;
+      if (tid == 0) {
+        __threadfence();
+        const int key = (int)blockIdx.x * (int)gridDim.y + (int)blockIdx.y;
+        s_last = (atomicAdd(&ks_done[key], 1) == ksplit - 1) ? 1 : 0;
+      }
+      __syncthreads();
+      if (s_last && tid < 32) {
+        const int lane = tid;
+        const int j0 = n0 >> 1;         // the group's first j (gate column 2j)
+        const int j = j0 + lane;        // 32 consecutive j == one 32-j group
+        for (int r = 0; r < nrows; r++) {
+          const float* irow = Cf + (size_t)(row0 + r) * N;
+          const float gy = irow[(size_t)(j << 1)];
+          const float up = irow[(size_t)((j << 1) + 1)];
+          const float y = moe_silu(gy) * up;
+          float m = fabsf(y);
+#pragma unroll
+          for (int st = 16; st > 0; st >>= 1)
+            m = fmaxf(m, __shfl_xor(m, st));
+          float sc = m / 127.0f;
+          if (sc == 0.0f)
+            sc = 1.0f;
+          y_q[(size_t)(row0 + r) * (N >> 1) + j] = (int8_t)moe_q8(y, sc);
+          if (lane == 0)
+            y_scale[(size_t)(row0 + r) * (N >> 6) + (n0 >> 6)] = sc;
+        }
+      }
+    }
+#endif
   } else {
     // EPI 0: legacy plain fp32 write
     float* Cf = reinterpret_cast<float*>(C);
@@ -2590,6 +2870,344 @@ __global__ void __launch_bounds__(WAVES * 64, MINW > 0 ? MINW : 1)
       }
   }
 }
+// -----------------------------------------------------------------------------
+// 4b. WAVE 14 (M=1) — the dedicated streaming GEMV
+//
+// The operator authorized a dedicated BM=1 kernel on 2026-12-10 because wave 13
+// ended on a measured floor it could not move from inside the tiled GEMM: at
+// M=1 the layer reads 6 MiB of weights and nothing else, the tensor-core GEMM
+// cannot use its M dimension (one row of 16), and the four graph nodes cost
+// 9.5 us of pure small-kernel latency (prep 5.45, silu_quant32 4.03) on top of
+// 27.9 us of GEMM that streams at a fifth of the card's read ceiling.
+//
+// This is that kernel: one block per (expert, 64-row region), every weight byte
+// read exactly once, straight from global to registers — no B staging, no LDS
+// tile, no barrier in the K loop, no MFMA. The whole block's weight slice is
+// ISSUED as one batch of independent loads before any of it is consumed, which
+// is the only way a 64 KiB-per-block stream hides a 600 ns HBM latency at this
+// block count (64 blocks on 104 CUs, one block per CU).
+//
+// Arithmetic is the campaign's, unchanged: int4 nibbles sign-extend through
+// moe_dq4, the dot is v_dot4c_i32_i8 (int8 x int8 -> int32, exact), the fold is
+// the reference's own `accf += (float)group_sum * (a_scale * w_scale)` over the
+// SAME 128-k groups and in the SAME ascending order. gate_up sums each group's
+// int32 across the eight threads of a row BEFORE the fold (a 3-step
+// __shfl_xor butterfly over an exact integer), so every thread of a row holds
+// the identical fp32 accumulator the single-row reference computes — that is
+// what keeps the quantizer's int8 codes bit-identical rather than "within 1
+// LSB". The down GEMM folds per 32-k subgroup (its own flush cadence, with the
+// per-32 A scale) and its row total is summed in ascending subgroup order, so
+// it matches the reference too.
+//
+// Why one block per (expert, 64-row region) and not more: the w13 row
+// interleave puts gate j on physical row 2j and up j on 2j+1, so 64 physical
+// rows are 32 complete (gate, up) pairs = exactly ONE per-32 quantization
+// group. Splitting those rows across blocks would split the group's |max| and
+// reintroduce the two-kernel epilogue this wave exists to delete; splitting K
+// would sum the group's fp32 partials out of the reference's order. 64 blocks
+// is the price of doing gate_up, the silu and the per-32 quantize in one
+// launch, and the demand-rate probe says 64 CUs still reach the DRAM ceiling
+// when a block keeps its whole 64 KiB in flight (TARGETS-PROGRESS §10).
+// -----------------------------------------------------------------------------
+
+// int32 += dot of 4 int8 pairs, both operands packed 4-per-dword. gfx90a's
+// v_dot4c_i32_i8 does it in one instruction (verified in the generated ISA);
+// the scalar fallback is bit-identical (integer, exact) and keeps the file
+// building where the builtin is absent.
+#ifndef MOE_GEMV_DP4A
+#if MOE_HAS_BUILTIN(__builtin_amdgcn_sdot4)
+#define MOE_GEMV_DP4A 1
+#else
+#define MOE_GEMV_DP4A 0
+#endif
+#endif
+__device__ __forceinline__ int moe_sdot4(int a, int b, int acc) {
+#if MOE_GEMV_DP4A
+  return __builtin_amdgcn_sdot4(a, b, acc, false);
+#else
+#pragma unroll
+  for (int i = 0; i < 4; i++)
+    acc += (int)(int8_t)((a >> (8 * i)) & 0xFF) *
+           (int)(int8_t)((b >> (8 * i)) & 0xFF);
+  return acc;
+#endif
+}
+
+// 16 packed int4 codes (8 B) x 16 int8 activations (4 dwords, same k order).
+__device__ __forceinline__ int moe_gemv_dot16(const uint2 w, const int* a) {
+  uint32_t lo, hi;
+  moe_bdec8(w.x, lo, hi);
+  int acc = moe_sdot4((int)lo, a[0], 0);
+  acc = moe_sdot4((int)hi, a[1], acc);
+  moe_bdec8(w.y, lo, hi);
+  acc = moe_sdot4((int)lo, a[2], acc);
+  acc = moe_sdot4((int)hi, a[3], acc);
+  return acc;
+}
+
+// 32 packed int4 codes (16 B) x 32 int8 activations (8 dwords) = one 32-k
+// subgroup, i.e. exactly the down GEMM's flush unit.
+__device__ __forceinline__ int moe_gemv_dot32(const uint4 w, const int* a) {
+  uint32_t lo, hi;
+  moe_bdec8(w.x, lo, hi);
+  int acc = moe_sdot4((int)lo, a[0], 0);
+  acc = moe_sdot4((int)hi, a[1], acc);
+  moe_bdec8(w.y, lo, hi);
+  acc = moe_sdot4((int)lo, a[2], acc);
+  acc = moe_sdot4((int)hi, a[3], acc);
+  moe_bdec8(w.z, lo, hi);
+  acc = moe_sdot4((int)lo, a[4], acc);
+  acc = moe_sdot4((int)hi, a[5], acc);
+  moe_bdec8(w.w, lo, hi);
+  acc = moe_sdot4((int)lo, a[6], acc);
+  acc = moe_sdot4((int)hi, a[7], acc);
+  return acc;
+}
+
+// Per-(e, n) byte stride between two consecutive 64-code K-tiles under each
+// layout — the same identity the tiled GEMM hoists (`wtile_stride` with BK=64).
+__device__ __host__ static inline int moe_gemv_tile_stride(int wlayout, int N) {
+  if (wlayout == 0)
+    return W_V2_KB / 2;                       // V1: 32 B inside one row
+  if (wlayout == 3)
+    return N * (W_V2_KB / 2);                 // V4: one (e, kt) slice
+  if (wlayout == 2)
+    return W_V3_RB * (W_V2_KB / 2);           // V3: 128-row block
+  return W_V2_RB * (W_V2_KB / 2);             // V2/V5: 64-row block
+}
+
+// gate_up, GEMV regime: 512 threads = 8 waves; thread (n = tid>>3, s = tid&7)
+// owns 8 bytes (16 int4 codes) of row n in every 128-k group. Grid
+// (nblocks, N/64). Each block also runs the silu-mul and the per-32 quantize
+// for its own group, so the fp32 intermediate never exists.
+// GMAX = the number of 128-k groups a thread issues before consuming any of
+// them, i.e. the batch depth of the stream. It is a TEMPLATE parameter (not a
+// compile switch) so one binary can A/B it under the same clocks, and the
+// shipped default is the measured winner (TARGETS-PROGRESS §14.5).
+#ifndef MOE_GEMV_GMAX_DFLT
+#define MOE_GEMV_GMAX_DFLT 8
+#endif
+template <int GMAX>
+__global__ void __launch_bounds__(512, 1)
+    moe_gemv_up_kernel(
+        const int8_t* __restrict__ A, const float* __restrict__ A_scale,
+        const uint8_t* __restrict__ W, const float* __restrict__ W_scale,
+        int wlayout, int wpad, const int32_t* __restrict__ sorted_token_ids,
+        const int32_t* __restrict__ num_blocks_p,
+        const int32_t* __restrict__ block_expert,
+        const int32_t* __restrict__ block_row0,
+        const int32_t* __restrict__ block_nrows, int K, int N, int Ngroups,
+        int topk_div, int8_t* __restrict__ y_q, float* __restrict__ y_scale,
+        int checksum_expert, unsigned long long* __restrict__ checksum) {
+  constexpr int RB = W_V2_RB;                 // 64 rows = one 32-j group
+  constexpr int NT = 512;
+  extern __shared__ __align__(16) int dyn[];
+  int8_t* sA = reinterpret_cast<int8_t*>(dyn);   // the block's activation row
+  float* sWs = reinterpret_cast<float*>(
+      dyn + (K >> 2));                           // [64][ng+1] weight scales
+  __shared__ float sAccf[RB];
+
+  const int b = blockIdx.x;
+  if (b >= *num_blocks_p)
+    return;
+  const int rb = blockIdx.y;
+  const int n0 = rb * RB;
+  const int nrows = block_nrows[b];
+  const int sExpert = block_expert[b];
+  const int row0 = block_row0[b];
+  const int tid = threadIdx.x;
+  const int n = tid >> 3;                     // row inside the region
+  const int s = tid & 7;                      // sixteenth of the row per group
+  const int lane = tid & 63;
+  const int ng = K >> 7;                      // 128-k groups
+  const int I = N >> 1;                       // intermediate width
+  const int NG32 = I >> 5;                    // per-32 scales per row
+  const int tile_stride = moe_gemv_tile_stride(wlayout, N);
+  const int gstride = 2 * tile_stride;        // bytes per 128-k group
+  const int ncol = n0 + n;
+  // This thread's 8 B inside group 0: tile (s>>2) of the pair, eighth (s&3).
+  const uint8_t* wb = W + w_off(wlayout, sExpert, ncol, 0, N, K, wpad) +
+                      (size_t)((s >> 2) * tile_stride + (s & 3) * 8);
+  const int aoff0 = (s >> 2) * 64 + (s & 3) * 16; // its 16 B inside an A group
+  const int ws_stride = ng + 1;               // odd stride: no LDS bank pile-up
+
+  // ---- the block's weight scales: [64 rows][ng], staged once --------------
+  for (int i = tid; i < RB * ng; i += NT) {
+    const int nn = i / ng, g = i - nn * ng;
+    sWs[nn * ws_stride + g] =
+        W_scale[((size_t)sExpert * N + n0 + nn) * Ngroups + g];
+  }
+  __syncthreads();
+
+  for (int r = 0; r < nrows; r++) {
+    const int flat = sorted_token_ids[row0 + r];
+    const int arow = flat / topk_div;
+    const float as = A_scale[arow];
+    const int8_t* arow_p = A + (size_t)arow * K;
+    // ---- issue the whole stream, then consume it -------------------------
+    // The batch is GMAX 8-byte loads per thread issued before the first dot:
+    // that is a whole 64 KiB block read, so the HBM latency is paid ONCE
+    // instead of once per group and the CU's outstanding-request budget is
+    // spent on bandwidth rather than on a dependent chain. It is issued BEFORE
+    // the A staging so those two latencies overlap instead of adding (the
+    // staging's barrier would otherwise order them).
+    float accf = 0.0f;
+    long long ck = 0;
+    uint2 wg[GMAX];
+#pragma unroll
+    for (int j = 0; j < GMAX; j++)
+      wg[j] = *reinterpret_cast<const uint2*>(wb + (size_t)j * gstride);
+    // A row -> LDS (the whole block shares it; 16 B per thread per pass).
+    for (int i = tid; i < (K >> 4); i += NT)
+      *reinterpret_cast<int4*>(sA + (i << 4)) =
+          *reinterpret_cast<const int4*>(arow_p + (i << 4));
+    __syncthreads();
+    for (int g0 = 0; g0 < ng; g0 += GMAX) {
+      if (g0) {
+#pragma unroll
+        for (int j = 0; j < GMAX; j++)
+          wg[j] =
+              *reinterpret_cast<const uint2*>(wb + (size_t)(g0 + j) * gstride);
+      }
+#pragma unroll
+      for (int j = 0; j < GMAX; j++) {
+        const int g = g0 + j;
+        int v = moe_gemv_dot16(
+            wg[j], reinterpret_cast<const int*>(sA + g * 128 + aoff0));
+        // exact int32 sum over the eight threads of this row -> the group's
+        // reference integer; then every one of them performs the same fold,
+        // so all eight hold the row's identical fp32 accumulator.
+        v += __shfl_xor(v, 1);
+        v += __shfl_xor(v, 2);
+        v += __shfl_xor(v, 4);
+        accf += (float)v * (as * sWs[n * ws_stride + g]);
+        if (s == 0)
+          ck += v;
+      }
+    }
+    if (s == 0) {
+      sAccf[n] = accf;   // one writer per row
+      if (checksum_expert >= 0 && sExpert == checksum_expert && ck != 0)
+        atomicAdd(reinterpret_cast<unsigned long long*>(checksum),
+                  (unsigned long long)ck);
+    }
+    __syncthreads();
+
+    // ---- silu(gate) * up, per-32 symmetric quantize: one warp, one group ---
+    const int slot = row0 + r;
+    if (tid < 32) {
+      const int j = rb * 32 + lane;             // this block's 32 j
+      const float gy = sAccf[lane << 1];
+      const float up = sAccf[(lane << 1) | 1];
+      const float y = moe_silu(gy) * up;
+      float m = fabsf(y);
+#pragma unroll
+      for (int st = 16; st > 0; st >>= 1)
+        m = fmaxf(m, __shfl_xor(m, st));
+      float sc = m / 127.0f;
+      if (sc == 0.0f)
+        sc = 1.0f;
+      y_q[(size_t)slot * I + j] = (int8_t)moe_q8(y, sc);
+      if (lane == 0)
+        y_scale[(size_t)slot * NG32 + rb] = sc;
+    }
+    __syncthreads(); // sA/sAccf are reused by the next row of this block
+  }
+}
+
+// down, GEMV regime: 512 threads, thread (n = tid>>3, s = tid&7) owns ONE 32-k
+// subgroup of row n (16 B), so its int32 is the flush unit itself and the
+// row's fp32 total is summed in ascending subgroup order. Grid
+// (nblocks, N/64); the expert's weighted contribution is atomically added to
+// out (EPI 2's semantics), which the fused prep has already zeroed.
+//
+// Two arms were measured here and are NOT in the shipped kernel (TARGETS-
+// PROGRESS §14.5): raising the resident-blocks floor with __launch_bounds__
+// (clang ignored it — the VGPR count did not move), and collapsing the
+// subgroup loop to the one subgroup the serving shape has (it took the VGPRs
+// from 124 to 159 and lost 1.3 us, because both branches must be allocated).
+__global__ void __launch_bounds__(512, 1)
+    moe_gemv_down_kernel(
+        const int8_t* __restrict__ A, const float* __restrict__ A_scale,
+        int a_scale_stride, const uint8_t* __restrict__ W,
+        const float* __restrict__ W_scale, int wlayout, int wpad,
+        const int32_t* __restrict__ sorted_token_ids,
+        const int32_t* __restrict__ num_blocks_p,
+        const int32_t* __restrict__ block_expert,
+        const int32_t* __restrict__ block_row0,
+        const int32_t* __restrict__ block_nrows, int K, int N, int Ngroups,
+        int topk_div, int a_is_slot, float* __restrict__ out,
+        const float* __restrict__ topk_weights, int checksum_expert,
+        unsigned long long* __restrict__ checksum) {
+  constexpr int RB = W_V2_RB;
+  const int b = blockIdx.x;
+  if (b >= *num_blocks_p)
+    return;
+  const int rb = blockIdx.y;
+  const int n0 = rb * RB;
+  const int nrows = block_nrows[b];
+  const int sExpert = block_expert[b];
+  const int row0 = block_row0[b];
+  const int tid = threadIdx.x;
+  const int n = tid >> 3;
+  const int s = tid & 7;                      // this thread's 32-k subgroup
+  const int lane = tid & 63;
+  const int ng32 = K >> 5;                    // 32-k subgroups
+  const int tile_stride = moe_gemv_tile_stride(wlayout, N);
+  const int ncol = n0 + n;
+  const uint8_t* wrow = W + w_off(wlayout, sExpert, ncol, 0, N, K, wpad);
+
+  for (int r = 0; r < nrows; r++) {
+    const int flat = sorted_token_ids[row0 + r];
+    const int arow = a_is_slot ? (row0 + r) : (flat / topk_div);
+    const int8_t* arow_p = A + (size_t)arow * K;
+    float accf = 0.0f;
+    int ck = 0;
+    // One 16-B load per (thread, subgroup) is the whole block's weight slice
+    // (8 KiB at I=256): issue them all, then consume.
+    uint4 wg[8];
+#pragma unroll
+    for (int i = 0; i < 8; i++) {
+      const int sp = s + 8 * i;
+      if (sp < ng32)
+        wg[i] = *reinterpret_cast<const uint4*>(
+            wrow + (size_t)(sp >> 1) * tile_stride + (size_t)(sp & 1) * 16);
+    }
+#pragma unroll
+    for (int i = 0; i < 8; i++) {
+      const int sp = s + 8 * i;
+      if (sp >= ng32)
+        break;
+      const int v = moe_gemv_dot32(
+          wg[i], reinterpret_cast<const int*>(arow_p + (size_t)sp * 32));
+      const float as = A_scale[(size_t)(row0 + r) * a_scale_stride + sp];
+      accf += (float)v *
+              (as * W_scale[((size_t)sExpert * N + ncol) * Ngroups + (sp >> 2)]);
+      ck += v;
+    }
+    // ascending subgroup order, exactly as the reference sums the row
+    const int base = lane & ~7;
+    float tot = 0.0f;
+    int ckt = 0;
+#pragma unroll
+    for (int i = 0; i < 8; i++) {
+      const float o = __shfl(accf, base + i);
+      const int oi = __shfl(ck, base + i);
+      if (s == 0) {
+        tot = (i == 0) ? o : tot + o;
+        ckt += oi;
+      }
+    }
+    if (s == 0) {
+      moe_atomic_add_f32(out + (size_t)(flat / topk_div) * N + ncol,
+                         tot * topk_weights[flat]);
+      if (checksum_expert >= 0 && sExpert == checksum_expert && ckt != 0)
+        atomicAdd(reinterpret_cast<unsigned long long*>(checksum),
+                  (unsigned long long)(long long)ckt);
+    }
+  }
+}
+
 // -----------------------------------------------------------------------------
 // 5. silu_mul_quant — SEPARATE-pipeline path ONLY (A/B evidence for the
 //    fused gemm1 epilogue; the default fused path never launches it).
@@ -2643,6 +3261,53 @@ __global__ void moe_silu_mul_quant_kernel(const float* __restrict__ inter,
 }
 
 // -----------------------------------------------------------------------------
+// 6b. silu_mul_quant32 — WAVE 13 (M=1 split-K) gemm1 epilogue, standalone.
+//     inter [slots, 2I] fp32 (column 2j = gate j, 2j+1 = up j) -> y_q
+//     [slots, I] int8 + y_scale [slots, I/32], the PER-32-GROUP scale the
+//     fused gemm2 (EPI 2) consumes. Same math and same group definition as the
+//     fused gemm1 epilogue (32 consecutive j, scale = max|y|/127, 0 -> 1), it
+//     just runs after the split-K partials have been summed instead of inside
+//     the GEMM — which is the price of splitting K, and the reason the split
+//     pays only where the block count is the bottleneck (M=1).
+//     One block per slot, one warp per 32-group: no inter-thread staging, no
+//     barrier beyond the write-order ones (there are none).
+// -----------------------------------------------------------------------------
+__global__ void moe_silu_quant32_kernel(const float* __restrict__ inter,
+                                        int8_t* __restrict__ y_q,
+                                        float* __restrict__ y_scale, int I) {
+  // WAVE 13: ONE WARP PER 32-j GROUP, one block per (slot, group). The work per
+  // group is 32 lanes x (silu, abs-max across the warp, one byte) — i.e. one
+  // memory round trip and a 5-step shuffle — so the launch wants the WIDEST
+  // grid, not the widest block: at M=1 that is total x I/32 = 64 blocks of 32
+  // threads, which all fit at once, against 8 blocks of 256 where the grid is
+  // 8 CUs of the 104 and each block still serialises its own expf/quant chain
+  // behind one round trip (measured 4.2 us of the 46.8 us layer).
+  const int slot = blockIdx.x;
+  const int g = blockIdx.y;
+  const int lane = threadIdx.x & 31;
+  const int ng = I >> 5; // 32-j groups per row
+  const int j = (g << 5) + lane;
+  const float* irow = inter + (size_t)slot * (size_t)(I * 2);
+  float gy = irow[j << 1];
+  float gy2 = irow[(j << 1) + 1];
+#if MOE_SILU_FAST
+  float y = (gy / (1.0f + __expf(-gy))) * gy2;
+#else
+  float y = moe_silu(gy) * gy2;
+#endif
+  float m = fabsf(y);
+#pragma unroll
+  for (int st = 16; st > 0; st >>= 1)
+    m = fmaxf(m, __shfl_xor(m, st));
+  float sc = m / 127.0f;
+  if (sc == 0.0f)
+    sc = 1.0f;
+  y_q[(size_t)slot * I + j] = (int8_t)moe_q8(y, sc);
+  if (lane == 0)
+    y_scale[(size_t)slot * ng + g] = sc;
+}
+
+// -----------------------------------------------------------------------------
 // 7. reduce: out [M, K] fp32 = sum_k topk_w[t,k] * expert_out[inv_slot][h].
 //    Templated on the partial dtype: fp32 (separate pipeline) or bf16
 //    (fused gemm2 variant B — halves the expert_out write+read).
@@ -2689,6 +3354,25 @@ struct Cfg {
   // windows summed to 1.8x the graph total at M=1.)
   bool bench_graph_stages = false;
   int pf = 0; // 0 = auto (pick_pf from the slot count); else 1/3/6 forced
+  // WAVE 13 (M=1): the DOWN GEMM's ring depth, independently. 0 = same as the
+  // gate_up GEMM (the shipped rule). The two GEMMs have opposite K depths
+  // (32 tiles vs 4), so their optima are not the same number.
+  int pf2 = 0;
+  // WAVE 13 (M=1): K-split across blockIdx.z. 0 = auto (the rule in main fires
+  // it only for the fused-atomic pipeline at total <= 8); else 1/2/4/8 forced.
+  int ksplit = 0;
+  int ksplit2 = 0;
+  // WAVE 14 (M=1): --gemv off forces the wave-13 tiled path even where the
+  // dedicated GEMV is eligible (the same-binary A/B arm); --gemv-gmax picks
+  // the gate_up batch depth (4/8/16, the instantiated set).
+  bool gemv = true;
+  int gemv_gmax = 0; // 0 = the shipped default (MOE_GEMV_GMAX_DFLT)
+  // WAVE 15 (crossover sweep, MEASUREMENT ONLY): --gemv-force on widens the
+  // GEMV's band beyond the shipped one (M == 1, total <= 8) so the dedicated
+  // kernel can be timed against the generic GEMM at the SAME M in one binary.
+  // OFF by default, and with it off the eligibility expression is the wave-14
+  // one character for character; the log prints when the arm fires.
+  bool gemv_force = false;
   // --dump-mid PREFIX: write every intermediate buffer (x_q, x_scale, sorted,
   // inv, block table, y_q, y_scale) so two builds can be diffed byte for byte
   // — the tool that localises a silent divergence to ONE stage.
@@ -3687,7 +4371,17 @@ static void dispatch_gemm(L&& l, int BM, int WAVES, int BK, int MODE,
   if (BM == 16 && WAVES == 4 && BK == 64) {
     if (MODE == 0) {
       // WAVE 6: PF 1 / 3 / 6 are instantiated; the host picks by slot count.
-      if (pf >= 6)
+      // WAVE 13 (M=1): 8 / 12 / 16 join them. At M=1 the grid is one block per
+      // CU, so the ring is the only way to keep more bytes in flight — the
+      // cells are inert unless the host asks for them (the auto rule still
+      // stops at 6 for the decode band) and unless the build lifts PF_CAP.
+      if (pf >= 16)
+        l(moe_gemm_w4a8_kernel<16, EPI, 4, 64, 0, 16, BLOCK_N, MINW>, dim3(4 * 64));
+      else if (pf >= 12)
+        l(moe_gemm_w4a8_kernel<16, EPI, 4, 64, 0, 12, BLOCK_N, MINW>, dim3(4 * 64));
+      else if (pf >= 8)
+        l(moe_gemm_w4a8_kernel<16, EPI, 4, 64, 0, 8, BLOCK_N, MINW>, dim3(4 * 64));
+      else if (pf >= 6)
         l(moe_gemm_w4a8_kernel<16, EPI, 4, 64, 0, 6, BLOCK_N, MINW>, dim3(4 * 64));
       else if (pf >= 3)
         l(moe_gemm_w4a8_kernel<16, EPI, 4, 64, 0, 3, BLOCK_N, MINW>, dim3(4 * 64));
@@ -3772,7 +4466,11 @@ static void usage(const char* p) {
           "          [--dump-router PREFIX]\n"
           "          [--pipeline auto|fused|separate] [--reduce atomic|bf16]\n"
           "          [--bench-graph [--bench-graph-reps N]] [--bench-graph-stages]\n"
-          "          [--pf 0|1|3|6] [--checksum on|off] [--dump-mid PREFIX]\n"
+          "          [--pf 0|1|2|3|6|8|12|16] [--pf2 0|1|2|3|6|8|12|16]\n"
+          "          [--ksplit 0|1|2|4|8] [--ksplit2 0|1|2|4]\n"
+          "          [--checksum on|off] [--dump-mid PREFIX]\n"
+          "          [--gemv on|off] [--gemv-gmax 4|8|16]\n"
+          "          [--gemv-force on|off]  (crossover measurement arm)\n"
           "          [--quick] [--dump-out PREFIX]\n",
           p);
   exit(2);
@@ -3799,6 +4497,9 @@ int main(int argc, char** argv) {
     else if (a == "--bench-graph") cfg.bench_graph = true;
     else if (a == "--bench-graph-stages") cfg.bench_graph_stages = true;
     else if (a == "--pf") cfg.pf = need("--pf");
+    else if (a == "--pf2") cfg.pf2 = need("--pf2");
+    else if (a == "--ksplit") cfg.ksplit = need("--ksplit");
+    else if (a == "--ksplit2") cfg.ksplit2 = need("--ksplit2");
     else if (a == "--dump-mid") cfg.dump_mid = argv[++i];
     else if (a == "--bench-graph-reps") cfg.bench_graph_reps = need("--bench-graph-reps");
     else if (a == "--checksum") {
@@ -3808,6 +4509,21 @@ int main(int argc, char** argv) {
       else { fprintf(stderr, "--checksum must be on or off\n"); exit(2); }
     }
     else if (a == "--bench-reps") cfg.bench_reps = need("--bench-reps");
+    else if (a == "--gemv-gmax") cfg.gemv_gmax = need("--gemv-gmax");
+    else if (a == "--gemv-force") {
+      if (i + 1 >= argc) { fprintf(stderr, "missing value for --gemv-force\n"); exit(2); }
+      std::string v = argv[++i];
+      if (v == "on") cfg.gemv_force = true;
+      else if (v == "off") cfg.gemv_force = false;
+      else { fprintf(stderr, "--gemv-force must be on or off\n"); exit(2); }
+    }
+    else if (a == "--gemv") {
+      if (i + 1 >= argc) { fprintf(stderr, "missing value for --gemv\n"); exit(2); }
+      std::string v = argv[++i];
+      if (v == "on") cfg.gemv = true;
+      else if (v == "off") cfg.gemv = false;
+      else { fprintf(stderr, "--gemv must be on or off\n"); exit(2); }
+    }
     else if (a == "--block-m") cfg.block_m = need("--block-m");
     else if (a == "--waves") cfg.waves = need("--waves");
     else if (a == "--block-k") cfg.block_k = need("--block-k");
@@ -3978,6 +4694,19 @@ int main(int argc, char** argv) {
   const int nblocks_max = (total < nb_bound_avg) ? total : nb_bound_avg;
   // WAVES: forced (--waves) or picked (BM=16 -> 4; BM=32/64 -> 8).
   const int WAVES = pick_waves(BM, cfg.waves);
+  // WAVE 13 (M=1): the gate_up GEMM takes DOUBLE-HEIGHT blocks in the M=1 band.
+  // Measured (TARGETS-PROGRESS §13): BM=32/W8 is 22.4 us of gate_up against
+  // BM=16/W4's 24.3 at M=1 — 8 waves put TWO waves on every SIMD instead of
+  // one, which is the latency the four-wave block cannot hide — while the down
+  // GEMM LOSES 4.5 us from the same change (its K-loop is 4 tiles, so the
+  // wider block only adds ramp). BM is otherwise a per-LAUNCH choice.
+  // The ragged table stays valid because it is built with BM=16 and, in this
+  // band, no expert holds more than 8 slots: ceil(cnt/16) == ceil(cnt/32) == 1
+  // for every expert, so both GEMMs read the SAME table. The guard asserts
+  // exactly that (total <= 8), so the two cannot drift apart silently.
+  const bool bm32_up = (cfg.block_m == 0) && !cfg.pipeline_separate &&
+                       (total <= 8) && (BM == 16);
+  const int BM1 = bm32_up ? 32 : BM;
   // WAVE 6: deep-prefetch depth. total <= 8 slots (M=1) -> PF=6; above -> PF=3.
   // Measured cells: PF=6 wins at M=1 (59.3 vs 64.6 us) and LOSES from M=8 on
   // (M=8 175.0 vs 137.4; M=32 468.7 vs 408.0) because the 7-slot ring costs
@@ -3994,6 +4723,8 @@ int main(int argc, char** argv) {
   const int pf_gemm =
       (cfg.pf > 0) ? cfg.pf
                    : (total <= 8 ? 6 : (cfg.wlayout != 0 ? 1 : 2));
+  // WAVE 13 (M=1): the down GEMM's own depth (default: the gate_up one).
+  const int pf_gemm2 = (cfg.pf2 > 0) ? cfg.pf2 : pf_gemm;
   // WAVE 7: BLOCK_N per GEMM. 0 = this rule (printed per run, never silent):
   // the wide tile is a WORK-AMORTIZATION lever — it buys bytes-per-barrier,
   // A-tile staging redundancy and per-block prologue only where a block has
@@ -4042,12 +4773,35 @@ int main(int argc, char** argv) {
   const int bn2 = cfg.block_n2 ? cfg.block_n2 : (wide_down ? 128 : 64);
   const int bk1 = cfg.block_k;
   const int bk2 = cfg.block_k2 ? cfg.block_k2 : bk1;
+  // WAVE 13 (M=1) SPLIT-K rule (printed per run, never silent). At M=1 the
+  // grid carries `total` rows, so gate_up fills nblocks x (N1/BNV) = 64 blocks
+  // on 104 CUs and walks 32 K-tiles per block; measured (TARGETS-PROGRESS §13)
+  // the loop then runs at 0.9 us per 2 KiB tile against 0.47 us for the same
+  // tile at M=8, where 4x the blocks are resident, and no geometry or prefetch
+  // arm of the wave recovers it. Splitting K across blockIdx.z multiplies the
+  // block count by the split, which is the only lever that does.
+  // The rule fires ONLY in the fused-atomic pipeline (EPI 4/EPI 2 are additive
+  // by construction) and only where the block count is starved (total <= 8,
+  // i.e. the M=1 decode point). --ksplit / --ksplit2 override for the A/B.
+  const int ks_max1 = (K / bk1) > 0 ? (K / bk1) : 1;
+  const int ks_max2 = (I / bk2) > 0 ? (I / bk2) : 1;
+  const bool ks_auto = !cfg.pipeline_separate && !cfg.reduce_bf16 &&
+                       (total <= 8);
+  const int ksplit1 =
+      (cfg.ksplit > 0)
+          ? std::min(cfg.ksplit, ks_max1)
+          : (ks_auto ? std::min(4, ks_max1) : 1);
+  const int ksplit2 = (cfg.ksplit2 > 0)
+                          ? std::min(cfg.ksplit2, ks_max2)
+                          : (ks_auto ? std::min(2, ks_max2) : 1);
   // WAVE 7: the two GEMMs resolve their tile width AND their wave count
   // independently (both are per-launch choices), so the retile is validated
   // per GEMM: NF = BN/(16*WAVES/(BM/16)) must be a positive integer grid that
   // covers the tile exactly (the same static_assert the kernel carries).
   // WAVE 8: the wide V2 gate_up tile needs 8 waves to keep NF=1 at BN=128.
-  const int wv1 = (cfg.waves == 0 && wide_up_v2) ? 8 : WAVES;
+  const int wv1 = (cfg.waves == 0)
+                      ? ((wide_up_v2 || bm32_up) ? 8 : WAVES)
+                      : WAVES;
   // A wide down tile wants 16*BN/64 waves so that NF stays 1 — except at
   // BN=256, where the measured optimum is 8 waves and NF=2 (the accumulator
   // cost is repaid by the prologue amortization).
@@ -4055,10 +4809,10 @@ int main(int argc, char** argv) {
   // waves), which is what measured best; --waves2/--waves still override.
   const int wv2 = cfg.waves2 ? cfg.waves2 : WAVES;
   {
-    const int nwm = BM / 16;
-    struct G { const char* nm; int bn, wv; } gs[2] = {
-        {"gate_up", bn1, wv1}, {"down", bn2, wv2}};
+    struct G { const char* nm; int bn, wv, bmx; } gs[2] = {
+        {"gate_up", bn1, wv1, BM1}, {"down", bn2, wv2, BM}};
     for (auto& g : gs) {
+      const int nwm = g.bmx / 16;
       if (g.wv % nwm != 0) {
         fprintf(stderr, "FATAL: %s WAVES=%d not divisible by BM/16=%d\n",
                 g.nm, g.wv, nwm);
@@ -4103,7 +4857,7 @@ int main(int argc, char** argv) {
       n_epis = 2;
     }
     for (int i = 0; i < n_epis; i++)
-      if (!gemm_combo_valid(BM, wv1, bk1, cfg.bmode, epis[i], bn1) ||
+      if (!gemm_combo_valid(BM1, wv1, bk1, cfg.bmode, epis[i], bn1) ||
           !gemm_combo_valid(BM, wv2, bk2, cfg.bmode, epis[i], bn2)) {
         fprintf(stderr,
                 "FATAL: (BM=%d, WAVES=%d/%d, BK=%d/%d, MODE=%d, EPI=%d, "
@@ -4146,6 +4900,47 @@ int main(int argc, char** argv) {
       return 2;
     }
   }
+
+  // WAVE 14 (M=1) — WHICH KERNEL RUNS THIS CALL, decided here, printed below.
+  // The dedicated streaming GEMV takes over the whole expert path only in the
+  // band it was designed for, and every condition is a HARD requirement of the
+  // kernel rather than a tuning preference:
+  //   * one token (M == 1): the mapping "one block per (expert, 64-row region),"
+  //     holds one row per block, which is what makes the A row a scalar block
+  //     constant and the epilogue a warp;
+  //   * total <= 8 slots: the schedule then has at most one row per expert;
+  //   * the fused atomic pipeline (EPI 2-like semantics) — the separate and
+  //     bf16-partial pipelines keep their own path;
+  //   * K % (128*MOE_GEMV_GMAX) == 0 for gate_up (the in-flight batch is a
+  //     compile-time GMAX), K % 32 == 0 and K/32 <= 64 for down;
+  //   * N % 64 == 0 for both (the 64-row region == one 32-j quant group);
+  //   * I % 32 == 0 (per-32 y scales) and I/32 == 8 for the exact down fold.
+  // -DMOE_GEMV_M1=0 and --gemv off both restore the wave-13 path verbtim, which
+  // is the A/B arm of the same session.
+  // the batch depth: forced (--gemv-gmax) or the shipped default
+  const int gemv_gmax = cfg.gemv_gmax ? cfg.gemv_gmax : MOE_GEMV_GMAX_DFLT;
+  if (gemv_gmax != 4 && gemv_gmax != 8 && gemv_gmax != 16) {
+    fprintf(stderr, "--gemv-gmax must be 4, 8 or 16\n");
+    return 2;
+  }
+  const bool gemv_shape =
+      (N1 % W_V2_RB == 0) && (N2 % W_V2_RB == 0) &&
+      (K % (128 * gemv_gmax) == 0) && (K % 128 == 0) &&
+      (I == 256) && (I % 32 == 0) && ((K >> 5) <= 64);
+  // WAVE 15 (crossover sweep): the shipped band is M == 1 && total <= 8. The
+  // forced arm only WIDENS it (total <= 256, i.e. M <= 32 at the campaign
+  // shapes); everything the kernel actually requires — the shape clauses,
+  // the fused-atomic pipeline, no ablation build — still gates it, so the
+  // forced cells measure the same kernel, not a looser one.
+  const bool gemv_band = cfg.gemv_force ? (M >= 1 && total <= 256)
+                                       : (M == 1 && total <= 8);
+  const bool gemv_m1 = (MOE_GEMV_M1 != 0) && cfg.gemv && gemv_band &&
+                       !cfg.pipeline_separate &&
+                       !cfg.reduce_bf16 && gemv_shape &&
+                       !(MOE_ABL_EPI1 || MOE_ABL_EPI2 || MOE_ABL_GLB ||
+                         MOE_ABL_MFMA || MOE_ABL_ARD || MOE_ABL_BRD ||
+                         MOE_ABL_LDSW || MOE_ABL_NOBAR || MOE_ABL_FLUSH ||
+                         MOE_ABL_ACTQ || MOE_ABL_ALIGN);
 
 #if defined(MOE_ATOMIC_CAS)
   static const char* const atomic_label = "atomic (CAS loop, A/B build)";
@@ -4224,9 +5019,29 @@ int main(int argc, char** argv) {
            (int)MOE_ABL_MFMA, (int)MOE_ABL_ARD, (int)MOE_ABL_BRD,
            (int)MOE_ABL_LDSW, (int)MOE_ABL_NOBAR, (int)MOE_ABL_FLUSH,
            (int)MOE_ABL_ACTQ, (int)MOE_ABL_ALIGN);
-  printf("prefetch: PF=%d (%s)  prep=%s  align=%s\n", pf_gemm,
-         cfg.pf ? "forced" : "auto by slot count", "fused",
+  printf("prefetch: PF=%d (gate_up) / %d (down) (%s)  prep=%s  align=%s\n",
+         pf_gemm, pf_gemm2,
+         (cfg.pf || cfg.pf2) ? "forced" : "auto by slot count", "fused",
          (E <= 1024 && total <= 4096) ? "fused" : "4-launch");
+  printf("block_m: gate_up %d / down %d (%s)  split-K: %d / %d (%s)  inter=%s\n",
+         BM1, BM, bm32_up ? "gate_up doubled at total <= 8" : "same",
+         ksplit1, ksplit2,
+         (cfg.ksplit || cfg.ksplit2) ? "forced"
+                                     : (ksplit1 > 1 ? "auto at total <= 8" : "off"),
+         ksplit1 > 1 ? "fp32 partials" : "none");
+  printf("gemv (M=1 streaming): %s — %s%s\n",
+         gemv_m1 ? "ON (gate_up+silu+quant and down+reduce, 2 launches)"
+                 : (MOE_GEMV_M1 == 0 ? "off (build arm)"
+                                     : (cfg.gemv ? "off (shape/band)"
+                                                 : "off (--gemv off)")),
+         gemv_shape ? "shape ok" : "shape not eligible",
+         gemv_m1 ? (gemv_gmax == 8 ? ", gate_up batch 8 groups"
+                                   : (gemv_gmax == 4 ? ", gate_up batch 4 groups"
+                                                     : ", gate_up batch 16 groups"))
+                 : "");
+  if (gemv_m1 && cfg.gemv_force)
+    printf("gemv forced-band arm: MEASUREMENT ONLY (--gemv-force on) — band "
+           "M>=1 && total<=256; the shipped rule is M==1 && total<=8\n");
   printf("align: %s (MOE_PLUMB_FUSED=%d, total=%d, E=%d)\n",
          ((MOE_PLUMB_FUSED != 0) && E <= 1024 && total <= 4096)
              ? "fused single-workgroup (1 launch)"
@@ -4388,6 +5203,9 @@ int main(int argc, char** argv) {
   int8_t* d_yq_p;
   float *d_ys32_p = nullptr, *d_ys_p = nullptr, *d_eout_p = nullptr,
         *d_out_p = nullptr, *d_inter_p = nullptr;
+  // WAVE 13: the split-K "last block arrived" counters (inert when unused).
+  int* d_ksdone = nullptr;
+  size_t ks_zero_floats = 0;
   void* d_eout_bf_p = nullptr;
   HIP_CHECK(hipMalloc(&d_yq_p, (size_t)total * I));
   if (cfg.pipeline_separate) {
@@ -4398,6 +5216,17 @@ int main(int argc, char** argv) {
     HIP_CHECK(hipMalloc(&d_ys32_p, (size_t)total * (I / 32) * 4));
     if (cfg.reduce_bf16)
       HIP_CHECK(hipMalloc(&d_eout_bf_p, (size_t)total * N2 * 2));
+    // WAVE 13 (M=1 split-K): the fused gemm1's fp32 partial buffer. Only the
+    // split path writes it, so it exists only when the rule (or a flag) fires.
+    // The per-(block, n-tile) "last split arrived" counters live in the SAME
+    // allocation, right after the partials, so ONE zeroing in prep covers both.
+    if (ksplit1 > 1) {
+      const size_t nctr = (size_t)nblocks_max * (size_t)(N1 / bn1);
+      HIP_CHECK(hipMalloc(&d_inter_p,
+                          (size_t)total * N1 * 4 + nctr * 4));
+      d_ksdone = reinterpret_cast<int*>(d_inter_p + (size_t)total * N1);
+      ks_zero_floats = (size_t)total * N1 + nctr;
+    }
   }
   HIP_CHECK(hipMalloc(&d_out_p, (size_t)M * K * 4));
 
@@ -4409,6 +5238,14 @@ int main(int argc, char** argv) {
   // footprints, allocated only when an ablation is compiled in.
   constexpr bool ABL_E1 = MOE_ABL_EPI1 != 0;
   constexpr bool ABL_E2 = MOE_ABL_EPI2 != 0;
+  // WAVE 13: ONE definition of "the split-K gemm1 is what runs", so the grid,
+  // the stage table, the standalone epilogue and the prep zeroing can never
+  // disagree (an ablation arm must not leave the epilogue kernel reading a
+  // buffer nobody wrote).
+  // WAVE 14: the dedicated GEMV has no fp32 intermediate at all, so the split
+  // (and the standalone quantizer node it exists to feed) is inert there.
+  const bool ks1_on =
+      !cfg.pipeline_separate && ksplit1 > 1 && !ABL_E1 && !gemv_m1;
   float* d_abl_p = nullptr;
   if constexpr (ABL_E1 || ABL_E2) {
     size_t abl_bytes = 0;
@@ -4459,9 +5296,25 @@ int main(int argc, char** argv) {
   // blockDim >= E for its E-wide scans.
   const int prep_nt = (E <= 256) ? 256 : 1024;
   const bool prep_fused = (MOE_PREP_FUSED != 0) && align_fused;
+  // WAVE 13: the fused prep's block 0 carries the two-level warp scan, whose
+  // per-warp scratch (2 x 32 ints) sits after the four E-wide arrays.
   const size_t prep_sh =
-      ((size_t)4 * E > (size_t)prep_nt + 8 ? (size_t)4 * E : (size_t)prep_nt + 8) *
+      ((size_t)4 * E + 64 > (size_t)prep_nt + 8 ? (size_t)4 * E + 64
+                                                : (size_t)prep_nt + 8) *
       sizeof(int);
+  // WAVE 13: the split-K path leans on the prep launch for BOTH zeroings (the
+  // atomic target and the fp32 partial buffer). A build without it would run
+  // atomics onto uninitialised memory and look merely noisy, so refuse here
+  // instead of shipping a silent wrong answer.
+  if ((ksplit1 > 1 || ksplit2 > 1) &&
+      !(prep_fused && (MOE_OUT_ZERO_IN_PREP != 0))) {
+    fprintf(stderr,
+            "FATAL: split-K needs the fused prep's zeroing "
+            "(prep_fused && MOE_OUT_ZERO_IN_PREP=1) — got prep_fused=%d "
+            "MOE_OUT_ZERO_IN_PREP=%d\n",
+            (int)prep_fused, (int)MOE_OUT_ZERO_IN_PREP);
+    return 2;
+  }
   // WAVE-4 lever 8 (event-floor hygiene, SKIP-TICK): a stage that launches
   // NOTHING in this pipeline mode must not record events. Wave 2/3 measured
   // the empty fused spans (silu, reduce-A) at ~0.006 ms EACH — pure event-
@@ -4473,7 +5326,8 @@ int main(int argc, char** argv) {
   // stated in PERF-P2B-REPORT.md).
   const bool stage_active[7] = {
       true, true, !prep_fused, true,
-      cfg.pipeline_separate,                      // 4: silu_mul_quant
+      cfg.pipeline_separate || (ks1_on && (MOE_SILU_IN_GEMM == 0)),
+      // 4: silu_mul_quant (separate) / silu_quant32 (M=1 split-K)
       true,                                       // 5: gemm2
       cfg.pipeline_separate || cfg.reduce_bf16};  // 6: reduce
 
@@ -4490,6 +5344,13 @@ int main(int argc, char** argv) {
   // only_stage >= 0 launches THAT stage alone (per-stage graph timing).
   auto run_rep = [&](bool timed, bool with_router = true, int only_stage = -1) {
     auto want = [&](int st) { return only_stage < 0 || only_stage == st; };
+    // WAVE 13: the fused gemm2's atomic target must be zeroed. It rides inside
+    // the fused prep launch when that launch runs in the same rep (the normal
+    // path); a per-stage graph times ONE stage, so there the memset has to
+    // stay in stage 5 or gemm2's stage would not be comparable.
+    const bool need_zero = !cfg.pipeline_separate && !cfg.reduce_bf16;
+    const bool zero_in_prep =
+        need_zero && prep_fused && (MOE_OUT_ZERO_IN_PREP != 0) && want(1);
     // 1. topk router — dynamic shared: selp[topk] + probs[E] floats +
     //    taken[E] bytes
     tick(0, timed);
@@ -4515,7 +5376,11 @@ int main(int argc, char** argv) {
       HIP_LAUNCH(hipLaunchKernelGGL(
           moe_prep_kernel, dim3(1 + M), dim3(prep_nt), prep_sh, g_stream, d_x,
           d_xq, d_xscale, K, d_topk, d_offsets, d_sorted, d_inv, d_bexpert,
-          d_brow0, d_bnrows, d_nblocks, E, total, BM));
+          d_brow0, d_bnrows, d_nblocks, E, total, BM, zero_in_prep ? d_out_p
+                                                                  : nullptr,
+          zero_in_prep ? M * K : 0,
+          (zero_in_prep && ks1_on) ? d_inter_p : nullptr,
+          (zero_in_prep && ks1_on) ? (int)ks_zero_floats : 0));
     } else if (MOE_ABL_ALIGN) {
       // ablation: no align launches at all
     } else if (align_fused) {
@@ -4561,9 +5426,36 @@ int main(int argc, char** argv) {
     //    Fused (EPI 1): the epilogue emits y_q + per-32 y_scale directly —
     //    no fp32 inter is written or read.
     tick(3, timed);
-    if (want(3)) {
-      dim3 grid(nblocks_max, N1 / bn1);
+    if (want(3) && gemv_m1) {
+      // WAVE 14 (M=1): gate_up, the silu-mul AND the per-32 quantize in ONE
+      // launch — one block per (expert, 64-physical-row region), and a 64-row
+      // region is exactly one 32-j quantization group (the w13 interleave puts
+      // gate j on row 2j and up j on 2j+1). The fp32 intermediate never exists
+      // as a buffer, and the standalone quantizer node disappears with it.
+      const size_t sh_up =
+          (size_t)K + (size_t)W_V2_RB * (size_t)(K / 128 + 1) * 4;
+      dim3 grid(nblocks_max, N1 / W_V2_RB, 1);
+      auto UP = [&](auto kern) {
+        report_occupancy("gemv_up", kern, 512);
+        HIP_LAUNCH(hipLaunchKernelGGL(
+            kern, grid, dim3(512), sh_up, g_stream, d_xq, d_xscale, d_w13,
+            d_w13s, cfg.wlayout, cfg.wpad, d_sorted, d_nblocks, d_bexpert,
+            d_brow0, d_bnrows, K, N1, Ng1, topk, d_yq_p, d_ys32_p, cks_expert,
+            d_ck1));
+      };
+      if (gemv_gmax == 4)
+        UP(moe_gemv_up_kernel<4>);
+      else if (gemv_gmax == 16)
+        UP(moe_gemv_up_kernel<16>);
+      else
+        UP(moe_gemv_up_kernel<8>);
+    } else if (want(3)) {
+      // WAVE 13 (M=1): a K-split gate_up writes fp32 partials (EPI 4) into
+      // inter, which the standalone silu_quant32 kernel then turns into
+      // y_q/y_scale; the unsplit path keeps the fused epilogue (EPI 1).
+      dim3 grid(nblocks_max, N1 / bn1, ks1_on ? ksplit1 : 1);
       void* c1 = cfg.pipeline_separate ? (void*)d_inter_p
+                 : ks1_on         ? (void*)d_inter_p
                  : ABL_E1 ? (void*)d_abl_p
                           : d_c_unused;
       float* ys1 = cfg.pipeline_separate ? nullptr : d_ys32_p;
@@ -4573,13 +5465,17 @@ int main(int argc, char** argv) {
             kern, grid, blk, 0, g_stream, d_xq, d_xscale, 1, d_w13,
             d_w13s, cfg.wlayout, cfg.wpad, d_sorted, d_bexpert, d_brow0, d_bnrows,
             d_nblocks, c1, K,
-            N1, Ng1, topk, 0, cks_expert, d_ck1, d_yq_p, ys1, nullptr,
-            nullptr, nullptr));
+            N1, Ng1, topk, 0, cks_expert, d_ck1, d_yq_p,
+            cfg.pipeline_separate ? nullptr : d_ys32_p, nullptr, nullptr,
+            nullptr, ks1_on ? ksplit1 : 1,
+            (ks1_on && MOE_SILU_IN_GEMM) ? d_ksdone : nullptr));
       };
       if (cfg.pipeline_separate)
-        dispatch_gemm<0>(L, BM, wv1, bk1, cfg.bmode, pf_gemm, bn1);
+        dispatch_gemm<0>(L, BM1, wv1, bk1, cfg.bmode, pf_gemm, bn1);
+      else if (ks1_on)
+        dispatch_gemm<4>(L, BM1, wv1, bk1, cfg.bmode, pf_gemm, bn1);
       else
-        dispatch_gemm<1>(L, BM, wv1, bk1, cfg.bmode, pf_gemm, bn1);
+        dispatch_gemm<1>(L, BM1, wv1, bk1, cfg.bmode, pf_gemm, bn1);
     }
     tock(3, timed);
 
@@ -4592,6 +5488,12 @@ int main(int argc, char** argv) {
       HIP_LAUNCH(hipLaunchKernelGGL(moe_silu_mul_quant_kernel, dim3(total),
                                     dim3(256), sh, g_stream, d_inter_p,
                                     d_yq_p, d_ys_p, I));
+    } else if (ks1_on && (MOE_SILU_IN_GEMM == 0) && want(4)) {
+      // the split-K gemm1's epilogue, standalone: per-32-group scales, which
+      // is exactly what the fused gemm2 consumes.
+      HIP_LAUNCH(hipLaunchKernelGGL(moe_silu_quant32_kernel,
+                                    dim3(total, I / 32), dim3(32), 0, g_stream,
+                                    d_inter_p, d_yq_p, d_ys32_p, I));
     }
     tock(4, timed && stage_active[4]);
 
@@ -4603,10 +5505,26 @@ int main(int argc, char** argv) {
     //    atomicAdd-s into out (zeroed here, inside this stage's span);
     //    variant B writes bf16 partials.
     tick(5, timed);
-    if (want(5)) {
-      dim3 grid(nblocks_max, N2 / bn2);
-      if (!cfg.pipeline_separate && !cfg.reduce_bf16)
-        HIP_CHECK(hipMemsetAsync(d_out_p, 0, (size_t)M * K * 4, g_stream));
+    if (want(5) && need_zero && !zero_in_prep)
+      HIP_CHECK(hipMemsetAsync(d_out_p, 0, (size_t)M * K * 4, g_stream));
+    if (want(5) && gemv_m1) {
+      // WAVE 14 (M=1): down as a GEMV — one block per (expert, 64-row region),
+      // thread = one 32-k subgroup, so the thread's int32 IS the reference's
+      // flush unit and the row total is summed in ascending subgroup order.
+      // The expert's weighted contribution is atomically added to out, whose
+      // zeroing rode inside the fused prep launch (as EPI 2's always did).
+      dim3 grid(nblocks_max, N2 / W_V2_RB, 1);
+      report_occupancy("gemv_down", moe_gemv_down_kernel, 512);
+      HIP_LAUNCH(hipLaunchKernelGGL(
+          moe_gemv_down_kernel, grid, dim3(512), 0, g_stream, d_yq_p, d_ys32_p,
+          I / 32, d_w2, d_w2s, cfg.wlayout, cfg.wpad, d_sorted, d_nblocks,
+          d_bexpert, d_brow0, d_bnrows, I, N2, Ng2, topk, 1, d_out_p, d_topkw,
+          cks_expert, d_ck2));
+    } else if (want(5)) {
+      // WAVE 13: the fused gemm2 already accumulates with atomics, so a K-split
+      // costs it nothing but the extra grid dimension (each block's flush is
+      // per-32-K, i.e. the partial is already scaled).
+      dim3 grid(nblocks_max, N2 / bn2, ksplit2 > 1 ? ksplit2 : 1);
       void* c2 = cfg.pipeline_separate ? (void*)d_eout_p
                  : cfg.reduce_bf16 ? d_eout_bf_p
                  : ABL_E2         ? (void*)d_abl_p
@@ -4620,14 +5538,14 @@ int main(int argc, char** argv) {
             d_w2s, cfg.wlayout, cfg.wpad, d_sorted, d_bexpert, d_brow0, d_bnrows,
             d_nblocks, c2, I, N2,
             Ng2, topk, 1, cks_expert, d_ck2, nullptr, nullptr, d_out_p,
-            d_topkw, d_inv));
+            d_topkw, d_inv, ksplit2 > 1 ? ksplit2 : 1, nullptr));
       };
       if (cfg.pipeline_separate)
-        dispatch_gemm<0>(L, BM, wv2, bk2, cfg.bmode, pf_gemm, bn2);
+        dispatch_gemm<0>(L, BM, wv2, bk2, cfg.bmode, pf_gemm2, bn2);
       else if (cfg.reduce_bf16)
-        dispatch_gemm<3>(L, BM, wv2, bk2, cfg.bmode, pf_gemm, bn2);
+        dispatch_gemm<3>(L, BM, wv2, bk2, cfg.bmode, pf_gemm2, bn2);
       else
-        dispatch_gemm<2>(L, BM, wv2, bk2, cfg.bmode, pf_gemm, bn2);
+        dispatch_gemm<2>(L, BM, wv2, bk2, cfg.bmode, pf_gemm2, bn2);
     }
     tock(5, timed);
 

@@ -2,9 +2,9 @@
 // SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 //
 // vLLM-facing wrapper for the hardware-verified standalone W4A8 MoE kernel
-// (w4a8-moe-gfx90a branch transposed-layout-v1 @ 9276edf8d9, wave 12,
+// (w4a8-moe-gfx90a branch m1-target-v1 @ 6ba26cea16, wave 15,
 // kernel/moe_w4a8.hip vendored verbatim next to this file as
-// moe_w4a8_gfx90a_kernel.hip, sha256 2168d5db...). gfx90a / MI210 only.
+// moe_w4a8_gfx90a_kernel.hip, sha256 8ae2e285...). gfx90a / MI210 only.
 //
 // The vendored file is the campaign artifact: its device kernels, its M-aware
 // rule helpers (pick_pipeline_separate / pick_bmode_auto / pick_block_m /
@@ -26,6 +26,16 @@
 //     the M=1 (2.62x) and M=8 (1.47x) wins were measured in
 //     (PERF-P2B-REPORT.md §6/§8.1); beyond it the separate pipeline takes
 //     over exactly as the harness runs it.
+//
+//   * the wave-14 M=1 band. Inside it the kernel's shipped rule replaces BOTH
+//     GEMMs with the dedicated streaming GEMV (moe_gemv_up_kernel does gate_up
+//     + silu-mul + the per-32 quantize in one launch; moe_gemv_down_kernel does
+//     down + the weighted atomic add). The band lives in the harness's main(),
+//     which is dead code in a shared object, so this TU mirrors the expression
+//     and the two launches (TARGETS-PROGRESS.md §14/§15.1). It is the SHIPPED
+//     band (M == 1 && total <= 8), not wave 15's recommended M <= 4: that
+//     widening changes the M=2…4 decode rows and is a kernel-side decision
+//     that has not been taken. Every other M keeps the GEMM path verbatim.
 //
 // Layout contract (the kernel's public format):
 //   x          [M, K]           fp32 (the wrapper casts bf16/fp16 input up)
@@ -323,6 +333,21 @@ void moe_w4a8_moe_gfx90a(
   const int wpad_i = static_cast<int>(
       weight_layout == vllm::gfx90a_w4a8::kLayoutV5 ? wpad : 0);
 
+  // ---- the wave-14 M=1 GEMV band, gated exactly as the harness gates it ----
+  // (TARGETS-PROGRESS.md §14/§15.1). Every clause is a HARD requirement of the
+  // kernels, not a tuning preference: one token means the schedule hands a
+  // block at most one row per expert, which is what makes the activation row a
+  // block constant and the epilogue a warp; the shape clauses are the
+  // divisibility the in-flight batch (a compile-time GMAX) and the GEMV's
+  // per-32 folds are built on; the fused atomic pipeline is the one whose
+  // epilogue the down GEMV replaces.
+  constexpr int kGemvGmax = MOE_GEMV_GMAX_DFLT;
+  const bool gemv_shape = (N1 % W_V2_RB == 0) && (N2 % W_V2_RB == 0) &&
+                          (K % (128 * kGemvGmax) == 0) && (K % 128 == 0) &&
+                          (I == 256) && (I % 32 == 0) && ((K >> 5) <= 64);
+  const bool gemv_m1 =
+      (MOE_GEMV_M1 != 0) && (M == 1) && (total <= 8) && !separate && gemv_shape;
+
   // Belt-and-suspenders: every instantiation this run will dispatch is
   // validated with the kernel's own matrix gate BEFORE launch, so a bad
   // resolve throws (TORCH_CHECK) instead of reaching dispatch_gemm's exit(2)
@@ -432,7 +457,22 @@ void moe_w4a8_moe_gfx90a(
   // hipLaunchKernelGGL is variadic and the template commas would split it.
   //   fused    (EPI 1): epilogue emits y_q + per-32 y_scale; C unused.
   //   separate (EPI 0): writes the fp32 intermediate to C=inter; y_scale unused.
-  {
+  if (gemv_m1) {
+    // gate_up + silu-mul + per-32 quantize in ONE launch: one block per
+    // (expert, 64-physical-row region), and a 64-row region is exactly one
+    // 32-j quantization group (the w13 interleave puts gate j on row 2j).
+    const size_t sh_up = static_cast<size_t>(K) +
+                         static_cast<size_t>(W_V2_RB) *
+                             static_cast<size_t>(K / 128 + 1) * 4;
+    dim3 grid(nblocks_max, N1 / W_V2_RB, 1);
+    auto UP = [&](auto kern) {
+      hipLaunchKernelGGL(kern, grid, dim3(512), sh_up, stream, d_xq, d_xscale,
+                         d_w13, d_w13s, wlayout_i, wpad_i, d_sorted, d_nblocks,
+                         d_bexpert, d_brow0, d_bnrows, K, N1, Ng1, topk_i, d_yq,
+                         d_ys32, -1, d_ck1);
+    };
+    UP(moe_gemv_up_kernel<kGemvGmax>);
+  } else {
     dim3 grid(nblocks_max, N1 / bn1);
     void* c1 = separate ? static_cast<void*>(d_inter) : d_c_unused;
     float* ys1 = separate ? nullptr : d_ys32;
@@ -462,23 +502,34 @@ void moe_w4a8_moe_gfx90a(
   //   separate (EPI 0): per-ROW A scales (stride 1), writes fp32 expert
   //            partials to C=eout (out is filled by the reduce below).
   {
-    dim3 grid(nblocks_max, N2 / bn2);
     if (!separate)
       W4A8_GFX90A_CHECK(hipMemsetAsync(
           d_out, 0, static_cast<size_t>(M) * K * 4, stream));
-    void* c2 = separate ? static_cast<void*>(d_eout) : d_c_unused;
-    const float* as2 = separate ? d_ys : d_ys32;
-    const int as_stride = separate ? 1 : (I / 32);
-    auto L = [&](auto kern, dim3 blk) {
-      hipLaunchKernelGGL(kern, grid, blk, 0, stream, d_yq, as2, as_stride,
-                         d_w2, d_w2s, wlayout_i, wpad_i, d_sorted, d_bexpert,
-                         d_brow0, d_bnrows, d_nblocks, c2, I, N2, Ng2, topk_i,
-                         1, -1, d_ck2, nullptr, nullptr, d_out, d_topkw, d_inv);
-    };
-    if (separate)
-      dispatch_gemm<0>(L, BM, WAVES, block_k, bmode, pf, bn2);
-    else
-      dispatch_gemm<2>(L, BM, WAVES, block_k, bmode, pf, bn2);
+    if (gemv_m1) {
+      // down as a GEMV: one block per (expert, 64-row region), thread = one
+      // 32-k subgroup, so the thread's int32 IS the reference's flush unit.
+      dim3 grid(nblocks_max, N2 / W_V2_RB, 1);
+      hipLaunchKernelGGL(moe_gemv_down_kernel, grid, dim3(512), 0, stream, d_yq,
+                         d_ys32, I / 32, d_w2, d_w2s, wlayout_i, wpad_i,
+                         d_sorted, d_nblocks, d_bexpert, d_brow0, d_bnrows, I,
+                         N2, Ng2, topk_i, 1, d_out, d_topkw, -1, d_ck2);
+    } else {
+      dim3 grid(nblocks_max, N2 / bn2);
+      void* c2 = separate ? static_cast<void*>(d_eout) : d_c_unused;
+      const float* as2 = separate ? d_ys : d_ys32;
+      const int as_stride = separate ? 1 : (I / 32);
+      auto L = [&](auto kern, dim3 blk) {
+        hipLaunchKernelGGL(kern, grid, blk, 0, stream, d_yq, as2, as_stride,
+                           d_w2, d_w2s, wlayout_i, wpad_i, d_sorted, d_bexpert,
+                           d_brow0, d_bnrows, d_nblocks, c2, I, N2, Ng2,
+                           topk_i, 1, -1, d_ck2, nullptr, nullptr, d_out,
+                           d_topkw, d_inv);
+      };
+      if (separate)
+        dispatch_gemm<0>(L, BM, WAVES, block_k, bmode, pf, bn2);
+      else
+        dispatch_gemm<2>(L, BM, WAVES, block_k, bmode, pf, bn2);
+    }
   }
 
   // ---- weighted reduction: SEPARATE pipeline only (fp32 expert partials ->
