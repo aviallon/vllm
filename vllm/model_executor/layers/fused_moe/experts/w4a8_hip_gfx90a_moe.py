@@ -11,12 +11,14 @@ nibble convention + internal w13 row interleave, applied at load time) feeds
 the single routed-expert path:
 
 * every M -> the vendored campaign kernel (`csrc/rocm/moe_w4a8_gfx90a.cu`
-  wrapping w4a8-moe-gfx90a @ 9276edf8d9 `kernel/moe_w4a8.hip`, wave 12). The kernel's
-  INTERNAL M-aware rule (fused/separate pipeline, MODE, BM — the wrapper
-  drives it through the vendored pick_*/dispatch_gemm) is the scaling
+  wrapping w4a8-moe-gfx90a @ 6ba26cea16 `kernel/moe_w4a8.hip`, wave 15). The
+  kernel's INTERNAL M-aware rule (fused/separate pipeline, MODE, BM — the
+  wrapper drives it through the vendored pick_*/dispatch_gemm) is the scaling
   mechanism; M <= 512 lands in the fused band where the kernel wins (2.62x at
-  M=1, 1.47x at M=8 vs tuned W8A8, PERF-P2B-REPORT.md §8.1). Activations are
-  quantized to int8 inside the kernel (per-token, scale = max|x|/127).
+  M=1, 1.47x at M=8 vs tuned W8A8, PERF-P2B-REPORT.md §8.1), and since wave 14
+  the M=1 row inside the fused band runs the dedicated streaming GEMV instead
+  of the two GEMMs (TARGETS-PROGRESS.md §14). Activations are quantized to int8
+  inside the kernel (per-token, scale = max|x|/127).
 
 Decision B REMOVED the earlier M <= 8 batch gate and the Triton W4A16 fallback
 branch (locked item 1 is superseded — INTEGRATION-REPORT.md §6e). With no

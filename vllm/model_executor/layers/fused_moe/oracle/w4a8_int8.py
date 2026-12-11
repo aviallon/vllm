@@ -366,9 +366,9 @@ def convert_to_w4a8_int8_moe_format(
 #
 #   "w4a16_offset" (Triton W4A16 / GPTQ):  nibble = code + 8,
 #       decoded by the W4A16 kernel as (nib - 8)  (fused_moe.py:274, b_zp_num=8).
-#   "kernel" (the campaign HIP kernel, vendored moe_w4a8.hip @ 9276edf):
+#   "kernel" (the campaign HIP kernel, vendored moe_w4a8.hip @ 6ba26ce1):
 #       nibble = code if code >= 0 else code + 16   (quant_weight_row,
-#       moe_w4a8.hip:3001; the ±7 clamp at :2999 keeps -8 out of the nibble
+#       moe_w4a8.hip:3685; the ±7 clamp at :3683 keeps -8 out of the nibble
 #       space), decoded by moe_dq4 as (nib ^ 8) - 8   (moe_w4a8.hip:179).
 #
 # The two nibble values are XOR-8 apart (kernel_nib == w4a16_nib ^ 8 for every
