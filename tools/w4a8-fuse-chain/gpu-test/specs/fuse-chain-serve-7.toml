@@ -1,0 +1,227 @@
+# FUSE-CHAIN session 2 — the serving arms at c=1, one env setting per serve.
+#
+# Same image, same day, same clocks, same client; the arms differ by
+# VLLM_W4A8_FUSE_CHAIN only:
+#   0        the pre-wave path (both torch casts, triad schedule)
+#   1        W1: the kernels read bf16 and write bf16
+#   3        W1+W2: one prep launch instead of six
+#   unset    the shipped DEFAULT, which must reproduce arm 3
+# Then a profiled serve per side, for the census: the new kernel names and their
+# call counts on the wire, and the old paths gone.
+owner = "aviallon"
+gpus = 2
+lock_clocks = true
+image = "y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-aec0d0b555-justai128@sha256:40c8fa3ffda52a50a46af4cd165f9672180daf17c68f910bff97c46f13bee87b"
+active_deadline_seconds = 10800
+results = true
+cpu = "30"
+memory = "120Gi"
+shm_size = "16Gi"
+ttl_seconds_after_finished = 86400
+
+host_mounts = [
+  { path = "/srv/models", mount_path = "/srv/models", read_only = true },
+]
+
+script = '''
+python3 -c "import base64,lzma,sys;sys.stdout.buffer.write(lzma.decompress(base64.b64decode(sys.stdin.read())))" > client.py <<'B64'
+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
+B64
+echo "d194e4c3e066e10d0f2eccbc3b7d4a0879cca3ec3166fa99c17542d470031187  client.py" | sha256sum -c -
+python3 -c "import base64,lzma,sys;sys.stdout.buffer.write(lzma.decompress(base64.b64decode(sys.stdin.read())))" > census.py <<'B64'
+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
+B64
+echo "e6526f0f288ce60608b4ceee77bbe7d7d09ff7f3c1b3bdbcea4e84e73141b60c  census.py" | sha256sum -c -
+python3 -c "import base64,lzma,sys;sys.stdout.buffer.write(lzma.decompress(base64.b64decode(sys.stdin.read())))" > extract.py <<'B64'
+/Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4AUWAtRdABGIQkeKIzPDdw8z/VWX7afH8OoqQzbKL4CvRpYIjRlPdvj4Ntm0nDpAUVv3XTuhykwGz/64Pkt1UJh/wPqFPWuN3e5VGTS6HbogUdcvmJEAUFksl+DyEAuYcEXudg0WltmhpoiIz2VHCrp5Q5BdomNnGUiu37ZuYVH3H1JmVlhgfQ7uhRycIVOKivxGfOdFLcubV32M9rKK2GlXTrlHOmJUEJiDwuLuGXaqgR0rkLLRXXzrOH+U2G8gT1NgKCyLdwnRH1/zCXmFSYhsckzMjl26brtfxmgs3WigGsMIvAx5Qaiazx1ACkS2CPwOMJeLQ/ySMfDL2PzxDyJEvxHT6XXSPuwbt4zos2HDWZhWGZwKbEsnKkcnLRU7wYd+tI5D1Adso53rLuQ2y5oWLLTG+WaSdItRFE8gH6QtRAQlnwWimwQhQZAsHExsPTUPpBm6qgRJ4AzkC+To8ghx8rLfO90ZsocuK77GpUwzzsPvZ+tdlEiCXwIKnuoOkHMFhXJCJi8iU3RjKGAeK9PzOjrus38u85jWqghI8OFHI9gG5Yi/U4fb3IKJGD5c9J1ThcQD0Bal+skA3wEq+NWDAooplznqZKJ4t2L0YPxARNC79gpsalqSdZmF259ra6n+1PGWLymivjuEOC8O8B7UMd5cQMJy/3axxqLphDwOfqS9fELgg5e3Vh47qOtdFCOSuaixWrJh/QBwXL/siuH+p5zEOiVkZMXRxIGioXTNUXSFfI9zaRrAWHdI2HaxKP2dvbW/bcf3duGAG/+jIWVLDcwcv5JPldRJMcMWeuaT5/YLYeu8LKJ0HLppb2yvTbwkuexTrzIuP66bHPoPhFXdbCE7C6+kBz2+6hTJZKo4WTx3Vy82a2eYyX1TGn5g261ie13Hp/bn5HEKI5upgzgH/b0Cm4YkiPZSz2Hg2Bz1oy4CfwAiyqEEndLKNtVPnI31sVP0w1mEbgAA8niron2xx3wAAfAFlwoAAH8eJzOxxGf7AgAAAAAEWVo=
+B64
+echo "60625384496b9d45fbedf7410c12ba111e4dccbbca1e35bbba47ca7acee6a6f0  extract.py" | sha256sum -c -
+
+#!/usr/bin/env bash
+# Session 2 (2 GPUs): the FUSE-CHAIN serving arms, c=1, one env setting per serve.
+#
+#   ARM=0  the pre-wave path  (both torch casts, triad schedule)
+#   ARM=1  W1 only            (kernels read bf16, write bf16)
+#   ARM=3  W1+W2              (+ one prep launch instead of six)
+#   ARM=-   default, i.e. no VLLM_W4A8_FUSE_CHAIN at all (must reproduce ARM=3)
+#
+# Each arm: greedy battery (coherence), then aiperf F1 c=1 (isl 1024 / osl 256),
+# then the profiled arm's kernel census. Same image, same day, same clocks, same
+# client: the arms differ by ONE environment variable.
+set -uo pipefail
+export HSA_ENABLE_IPC_MODE_LEGACY=0
+# The production deployment's own switches (the arm must match what serves).
+export VLLM_ROCM_DENSE_GEMM_PATH_N=1
+export VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION=1
+MODEL=/srv/models/Qwen4-35B-A3B-W4A8
+RPROF="$(command -v rocprofv3 || true)"
+mkdir -p /results
+PORT=8123
+
+echo "=== identity ==="
+date -u +%FT%TZ
+python3 -c 'import importlib.metadata as m; print("vllm", m.version("vllm"))'
+python3 -c 'import torch;print("torch",torch.__version__,"devices",torch.cuda.device_count())'
+echo "image: y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-aec0d0b555-justai128@sha256:40c8fa3ffda52a50a46af4cd165f9672180daf17c68f910bff97c46f13bee87b"
+
+echo "=== aiperf (pinned, the campaign's version) ==="
+uv venv /work/av --python 3.12 --system-site-packages > /results/aiperf-install.log 2>&1
+VIRTUAL_ENV=/work/av uv pip install aiperf==0.14.0 >> /results/aiperf-install.log 2>&1
+echo "AIPERF_INSTALL_RC=$?"
+/work/av/bin/aiperf --version || echo "AIPERF_UNAVAILABLE"
+
+echo "=== clocks at session start ==="
+rocm-smi --showclocks 2>&1 | grep -E "sclk|mclk" | head -4
+
+(
+  for i in $(seq 1 2200); do
+    echo "--- $(date -u +%FT%TZ)"
+    rocm-smi --showuse --showmeminfo vram --showtemp --showclocks 2>&1
+    sleep 5
+  done
+) > /results/gpu-sample.txt 2>&1 &
+SAMPLER=$!
+echo "SAMPLER_PID=$SAMPLER"
+
+vram_released() {
+  rocm-smi --showmeminfo vram 2>/dev/null | python3 -c '
+import re, sys
+v = [int(m) for m in re.findall(r"VRAM Total Used Memory \(B\): (\d+)", sys.stdin.read())]
+sys.exit(0 if v and max(v) < 2 * 2**30 else 1)'
+}
+
+set -m
+
+stop_serve() {
+  kill -TERM -"$SERVE_PID" 2>/dev/null
+  for i in $(seq 1 150); do
+    kill -0 "$SERVE_PID" 2>/dev/null || break
+    sleep 1
+  done
+  kill -KILL -"$SERVE_PID" 2>/dev/null
+  wait "$SERVE_PID" 2>/dev/null
+  for i in $(seq 1 120); do
+    if vram_released; then echo "VRAM_RELEASED_AFTER=${i}0s"; return 0; fi
+    sleep 10
+  done
+  echo "FATAL: VRAM not released after 20 min"
+  return 1
+}
+
+wait_health() {
+  local ok=0
+  for i in $(seq 1 900); do
+    if curl -sf "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then ok=1; break; fi
+    if ! kill -0 "$SERVE_PID" 2>/dev/null; then echo "SERVE_DIED_EARLY"; break; fi
+    sleep 2
+  done
+  echo "SERVE_HEALTH_OK=$ok"
+  [ "$ok" = 1 ] || { echo "FATAL: serve never healthy"; tail -80 "$LOG"; return 1; }
+  grep -nE "GPU KV cache size|Maximum concurrency|Performance mode set to" "$LOG" | cut -c1-200
+  grep -nE "Gfx90aW4A8Int8Experts|moe-backend" "$LOG" | cut -c1-200 | head -4
+  echo "--- serve.log lines: $(wc -l < "$LOG") ---"
+}
+
+start_serve() {  # start_serve <tag> <profile: 0|1>
+  local tag="$1" prof="$2"
+  LOG="/results/serve-$tag.log"
+  local BASE=(vllm serve "$MODEL" --tensor-parallel-size 2 --trust-remote-code
+    --served-model-name qwen4-speed --port $PORT
+    --max-num-seqs 128 --async-scheduling --enable-prefix-caching
+    --seed 42 --generation-config=auto
+    --gpu-memory-utilization 0.95 --max-num-batched-tokens 4096
+    --optimization-level 3
+    -cc.cudagraph_mode=FULL_DECODE_ONLY
+    --max-cudagraph-capture-size 256
+    -cc.pass_config.fuse_norm_quant=True)
+  echo "=== vllm serve tag=$tag profile=$prof VLLM_W4A8_FUSE_CHAIN=${ARM-unset} (log $LOG) ==="
+  if [ "$prof" = 1 ]; then
+    mkdir -p "/results/prof-$tag"
+    "$RPROF" --kernel-trace -f csv -d "/results/prof-$tag" -o "serve-$tag" -- \
+      "${BASE[@]}" > "$LOG" 2>&1 &
+  else
+    "${BASE[@]}" > "$LOG" 2>&1 &
+  fi
+  SERVE_PID=$!
+  echo "SERVE_PID=$SERVE_PID"
+  wait_health || return 1
+  rocm-smi --showclocks --showtemp --showuse --showmeminfo vram \
+    > "/results/clocks-$tag-loaded.txt" 2>&1
+}
+
+f1() {  # f1 <tag>
+  local tag="$1"
+  echo "=== F1 c=1 (isl 1024, osl 256) arm=$tag [no profiler] ==="
+  timeout -k 30 1800 /work/av/bin/aiperf profile --model qwen4-speed --streaming \
+    --endpoint-type completions --tokenizer "$MODEL" --tokenizer-trust-remote-code \
+    --url "http://127.0.0.1:$PORT" --use-server-token-count --random-seed 1234 \
+    --ui none --export-level summary \
+    --concurrency 1 --request-count 4 --isl 1024 --osl 256 --warmup-request-count 2 \
+    --shared-system-prompt-length 256 --extra-inputs min_tokens:256 \
+    --output-artifact-dir "/results/aiperf-$tag" > "/results/aiperf-$tag.log" 2>&1
+  echo "F1_${tag}_RC=$?"
+  python3 /work/extract.py "/results/aiperf-$tag" "$tag"
+}
+
+profiled_load() {  # profiled_load <tag>
+  local tag="$1"
+  echo "=== the profiled decode load ($tag) ==="
+  python3 /work/client.py --mode load --n 24 --max-tokens 32 --tag "$tag" \
+    2>&1 | tee "/results/load-$tag.log"
+}
+
+read_arm() {  # read_arm <tag> [profile]
+  local tag="$1" prof="${2:-0}"
+  export ARM="$3"
+  if [ "$3" = "default" ]; then unset ARM; fi
+  start_serve "$tag" "$prof" || return 1
+  python3 /work/client.py --mode greedy --max-tokens 64 --tag "$tag" > "/results/greedy-$tag.log" 2>&1
+  echo "GREEDY_${tag}_RC=$?"
+  tail -2 "/results/greedy-$tag.log"
+  if [ "$prof" = 1 ]; then
+    profiled_load "$tag"
+  else
+    f1 "$tag"
+  fi
+  stop_serve
+  return 0
+}
+
+echo "=== ARMS: unprofiled F1 (the numbers) ==="
+read_arm arm0 0 0
+read_arm arm1 0 1
+read_arm arm3 0 3
+read_arm armdef 0 default
+
+echo "=== ARMS: profiled census (the proof the new kernels run) ==="
+read_arm prof0 1 0
+read_arm prof3 1 3
+
+echo "=== CENSUS ==="
+for tag in prof0 prof3; do
+  python3 /work/census.py "/results/prof-$tag" --tag "$tag" --out /results 2>&1 | head -40
+  echo "--- trace files ($tag):"
+  find "/results/prof-$tag" -type f -printf '%s %p\n' 2>/dev/null | sort -rn | head -5
+done
+
+kill "$SAMPLER" 2>/dev/null
+echo "=== SUMMARY ==="
+for t in arm0 arm1 arm3 armdef; do
+  echo "--- $t ---"
+  grep -E "output_token_throughput|inter_token_latency|request_latency" "/results/f1-$t.json" 2>/dev/null \
+    | head -6 || echo "   (no export)"
+  tail -2 "/results/load-$t.log" 2>/dev/null
+done
+echo "=== clocks after ==="
+rocm-smi --showclocks --showtemp --showuse 2>&1 | grep -E "sclk|mclk|Temperature" | head -4
+echo "=== SERVE SESSION END ==="
+'''
+
+# LAST in the file on purpose: in TOML every key after a table header belongs to
+# that table (a `script` written below [env] becomes env.script).
+[env]
+HSA_ENABLE_IPC_MODE_LEGACY = "0"
+VLLM_WORKER_MULTIPROC_METHOD = "spawn"
+PYTHONDONTWRITEBYTECODE = "1"
+VLLM_ROCM_DENSE_GEMM_PATH_N = "1"
+VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION = "1"

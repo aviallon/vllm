@@ -38,3 +38,27 @@ same bytes are in the image the second session serves.
   changes) plus the M=8 numeric A/B — see the report §7;
 * no W3 trace: the router change was not implemented (report §6);
 * the profiled serves' traces are left on the node.
+
+## Repair session (2026-12-11, second pair)
+
+Image `v0.31.1rc0-7575dfc943-justai130`
+(`sha256:903a729eb4678cadd44c321673731ac7ccc182f0a7cdf2eb857c093f998db879`,
+the wrapper fix) against the production anchor
+`v0.31.1rc0-42b3d6bea7-justai127@sha256:b82e2254…`.
+
+| what | where |
+|---|---|
+| build (gates, wheel, push, digest) | `tools/w4a8-fuse-chain/evidence-7575dfc943/` |
+| session spec renderer | `tools/w4a8-fuse-chain/gpu-test/make_sessions_repair.py` |
+| session body (arms, F1×2, probes, census) | `tools/w4a8-fuse-chain/gpu-test/scripts/serve-repair.sh` |
+| the served-engine probe (new) | `tools/w4a8-fuse-chain/gpu-test/payload/probe.py` |
+| arms table from the exports | `tools/w4a8-fuse-chain/summarize_repair.py` |
+| report | `research/w4a8-fuse-chain/REPORT-REPAIR.md` |
+
+Node-side (`/srv/gpu-test-sessions/gpu-test-fuse-chain-{anchor-1,fix-4,fix-5}/`),
+and locally under `~/.local/share/w4a8-fuse-chain-evidence/`: the fetched
+results, the two rocprofv3 traces (397 MB + 2 × 333 MB, regenerable from the
+specs), and the all-cards co-tenant sampler.
+
+`tools/w4a8-fuse-chain/evidence-*/build-*.log` (1.9 MB each) stay untracked:
+they are build transcripts, and the digests they produced are in the index.

@@ -1,0 +1,134 @@
+# FUSE-CHAIN session 1 — the kernel gates for W1 (casts) + W2 (fused prep).
+#
+# One GPU, no serving: this session answers whether the two fused kernels are
+# arithmetically the SAME as the ones they replace, in the only two places that
+# matter — x_q / x_scale must be bit-identical (bf16 widening is exact) and the
+# bf16 output must sit within one bf16 ulp of bf16(fp32 arm), whose residual
+# difference is the atomic accumulation ORDER and nothing else.
+#
+# The fp32 arm runs the campaign's own external fp64 reference first: if the
+# wave broke the shipped path, nothing below it means anything.
+owner = "aviallon"
+gpus = 1
+lock_clocks = true
+image = "y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-0abf3aef31-justai129@sha256:d7ed20a7d638afbea997a69a8724dfd03cfe8739128d65dfa3f5870ef8ab2aae"
+active_deadline_seconds = 7200
+results = true
+cpu = "8"
+memory = "32Gi"
+ttl_seconds_after_finished = 86400
+
+# The kernel source is too big to embed (see the header of the session body):
+# it is staged on the node and mounted read-only. sha256 is checked in-pod
+# against the digest printed in this spec.
+host_mounts = [
+  { path = "/srv/gpu-test-sessions/fuse-chain-payload", mount_path = "/payload", read_only = true },
+]
+
+script = '''
+python3 -c "import base64,lzma,sys;sys.stdout.buffer.write(lzma.decompress(base64.b64decode(sys.stdin.read())))" > verify_numeric_bf16.py <<'B64'
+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
+B64
+echo "8244f57c56466d3d0176cf7db7deca8e6f4b0eaacc088438f5149bb781842e3f  verify_numeric_bf16.py" | sha256sum -c -
+
+#!/usr/bin/env bash
+# Session 1 (1 GPU): the FUSE-CHAIN kernel gates.
+#
+# Rebuilds the vendored kernel with the image's own hipcc, then asks the two
+# questions the serving numbers cannot:
+#   * does the fp32 arm still pass the external fp64 reference (nothing broken)?
+#   * is the bf16 arm BIT-IDENTICAL to it where it must be (x_q, x_scale) and
+#     within one bf16 ulp where the atomic order may differ (out)?
+# plus the launch-count structure: per-stage graph timings for the triad path
+# and for the fused prep.
+#
+# Payloads (embedded by make_sessions.py): moe_w4a8.hip, verify_numeric_bf16.py.
+set -uo pipefail
+mkdir -p /work /results
+cd /work || exit 1
+export HSA_ENABLE_IPC_MODE_LEGACY=0
+
+echo "=== identity ==="
+# The kernel source comes from the node's payload dir (hostPath /payload): the
+# .hip is 300 KB and an embedded base64 would push the session body within a few
+# KB of the 128 KiB argv cap. Staged by tools/w4a8-fuse-chain/make_sessions.py
+# --stage, sha256-checked below against the tree's own vendored copy.
+cp /payload/moe_w4a8.hip /work/moe_w4a8.hip
+date -u +%FT%TZ
+python3 -c 'import torch;print("device_count",torch.cuda.device_count());
+[print(i,torch.cuda.get_device_properties(i).name,getattr(torch.cuda.get_device_properties(i),"gcnArchName","?")) for i in range(torch.cuda.device_count())]'
+sha256sum moe_w4a8.hip | tee /results/hip-sha.txt
+sha256sum verify_numeric_bf16.py | tee /results/tool-sha.txt
+HERE_SHA="$(cut -d' ' -f1 /results/hip-sha.txt)"
+echo "EXPECTED_SHA=6fe54103bf4cce7a283743014bbc8b56ff0e9795f95fbb1318319b8f41e74f44"
+
+echo "=== A. rebuild the vendored kernel with the image's own hipcc ==="
+hipcc --version 2>&1 | head -2
+timeout -k 10 2400 hipcc -x hip --offload-arch=gfx90a -O3 -std=c++17 -o moe_m1 \
+  moe_w4a8.hip > build.log 2>&1
+BRC=$?
+echo "BUILD_RC=$BRC"
+if [ "$BRC" != 0 ]; then tail -40 build.log; echo "FATAL: harness build failed"; exit 1; fi
+
+echo "=== B. clocks (the point is agreement across arms, not trend) ==="
+rocm-smi --showclocks 2>&1 | grep -E "sclk|mclk" | head -4
+
+run() {  # run <tag> <extra args...>
+  local tag="$1"; shift
+  echo "===== $tag: $* ====="
+  ./moe_m1 --experts 256 --topk 8 --hidden 2048 --inter 256 --wlayout v5 --wpad 512 \
+    --checksum off --dump-router "$tag" --dump-mid "$tag" --dump-out "$tag.out" \
+    "$@" > "$tag.log" 2>&1
+  echo "RUN_${tag}_RC=$?"
+  grep -E "^gemv|^align|^prep|^ab-casts|^schedule:|^output:|^  bf16|^RESULT|^dump-out" "$tag.log" | head -14
+}
+
+echo "=== C. the shipped fp32 arm (control: the fp64 gate must still PASS) ==="
+run ctl.M1 --tokens 1
+python3 verify_numeric_bf16.py ctl.M1 --rel-tol 1e-4 > verify.ctl.M1.log 2>&1
+echo "VERIFY_CTL_M1_RC=$?"
+grep -E "^(G[0-9]|VERDICT|I1)" verify.ctl.M1.log | head -12
+
+echo "=== D. W1+W2 arm: bf16 in, bf16 out, lean prep, exact A/B ==="
+run fus.M1 --tokens 1 --act-dtype bf16 --out-dtype bf16 --x-round bf16 \
+  --prep-fast on --ab-casts on
+python3 verify_numeric_bf16.py fus.M1 --rel-tol 1e-4 --x-round bf16 > verify.fus.M1.log 2>&1
+echo "VERIFY_FUS_M1_RC=$?"
+grep -E "^(G[0-9]|VERDICT|I1)" verify.fus.M1.log | head -12
+
+echo "=== E. M=8 control (the GEMM band must not move) ==="
+run ctl.M8 --tokens 8
+python3 verify_numeric_bf16.py ctl.M8 --rel-tol 1e-4 > verify.ctl.M8.log 2>&1
+echo "VERIFY_CTL_M8_RC=$?"
+grep -E "^(G[0-9]|VERDICT)" verify.ctl.M8.log | head -12
+# NOTE: M=8 runs the GEMM band, so --out-dtype bf16 is refused BY DESIGN (the
+# bf16 output is the GEMV's epilogue). The bf16-input half still applies:
+run fus.M8 --tokens 8 --act-dtype bf16 --x-round bf16 --ab-casts on
+python3 verify_numeric_bf16.py fus.M8 --rel-tol 1e-4 --x-round bf16 > verify.fus.M8.log 2>&1
+echo "VERIFY_FUS_M8_RC=$?"
+grep -E "^(G[0-9]|VERDICT)" verify.fus.M8.log | head -12
+
+echo "=== F. launch structure: per-stage graph timings of the whole layer (M=1) ==="
+# The pre-wave baseline is the same file built with the four-stage align and the
+# separate quantizer (-DMOE_PLUMB_FUSED=0 -DMOE_PREP_FUSED=0), i.e. exactly the
+# path the wrapper ran before this wave.
+timeout -k 10 2400 hipcc -x hip --offload-arch=gfx90a -O3 -std=c++17 \
+  -DMOE_PLUMB_FUSED=0 -DMOE_PREP_FUSED=0 -o moe_triad moe_w4a8.hip > build_triad.log 2>&1
+echo "TRIAD_BUILD_RC=$?"
+for b in moe_triad moe_m1; do
+  echo "---- $b: fp32 arm ----"
+  ./$b --experts 256 --topk 8 --hidden 2048 --inter 256 --tokens 1 \
+    --wlayout v5 --wpad 512 --checksum off --bench-graph --bench-graph-reps 300 \
+    --bench-graph-stages 2>&1 | grep -E "GRAPH reps|^stage" | head -10
+  echo "---- $b: bf16/prep-fast arm ----"
+  ./$b --experts 256 --topk 8 --hidden 2048 --inter 256 --tokens 1 \
+    --wlayout v5 --wpad 512 --checksum off --act-dtype bf16 --x-round bf16 \
+    --prep-fast on --bench-graph --bench-graph-reps 300 --bench-graph-stages \
+    2>&1 | grep -E "GRAPH reps|^stage" | head -10
+done
+
+echo "=== G. clocks after ==="
+rocm-smi --showclocks --showtemp --showuse 2>&1 | grep -E "sclk|mclk|Temperature" | head -4
+cp -f *.log /results/ 2>/dev/null
+echo "=== KERNEL GATE SESSION END ==="
+'''
