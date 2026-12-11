@@ -66,6 +66,7 @@ include = ["vllm*"]
 # The W4A8 E2E session generator is a TOML-of-shell templater: its long lines
 # are the shell/Python it embeds verbatim, not code ruff can measure.
 "tools/w4a8-wave12/make_e2e_session.py" = ["E501"]
+"tools/w4a8-bm1/make_sessions.py" = ["E501"]
 # Platform implementations and CUDA-specific weight transfer use torch.cuda directly.
 "vllm/platforms/**" = ["TID251"]
 "vllm/device_allocator/**" = ["TID251"]
