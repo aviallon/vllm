@@ -22,14 +22,18 @@
 #                and the defect is a batch-composition reduction somewhere.
 #   noar         --disable-custom-all-reduce: the TP=2 reduction off the custom
 #                kernel (its message size grows with M: 4 KB per token).
+#   chunk4       the W4A8 seam called in <= 4-row slices (sitecustomize hook):
+#                the band the seam is known good in, everything else untouched.
+#                Exact, because the seam's rows are independent.
 #
 # Every arm is probed greedy with the SAME prompt in every request of a batch,
 # so all requests of a batch must return the SAME top-k (token, logprob) stream:
 # the numbers, not the text, are the verdict.
 set -uo pipefail
 export HSA_ENABLE_IPC_MODE_LEGACY=0
+export PYTHONPATH_ORIG="${PYTHONPATH:-}"
 MODEL="${MODEL:-/srv/models/Qwen4-35B-A3B-W4A8}"
-ARMS="${ARMS-base pathn0 gnone pathn0gnone bi noar}"
+ARMS="${ARMS-base pathn0 gnone pathn0gnone bi noar chunk4}"
 NS="${NS-1,2,4,5,6,7,8}"
 MAXTOK="${MAXTOK-12}"
 PORT=8123
@@ -76,15 +80,22 @@ wait_health() {
   echo "--- serve.log lines: $(wc -l < "$LOG") ---"
 }
 
-start_serve() {  # start_serve <tag> <pathn> <graphmode> <batch-invariant> [flags...]
-  local tag="$1" pathn="$2" gm="$3" bi="$4"
-  shift 4
+start_serve() {  # start_serve <tag> <pathn> <graphmode> <batch-invariant> <chunk4> [flags...]
+  local tag="$1" pathn="$2" gm="$3" bi="$4" c4="$5"
+  shift 5
   LOG="/results/serve-$tag.log"
   export VLLM_ROCM_DENSE_GEMM_PATH_N="$pathn"
   export VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION=1
   # Set explicitly per arm: a `VAR=x func` prefix LEAKS into the caller's
   # environment in bash, so an arm would silently inherit the previous one's.
   if [ "$bi" = 1 ]; then export VLLM_BATCH_INVARIANT=1; else unset VLLM_BATCH_INVARIANT; fi
+  if [ "$c4" = 1 ]; then
+    export PYTHONPATH="/work/dbg${PYTHONPATH:+:$PYTHONPATH}"
+    export VLLM_DBG_MOE_CHUNK4=1
+  else
+    export PYTHONPATH="${PYTHONPATH_ORIG:-}"
+    unset VLLM_DBG_MOE_CHUNK4
+  fi
   local BASE=(vllm serve "$MODEL" --tensor-parallel-size 2 --trust-remote-code
     --served-model-name qwen4-speed --port $PORT
     --max-num-seqs 128 --async-scheduling --enable-prefix-caching
@@ -95,7 +106,7 @@ start_serve() {  # start_serve <tag> <pathn> <graphmode> <batch-invariant> [flag
     --max-cudagraph-capture-size 256
     -cc.pass_config.fuse_norm_quant=True
     "$@")
-  echo "=== vllm serve tag=$tag PATH_N=$pathn cudagraph_mode=$gm BATCH_INVARIANT=${bi} extra='$*' (log $LOG) ==="
+  echo "=== vllm serve tag=$tag PATH_N=$pathn cudagraph_mode=$gm BATCH_INVARIANT=${bi} CHUNK4=${c4} extra='$*' (log $LOG) ==="
   "${BASE[@]}" > "$LOG" 2>&1 &
   SERVE_PID=$!
   echo "SERVE_PID=$SERVE_PID"
@@ -105,12 +116,12 @@ start_serve() {  # start_serve <tag> <pathn> <graphmode> <batch-invariant> [flag
     | sed 's/^/ENV_OF_PID: /'
   wait_health || return 1
   echo "--- the switches the engine reported ---"
-  grep -nE "path N ACTIVE|unit-output reduction ACTIVE|attention backend|Capturing CUDA graphs|captured|triton_attn 3d segments|batch.invariant" \
+  grep -nE "path N ACTIVE|unit-output reduction ACTIVE|attention backend|Capturing CUDA graphs|captured|triton_attn 3d segments|batch.invariant|degen-dbg" \
     "$LOG" | cut -c1-190 | head -25
   rocm-smi --showclocks --showtemp --showuse --showmeminfo vram > "/results/clocks-$tag-loaded.txt" 2>&1
 }
 
-run_arm() {  # run_arm <tag> <pathn> <graphmode> <batch-invariant> [extra flags...]
+run_arm() {  # run_arm <tag> <pathn> <graphmode> <batch-invariant> <chunk4> [extra flags...]
   local tag="$1"
   start_serve "$@" || { echo "ARM_START_FAILED=$tag"; return 1; }
   echo "=== sweep ($tag) ==="
@@ -128,12 +139,13 @@ run_arm() {  # run_arm <tag> <pathn> <graphmode> <batch-invariant> [extra flags.
 
 for arm in $ARMS; do
   case "$arm" in
-    base)        run_arm base         1 FULL_DECODE_ONLY 0 ;;
-    pathn0)      run_arm pathn0       0 FULL_DECODE_ONLY 0 ;;
-    gnone)       run_arm gnone        1 NONE             0 ;;
-    pathn0gnone) run_arm pathn0gnone  0 NONE             0 ;;
-    bi)          run_arm bi           1 FULL_DECODE_ONLY 1 ;;
-    noar)        run_arm noar         1 FULL_DECODE_ONLY 0 --disable-custom-all-reduce ;;
+    base)        run_arm base         1 FULL_DECODE_ONLY 0 0 ;;
+    pathn0)      run_arm pathn0       0 FULL_DECODE_ONLY 0 0 ;;
+    gnone)       run_arm gnone        1 NONE             0 0 ;;
+    pathn0gnone) run_arm pathn0gnone  0 NONE             0 0 ;;
+    bi)          run_arm bi           1 FULL_DECODE_ONLY 1 0 ;;
+    noar)        run_arm noar         1 FULL_DECODE_ONLY 0 0 --disable-custom-all-reduce ;;
+    chunk4)      run_arm chunk4       1 FULL_DECODE_ONLY 0 1 ;;
     *) echo "unknown arm $arm" ;;
   esac
 done

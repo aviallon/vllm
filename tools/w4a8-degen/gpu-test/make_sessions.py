@@ -89,6 +89,8 @@ def main() -> int:
     body = (HERE / "scripts" / a.script).read_text()
     script = (
         HEAD.replace("@WHAT@", WHAT).replace("@WHY@", WHY)
+        + "mkdir -p /work/dbg\n"
+        + embed("/work/dbg/sitecustomize.py", PAYLOAD / "sitecustomize.py")
         + embed("/work/decprobe.py", PAYLOAD / "decprobe.py")
         + (
             embed("/work/kcensus.py", PAYLOAD / "kcensus.py")
