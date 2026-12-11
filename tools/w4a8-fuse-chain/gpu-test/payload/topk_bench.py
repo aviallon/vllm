@@ -233,6 +233,7 @@ def main() -> int:
         f"7 extra k-rounds cost {dec - dec_k1:.3f} us; launch floor {floor:.3f} us"
     )
     print(f"generic loop at the same shape: {dec_gen:.3f} us")
+    print(f"TOPK_NUMERIC_OK={int(not bad)}")
 
     out = {
         "numerics": {
