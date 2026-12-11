@@ -1,0 +1,139 @@
+# syntax=docker/dockerfile:1
+#
+# The path-N image: branch gfx90a + the vendored dense bf16 MFMA kernel
+# (dense-mfma-nopad-v1) wired into the dense-linear dispatcher at n = 6..8.
+#
+# HARNESS ADAPTATION of tools/w4a8-wave12/Dockerfile.wave12:
+#   - same base by digest, same one-arch build, same uninstall+install swap;
+#   - the merge-lineage gates stay (this branch descends from that merge);
+#   - the W4A8-MoE gates are KEPT (that kernel is still vendored and still the
+#     MoE path this image serves, so its sha256 must still be the one the M=1
+#     and M=8 rows were measured on);
+#   - NEW gates pin the path-N artifact and its dispatch: the vendored kernel's
+#     sha256, the kernel symbols the wrapper calls, the fact that the wrapper
+#     launches through the kernel's own launcher (so the measured plan table is
+#     what runs), and the routing table's exact contents — eleven shapes, and
+#     the three families §6 excludes absent from it. A wheel built from a tree
+#     whose kernel or table is not the one the E2E claims to measure fails
+#     HERE, before the compile.
+#
+ARG NIGHTLY=docker.io/vllm/vllm-openai-rocm@sha256:94e39a6e8237e21877efb70c8a33485557c051eac892cdee425483a7f5c0257f
+
+# ---------------------------------------------------------------------------
+# builder -- compile ONLY the vLLM wheel (setup.py bdist_wheel).
+# ---------------------------------------------------------------------------
+FROM ${NIGHTLY} AS builder
+
+ARG VLLM_VERSION=0.31.1rc0+SHA10PLACEHOLDER
+ENV VLLM_VERSION_OVERRIDE=${VLLM_VERSION}
+ENV PYTORCH_ROCM_ARCH=gfx90a
+# Rust frontend NOT built: no cargo in the nightly; setuptools-rust optional=True
+# when VLLM_REQUIRE_RUST_FRONTEND is unset (same as the campaign recipe).
+ARG MAX_JOBS=8
+ENV MAX_JOBS=${MAX_JOBS}
+
+# triton_kernels: pinned to the tree's own cmake pin.
+ARG ROCM_TRITON_KERNELS_COMMIT=3ef5021860f07f76820cce2e4c8e92d5e834bf39
+ENV TRITON_KERNELS_SRC_DIR=/opt/rocm-triton-kernels
+RUN curl -fsSL --retry 3 \
+      "https://codeload.github.com/ROCm/triton/tar.gz/${ROCM_TRITON_KERNELS_COMMIT}" \
+      -o /tmp/rocm-triton.tar.gz \
+ && mkdir -p "${TRITON_KERNELS_SRC_DIR}" \
+ && tar -xzf /tmp/rocm-triton.tar.gz -C "${TRITON_KERNELS_SRC_DIR}" --strip-components=4 \
+      "triton-${ROCM_TRITON_KERNELS_COMMIT}/python/triton_kernels/triton_kernels" \
+ && test -f "${TRITON_KERNELS_SRC_DIR}/__init__.py" \
+ && rm -f /tmp/rocm-triton.tar.gz
+
+COPY vllm/ /src/vllm/
+
+# Gate 1 -- the path-N kernel artifact (dense-mfma-nopad-v1, the five commits on
+# a1d5692), byte for byte.
+RUN test -f /src/vllm/csrc/rocm/dense_gemm_bf16_gfx90a_kernel.hip \
+ && echo "e7b39c00c4b469dd49fc4a34bbf60f1186ad57966a462ba11ea5f1ca765f8c4d  /src/vllm/csrc/rocm/dense_gemm_bf16_gfx90a_kernel.hip" \
+      | sha256sum -c - \
+ && grep -q 'dense_gemm_n_kernel' /src/vllm/csrc/rocm/dense_gemm_bf16_gfx90a_kernel.hip \
+ && grep -q 'static const NPlanRow kPlanN\[\]' /src/vllm/csrc/rocm/dense_gemm_bf16_gfx90a_kernel.hip \
+ && echo "path-N kernel gates OK (sha256 + dense_gemm_n_kernel + the measured plan table)"
+
+# Gate 1b -- the wrapper launches through the kernel's OWN launcher, so the plan
+# table above is what runs, and it sizes the split-K workspace before capture
+# instead of letting ensure_scratch hipMalloc inside a graph.
+RUN grep -q 'launch_n(xp, wp, yp' /src/vllm/csrc/rocm/dense_gemm_bf16_gfx90a.cu \
+ && grep -q 'ensure_scratch(bytes, slots)' /src/vllm/csrc/rocm/dense_gemm_bf16_gfx90a.cu \
+ && grep -q 'plan_n(M, K, n, 0, 0, 0)' /src/vllm/csrc/rocm/dense_gemm_bf16_gfx90a.cu \
+ && grep -q '^#define main dense_gemm_bf16_standalone_main$' /src/vllm/csrc/rocm/dense_gemm_bf16_gfx90a.cu \
+ || { echo "gate 1b FAILED: the wrapper does not launch through launch_n / does not size the workspace / does not rename the harness main()" >&2; exit 1; }
+RUN echo "path-N wiring gates OK (launch_n + ensure_scratch + plan_n + the harness main() rename)"
+
+# Gate 1c -- the routing table itself. Anchored on the table entry, not on a
+# comment: eleven routed shapes present, and the three §6 exclusions absent.
+RUN for pair in "(272, 8192)" "(8192, 256)" "(256, 2048)" "(1, 2048)" \
+               "(512, 2048)" "(2048, 256)" "(6144, 2048)" "(32, 2048)" \
+               "(2048, 2048)" "(4608, 2048)" "(640, 2048)"; do \
+      grep -qF "$pair" /src/vllm/vllm/model_executor/layers/utils.py \
+        || { echo "gate 1c FAILED: routing table is missing $pair" >&2; exit 1; }; \
+    done \
+ && for pair in "(124160, 2048)" "(10240, 2048)" "(256, 8192)"; do \
+      ! grep -qF "$pair" /src/vllm/vllm/model_executor/layers/utils.py \
+        || { echo "gate 1c FAILED: routing table ROUTES $pair, which loses" >&2; exit 1; }; \
+    done \
+ && grep -qE '_PATH_N_MIN_TOKENS = 6' /src/vllm/vllm/model_executor/layers/utils.py \
+ && grep -qE '_PATH_N_MAX_TOKENS = 8' /src/vllm/vllm/model_executor/layers/utils.py \
+ || { echo "gate 1c FAILED: the path-N band is not n = 6..8" >&2; exit 1; }
+RUN echo "path-N routing gates OK (11 routed shapes, lm_head/ple.kv_proj/mixer.down absent, band 6..8)"
+
+# Gate 1d -- the CMake target exists and only for gfx90a.
+RUN grep -q '_rocm_C_dense_gemm OBJECT' /src/vllm/CMakeLists.txt \
+ && grep -q 'VLLM_ROCM_HAS_DENSE_GEMM_GFX90A ON' /src/vllm/CMakeLists.txt \
+ && grep -q 'dense_gemm_bf16_gfx90a_prewarm' /src/vllm/vllm/_custom_ops.py \
+ || { echo "gate 1d FAILED: the path-N TU is not built or not exposed" >&2; exit 1; }
+RUN echo "path-N build gate OK (OBJECT lib, gfx90a-only, python surface present)"
+
+# Gate 2 -- the MoE artifact is still the one the M=1/M=8 rows were measured on.
+RUN test -f /src/vllm/csrc/rocm/moe_w4a8_gfx90a_kernel.hip \
+ && echo "8ae2e285723de8cbad3b6a7298effe6a89e9334711f36f1401aa87fbd907215a  /src/vllm/csrc/rocm/moe_w4a8_gfx90a_kernel.hip" \
+      | sha256sum -c - \
+ && echo "MoE kernel gate OK (sha256 unchanged)"
+
+# Gate 3 -- merge lineage (the campaign work this branch descends from is IN
+# the tree the wheel is compiled from). Fail BEFORE the compile.
+RUN test -f /src/vllm/vllm/compilation/passes/fusion/ar_norm_quant_fusion.py \
+ && grep -q 'defined(__gfx942__) || defined(__gfx90a__)' /src/vllm/csrc/rocm/quickreduce/base.h \
+ && test -f /src/vllm/vllm/model_executor/layers/mhc.py \
+ && test -d /src/vllm/vllm/models/qwen4_exp \
+ && grep -q '"Qwen4MoeForConditionalGeneration"' /src/vllm/vllm/model_executor/models/registry.py \
+ && grep -q '"utils/numa_wrapper.sh",' /src/vllm/setup.py \
+ && echo "content gates OK (merge lineage + Qwen4 registration)"
+
+RUN mkdir -p /out/wheels && cd /src/vllm \
+ && python3 setup.py bdist_wheel --dist-dir /out/wheels \
+ && ls -la /out/wheels
+
+# ---------------------------------------------------------------------------
+# final -- the nightly, with dist-packages/vllm replaced by our wheel, plus numactl.
+# ---------------------------------------------------------------------------
+FROM ${NIGHTLY} AS final
+
+ARG VLLM_VERSION=0.31.1rc0+SHA10PLACEHOLDER
+
+RUN apt-get update -qq \
+ && apt-get install -y --no-install-recommends numactl \
+ && apt-get clean \
+ && rm -rf /var/lib/apt/lists/* \
+ && command -v numactl
+
+COPY --from=builder /out/wheels/ /tmp/wheels/
+# The nightly base ships NEITHER orjson NOR the pin the fork's requirements
+# name; the seam's F6 decision fixed orjson 3.13.0 + tilelang 0.1.15 (which
+# pulls apache-tvm-ffi 0.1.12), keeping this image's package set identical to
+# the justai121 anchor.
+RUN python3 -m pip uninstall -y vllm \
+ && python3 -m pip install --no-deps --no-cache-dir /tmp/wheels/*.whl \
+ && python3 -m pip install --no-cache-dir orjson==3.13.0 tilelang==0.1.15 \
+ && rm -rf /tmp/wheels /root/.cache/pip
+
+RUN python3 -c "import importlib.metadata as m; import orjson; print('serve-time imports OK:', orjson.__version__, m.version('tilelang'), m.version('apache-tvm-ffi'))"
+
+COPY verify_pathn_identity.py /opt/overlay/verify_pathn_identity.py
+RUN HIP_VISIBLE_DEVICES= ROCR_VISIBLE_DEVICES= \
+      python3 /opt/overlay/verify_pathn_identity.py "${VLLM_VERSION}"
