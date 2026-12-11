@@ -1,0 +1,40 @@
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 51.0
+GPU[0]		: Temperature (Sensor junction) (C): 54.0
+GPU[0]		: Temperature (Sensor memory) (C): 61.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 61.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 60.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 61.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 60.0
+GPU[1]		: Temperature (Sensor edge) (C): 50.0
+GPU[1]		: Temperature (Sensor junction) (C): 50.0
+GPU[1]		: Temperature (Sensor memory) (C): 45.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 45.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 43.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 44.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 44.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (800Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (800Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3904389420
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 3929269729
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 10981376
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 10981376
+==========================================================================================
+================================== End of ROCm SMI Log ===================================

@@ -234,6 +234,75 @@ The step saving is real and attributable: 3.41 ms off a 25.5 ms inter-token
 latency at c = 8, i.e. 13.4 % of the decode step, against 3.2 ms of the 9.04 ms
 the campaign attributed to the whole dense-GEMM replay at n = 8.
 
-## 6. Merge
+### 5.2 W4A8 arm (`pathn-serve-w4a8-3`, 34 min)
 
-(filled at the end)
+Same pod discipline, same flags, W4A8 checkpoint (77 GB) — and the same
+tokenizer, byte for byte (`tokenizer_config.json` `905ca410…` in both), so the
+two checkpoints decode the same text. The dense linears are bf16 in both arms of
+this comparison and in both checkpoints, which is why both gain.
+
+| form | metric | anchor (flag 0) | path N (flag 1) | anchor / path N |
+|---|---|---:|---:|---:|
+| **F2 c=8** | tok/s/user | 42.24 / 42.21 | **47.87 / 48.36** | 0.878 → **+14.0 %** |
+| | ITL (ms) | 23.71 / 23.72 | **20.93 / 20.72** | 1.139 → **−2.8 ms/step** |
+| | out tok/s | 305.5 / 305.9 | 319.2 / 345.0 | 0.921 |
+| F1 c=1 | out tok/s | 86.30 / 86.03 | 87.27 / 87.08 | 0.988 |
+| | ITL (ms) | 11.262 / 11.280 | 11.126 / 11.133 | 1.013 |
+| F2 c=32 | out tok/s | 692.6 / 778.2 | 775.1 / 776.8 | see below |
+| F3 prefill (cold) | TTFT (s) | 104.41 | 103.81 | 1.006 (parity) |
+
+* **the c=8 row reproduces the bf16 arm's shape**: −2.8 ms on a 23.7 ms step and
+  +14 % per-user throughput, from families that are bf16 in this checkpoint too.
+  Two arms, two checkpoints, 13.9 % and 12.2 % off inter-token latency — the
+  effect is the dense dispatcher's, not a checkpoint's.
+* **c=32 is not a path-N result**: the anchor's two passes are 692.6 and 778.2
+  (12 % apart, the first a straggler), while path N's are 775.1 and 776.8. Read
+  against the anchor's second pass the form is at parity, which is what a band
+  ending at n = 8 predicts. The ratio printed from the pair averages (0.948)
+  would otherwise be read as a 5 % win that is not there.
+* c=1 is 1.2 % *ahead* rather than at parity, which is inside the form's
+  run-to-run spread and not a claim.
+* F3's pass 2 is again a cache hit (1.79 s TTFT), so only pass 1 is quoted.
+
+### 5.3 Greedy coherence, both arms in one pod (`evidence-coh-4/`)
+
+8 prompts, temperature 0, 64 tokens, served twice from the same checkpoint:
+**6 of 8 completions are byte-identical between the arms**, and the 2 that differ
+diverge after a token that both arms agree on:
+
+* `17 * 23 =` → both ` 391`, then the anchor writes "so 391 is divisible by 17
+  and 23", path N "so 17 and 23 are factors of 391";
+* "Write one sentence about the ocean:" → both open "The ocean is a vast body of
+  saltwater that covers about 71% of the Earth's surface…", then the wording
+  parts.
+
+That is the expected behaviour of a reordered fp32 summation and not a defect:
+the arithmetic answers (391, the primes, the capitals, both code prompts) are
+identical, and the free-form prose diverges by phrasing. Bit-exactness is not a
+criterion here (the campaign's, and the operator's); §4.2's fp64 comparison is
+what fixes the numerics, and this battery says the model still answers the same
+questions the same way.
+
+## 6. What this does not establish, and what is left
+
+* **n > 8 is not routed.** The campaign measured 6, 7 and 8 and nothing else; the
+  dispatcher's band is those three, which is why c = 32 and prefill are at
+  parity rather than gaining. Extending the band means measuring it first — the
+  kernel's own `--tune-n` sweeps `(MT, U, split-K)` per n, so it is a session and
+  a rule, not a guess.
+* **the routing table is shape-keyed, and that is the whole rule.** A different
+  model whose (M, K) collides with one of the eleven would take path N without
+  anyone having measured it there. The way out is not an allowlist on model
+  names; it is running `--tune-n` on that model's families.
+* **no claim about another card.** The kernel is gfx90a-only by construction (the
+  vendored file `#error`s on any other target).
+* **the 25–30 % left on the byte-carrying families is untouched** — §5.2/§5.3 of
+  the campaign report says what it would take (LDS staging with a swizzle: a
+  fourth design, ~1.3 ms a step, not built).
+* the `stats()` op is reporting-only; nothing in the dispatch reads it.
+
+## 7. Merge
+
+`gfx90a` fast-forwarded to this branch's tip and pushed over SSH (the OAuth token
+has no `workflow` scope, so https cannot push this repository). See the commit
+list and the remote tip in §7.1.

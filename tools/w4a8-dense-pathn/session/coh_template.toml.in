@@ -1,0 +1,62 @@
+# Greedy coherence, both routing arms, one pod: the checkpoint is served twice,
+# 8 prompts x 64 tokens at temperature 0, outputs saved verbatim and compared
+# token for token afterwards. Same serve flags as the speed sessions.
+owner = "aviallon"
+gpus = 2
+lock_clocks = false
+image = "@IMAGE@"
+active_deadline_seconds = 3600
+ttl_seconds_after_finished = 3600
+results = true
+cpu = "22"
+memory = "94Gi"
+shm_size = "16Gi"
+
+host_mounts = [
+  { path = "/srv/models", mount_path = "/srv/models", read_only = true },
+]
+
+env = { VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS = "0" }
+
+script = '''
+set -uo pipefail
+mkdir -p /work /results
+MODEL="@MODEL@"
+echo "@P_coh@" | base64 -d | xz -d > /work/coherence.py
+echo "@P_cmp@" | base64 -d | xz -d > /work/coh_compare.py
+python3 -c 'import ast,sys; [ast.parse(open(f).read()) for f in sys.argv[1:]]' /work/coherence.py /work/coh_compare.py && echo PAYLOADS_PARSE_OK
+[ -f "$MODEL/config.json" ] || { echo "FATAL: $MODEL/config.json absent"; exit 1; }
+python3 -c 'import torch; [print(i, torch.cuda.get_device_properties(i).name) for i in range(torch.cuda.device_count())]'
+export HSA_ENABLE_IPC_MODE_LEGACY=0
+export VLLM_WORKER_MULTIPROC_METHOD=spawn
+export PYTHONDONTWRITEBYTECODE=1
+export VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION=1
+
+for FLAG in 0 1; do
+  echo "=== serve flag=$FLAG ==="
+  export VLLM_ROCM_DENSE_GEMM_PATH_N=$FLAG
+  vllm serve "$MODEL" @SERVE@ --performance-mode interactivity > /results/serve-flag$FLAG.log 2>&1 &
+  SERVE_PID=$!
+  ok=0
+  for i in $(seq 1 900); do
+    if curl -sf http://127.0.0.1:8123/health >/dev/null 2>&1; then ok=1; break; fi
+    if ! kill -0 "$SERVE_PID" 2>/dev/null; then echo "SERVE_DIED_EARLY flag=$FLAG"; break; fi
+    sleep 2
+  done
+  echo "SERVE_HEALTH_OK=flag$FLAG:$ok"
+  if [ "$ok" = 1 ]; then
+    echo "  prewarm lines: $(grep -c 'dense GEMM path N ACTIVE' /results/serve-flag$FLAG.log)"
+    python3 /work/coherence.py $FLAG > /results/coh-flag$FLAG.log 2>&1
+    echo "COH_FLAG${FLAG}_RC=$?"
+    tail -4 /results/coh-flag$FLAG.log
+  fi
+  kill "$SERVE_PID" 2>/dev/null
+  wait "$SERVE_PID" 2>/dev/null
+  sleep 15
+done
+
+echo "=== greedy comparison between the arms ==="
+python3 /work/coh_compare.py 2>&1 | tee /results/coh-compare.log
+echo "=== A/B coherence DONE ==="
+exit 0
+'''

@@ -1,0 +1,49 @@
+=== gpu-test-session/gpu-test-pathn-coh-4 start 2026-12-11T14:16:44Z ===
+session=gpu-test-pathn-coh-4 gpus=2 host=gpu-test-pathn-coh-4-zshqz
+granted BDFs (DRA claim, exclusive to this pod):
+  0000:43:00.0
+  0000:63:00.0
+PAYLOADS_PARSE_OK
+0 AMD Instinct MI210
+1 AMD Instinct MI210
+=== serve flag=0 ===
+SERVE_HEALTH_OK=flag0:1
+  prewarm lines: 0
+COH_FLAG0_RC=0
+[flag0] "Translate 'the quick brown fox' into French:" -> "\n\nLe renard brun rapide.\n\n*Note : En français, l'adjectif « rapide » se place généralement après le nom. Une formulation plus naturelle et courante da"
+[flag0] 'def fibonacci(n):\n    """Return the nth Fibo' -> '    if n <= 1:\n        return n\n    else:\n        return fibonacci(n-1) + fibonacci(n-2)\n\ndef main():\n    """Main function to test the fibonacci funct'
+[flag0] 'A train leaves at 9:15 and arrives 2 hours 4' -> " 11:55. Is this correct?\n\nLet's check the calculation step by step. Starting at 9:15, adding 2 hours brings us to 11:15. Adding 40 minutes to 11:15 re"
+wrote /results/coh-flag0.json prompts: 8 empty: 0
+=== serve flag=1 ===
+SERVE_HEALTH_OK=flag1:1
+  prewarm lines: 22
+COH_FLAG1_RC=0
+[flag1] "Translate 'the quick brown fox' into French:" -> "\n\nLe renard brun rapide.\n\n*Note : En français, l'adjectif « rapide » se place généralement après le nom. Une formulation plus naturelle et courante da"
+[flag1] 'def fibonacci(n):\n    """Return the nth Fibo' -> '    if n <= 1:\n        return n\n    else:\n        return fibonacci(n-1) + fibonacci(n-2)\n\ndef main():\n    """Main function to test the fibonacci funct'
+[flag1] 'A train leaves at 9:15 and arrives 2 hours 4' -> " 11:55. Is this correct?\n\nLet's check the calculation step by step. Starting at 9:15, adding 2 hours brings us to 11:15. Adding 40 minutes to 11:15 re"
+wrote /results/coh-flag1.json prompts: 8 empty: 0
+=== greedy comparison between the arms ===
+IDENTICAL: The capital of France is
+DIFFERS  : 17 * 23 =
+   anchor:  391, so 391 is divisible by 17 and 23.
+391 / 17 = 23, so 391 is divisible by 17.
+391 / 23 = 17, so 391
+   pathN :  391, so 17 and 23 are factors of 391.
+What are the factors of 391?
+The factors of 391 are 1, 17, 23, and 391.
+What are the prime factors
+IDENTICAL: The first five prime numbers are
+IDENTICAL: The capital of Australia is
+DIFFERS  : Write one sentence about the ocean:
+   anchor: 
+
+The ocean is a vast body of saltwater that covers about 71% of the Earth's surface and plays a crucial role in regulating the planet's climate and supporting diverse ecosystems. It is divided into m
+   pathN : 
+
+The ocean is a vast body of saltwater that covers about 71% of the Earth's surface and plays a crucial role in regulating the climate and supporting diverse ecosystems. It is divided into five major
+IDENTICAL: Translate 'the quick brown fox' into French:
+IDENTICAL: def fibonacci(n):
+    """Return the nth Fibonacci 
+IDENTICAL: A train leaves at 9:15 and arrives 2 hours 40 minu
+VERDICT: 6/8 prompts identical between the arms
+=== A/B coherence DONE ===

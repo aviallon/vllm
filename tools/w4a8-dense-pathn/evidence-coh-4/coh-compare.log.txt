@@ -1,0 +1,23 @@
+IDENTICAL: The capital of France is
+DIFFERS  : 17 * 23 =
+   anchor:  391, so 391 is divisible by 17 and 23.
+391 / 17 = 23, so 391 is divisible by 17.
+391 / 23 = 17, so 391
+   pathN :  391, so 17 and 23 are factors of 391.
+What are the factors of 391?
+The factors of 391 are 1, 17, 23, and 391.
+What are the prime factors
+IDENTICAL: The first five prime numbers are
+IDENTICAL: The capital of Australia is
+DIFFERS  : Write one sentence about the ocean:
+   anchor: 
+
+The ocean is a vast body of saltwater that covers about 71% of the Earth's surface and plays a crucial role in regulating the planet's climate and supporting diverse ecosystems. It is divided into m
+   pathN : 
+
+The ocean is a vast body of saltwater that covers about 71% of the Earth's surface and plays a crucial role in regulating the climate and supporting diverse ecosystems. It is divided into five major
+IDENTICAL: Translate 'the quick brown fox' into French:
+IDENTICAL: def fibonacci(n):
+    """Return the nth Fibonacci 
+IDENTICAL: A train leaves at 9:15 and arrives 2 hours 40 minu
+VERDICT: 6/8 prompts identical between the arms

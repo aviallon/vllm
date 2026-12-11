@@ -385,6 +385,16 @@ def build_num(image: str) -> str:
     return out
 
 
+
+def build_coh(model: str, image: str) -> str:
+    tpl = (SESSION_DIR / "coh_template.toml.in").read_text()
+    out = tpl.replace("@MODEL@", model).replace("@IMAGE@", image)
+    out = out.replace("@SERVE@", SERVE_COMMON)
+    out = out.replace("@P_coh@", blob(SESSION_DIR / "coherence.py"))
+    out = out.replace("@P_cmp@", blob(SESSION_DIR / "coh_compare.py"))
+    return out
+
+
 def render_serve_block(arm: str, mode: str, flag: str, names: str, body: str) -> str:
     return (
         SERVE_BLOCK.replace("@ARM@", arm)
@@ -443,7 +453,7 @@ def build_serve(arm: str, model: str, image: str, forms: list[str], tag: str, ar
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--only", required=True, choices=["num", "serve"])
+    ap.add_argument("--only", required=True, choices=["num", "serve", "coh"])
     ap.add_argument("--arm", default="bf16", choices=["bf16", "w4a8"])
     ap.add_argument("--image", required=True, help="TAG@sha256:digest")
     ap.add_argument("--model", default="")
@@ -456,6 +466,11 @@ def main() -> int:
 
     if a.only == "num":
         sys.stdout.write(build_num(a.image))
+        return 0
+    if a.only == "coh":
+        if not a.model:
+            raise SystemExit("--model is required for a coherence session")
+        sys.stdout.write(build_coh(a.model, a.image))
         return 0
 
     if not a.model:
