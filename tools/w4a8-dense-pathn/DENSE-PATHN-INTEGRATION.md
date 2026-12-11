@@ -144,7 +144,8 @@ to `42b3d6bea7`.
   harness's `hipFree` calls, no error;
 * the kernel's own `--selftest --path n` against its in-kernel fp64 reference:
   **140 cells, 0 FAIL** (14 families × n = 1,2,3,4,5,6,7,8,16,32 against the
-  campaign's 6e-3 / 0.9999 / 1e-2 gates), and the same 140 cells with
+  campaign's 6e-3 / 0.9999 / 1e-2 gates; worst cell rel 3.47e-3, worst cosine
+  0.9999981), and the same 140 cells with
   `--no-scratch` — the split-K fallback, i.e. the branch that only runs when the
   workspace cannot be allocated — also **0 FAIL**.
 
@@ -154,7 +155,7 @@ to `42b3d6bea7`.
 14 shapes × n = 4, 6, 7, 8, both arms, with `VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION=1`
 (the deployment baseline):
 
-* **cosine ≥ 0.9999983 and max|y−y_fp64|/max|y_fp64| ≤ 3.4e-3 on all 56 cells**,
+* **cosine ≥ 0.9999981 and max|y−y_fp64|/max|y_fp64| ≤ 3.4e-3 on all 56 cells**,
   both arms. The campaign's own figure for path N is 3.2–3.6e-3 against a 1.95e-3
   bf16 store bound — reproduced here, through the vLLM seam.
 * the **negative controls hold**: `lm_head`, `ple.kv_proj` and `mixer.down` are
@@ -303,6 +304,56 @@ questions the same way.
 
 ## 7. Merge
 
-`gfx90a` fast-forwarded to this branch's tip and pushed over SSH (the OAuth token
-has no `workflow` scope, so https cannot push this repository). See the commit
-list and the remote tip in §7.1.
+`gfx90a` fast-forwarded to this branch's tip and pushed over SSH (`git push
+git@github.com:aviallon/vllm.git gfx90a`) — the OAuth https token has no
+`workflow` scope, so https cannot push this repository.
+
+### 7.1 The record
+
+```
+$ git log --oneline origin/gfx90a -7
+849ae13142 docs(w4a8): commit the numerics spec that actually ran
+9cf5bd5264 chore(w4a8): drop a path-N spec rendered with a placeholder image
+0d047a43b6 docs(w4a8): the served A/B on both checkpoints, and the greedy battery
+9c7cf66369 docs(w4a8): the path-N integration record, and its first two gates
+42b3d6bea7 build(w4a8): the path-N session generator
+b90f04c2c0 build(w4a8): the path-N image harness and its artifact gates
+f99ba367c8 perf(rocm): route the n=6..8 dense bf16 linears to path N
+109301b2e5 feat(rocm): vendor the gfx90a dense bf16 MFMA kernel, path N
+```
+
+`git ls-remote origin gfx90a` → `849ae13142…`, i.e. the remote tip is the local
+tip (`git rev-list --left-right --count origin/gfx90a...HEAD` → `0  0`).
+`42b3d6bea7` is what the image was built from; the two commits after it touch
+only `tools/w4a8-dense-pathn/` (`git diff --stat 42b3d6bea7..HEAD -- vllm csrc
+cmake CMakeLists.txt setup.py requirements.txt` is empty), so the served runtime
+is the one measured.
+
+## 8. Harness notes (found the hard way, for the next campaign)
+
+* **a payload written without its decompression step looks like a corrupt
+  script.** The first numerics session wrote `base64 -d > file.py` for payloads
+  that are xz+base64, so four helper scripts started with `0xfd` and every
+  section after the kernel build died on `SyntaxError`. It was caught in one
+  minute because the kernel checks its own sha256 *before* anything else — keep
+  that ordering.
+* **the two served sessions ran that pre-fix spec.** Their `identity.py` and
+  `summarize.py` payloads are the only casualties (the routing evidence and every
+  aiperf run are plain shell), so the A/B tables in §5 were produced by
+  `session/summarize.py` **locally, from the exported JSON** fetched off the node.
+  The committed `sessions/pathn-serve-*.toml` are the specs that ran, bug
+  included, so the evidence directory and the spec agree.
+* **rocprofv3 writes its CSVs one directory deeper than you think**
+  (`<outdir>/<session>-<pod>/<pid>_kernel_trace.csv`), so the trace-grep matched
+  nothing on the first run; the traces were recovered from the node's results
+  directory and are committed, and the script's glob is fixed.
+* **one commit subject in §7.1 is wrong and is not rewritten.** `9cf5bd5264`
+  says it drops "a spec rendered with a placeholder image"; the file actually
+  named the real digest, and what made it unrunnable was that its session name
+  was already consumed. The file it deleted was replaced by the spec that ran in
+  `849ae13142`, which is the commit that matters; rewriting a pushed branch to
+  fix a subject is not worth it.
+* **a shape-keyed rule needs the shapes the SERVED model has, not the ones the
+  kernel table lists.** They agreed here (11 families × 2 workers = the 22
+  `dense GEMM path N ACTIVE` lines per TP=2 pod), but that line is printed
+  precisely so a mismatch is visible in the first minute of a session.
