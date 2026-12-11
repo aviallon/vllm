@@ -153,3 +153,29 @@ runtime is byte-identical and the image was not rebuilt.
 * `MOE_GEMV_M1=0` in the kernel or a build without the GEMV restores the
   wave-13 path; the wrapper reads `MOE_GEMV_M1` from the vendored file, so the
   switch and the code cannot disagree.
+
+## 7. Reproducing
+
+```bash
+# image (workstation; context = git archive of the branch, wheel built at -O3)
+cd tools/w4a8-wave12 && NN=125 PUSH=1 ./build-wave12.sh
+
+# sessions (payloads are xz+base64; `render_patch.py` adds the /srv/models
+# hostPath the stock template does not carry — without it the serving session
+# dies on "config.json absent", which is what happened on the first attempt)
+IMG=y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:\
+v0.31.1rc0-a95c896262-justai125@sha256:7a8f31d6b30c2da30873d1057a6793e74d538d9700b3fdec5a7b98096cd214e8
+python3 tools/w4a8-bm1/make_sessions.py --image "$IMG" --only art   # + seam, serve
+cd ~/Programing/Pro/aragorn
+scripts/gpu-test-session.sh render <spec.toml> > /tmp/s.yaml
+uv run --with pyyaml python \
+  ~/Programing/Pro/vllm-meta/vllm-w4a8-bm1/tools/rebase-prep/evidence/gpu-validation/render_patch.py \
+  < /tmp/s.yaml | kubectl --kubeconfig kubeconfig.yaml -n microbench apply -f -
+scripts/gpu-test-session.sh done <name>     # archive + release the cards
+```
+
+The `art` spec is 120 KB because it carries the kernel itself; it is not
+committed (only the generator is) — regenerate it from
+`git -C ~/Programing/Pro/w4a8-moe-gfx90a show m1-target-v1:kernel/moe_w4a8.hip`
+and the sha256 above. The `seam` and `serve` specs are committed beside this
+file.

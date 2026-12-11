@@ -1,0 +1,161 @@
+# gpu-test session -- Qwen4-35B-A3B W4A8 TP=2 serving validation of the
+# wave-15 (BM=1) image: coherent greedy generations, a chunked ~6k-token prompt
+# (the separate MoE pipeline), and the c=1 decode latency the M=1 GEMV is for,
+# against c=8 where the same op takes the GEMM path.
+owner = "aviallon"
+gpus = 2
+lock_clocks = false
+image = "y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-a95c896262-justai125@sha256:7a8f31d6b30c2da30873d1057a6793e74d538d9700b3fdec5a7b98096cd214e8"
+active_deadline_seconds = 9000
+ttl_seconds_after_finished = 3600
+results = true
+cpu = "24"
+memory = "120Gi"
+shm_size = "16Gi"
+
+host_mounts = [
+  { path = "/srv/models", mount_path = "/srv/models", read_only = true },
+]
+
+env = { VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS = "0" }
+
+script = '''
+set -uo pipefail
+mkdir -p /work /results
+MODEL="/srv/models/Qwen4-35B-A3B-W4A8"
+echo "IMAGE=y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-a95c896262-justai125@sha256:7a8f31d6b30c2da30873d1057a6793e74d538d9700b3fdec5a7b98096cd214e8"
+[ -f "$MODEL/config.json" ] || { echo "FATAL: $MODEL absent (host_mounts not applied)"; exit 1; }
+echo "=== identity ==="
+python3 -c 'import vllm; print("vllm", vllm.__version__)'
+python3 -c 'import torch; [print("dev", i, torch.cuda.get_device_properties(i).name, getattr(torch.cuda.get_device_properties(i),"gcnArchName","?"), round(torch.cuda.get_device_properties(i).total_memory/2**30,1), "GiB") for i in range(torch.cuda.device_count())]'
+python3 - <<'IDEOF'
+import torch
+import vllm._rocm_C  # noqa: F401
+from vllm.model_executor.layers.fused_moe.oracle.w4a8_int8 import w4a8_weight_layout
+print("SEAM_OP_SCHEMA:", torch.ops._rocm_C.moe_w4a8_moe_gfx90a._schemas)
+print("W4A8_LAYOUT:", w4a8_weight_layout())
+IDEOF
+rocm-smi --showclocks --showtemp --showuse --showmeminfo vram > /results/clocks-before.txt 2>&1
+grep -E "sclk|mclk|socclk|Temperature" /results/clocks-before.txt | head -6
+
+export HSA_ENABLE_IPC_MODE_LEGACY=0
+export VLLM_WORKER_MULTIPROC_METHOD=spawn
+export PYTHONDONTWRITEBYTECODE=1
+
+echo "=== vllm serve (TP=2, the wave-12 campaign's serving flags) ==="
+SERVE_ARGS="--tensor-parallel-size 2 --trust-remote-code --served-model-name qwen4-speed --port 8123 --max-num-seqs 128 --async-scheduling --enable-prefix-caching --seed 42 --generation-config=auto --gpu-memory-utilization 0.95 --max-num-batched-tokens 4096 --optimization-level 3 -cc.cudagraph_mode=FULL_DECODE_ONLY --max-cudagraph-capture-size 256 -cc.pass_config.fuse_norm_quant=True --performance-mode interactivity"
+echo "SERVE_ARGS $SERVE_ARGS"
+vllm serve "$MODEL" $SERVE_ARGS > /results/serve.log 2>&1 &
+SERVE_PID=$!
+ok=0
+for i in $(seq 1 900); do
+  if curl -sf http://127.0.0.1:8123/health >/dev/null 2>&1; then ok=1; break; fi
+  if ! kill -0 "$SERVE_PID" 2>/dev/null; then echo "SERVE_DIED_EARLY"; break; fi
+  sleep 2
+done
+echo "SERVE_HEALTH_OK=$ok"
+if [ "$ok" != 1 ]; then tail -60 /results/serve.log; kill $SERVE_PID 2>/dev/null; exit 1; fi
+grep -nE "GPU KV cache size|Maximum concurrency|Gfx90aW4A8Int8Experts|MoE backend" /results/serve.log | cut -c1-240 | head -6
+rocm-smi --showuse --showmeminfo vram > /results/clocks-loaded.txt 2>&1
+
+echo "=== coherence: greedy completions (a garbage kernel path shows here) ==="
+python3 - <<'COHEOF'
+import json, urllib.request
+
+CASES = [
+    ("The capital of France is", 24),
+    ("Compute 17*23. Answer:", 24),
+    ("Name the first three prime numbers:", 24),
+    ("Q: What is the chemical symbol for gold? A:", 24),
+    ("Write one short sentence about the ocean:", 32),
+]
+bad = 0
+for prompt, n in CASES:
+    body = json.dumps({"model": "qwen4-speed", "prompt": prompt,
+                       "temperature": 0.0, "max_tokens": n}).encode()
+    req = urllib.request.Request("http://127.0.0.1:8123/v1/completions", data=body,
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=600) as r:
+        d = json.load(r)
+    t = d["choices"][0]["text"]
+    print(f"PROMPT: {prompt}")
+    print(f"GENERATED: {t!r}")
+    if not t.strip():
+        bad += 1
+print("COHERENCE_EMPTY_COUNT", bad)
+COHEOF
+
+echo "=== deep prompt (~6k tokens, chunked: reaches the separate MoE pipeline) ==="
+python3 - <<'DEEPEOF'
+import json, urllib.request
+
+filler = ("The archive room held three thousand ledgers, each recording a year of "
+          "shipping manifests, port duties, and the names of the clerks who signed "
+          "them. ")
+prompt = filler * 200 + "\nQuestion: what is 17*23? Answer:"
+body = json.dumps({"model": "qwen4-speed", "prompt": prompt, "temperature": 0.0,
+                   "max_tokens": 48}).encode()
+req = urllib.request.Request("http://127.0.0.1:8123/v1/completions", data=body,
+                             headers={"Content-Type": "application/json"})
+with urllib.request.urlopen(req, timeout=1800) as r:
+    d = json.load(r)
+print("DEEP_PROMPT_TOKENS:", d.get("usage", {}).get("prompt_tokens"))
+print("DEEP_GENERATED:", d["choices"][0]["text"][:300])
+DEEPEOF
+
+echo "=== latency: c=1 (M=1 decode, the GEMV band) and c=8 (GEMM) ==="
+for C in 1 8; do
+  timeout -k 10 1800 python3 - "$C" <<'LATEOF'
+import json, statistics, sys, time, urllib.request
+
+C = int(sys.argv[1])
+REQS = 24 if C == 1 else 48
+prompt = "Explain in one paragraph why the sky appears blue:"
+its = []
+
+def one():
+    body = json.dumps({"model": "qwen4-speed", "prompt": prompt, "temperature": 0.0,
+                       "max_tokens": 96, "ignore_eos": True}).encode()
+    req = urllib.request.Request("http://127.0.0.1:8123/v1/completions", data=body,
+                                 headers={"Content-Type": "application/json"})
+    t0 = time.time()
+    with urllib.request.urlopen(req, timeout=900) as r:
+        d = json.load(r)
+    dt = time.time() - t0
+    n = d["usage"]["completion_tokens"]
+    its.append(dt / max(n, 1))
+    return dt, n
+
+one()  # warm-up (also forces the graph capture path)
+t0 = time.time()
+tot_tok = 0
+if C == 1:
+    for _ in range(REQS):
+        _, n = one()
+        tot_tok += n
+else:
+    import concurrent.futures as cf
+    with cf.ThreadPoolExecutor(max_workers=C) as ex:
+        futs = []
+        for _ in range(REQS):
+            futs.append(ex.submit(one))
+            time.sleep(0.01)
+        for f in futs:
+            _, n = f.result()
+            tot_tok += n
+wall = time.time() - t0
+its = its[1:]
+print(f"LAT c={C} reqs={REQS} wall_s={wall:.2f} out_tok={tot_tok} "
+      f"out_tok_per_s={tot_tok / wall:.2f} "
+      f"mean_per_token_ms={statistics.mean(its) * 1000:.2f} "
+      f"p50_per_token_ms={statistics.median(its) * 1000:.2f}")
+LATEOF
+done
+
+echo "=== stopping the engine ==="
+kill "$SERVE_PID" 2>/dev/null
+wait "$SERVE_PID" 2>/dev/null
+sleep 5
+rocm-smi --showuse --showmeminfo vram > /results/clocks-after.txt 2>&1
+echo "=== SERVE SESSION END ==="
+'''
