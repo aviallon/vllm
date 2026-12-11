@@ -9,6 +9,12 @@ the guard's own tests run against the patched tree inside the pod.
 
 Usage: make_fix_session.py <out.toml>
 """
+
+# ruff: noqa: TID251, B023, SIM115, B007, F841, E501, D403, SIM905, F541
+# - the closures over loop variables are the point: every measured cell
+#   builds its own captured graph, and the CSV writers live for the run.
+# - the long lines are the printed tables, kept one row one line.
+
 import base64
 import hashlib
 import os
@@ -208,10 +214,10 @@ def main() -> None:
     }
     toml = f"""# gpu-test session — validation of the dense-gate dispatcher fix.
 # Generated {date.today().isoformat()} by tools/w4a8-dense-gate/make_fix_session.py
-# from vllm/model_executor/layers/utils.py (sha256 {shas['utils']}...),
+# from vllm/model_executor/layers/utils.py (sha256 {shas["utils"]}...),
 # tests/model_executor/layers/test_lmhead_skinny_gemm_guard.py
-# (sha256 {shas['test']}...) and validate_dispatcher_fix.py
-# (sha256 {shas['validate']}...). The pod installs the patched utils.py over
+# (sha256 {shas["test"]}...) and validate_dispatcher_fix.py
+# (sha256 {shas["validate"]}...). The pod installs the patched utils.py over
 # its own copy to run the guard's tests against the real patch; the A/B runs
 # first, against the unmodified image. Full log:
 # /srv/gpu-test-sessions/gpu-test-<session>/session.log on aragorn.

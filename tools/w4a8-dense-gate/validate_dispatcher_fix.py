@@ -21,6 +21,14 @@ This script is the validation, in the pod, against the shipped code:
 Writes /results/validate-fix.csv.
 """
 
+# This harness is GPU-only by construction: it times HIP events and captures
+# CUDA graphs, so the device-generic wrappers the repo prefers would only
+# obscure which device is being timed.
+# ruff: noqa: TID251, B023, SIM115, B007, F841, E501, D403, SIM905, F541
+# - the closures over loop variables are the point: every measured cell
+#   builds its own captured graph, and the CSV writers live for the run.
+# - the long lines are the printed tables, kept one row one line.
+
 import csv
 import hashlib
 import os
@@ -33,7 +41,9 @@ import torch.nn.functional as F
 
 RESULTS = "/results" if os.path.isdir("/results") else "."
 PATCHED_UTILS = "/work/utils_patched.py"
-SHIPPED_UTILS = "/usr/local/lib/python3.12/dist-packages/vllm/model_executor/layers/utils.py"
+SHIPPED_UTILS = (
+    "/usr/local/lib/python3.12/dist-packages/vllm/model_executor/layers/utils.py"
+)
 
 SHAPES = [
     ("hc.inject", 272, 8192, 80),
@@ -109,7 +119,7 @@ def cold_us(dispatch, x, w, reps, flush):
 
 
 def chunked_fp32_ref(x, w, chunk=8192):
-    """y = x @ w.T in fp32, one chunk of output rows at a time (the whole
+    """Y = x @ w.T in fp32, one chunk of output rows at a time (the whole
     fp32 upcast of a 508 MB head does not fit)."""
     outs = []
     for r0 in range(0, w.shape[0], chunk):
@@ -130,8 +140,10 @@ def main() -> int:
     src = inspect.getsource(vu)
     print("loaded module:", vu.__file__, "sha256", sha(vu.__file__))
     patched_loaded = "weight.nbytes > _skinny_gemm_max_weight_bytes()" in src
-    print(f"patched predicate present in the loaded module: {patched_loaded}"
-          f"  (expected False here: the A/B runs against the stock image)")
+    print(
+        f"patched predicate present in the loaded module: {patched_loaded}"
+        f"  (expected False here: the A/B runs against the stock image)"
+    )
 
     import torch.nn.functional as F  # noqa: F811
 
@@ -165,15 +177,19 @@ def main() -> int:
     cw = csv.writer(fcsv)
     cw.writerow(["module", "M", "K", "count", "shipped_us", "patched_us", "delta_us"])
 
-    print(f"\n=== per-step A/B at n=1: shipped vs patched, cold ===")
-    print(f"{'module':<26}{'cnt':>4}{'shipped':>10}{'patched':>10}{'delta':>9}"
-          f"{'us/step':>10}")
+    print("\n=== per-step A/B at n=1: shipped vs patched, cold ===")
+    print(
+        f"{'module':<26}{'cnt':>4}{'shipped':>10}{'patched':>10}{'delta':>9}"
+        f"{'us/step':>10}"
+    )
     tot_s = tot_p = 0.0
     for name, m, k, cnt in SHAPES:
         w = torch.empty(m, k, dtype=torch.bfloat16, device="cuda")
         for r0 in range(0, m, 8192):
             nr = min(8192, m - r0)
-            w[r0 : r0 + nr] = torch.randn(nr, k, dtype=torch.float32, device="cuda").bfloat16()
+            w[r0 : r0 + nr] = torch.randn(
+                nr, k, dtype=torch.float32, device="cuda"
+            ).bfloat16()
         x = (torch.randn(1, k, dtype=torch.float32, device="cuda") * 0.1).bfloat16()
         reps = 20 if w.numel() > (32 << 20) else 64
         s_us = cold_us(shipped, x, w, reps, flush)
@@ -181,37 +197,61 @@ def main() -> int:
         d = (p_us - s_us) * cnt
         tot_s += s_us * cnt
         tot_p += p_us * cnt
-        cw.writerow([name, m, k, cnt, f"{s_us:.3f}", f"{p_us:.3f}", f"{p_us - s_us:+.3f}"])
+        cw.writerow(
+            [name, m, k, cnt, f"{s_us:.3f}", f"{p_us:.3f}", f"{p_us - s_us:+.3f}"]
+        )
         fcsv.flush()
-        print(f"{name:<26}{cnt:>4}{s_us:>10.2f}{p_us:>10.2f}{p_us - s_us:>+9.2f}"
-              f"{d:>+10.1f}")
+        print(
+            f"{name:<26}{cnt:>4}{s_us:>10.2f}{p_us:>10.2f}{p_us - s_us:>+9.2f}"
+            f"{d:>+10.1f}"
+        )
         del w, x
         torch.cuda.empty_cache()
-    print(f"\n  bucket at c=1: shipped {tot_s / 1e3:.3f} ms -> patched "
-          f"{tot_p / 1e3:.3f} ms ({(tot_p - tot_s) / 1e3:+.3f} ms)")
-    cw.writerow(["TOTAL", "", "", 444, f"{tot_s:.1f}", f"{tot_p:.1f}",
-                 f"{tot_p - tot_s:+.3f}"])
+    print(
+        f"\n  bucket at c=1: shipped {tot_s / 1e3:.3f} ms -> patched "
+        f"{tot_p / 1e3:.3f} ms ({(tot_p - tot_s) / 1e3:+.3f} ms)"
+    )
+    cw.writerow(
+        ["TOTAL", "", "", 444, f"{tot_s:.1f}", f"{tot_p:.1f}", f"{tot_p - tot_s:+.3f}"]
+    )
 
     print("\n=== numerics of the swap on lm_head's real shape ===")
     m, k = 124160, 2048
     w = torch.empty(m, k, dtype=torch.bfloat16, device="cuda")
     for r0 in range(0, m, 8192):
         nr = min(8192, m - r0)
-        w[r0 : r0 + nr] = torch.randn(nr, k, dtype=torch.float32, device="cuda").bfloat16()
+        w[r0 : r0 + nr] = torch.randn(
+            nr, k, dtype=torch.float32, device="cuda"
+        ).bfloat16()
     x = (torch.randn(1, k, dtype=torch.float32, device="cuda") * 0.1).bfloat16()
     ref = chunked_fp32_ref(x, w)
     xv = x.reshape(1, k).contiguous()
     y_llm = ops.LLMM1(w, xv, 4).reshape(1, m)
     y_wv = ops.wvSplitK(w, xv, 104, None).reshape(1, m)
     sf = ref.abs().max().item()
-    for label, y in (("LLMM1", y_llm), ("wvSplitK", y_wv), ("F.linear", F.linear(x, w))):
+    for label, y in (
+        ("LLMM1", y_llm),
+        ("wvSplitK", y_wv),
+        ("F.linear", F.linear(x, w)),
+    ):
         e = (y.float() - ref).abs()
-        print(f"  {label:<9} max|err| {e.max().item():.3e}  "
-              f"mean|err| {e.mean().item():.3e}  rel to max|ref| "
-              f"{e.max().item() / sf:.3e}  cos "
-              f"{torch.nn.functional.cosine_similarity(y.float().flatten(), ref.flatten(), dim=0).item():.8f}")
-    cw.writerow(["numerics", "lm_head", 124160, 1, "LLMM1 vs fp32",
-                 f"{(y_llm.float() - ref).abs().max().item() / sf:.3e}", ""])
+        print(
+            f"  {label:<9} max|err| {e.max().item():.3e}  "
+            f"mean|err| {e.mean().item():.3e}  rel to max|ref| "
+            f"{e.max().item() / sf:.3e}  cos "
+            f"{torch.nn.functional.cosine_similarity(y.float().flatten(), ref.flatten(), dim=0).item():.8f}"
+        )
+    cw.writerow(
+        [
+            "numerics",
+            "lm_head",
+            124160,
+            1,
+            "LLMM1 vs fp32",
+            f"{(y_llm.float() - ref).abs().max().item() / sf:.3e}",
+            "",
+        ]
+    )
     fcsv.close()
     print(f"\nwrote {out_path}")
     return 0

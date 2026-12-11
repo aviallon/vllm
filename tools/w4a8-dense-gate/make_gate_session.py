@@ -12,6 +12,12 @@ is needed.
 Usage: make_gate_session.py <out.toml> [bench_dense_gate.py|bench_dense_gate_graph.py]
 Submit with tools/gpu-test-session-16443.sh submit <out.toml>.
 """
+
+# ruff: noqa: TID251, B023, SIM115, B007, F841, E501, D403, SIM905, F541
+# - the closures over loop variables are the point: every measured cell
+#   builds its own captured graph, and the CSV writers live for the run.
+# - the long lines are the printed tables, kept one row one line.
+
 import base64
 import hashlib
 import os

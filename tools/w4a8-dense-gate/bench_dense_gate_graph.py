@@ -25,6 +25,14 @@ So this script measures the same shapes five ways and lets the numbers decide:
 Writes /results/dense-gate-graph.csv when the results mount is present.
 """
 
+# This harness is GPU-only by construction: it times HIP events and captures
+# CUDA graphs, so the device-generic wrappers the repo prefers would only
+# obscure which device is being timed.
+# ruff: noqa: TID251, B023, SIM115, B007, F841, E501, D403, SIM905, F541
+# - the closures over loop variables are the point: every measured cell
+#   builds its own captured graph, and the CSV writers live for the run.
+# - the long lines are the printed tables, kept one row one line.
+
 import csv
 import os
 import statistics
@@ -283,8 +291,24 @@ def main() -> int:
     fcsv = open(csv_path, "w", newline="")
     cw = csv.writer(fcsv)
     cw.writerow(
-        "module M K n impl applies reach status graph_hot graph_cold event_write "
-        "wall cpu weight_MB gbs_cold rel_err".split()
+        [
+            "module",
+            "M",
+            "K",
+            "n",
+            "impl",
+            "applies",
+            "reach",
+            "status",
+            "graph_hot",
+            "graph_cold",
+            "event_write",
+            "wall",
+            "cpu",
+            "weight_MB",
+            "gbs_cold",
+            "rel_err",
+        ]
     )
 
     for (m, k), aliases in DISTINCT.items():
@@ -297,8 +321,10 @@ def main() -> int:
             ).bfloat16()
         mb = w.numel() * 2 / 1e6
         want_cold = mb <= COLD_ONLY_BELOW_MB
-        print(f"\n=== {label}  M={m} K={k}  ({mb:.2f} MB of weight) "
-              f"{'cold measured' if want_cold else 'L2-irrelevant, hot only'} ===")
+        print(
+            f"\n=== {label}  M={m} K={k}  ({mb:.2f} MB of weight) "
+            f"{'cold measured' if want_cold else 'L2-irrelevant, hot only'} ==="
+        )
         for n in NS:
             x = (torch.randn(n, k, dtype=torch.float32, device="cuda") * 0.1).bfloat16()
             ref = None
@@ -306,22 +332,35 @@ def main() -> int:
                 ref = F.linear(x.float(), w.float())
             for impl in impls:
                 rec = dict(
-                    module=label, M=m, K=k, n=n, impl=impl.name,
-                    applies=int(bool(impl.applies(m, k, n))), reach=impl.reach,
-                    status="", graph_hot="", graph_cold="", event_write="",
-                    wall="", cpu="", mb=mb, rel_err="",
+                    module=label,
+                    M=m,
+                    K=k,
+                    n=n,
+                    impl=impl.name,
+                    applies=int(bool(impl.applies(m, k, n))),
+                    reach=impl.reach,
+                    status="",
+                    graph_hot="",
+                    graph_cold="",
+                    event_write="",
+                    wall="",
+                    cpu="",
+                    mb=mb,
+                    rel_err="",
                 )
                 if impl.dead:
                     rec["status"] = impl.dead
                 elif impl.n_only is not None and n != impl.n_only:
                     rec["status"] = f"n=={impl.n_only} only"
                 else:
-                    call = lambda: impl(x, w, n, m, k)  # noqa: E731
+                    call = lambda a=x, b=w, c=n, d=m, e=k, f=impl: f(a, b, c, d, e)
                     try:
                         y = call()
                         torch.cuda.synchronize()
                         if y is None or y.shape != (n, m):
-                            rec["status"] = f"BAD SHAPE {None if y is None else tuple(y.shape)}"
+                            rec["status"] = (
+                                f"BAD SHAPE {None if y is None else tuple(y.shape)}"
+                            )
                         elif not torch.isfinite(y).all():
                             rec["status"] = "NON-FINITE OUTPUT"
                         else:
@@ -334,7 +373,10 @@ def main() -> int:
                     except Exception as e:  # noqa: BLE001
                         msg = f"{type(e).__name__}: {e}"
                         rec["status"] = msg.split("\n")[0][:170]
-                        if any(s in msg for s in ("HIP error", "device-side", "out of memory")):
+                        if any(
+                            s in msg
+                            for s in ("HIP error", "device-side", "out of memory")
+                        ):
                             impl.dead = "DISABLED after device error: " + rec["status"]
 
                 if not rec["status"]:
@@ -388,10 +430,28 @@ def main() -> int:
                 torch.cuda.synchronize()
                 torch.cuda.empty_cache()
                 rows.append(rec)
-                cw.writerow([rec[c] for c in (
-                    "module", "M", "K", "n", "impl", "applies", "reach", "status",
-                    "graph_hot", "graph_cold", "event_write", "wall", "cpu",
-                    "mb", "rel_err")])
+                cw.writerow(
+                    [
+                        rec[c]
+                        for c in (
+                            "module",
+                            "M",
+                            "K",
+                            "n",
+                            "impl",
+                            "applies",
+                            "reach",
+                            "status",
+                            "graph_hot",
+                            "graph_cold",
+                            "event_write",
+                            "wall",
+                            "cpu",
+                            "mb",
+                            "rel_err",
+                        )
+                    ]
+                )
                 fcsv.flush()
                 if not rec["graph_hot"] and not rec["wall"]:
                     print(f"  n={n:>2}  {impl.name:<20} -- {rec['status']}")

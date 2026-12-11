@@ -15,6 +15,11 @@ CUDA-graph replay, cold = [read-flush, call] minus [read-flush]) and prints:
 Usage: analyze_gate.py CSV [--md]
 """
 
+# ruff: noqa: TID251, B023, SIM115, B007, F841, E501, D403, SIM905, F541
+# - the closures over loop variables are the point: every measured cell
+#   builds its own captured graph, and the CSV writers live for the run.
+# - the long lines are the printed tables, kept one row one line.
+
 import csv
 import sys
 from collections import defaultdict
@@ -40,12 +45,20 @@ SERVING_US = {
 
 # §1: dispatches per step per rank
 COUNTS = {
-    "hc.inject": 80, "hc.up/mixer.up": 80 + 1, "mixer.down": 1,
-    "mlp.gate": 40, "mlp.shared_expert_gate": 40,
-    "mlp.shared_expert.gate_up": 40, "mlp.shared_expert.down": 40,
-    "gdn.in_proj_qkvz": 30, "gdn.in_proj_ba": 30,
-    "gdn.out_proj/qsa.o_proj": 30 + 10, "qsa.qkv_proj": 10,
-    "qsa.indexer.index_qk_proj": 10, "ple.kv_proj": 1, "lm_head": 1,
+    "hc.inject": 80,
+    "hc.up/mixer.up": 80 + 1,
+    "mixer.down": 1,
+    "mlp.gate": 40,
+    "mlp.shared_expert_gate": 40,
+    "mlp.shared_expert.gate_up": 40,
+    "mlp.shared_expert.down": 40,
+    "gdn.in_proj_qkvz": 30,
+    "gdn.in_proj_ba": 30,
+    "gdn.out_proj/qsa.o_proj": 30 + 10,
+    "qsa.qkv_proj": 10,
+    "qsa.indexer.index_qk_proj": 10,
+    "ple.kv_proj": 1,
+    "lm_head": 1,
 }
 
 
@@ -53,7 +66,7 @@ def shipped(m, k, n, weight_mb):
     """The fork's own predicates (utils.py:591-670)."""
     take_skinny = (
         0 < n <= 5
-        and n != 5          # deliberate gfx90a exclusion
+        and n != 5  # deliberate gfx90a exclusion
         and (m == 1 or m > 8)
         and (n <= 1 or weight_mb < 256.0)  # lmhead_skinny_guard_permits
     )
@@ -65,7 +78,14 @@ def main() -> int:
     md = "--md" in sys.argv
     rows = list(csv.DictReader(open(path)))
     for r in rows:
-        for key in ("graph_hot", "graph_cold", "event_write", "wall", "cpu", "weight_MB"):
+        for key in (
+            "graph_hot",
+            "graph_cold",
+            "event_write",
+            "wall",
+            "cpu",
+            "weight_MB",
+        ):
             r[key] = float(r[key]) if r[key] else None
         r["n"] = int(r["n"])
         r["M"] = int(r["M"])
@@ -81,8 +101,10 @@ def main() -> int:
     print("=" * 78)
     print("1. PROTOCOL CALIBRATION — n=1, shipped branch, gate vs the c=1 trace")
     print("=" * 78)
-    print(f"{'module':<28}{'gate cold':>10}{'trace us':>12}{'delta':>9}"
-          f"{'gate eventW':>13}{'verdict':>10}")
+    print(
+        f"{'module':<28}{'gate cold':>10}{'trace us':>12}{'delta':>9}"
+        f"{'gate eventW':>13}{'verdict':>10}"
+    )
     cal = []
     for mod, (lo, hi) in SERVING_US.items():
         cell = by_key.get((mod, 1), {})
@@ -94,20 +116,22 @@ def main() -> int:
         d = t - mid
         ok = "ok" if abs(d) <= 0.35 * mid + 0.5 else "OFF"
         cal.append((mod, t, mid, d, ev))
-        print(f"{mod:<28}{t:>10.2f}{lo:>6.1f}-{hi:<5.1f}{d:>+9.2f}"
-              f"{ev:>13.2f}{ok:>10}")
+        print(f"{mod:<28}{t:>10.2f}{lo:>6.1f}-{hi:<5.1f}{d:>+9.2f}{ev:>13.2f}{ok:>10}")
     if cal:
         mad = sum(abs(c[3]) for c in cal) / len(cal)
         mad_ev = sum(abs(c[4] - c[2]) for c in cal) / len(cal)
-        print(f"\n  mean |delta| graph-cold: {mad:.2f} us   "
-              f"event-write: {mad_ev:.2f} us")
+        print(
+            f"\n  mean |delta| graph-cold: {mad:.2f} us   event-write: {mad_ev:.2f} us"
+        )
 
     print()
     print("=" * 78)
     print("2. PER (shape, n): shipped branch vs the best measured")
     print("=" * 78)
-    hdr = (f"{'module':<26}{'n':>3}{'shipped':>10}{'ship us':>9}"
-           f"{'best':>19}{'best us':>9}{'x':>6}{'GB/s':>7}  verdict")
+    hdr = (
+        f"{'module':<26}{'n':>3}{'shipped':>10}{'ship us':>9}"
+        f"{'best':>19}{'best us':>9}{'x':>6}{'GB/s':>7}  verdict"
+    )
     print(hdr)
     verdicts = []
     for (mod, n), cell in sorted(by_key.items(), key=lambda kv: (kv[0][1], kv[0][0])):
@@ -127,11 +151,13 @@ def main() -> int:
             v = f"{best_r['reach'].upper()} -> {best_i}"
         gbs = mb * 1e3 / best_t
         verdicts.append((mod, n, ship, ship_t, best_i, best_t, gbs, v, mb))
-        print(f"{mod:<26}{n:>3}{ship:>10}"
-              f"{(f'{ship_t:.2f}' if ship_t else '-'):>9}"
-              f"{best_i:>19}{best_t:>9.2f}"
-              f"{(f'{ship_t / best_t:.2f}' if ship_t else '-'):>6}"
-              f"{gbs:>7.0f}  {v}")
+        print(
+            f"{mod:<26}{n:>3}{ship:>10}"
+            f"{(f'{ship_t:.2f}' if ship_t else '-'):>9}"
+            f"{best_i:>19}{best_t:>9.2f}"
+            f"{(f'{ship_t / best_t:.2f}' if ship_t else '-'):>6}"
+            f"{gbs:>7.0f}  {v}"
+        )
 
     print()
     print("=" * 78)
@@ -158,16 +184,20 @@ def main() -> int:
             tot_ship += cnt * ship_t
             tot_best += cnt * best_t
             tot_llmm1_first += cnt * llmm1_first
-        print(f"  n={n:>2}: shipped {'?      ' if not tot_ship else f'{tot_ship / 1e3:7.3f}'} ms"
-              f" | best-of-available {tot_best / 1e3:7.3f} ms"
-              f" | LLMM1-first-at-n==1 {tot_llmm1_first / 1e3:7.3f} ms")
+        print(
+            f"  n={n:>2}: shipped {'?      ' if not tot_ship else f'{tot_ship / 1e3:7.3f}'} ms"
+            f" | best-of-available {tot_best / 1e3:7.3f} ms"
+            f" | LLMM1-first-at-n==1 {tot_llmm1_first / 1e3:7.3f} ms"
+        )
 
     print()
     print("=" * 78)
     print("4. THE n == 1 COLUMN (the c=1 regime, where the bucket is 444 GEMMs)")
     print("=" * 78)
-    print(f"{'module':<26}{'cnt':>4}{'wvSplitK':>10}{'LLMM1':>9}{'F.linear':>10}"
-          f"{'LLM/wv':>8}{'us saved':>10}")
+    print(
+        f"{'module':<26}{'cnt':>4}{'wvSplitK':>10}{'LLMM1':>9}{'F.linear':>10}"
+        f"{'LLM/wv':>8}{'us saved':>10}"
+    )
     saved = 0.0
     for mod, cnt in COUNTS.items():
         cell = by_key.get((mod, 1), {})
@@ -181,10 +211,14 @@ def main() -> int:
         ratio = wv / ll
         d = (wv - ll) * cnt
         saved += d
-        print(f"{mod:<26}{cnt:>4}{wv:>10.2f}{ll:>9.2f}"
-              f"{(f'{fl:.2f}' if fl else '-'):>10}{ratio:>8.2f}{d:>+10.1f}")
-    print(f"\n  net over the 444 dispatches if LLMM1 took every n==1 call:"
-          f" {-saved / 1e3:+.3f} ms")
+        print(
+            f"{mod:<26}{cnt:>4}{wv:>10.2f}{ll:>9.2f}"
+            f"{(f'{fl:.2f}' if fl else '-'):>10}{ratio:>8.2f}{d:>+10.1f}"
+        )
+    print(
+        f"\n  net over the 444 dispatches if LLMM1 took every n==1 call:"
+        f" {-saved / 1e3:+.3f} ms"
+    )
     over_cap = 0.0
     for mod, cnt in COUNTS.items():
         cell = by_key.get((mod, 1), {})
@@ -194,9 +228,11 @@ def main() -> int:
         wv = cell.get("wvSplitK", (None,))[0]
         ll = cell.get("LLMM1", (None,))[0]
         if wv and ll:
-            print(f"  ... but restricted to the weights over the 256 MB skinny cap")
-            print(f"      ({mod}, {r0['mb']:.1f} MB): {(ll - wv) * cnt:+.1f} us/step"
-                  f"  ({wv:.2f} -> {ll:.2f} us, {wv / ll:.2f}x)")
+            print("  ... but restricted to the weights over the 256 MB skinny cap")
+            print(
+                f"      ({mod}, {r0['mb']:.1f} MB): {(ll - wv) * cnt:+.1f} us/step"
+                f"  ({wv:.2f} -> {ll:.2f} us, {wv / ll:.2f}x)"
+            )
             over_cap += (ll - wv) * cnt
     print(f"  net of the cap-scoped fix: {over_cap / 1e3:+.3f} ms")
 
@@ -204,8 +240,10 @@ def main() -> int:
     print("=" * 78)
     print("5. THE CLIFF AT n>=6: nothing in the image fixes it")
     print("=" * 78)
-    print(f"{'module':<26}{'n=8 shipped':>12}{'GB/s':>7}{'best avail':>12}"
-          f"{'GB/s':>7}{'n=1 rate':>9}{'cost now':>10}{'at n=1 rate':>12}")
+    print(
+        f"{'module':<26}{'n=8 shipped':>12}{'GB/s':>7}{'best avail':>12}"
+        f"{'GB/s':>7}{'n=1 rate':>9}{'cost now':>10}{'at n=1 rate':>12}"
+    )
     tot8 = totb8 = totideal = 0.0
     for mod, cnt in COUNTS.items():
         c8 = by_key.get((mod, 8), {})
@@ -222,11 +260,15 @@ def main() -> int:
         tot8 += cnt * ship8
         totb8 += cnt * best8
         totideal += cnt * (best1 + max(mb * 1e3 / 1400.0 - best1, 0))
-        print(f"{mod:<26}{ship8:>12.2f}{mb * 1e3 / ship8:>7.0f}{best8:>12.2f}"
-              f"{mb * 1e3 / best8:>7.0f}{mb * 1e3 / best1:>9.0f}"
-              f"{cnt * ship8 / 1e3:>10.2f}{cnt * (best1 + max(mb * 1e3 / 1400.0 - best1, 0)) / 1e3:>12.2f}")
-    print(f"\n  shipped at n=8: {tot8 / 1e3:.3f} ms | best of what the image has:"
-          f" {totb8 / 1e3:.3f} ms | n=1 per-family rate: {totideal / 1e3:.3f} ms")
+        print(
+            f"{mod:<26}{ship8:>12.2f}{mb * 1e3 / ship8:>7.0f}{best8:>12.2f}"
+            f"{mb * 1e3 / best8:>7.0f}{mb * 1e3 / best1:>9.0f}"
+            f"{cnt * ship8 / 1e3:>10.2f}{cnt * (best1 + max(mb * 1e3 / 1400.0 - best1, 0)) / 1e3:>12.2f}"
+        )
+    print(
+        f"\n  shipped at n=8: {tot8 / 1e3:.3f} ms | best of what the image has:"
+        f" {totb8 / 1e3:.3f} ms | n=1 per-family rate: {totideal / 1e3:.3f} ms"
+    )
 
     print()
     print("=" * 78)
@@ -244,8 +286,10 @@ def main() -> int:
             continue
         tot5 += (wv - fl) * cnt
         print(f"{mod:<26}{cnt:>4}{wv:>10.2f}{fl:>10.2f}{(wv - fl) * cnt:>+12.1f}")
-    print(f"\n  dropping the n==5 exclusion everywhere: {tot5 / 1e3:+.3f} ms/step"
-          f" (negative = wvSplitK wins)")
+    print(
+        f"\n  dropping the n==5 exclusion everywhere: {tot5 / 1e3:+.3f} ms/step"
+        f" (negative = wvSplitK wins)"
+    )
     return 0
 
 

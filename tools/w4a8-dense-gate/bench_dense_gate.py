@@ -29,6 +29,14 @@ Nothing here is a build: every implementation comes from the image.
 Writes /results/dense-gate.csv when the results mount is present.
 """
 
+# This harness is GPU-only by construction: it times HIP events and captures
+# CUDA graphs, so the device-generic wrappers the repo prefers would only
+# obscure which device is being timed.
+# ruff: noqa: TID251, B023, SIM115, B007, F841, E501, D403, SIM905, F541
+# - the closures over loop variables are the point: every measured cell
+#   builds its own captured graph, and the CSV writers live for the run.
+# - the long lines are the printed tables, kept one row one line.
+
 import os
 import statistics
 import sys
@@ -45,7 +53,13 @@ RESULTS = "/results" if os.path.isdir("/results") else "."
 # (module, M, K, dispatches/step/rank, note). M is the weight's output rows,
 # K its reduction depth: the GEMM is [n, K] x [K, M] -> [n, M].
 SHAPES = [
-    ("hc.inject", 272, 8192, 80, "MergedColumnParallel(8192,[256,4])+12 pad, disable_tp"),
+    (
+        "hc.inject",
+        272,
+        8192,
+        80,
+        "MergedColumnParallel(8192,[256,4])+12 pad, disable_tp",
+    ),
     ("hc.up", 8192, 256, 80, "low-rank up, K=256"),
     ("mixer.down", 256, 8192, 1, ""),
     ("mixer.up", 8192, 256, 1, ""),
@@ -76,7 +90,7 @@ FLUSH_BYTES = 64 << 20  # 8x the MI210's L2: an L2-resident weight cannot hide
 
 def gpu_sku() -> str:
     p = torch.cuda.get_device_properties(0)
-    return f"{torch.cuda.get_device_name(0)} (gfx{p.gcnArchName.split(':')[0].replace('gfx','')}, {p.multi_processor_count} CUs)"
+    return f"{torch.cuda.get_device_name(0)} (gfx{p.gcnArchName.split(':')[0].replace('gfx', '')}, {p.multi_processor_count} CUs)"
 
 
 # --- implementations ------------------------------------------------------
@@ -274,8 +288,12 @@ def main() -> int:
     print(f"torch {torch.__version__} | {gpu_sku()}")
     import vllm
 
-    print(f"vllm {getattr(vllm, '__version__', '?')} from {os.path.dirname(vllm.__file__)}")
-    print(f"VLLM_ROCM_USE_SKINNY_GEMM={os.getenv('VLLM_ROCM_USE_SKINNY_GEMM', '<unset>')}")
+    print(
+        f"vllm {getattr(vllm, '__version__', '?')} from {os.path.dirname(vllm.__file__)}"
+    )
+    print(
+        f"VLLM_ROCM_USE_SKINNY_GEMM={os.getenv('VLLM_ROCM_USE_SKINNY_GEMM', '<unset>')}"
+    )
 
     from vllm import envs
 
@@ -322,8 +340,21 @@ def main() -> int:
     fcsv = open(csv_path, "w", newline="")
     cw = csv.writer(fcsv)
     cw.writerow(
-        "module M K n impl applies status us_cold us_hot gbs_cold "
-        "weight_MB reps rel_err".split()
+        [
+            "module",
+            "M",
+            "K",
+            "n",
+            "impl",
+            "applies",
+            "status",
+            "us_cold",
+            "us_hot",
+            "gbs_cold",
+            "weight_MB",
+            "reps",
+            "rel_err",
+        ]
     )
 
     for (m, k), aliases in DISTINCT.items():
@@ -351,7 +382,9 @@ def main() -> int:
                         y = impl(x, w, n, m, k)
                         torch.cuda.synchronize()
                         if y is None or y.shape != (n, m):
-                            status = f"BAD SHAPE {None if y is None else tuple(y.shape)}"
+                            status = (
+                                f"BAD SHAPE {None if y is None else tuple(y.shape)}"
+                            )
                         elif not torch.isfinite(y).all():
                             status = "NON-FINITE OUTPUT"
                         else:
@@ -431,12 +464,7 @@ def main() -> int:
     for (m, k), _aliases in DISTINCT.items():
         w_mb = m * k * 2 / 1e6
         for n in NS:
-            take_skinny = (
-                n <= 5
-                and n != 5
-                and (m == 1 or m > 8)
-                and w_mb < 256
-            )
+            take_skinny = n <= 5 and n != 5 and (m == 1 or m > 8) and w_mb < 256
             shipped_impl[(m, k, n)] = "wvSplitK" if take_skinny else "F.linear"
 
     print("\n\n=== PER-SHAPE WINNER (best cold us among implementations that ran) ===")
