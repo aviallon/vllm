@@ -27,15 +27,16 @@
 //     (PERF-P2B-REPORT.md §6/§8.1); beyond it the separate pipeline takes
 //     over exactly as the harness runs it.
 //
-//   * the wave-14 M=1 band. Inside it the kernel's shipped rule replaces BOTH
-//     GEMMs with the dedicated streaming GEMV (moe_gemv_up_kernel does gate_up
-//     + silu-mul + the per-32 quantize in one launch; moe_gemv_down_kernel does
-//     down + the weighted atomic add). The band lives in the harness's main(),
-//     which is dead code in a shared object, so this TU mirrors the expression
-//     and the two launches (TARGETS-PROGRESS.md §14/§15.1). It is the SHIPPED
-//     band (M == 1 && total <= 8), not wave 15's recommended M <= 4: that
-//     widening changes the M=2…4 decode rows and is a kernel-side decision
-//     that has not been taken. Every other M keeps the GEMM path verbatim.
+//   * the wave-14/15 GEMV band. Inside it the kernel's shipped rule replaces
+//     BOTH GEMMs with the dedicated streaming GEMV (moe_gemv_up_kernel does
+//     gate_up + silu-mul + the per-32 quantize in one launch;
+//     moe_gemv_down_kernel does down + the weighted atomic add). The band lives
+//     in the harness's main(), which is dead code in a shared object, so this
+//     TU mirrors the expression and the two launches (TARGETS-PROGRESS.md
+//     §14/§15.1). The band is M <= 4 (total <= 32 slots), wave 15's measured
+//     crossover (§15.3/§15.7: the GEMV wins by 15-52 % up to M=4, M=5-7 is a
+//     tie band whose sign follows the routing draw, the GEMM wins from M=8).
+//     Every other M keeps the GEMM path verbatim.
 //
 // Layout contract (the kernel's public format):
 //   x          [M, K]           fp32 (the wrapper casts bf16/fp16 input up)
@@ -333,20 +334,20 @@ void moe_w4a8_moe_gfx90a(
   const int wpad_i = static_cast<int>(
       weight_layout == vllm::gfx90a_w4a8::kLayoutV5 ? wpad : 0);
 
-  // ---- the wave-14 M=1 GEMV band, gated exactly as the harness gates it ----
+  // ---- the GEMV band, gated exactly as the harness gates it ----
   // (TARGETS-PROGRESS.md §14/§15.1). Every clause is a HARD requirement of the
-  // kernels, not a tuning preference: one token means the schedule hands a
-  // block at most one row per expert, which is what makes the activation row a
-  // block constant and the epilogue a warp; the shape clauses are the
-  // divisibility the in-flight batch (a compile-time GMAX) and the GEMV's
-  // per-32 folds are built on; the fused atomic pipeline is the one whose
-  // epilogue the down GEMV replaces.
+  // kernels, not a tuning preference: the shape clauses are the divisibility
+  // the in-flight batch (a compile-time GMAX) and the GEMV's per-32 folds are
+  // built on; the fused atomic pipeline is the one whose epilogue the down GEMV
+  // replaces. The M clause is the only tuning one: both kernel bodies loop over
+  // the rows their schedule block owns, so M <= 4 is wave 15's crossover, not a
+  // kernel limit.
   constexpr int kGemvGmax = MOE_GEMV_GMAX_DFLT;
   const bool gemv_shape = (N1 % W_V2_RB == 0) && (N2 % W_V2_RB == 0) &&
                           (K % (128 * kGemvGmax) == 0) && (K % 128 == 0) &&
                           (I == 256) && (I % 32 == 0) && ((K >> 5) <= 64);
-  const bool gemv_m1 =
-      (MOE_GEMV_M1 != 0) && (M == 1) && (total <= 8) && !separate && gemv_shape;
+  const bool use_gemv = (MOE_GEMV_M1 != 0) && (M <= 4) && (total <= 32) &&
+                        !separate && gemv_shape;
 
   // Belt-and-suspenders: every instantiation this run will dispatch is
   // validated with the kernel's own matrix gate BEFORE launch, so a bad
@@ -457,7 +458,7 @@ void moe_w4a8_moe_gfx90a(
   // hipLaunchKernelGGL is variadic and the template commas would split it.
   //   fused    (EPI 1): epilogue emits y_q + per-32 y_scale; C unused.
   //   separate (EPI 0): writes the fp32 intermediate to C=inter; y_scale unused.
-  if (gemv_m1) {
+  if (use_gemv) {
     // gate_up + silu-mul + per-32 quantize in ONE launch: one block per
     // (expert, 64-physical-row region), and a 64-row region is exactly one
     // 32-j quantization group (the w13 interleave puts gate j on row 2j).
@@ -509,7 +510,7 @@ void moe_w4a8_moe_gfx90a(
     if (!separate)
       W4A8_GFX90A_CHECK(hipMemsetAsync(
           d_out, 0, static_cast<size_t>(M) * K * 4, stream));
-    if (gemv_m1) {
+    if (use_gemv) {
       // down as a GEMV: one block per (expert, 64-row region), thread = one
       // 32-k subgroup, so the thread's int32 IS the reference's flush unit.
       dim3 grid(nblocks_max, N2 / W_V2_RB, 1);
