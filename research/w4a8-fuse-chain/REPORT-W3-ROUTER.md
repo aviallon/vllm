@@ -153,11 +153,16 @@ tie-grid logits, plus two masked-row cases) — **all 66 bitwise identical**
 Against the independent reference (softmax/sigmoid in fp32, iterated argmax,
 ties → lowest expert): ids agree everywhere except the 48 slots of the masked
 cases, which is **the harness, not the kernel** — a padded row is handed index
-`-1` by both selections while the reference does not model the mask (24 slots =
-3 padded rows × 8 in each of the two masked cases, exactly). Weights agree to
-**6e-8** (the kernel's `__expf` against torch's exact exp). The reference now
-masks those rows; the corrected harness was submitted as `w3-probe-2` and its
-result is reported in §5.5.
+`-1` by both selections (same expression in both arms, and the two arms are
+bitwise identical over the whole tensor) while the reference does not model the
+mask. The count says it is exactly that: 24 slots = 3 padded rows × 8, in each of
+the two masked cases and nowhere else. Weights agree to **6e-8** (the kernel's
+`__expf` against torch's exact exp).
+
+The harness now masks those rows, but that correction is **unverified**: its
+re-run (`w3-probe-2`, one GPU) was queued behind other agents' sessions for the
+whole window and cancelled without starting, so the last word here is the count
+above, not a green re-run.
 
 Through the **served engine**, against the same-image control the repair report
 used (`justai130`, arm `c0`):
@@ -225,14 +230,15 @@ found unattributable in a profiled trace.
 
 The router now costs **40 × 11.2 = 449 µs of a 9 790 µs step (4.6 %)**. Deleting
 it entirely would give 9.34 ms/step and **99.6 tok/s**: the "~100 tok/s" target
-of the wave plan was the *whole* router, not a faster one. `w3-probe-2` (the
-corrected harness on this image, queued) is the only number still outstanding.
+of the wave plan was the *whole* router, not a faster one. The next 0.5 ms/step
+is not in this kernel: the router is 4.6 % of the step and the rest of the seam
+is the GEMV/GEMM launches and the all-reduce.
 
 ## 6. What stays open
 
-* **`w3-probe-2`** — the corrected reference comparison (the 48 masked slots) on
-  the ported image. Queued behind other agents' sessions when this was written;
-  its `TOPK_NUMERIC_OK` line is the last gate item.
+* **The corrected reference comparison** — the harness now models the masked rows
+  (`-1`, scores kept); `w3-probe-2` was cancelled before it started, so the 48
+  masked slots rest on the count in §5.1 rather than on a re-run.
 * **M = 8 wall clock** — the profiled load is c=1, so the router at 8 rows is
   covered by the bitwise gate at rows=8 and by the torch-launch timing (14.05 µs
   row-select against 18.67 µs generic, an instrument with ±20 % noise), not by a
