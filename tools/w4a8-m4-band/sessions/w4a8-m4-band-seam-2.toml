@@ -1,0 +1,198 @@
+# gpu-test session -- GEMV band M<=4, session 2 of 2: the SEAM (op-level numeric + kernel trace)
+#
+# The image under test is the one that will serve:
+#   y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-7ad37d6a2e-justai126@sha256:72bc22346bfeb21a2544d5def1cec5fd71b545d6462ce54fd1e2d4ce7c880e65
+# kernel source: w4a8-moe-gfx90a m1-target-v1 @ 6ba26cea161ef30bd7bf8d6624eacf208380b1ba
+# band under test: csrc/rocm/moe_w4a8_gfx90a.cu, `(M <= 4) && (total <= 32)`
+#
+# NOTE the size discipline: a session body travels as ONE argv element and the
+# kernel caps a single argument at 128 KiB, so payloads are xz+base64 and the
+# gates are split across sessions (a 154 KB body never starts and leaves no log).
+owner = "aviallon"
+gpus = 1
+# clocks locked: the M=8 non-regression is a timing claim against the wave-15
+# band (111-115 us), and an unlocked clock turns a 4 % delta into noise.
+lock_clocks = true
+image = "y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-7ad37d6a2e-justai126@sha256:72bc22346bfeb21a2544d5def1cec5fd71b545d6462ce54fd1e2d4ce7c880e65"
+active_deadline_seconds = 9000
+# keep a finished Job (and its pod log) for an hour: a session that dies in a
+# few seconds must leave its own log behind, not vanish with TTL 0.
+ttl_seconds_after_finished = 3600
+results = true
+cpu = "8"
+memory = "32Gi"
+
+script = '''
+set -uo pipefail
+cd /work
+echo "=== identity ==="
+echo "IMAGE=y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-7ad37d6a2e-justai126@sha256:72bc22346bfeb21a2544d5def1cec5fd71b545d6462ce54fd1e2d4ce7c880e65"
+python3 -c 'import vllm; print("vllm", vllm.__version__)'
+python3 -c 'import torch; [print("dev", i, torch.cuda.get_device_properties(i).name, getattr(torch.cuda.get_device_properties(i),"gcnArchName","?")) for i in range(torch.cuda.device_count())]'
+RPROF="$(command -v rocprofv3 || true)"
+[ -z "$RPROF" ] && [ -x /usr/local/lib/python3.12/dist-packages/_rocm_sdk_devel/bin/rocprofv3 ] && \
+  RPROF=/usr/local/lib/python3.12/dist-packages/_rocm_sdk_devel/bin/rocprofv3
+echo "rocprofv3: ${RPROF:-ABSENT}"
+rocm-smi --showclocks --showtemp --showuse 2>&1 | grep -E "sclk|mclk|Temperature" | head -4
+
+echo "=== payload ==="
+python3 -c "import base64,lzma,sys;sys.stdout.buffer.write(lzma.decompress(base64.b64decode(sys.stdin.read())))" > mini.tar <<'B64T'
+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
+AAAARZWg==
+B64T
+mkdir -p mini && tar -xf mini.tar -C mini
+ls mini/tests/kernels/moe/
+
+# The suite's reference dequantiser decodes the V1 row-major buffer only: it
+# assumes [E, N, K/2] and cannot de-tile V2/V5. Pinning V1 makes the op and the
+# reference read the SAME bytes, which is what this arm gates. Which kernel runs
+# does not depend on the layout: the band is a shape rule.
+export VLLM_W4A8_WEIGHT_LAYOUT=v1
+export PYTHONDONTWRITEBYTECODE=1
+python3 -c 'from vllm.model_executor.layers.fused_moe.oracle.w4a8_int8 import w4a8_weight_layout as w; print("SEAM layout for the reference arms:", w())'
+
+echo "=== A. op vs reference AT THE SERVING SHAPE: M=1,2,3,4 (GEMV band) and M=8 (control) ==="
+cd /work
+timeout -k 10 1200 python3 mini/serve_shape_check.py /work/mini/tests/kernels/moe/test_moe_w4a8_gfx90a_integration.py
+echo "SERVE_SHAPE_RC=$?"
+
+echo "=== B. which kernel ran: rocprofv3 kernel trace per M ==="
+for M in 1 2 3 4 8; do
+  rm -rf /tmp/kt$M && mkdir -p /tmp/kt$M
+  if [ -z "$RPROF" ]; then echo "rocprofv3 absent: trace skipped for M=$M"; continue; fi
+  "$RPROF" --kernel-trace -f csv -d /tmp/kt$M -o kt -- \
+    python3 /work/mini/op_bench.py /work/mini/tests/kernels/moe/test_moe_w4a8_gfx90a_integration.py $M 20 \
+    > /tmp/kt$M/run.log 2>&1 &
+  RPID=$!
+  for _ in $(seq 1 100); do kill -0 $RPID 2>/dev/null || break; sleep 3; done
+  kill -TERM $RPID 2>/dev/null || true
+  wait $RPID 2>/dev/null
+  echo "---- trace tail M=$M ----"
+  tail -3 /tmp/kt$M/run.log
+  mkdir -p /results/kt$M && cp -r /tmp/kt$M/. /results/kt$M/ 2>/dev/null || true
+done
+python3 - <<'PYEOF'
+import collections, csv, glob
+for M in (1, 2, 3, 4, 8):
+    cnt = collections.Counter()
+    for f in glob.glob(f'/tmp/kt{M}/*.csv'):
+        for r in csv.DictReader(open(f, newline='')):
+            n = (r.get('Kernel_Name') or r.get('KernelName') or '').strip()
+            if n:
+                cnt[n] += 1
+    print(f"KT M={M} total_dispatches={sum(cnt.values())}")
+    for n, c in cnt.most_common(14):
+        print(f"  KT M={M} {n[:70]:70s} n={c}")
+    g = sum(c for n, c in cnt.items() if 'gemv' in n.lower())
+    f = sum(c for n, c in cnt.items() if 'gemm' in n.lower())
+    print(f"KT M={M} gemv_dispatches={g} gemm_dispatches={f}")
+PYEOF
+
+echo "=== clocks after ==="
+rocm-smi --showclocks --showtemp --showuse 2>&1 | grep -E "sclk|mclk|Temperature" | head -4
+echo "=== SEAM SESSION END ==="
+'''

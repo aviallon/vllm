@@ -1,0 +1,282 @@
+# Qwen4-35B-A3B SPEED measurement, arm = w4a8, on the WAVE-12 wheel
+# (y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-7ad37d6a2e-justai126@sha256:72bc22346bfeb21a2544d5def1cec5fd71b545d6462ce54fd1e2d4ce7c880e65), TP=2 on 2x MI210 (gfx90a). Same image, same day, same harness, same
+# serve flags and same aiperf seed as the other arm — only the checkpoint
+# differs (the W4A8 arm's MoE runs the wave-12 vendored HIP kernel with the V5
+# packed-weight layout; the bf16 arm's runs the stock Triton experts).
+#
+# Measured surface: the session-local server INSIDE the pod
+# (http://127.0.0.1:8123) — this is the pod's own serving engine, NOT the
+# public API and NOT a Service object.
+#
+# lock_clocks=false: clocks are not lockable in-session, so rocm-smi snapshots
+# are taken before load, after each load and after the forms, plus a 5 s
+# sampler for the whole run (/results/gpu-sample.txt) so every number carries
+# its conditions — including any GPU work another campaign holds on this node.
+owner = "aviallon"
+gpus = 2
+lock_clocks = false
+image = "y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-7ad37d6a2e-justai126@sha256:72bc22346bfeb21a2544d5def1cec5fd71b545d6462ce54fd1e2d4ce7c880e65"
+active_deadline_seconds = 9000
+results = true
+cpu = "22"
+memory = "94Gi"
+shm_size = "16Gi"
+
+host_mounts = [
+  { path = "/srv/models", mount_path = "/srv/models", read_only = true },
+]
+
+env = { VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS = "0" }
+
+script = '''
+set -uo pipefail
+mkdir -p /work /results
+MODEL="/srv/models/Qwen4-35B-A3B-W4A8"
+ARM="w4a8"
+echo "=== arm=$ARM model=$MODEL forms=f1,f2,f3 tag=m4-w4a8 ==="
+[ -f "$MODEL/config.json" ] || { echo "FATAL: $MODEL/config.json absent (host_mounts not applied)"; exit 1; }
+
+echo "=== identity (wave-12 wheel) ==="
+python3 -c 'import torch; print("device_count", torch.cuda.device_count()); [print(i, torch.cuda.get_device_properties(i).name, getattr(torch.cuda.get_device_properties(i),"gcnArchName","?"), round(torch.cuda.get_device_properties(i).total_memory/2**30,1), "GiB") for i in range(torch.cuda.device_count())]'
+python3 - <<'IDEOF'
+import importlib.metadata as m
+
+import torch
+import vllm
+import vllm._rocm_C  # noqa: F401  (lazy upstream: this import registers ops)
+from vllm.model_executor.layers.fused_moe.oracle.w4a8_int8 import (
+    w4a8_weight_layout,
+)
+from vllm.platforms import current_platform
+from vllm.platforms.rocm import on_gfx90a
+
+print("vllm", vllm.__version__)
+print("dist:", "vllm", m.version("vllm"), "| orjson", m.version("orjson"))
+print(
+    "platform",
+    current_platform.device_name,
+    "is_rocm",
+    current_platform.is_rocm(),
+    "on_gfx90a",
+    on_gfx90a(),
+)
+print("SEAM_OP_SCHEMA:", torch.ops._rocm_C.moe_w4a8_moe_gfx90a._schemas)
+print("W4A8_LAYOUT:", w4a8_weight_layout())
+IDEOF
+echo "checkpoint:"; du -sh "$MODEL"; ls "$MODEL"/*.safetensors | wc -l
+echo "--- tokenizer byte identity across arms (same tokenization) ---"
+sha256sum "$MODEL"/tokenizer_config.json "$MODEL"/tokenization_qwen4.py "$MODEL"/tiktoken.model 2>/dev/null
+echo "--- max_position_embeddings (max-model-len is auto: never passed) ---"
+python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); print(sys.argv[1], c["max_position_embeddings"])' "$MODEL"
+df -h /dev/shm | tail -1
+
+echo "=== GPU clocks/temp BEFORE any GPU work (lock_clocks=false) ==="
+rocm-smi --showclocks --showtemp --showuse --showmeminfo vram > /results/clocks-before.txt 2>&1
+cat /results/clocks-before.txt
+
+echo "=== aiperf client (aiperf==0.14.0) ==="
+uv venv /work/av --python 3.12 --system-site-packages > /results/aiperf-install.log 2>&1
+VIRTUAL_ENV=/work/av uv pip install aiperf==0.14.0 >> /results/aiperf-install.log 2>&1
+echo "AIPERF_INSTALL_RC=$?"
+tail -2 /results/aiperf-install.log
+/work/av/bin/aiperf --version
+
+(
+  for i in $(seq 1 1800); do
+    echo "--- $(date -u +%FT%TZ)"
+    rocm-smi --showuse --showmeminfo vram --showtemp --showclocks 2>&1
+    sleep 5
+  done
+) > /results/gpu-sample.txt 2>&1 &
+SAMPLER=$!
+echo "SAMPLER_PID=$SAMPLER"
+
+export HSA_ENABLE_IPC_MODE_LEGACY=0
+export VLLM_WORKER_MULTIPROC_METHOD=spawn
+export PYTHONDONTWRITEBYTECODE=1
+unset VLLM_LOGGING_LEVEL
+
+FORM_FAILED=0
+
+echo "=== vllm serve arm=w4a8 mode=interactivity (forms f1,f2) ==="
+echo "SERVE_ARGS --tensor-parallel-size 2 --trust-remote-code --served-model-name qwen4-speed --port 8123 --max-num-seqs 128 --async-scheduling --enable-prefix-caching --seed 42 --generation-config=auto --gpu-memory-utilization 0.95 --max-num-batched-tokens 4096 --optimization-level 3 -cc.cudagraph_mode=FULL_DECODE_ONLY --max-cudagraph-capture-size 256 -cc.pass_config.fuse_norm_quant=True --performance-mode interactivity"
+vllm serve "$MODEL" --tensor-parallel-size 2 --trust-remote-code --served-model-name qwen4-speed --port 8123 --max-num-seqs 128 --async-scheduling --enable-prefix-caching --seed 42 --generation-config=auto --gpu-memory-utilization 0.95 --max-num-batched-tokens 4096 --optimization-level 3 -cc.cudagraph_mode=FULL_DECODE_ONLY --max-cudagraph-capture-size 256 -cc.pass_config.fuse_norm_quant=True --performance-mode interactivity > /results/serve-interactivity.log 2>&1 &
+SERVE_PID=$!
+ok=0
+for i in $(seq 1 600); do
+  if curl -sf http://127.0.0.1:8123/health >/dev/null 2>&1; then ok=1; break; fi
+  if ! kill -0 "$SERVE_PID" 2>/dev/null; then echo "SERVE_DIED_EARLY (see /results/serve-interactivity.log)"; break; fi
+  sleep 2
+done
+echo "SERVE_HEALTH_OK=interactivity:$ok"
+if [ "$ok" = 1 ]; then
+  echo "--- engine config, KV cache and MoE module table (quoted from serve log) ---"
+  grep -nE "Initializing a V1 LLM engine|GPU KV cache size|Maximum concurrency|Memory after warmup" /results/serve-interactivity.log | cut -c1-260
+  grep -nE "Gfx90aW4A8Int8Experts|MoE backend|moe  " /results/serve-interactivity.log | cut -c1-220 | head -5
+  rocm-smi --showclocks --showtemp --showuse --showmeminfo vram > /results/clocks-loaded-interactivity.txt 2>&1
+
+  echo "=== smoke: one greedy completion through /v1/completions ==="
+  python3 - <<'SRVEOF'
+import json
+import urllib.request
+
+body = json.dumps(
+    {
+        "model": "qwen4-speed",
+        "prompt": "The capital of France is",
+        "temperature": 0.0,
+        "max_tokens": 32,
+    }
+).encode()
+req = urllib.request.Request(
+    "http://127.0.0.1:8123/v1/completions",
+    data=body,
+    headers={"Content-Type": "application/json"},
+)
+with urllib.request.urlopen(req, timeout=300) as r:
+    d = json.load(r)
+t = d["choices"][0]["text"]
+print("SMOKE_GENERATED:", t)
+print("SMOKE_OK" if t.strip() else "SMOKE_EMPTY")
+SRVEOF
+  echo "SMOKE_RC=$?"
+
+echo "=== F1 single stream (c=1, request-count 4, isl~1k, osl 512) ==="
+timeout -k 10 1800 /work/av/bin/aiperf profile \
+--model qwen4-speed --streaming --endpoint-type completions --tokenizer "$MODEL" --tokenizer-trust-remote-code --url http://127.0.0.1:8123 --use-server-token-count --random-seed 1234 --ui none --export-level summary \
+  --concurrency 1 --request-count 4 --isl 1024 --osl 512 --warmup-request-count 2 \
+  --shared-system-prompt-length 256 --extra-inputs min_tokens:512 \
+  --output-artifact-dir /results/m4-w4a8-f1-c1 > /results/m4-w4a8-f1-c1.log 2>&1
+echo "F1_RC=$?"
+
+echo "=== F2a concurrent (c=8, isl~1k, osl 256) ==="
+timeout -k 10 1800 /work/av/bin/aiperf profile \
+--model qwen4-speed --streaming --endpoint-type completions --tokenizer "$MODEL" --tokenizer-trust-remote-code --url http://127.0.0.1:8123 --use-server-token-count --random-seed 1234 --ui none --export-level summary \
+  --concurrency 8 --request-count 32 --isl 1024 --osl 256 --warmup-request-count 8 \
+  --shared-system-prompt-length 256 --extra-inputs min_tokens:256 \
+  --output-artifact-dir /results/m4-w4a8-f2-c8 > /results/m4-w4a8-f2-c8.log 2>&1
+echo "F2a_RC=$?"
+
+echo "=== F2b concurrent (c=32, isl~1k, osl 256) ==="
+timeout -k 10 2400 /work/av/bin/aiperf profile \
+--model qwen4-speed --streaming --endpoint-type completions --tokenizer "$MODEL" --tokenizer-trust-remote-code --url http://127.0.0.1:8123 --use-server-token-count --random-seed 1234 --ui none --export-level summary \
+  --concurrency 32 --request-count 128 --isl 1024 --osl 256 --warmup-request-count 32 \
+  --shared-system-prompt-length 256 --extra-inputs min_tokens:256 \
+  --output-artifact-dir /results/m4-w4a8-f2-c32 > /results/m4-w4a8-f2-c32.log 2>&1
+echo "F2b_RC=$?"
+
+else
+  echo "FATAL: serve (interactivity) never became healthy"
+  tail -40 /results/serve-interactivity.log
+  FORM_FAILED=1
+fi
+kill "$SERVE_PID" 2>/dev/null
+wait "$SERVE_PID" 2>/dev/null
+sleep 10
+rocm-smi --showmeminfo vram > /results/vram-after-interactivity.txt 2>&1
+echo "SERVE_STOPPED=interactivity"
+
+echo "=== vllm serve arm=w4a8 mode=throughput (forms f3) ==="
+echo "SERVE_ARGS --tensor-parallel-size 2 --trust-remote-code --served-model-name qwen4-speed --port 8123 --max-num-seqs 128 --async-scheduling --enable-prefix-caching --seed 42 --generation-config=auto --gpu-memory-utilization 0.95 --max-num-batched-tokens 4096 --optimization-level 3 -cc.cudagraph_mode=FULL_DECODE_ONLY --max-cudagraph-capture-size 256 -cc.pass_config.fuse_norm_quant=True --performance-mode throughput"
+vllm serve "$MODEL" --tensor-parallel-size 2 --trust-remote-code --served-model-name qwen4-speed --port 8123 --max-num-seqs 128 --async-scheduling --enable-prefix-caching --seed 42 --generation-config=auto --gpu-memory-utilization 0.95 --max-num-batched-tokens 4096 --optimization-level 3 -cc.cudagraph_mode=FULL_DECODE_ONLY --max-cudagraph-capture-size 256 -cc.pass_config.fuse_norm_quant=True --performance-mode throughput > /results/serve-throughput.log 2>&1 &
+SERVE_PID=$!
+ok=0
+for i in $(seq 1 600); do
+  if curl -sf http://127.0.0.1:8123/health >/dev/null 2>&1; then ok=1; break; fi
+  if ! kill -0 "$SERVE_PID" 2>/dev/null; then echo "SERVE_DIED_EARLY (see /results/serve-throughput.log)"; break; fi
+  sleep 2
+done
+echo "SERVE_HEALTH_OK=throughput:$ok"
+if [ "$ok" = 1 ]; then
+  echo "--- engine config, KV cache and MoE module table (quoted from serve log) ---"
+  grep -nE "Initializing a V1 LLM engine|GPU KV cache size|Maximum concurrency|Memory after warmup" /results/serve-throughput.log | cut -c1-260
+  grep -nE "Gfx90aW4A8Int8Experts|MoE backend|moe  " /results/serve-throughput.log | cut -c1-220 | head -5
+  rocm-smi --showclocks --showtemp --showuse --showmeminfo vram > /results/clocks-loaded-throughput.txt 2>&1
+
+  echo "=== smoke: one greedy completion through /v1/completions ==="
+  python3 - <<'SRVEOF'
+import json
+import urllib.request
+
+body = json.dumps(
+    {
+        "model": "qwen4-speed",
+        "prompt": "The capital of France is",
+        "temperature": 0.0,
+        "max_tokens": 32,
+    }
+).encode()
+req = urllib.request.Request(
+    "http://127.0.0.1:8123/v1/completions",
+    data=body,
+    headers={"Content-Type": "application/json"},
+)
+with urllib.request.urlopen(req, timeout=300) as r:
+    d = json.load(r)
+t = d["choices"][0]["text"]
+print("SMOKE_GENERATED:", t)
+print("SMOKE_OK" if t.strip() else "SMOKE_EMPTY")
+SRVEOF
+  echo "SMOKE_RC=$?"
+
+echo "=== F3 prefill (c=1, isl 734003 = 70% of max-model-len, osl <=64, cold) ==="
+timeout -k 10 3000 /work/av/bin/aiperf profile \
+--model qwen4-speed --streaming --endpoint-type completions --tokenizer "$MODEL" --tokenizer-trust-remote-code --url http://127.0.0.1:8123 --use-server-token-count --random-seed 1234 --ui none --export-level summary \
+  --concurrency 1 --request-count 1 --isl 734003 --isl-stddev 0 --osl 64 \
+  --extra-inputs min_tokens:64 \
+  --output-artifact-dir /results/m4-w4a8-f3-prefill > /results/m4-w4a8-f3-prefill.log 2>&1
+echo "F3_RC=$?"
+
+else
+  echo "FATAL: serve (throughput) never became healthy"
+  tail -40 /results/serve-throughput.log
+  FORM_FAILED=1
+fi
+kill "$SERVE_PID" 2>/dev/null
+wait "$SERVE_PID" 2>/dev/null
+sleep 10
+rocm-smi --showmeminfo vram > /results/vram-after-throughput.txt 2>&1
+echo "SERVE_STOPPED=throughput"
+
+echo "=== GPU clocks/temp AFTER the forms ==="
+rocm-smi --showclocks --showtemp --showuse --showmeminfo vram > /results/clocks-after-forms.txt 2>&1
+cat /results/clocks-after-forms.txt
+
+echo "=== SUMMARY (parsed from each form's aiperf JSON export) ==="
+python3 - <<'SUMEOF'
+import glob
+import json
+import os
+
+FIELDS = [
+    ("output_token_throughput", "out_tok/s"),
+    ("output_token_throughput_per_user", "tok/s/user"),
+    ("inter_token_latency", "ITL_ms"),
+    ("time_to_first_token", "TTFT_ms"),
+    ("request_latency", "req_ms"),
+    ("input_sequence_length", "ISL"),
+    ("output_sequence_length", "OSL"),
+    ("request_error_rate", "err_%"),
+    ("benchmark_duration", "dur_s"),
+    ("prefill_throughput_per_user", "prefill_tok/s/user"),
+]
+for d in sorted(glob.glob("/results/m4-w4a8-f*")):
+    js = glob.glob(os.path.join(d, "profile_export_aiperf.json"))
+    if not js:
+        continue
+    m = json.load(open(js[0]))
+    print("--- " + os.path.basename(d))
+    for key, label in FIELDS:
+        v = m.get(key)
+        if not isinstance(v, dict):
+            continue
+        print("    %22s avg=%s p50=%s p99=%s" % (label, v.get("avg"), v.get("p50"), v.get("p99")))
+SUMEOF
+
+kill "$SAMPLER" 2>/dev/null
+echo "sampler stopped"
+echo "=== session files ==="
+ls -la /results
+echo "=== ARM w4a8 DONE (form_failed=$FORM_FAILED) ==="
+exit 0
+'''
