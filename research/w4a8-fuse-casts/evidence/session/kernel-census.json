@@ -1,0 +1,2204 @@
+{
+ "gap_s": 10.0,
+ "dispatches": 1893200,
+ "segments": [
+  {
+   "index": 0,
+   "label": "load/capture",
+   "dispatches": 1,
+   "start_s": 0.0,
+   "end_s": 0.0,
+   "span_s": 0.0,
+   "patterns": {
+    "pathn_n": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "pathn_m": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "pathn_v": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "gemv_up": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "gemv_down": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "moe_gemm_w4a8": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "moe_topk": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "moe_hist": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "moe_schedule": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "moe_scatter": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "moe_align_fused": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "moe_act_quant": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "moe_prep": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "moe_silu_quant": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "moe_reduce": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "tensile_cijk": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "triton_fused_moe": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "custom_ar_store_partial": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "custom_ar_reduce_norm": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "cross_device_reduce": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "rocm_unquantized_gemm_llmm1": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "aiter_triton_gemm": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    }
+   },
+   "top": [
+    {
+     "kernel": "8",
+     "calls": 1,
+     "total_us": 0.2
+    }
+   ]
+  },
+  {
+   "index": 1,
+   "label": "load/capture",
+   "dispatches": 326,
+   "start_s": 735816.195,
+   "end_s": 735820.124,
+   "span_s": 3.929,
+   "patterns": {
+    "pathn_n": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "pathn_m": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "pathn_v": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "gemv_up": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "gemv_down": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "moe_gemm_w4a8": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "moe_topk": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "moe_hist": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "moe_schedule": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "moe_scatter": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "moe_align_fused": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "moe_act_quant": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "moe_prep": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "moe_silu_quant": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "moe_reduce": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "tensile_cijk": {
+     "calls": 2,
+     "total_us": 44.8,
+     "instantiations": {
+      "Cijk_Ailk_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT32x32x32_MI16x16x1_SN_LDSB0_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA4_GRVWB4_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA256_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA16_LPB4_LPMXSA0_LPMXSB0_LPM0_LRVW4_LWPMn1_MIAV0_MIWT1_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA0_WSGRB1_WS64_WG32_8_1_WGMXCC1": 1,
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT32x32x32_MI16x16x1_SN_LDSB0_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA4_GRVWB4_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA4_LPB4_LPMXSA0_LPMXSB0_LPM0_LRVW4_LWPMn1_MIAV0_MIWT1_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG32_8_1_WGMXCC1": 1
+     }
+    },
+    "triton_fused_moe": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "custom_ar_store_partial": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "custom_ar_reduce_norm": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "cross_device_reduce": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "rocm_unquantized_gemm_llmm1": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "aiter_triton_gemm": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    }
+   },
+   "top": [
+    {
+     "kernel": "void at::native::vectorized_elementwise_kernel<8, at::native::FillFunctor<c10::BFloat16>, std::array<char*, 1ul> >(int, at::native::FillFunctor<c10::BFloat16>, std::array<char*, 1ul>)",
+     "calls": 117,
+     "total_us": 144.8
+    },
+    {
+     "kernel": "__amd_rocclr_fillBufferUnAligned",
+     "calls": 89,
+     "total_us": 464.6
+    },
+    {
+     "kernel": "__amd_rocclr_copyBuffer",
+     "calls": 88,
+     "total_us": 337.3
+    },
+    {
+     "kernel": "void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<int>, std::array<char*, 1ul> >(int, at::native::FillFunctor<int>, std::array<char*, 1ul>)",
+     "calls": 7,
+     "total_us": 11.2
+    },
+    {
+     "kernel": "void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<float>, std::array<char*, 1ul> >(int, at::native::FillFunctor<float>, std::array<char*, 1ul>)",
+     "calls": 4,
+     "total_us": 15.4
+    },
+    {
+     "kernel": "void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<long>, std::array<char*, 1ul> >(int, at::native::FillFunctor<long>, std::array<char*, 1ul>)",
+     "calls": 3,
+     "total_us": 5.9
+    },
+    {
+     "kernel": "ncclDevKernel_Generic_4(ncclDevKernelArgsStorage<4096ul>)",
+     "calls": 2,
+     "total_us": 416.6
+    },
+    {
+     "kernel": "void (anonymous namespace)::elementwise_kernel_with_index<int, at::native::arange_cuda_out(c10::Scalar const&, c10::Scalar const&, c10::Scalar const&, at::Tensor&)::{lambda()#1}::operator()() const::{lambda()#7}::operator()() const::{lambda(long)#1}>(int, at::native::arange_cuda_out(c10::Scalar const&, c10::Scalar const&, c10::Scalar const&, at::Tensor&)::{lambda()#1}::operator()() const::{lambda()#7}::operator()() const::{lambda(long)#1}, function_traits<at::native::arange_cuda_out(c10::Scalar const&, c10::Scalar const&, c10::Scalar const&, at::Tensor&)::{lambda()#1}::operator()() const::{lambda()#7}::operator()() const::{lambda(long)#1}>::result_type*)",
+     "calls": 2,
+     "total_us": 4.0
+    },
+    {
+     "kernel": "__amd_rocclr_initHeap",
+     "calls": 1,
+     "total_us": 5.8
+    },
+    {
+     "kernel": "Cijk_Ailk_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT32x32x32_MI16x16x1_SN_LDSB0_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA4_GRVWB4_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA256_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA16_LPB4_LPMXSA0_LPMXSB0_LPM0_LRVW4_LWPMn1_MIAV0_MIWT1_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA0_WSGRB1_WS64_WG32_8_1_WGMXCC1",
+     "calls": 1,
+     "total_us": 23.4
+    },
+    {
+     "kernel": "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT32x32x32_MI16x16x1_SN_LDSB0_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA4_GRVWB4_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA4_LPB4_LPMXSA0_LPMXSB0_LPM0_LRVW4_LWPMn1_MIAV0_MIWT1_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG32_8_1_WGMXCC1",
+     "calls": 1,
+     "total_us": 21.4
+    },
+    {
+     "kernel": "void at::native::vectorized_elementwise_kernel<16, at::native::FillFunctor<bool>, std::array<char*, 1ul> >(int, at::native::FillFunctor<bool>, std::array<char*, 1ul>)",
+     "calls": 1,
+     "total_us": 3.2
+    },
+    {
+     "kernel": "void at::native::(anonymous namespace)::distribution_elementwise_grid_stride_kernel<float, 4, at::native::templates::cuda::normal_and_transform<c10::BFloat16, float, at::CUDAGeneratorImpl*, at::native::templates::cuda::normal_kernel<at::CUDAGeneratorImpl*>(at::TensorBase const&, double, double, at::CUDAGeneratorImpl*)::{lambda()#1}::operator()() const::{lambda()#4}::operator()() const::{lambda(float)#1}>(at::TensorIteratorBase&, at::CUDAGeneratorImpl*, at::native::templates::cuda::normal_kernel<at::CUDAGeneratorImpl*>(at::TensorBase const&, double, double, at::CUDAGeneratorImpl*)::{lambda()#1}::operator()() const::{lambda()#4}::operator()() const::{lambda(float)#1})::{lambda(hiprandStatePhilox4_32_10*)#2}, at::native::(anonymous namespace)::distribution_nullary_kernel<c10::BFloat16, float, HIP_vector_type<float, 4u>, at::CUDAGeneratorImpl*, at::native::templates::cuda::normal_and_transform<c10::BFloat16, float, at::CUDAGeneratorImpl*, at::native::templates::cuda::normal_kernel<at::CUDAGeneratorImpl*>(at::TensorBase const&, double, double, at::CUDAGeneratorImpl*)::{lambda()#1}::operator()() const::{lambda()#4}::operator()() const::{lambda(float)#1}>(at::TensorIteratorBase&, at::CUDAGeneratorImpl*, at::native::templates::cuda::normal_kernel<at::CUDAGeneratorImpl*>(at::TensorBase const&, double, double, at::CUDAGeneratorImpl*)::{lambda()#1}::operator()() const::{lambda()#4}::operator()() const::{lambda(float)#1})::{lambda(hiprandStatePhilox4_32_10*)#2}, at::native::templates::cuda::normal_kernel<at::CUDAGeneratorImpl*>(at::TensorBase const&, double, double, at::CUDAGeneratorImpl*)::{lambda()#1}::operator()() const::{lambda()#4}::operator()() const::{lambda(float)#1}>(at::TensorIteratorBase&, at::CUDAGeneratorImpl*, at::native::templates::cuda::normal_and_transform<c10::BFloat16, float, at::CUDAGeneratorImpl*, at::native::templates::cuda::normal_kernel<at::CUDAGeneratorImpl*>(at::TensorBase const&, double, double, at::CUDAGeneratorImpl*)::{lambda()#1}::operator()() const::{lambda()#4}::operator()() const::{lambda(float)#1}>(at::TensorIteratorBase&, at::CUDAGeneratorImpl*, at::native::templates::cuda::normal_kernel<at::CUDAGeneratorImpl*>(at::TensorBase const&, double, double, at::CUDAGeneratorImpl*)::{lambda()#1}::operator()() const::{lambda()#4}::operator()() const::{lambda(float)#1})::{lambda(hiprandStatePhilox4_32_10*)#2} const&, at::native::templates::cuda::normal_kernel<at::CUDAGeneratorImpl*>(at::TensorBase const&, double, double, at::CUDAGeneratorImpl*)::{lambda()#1}::operator()() const::{lambda()#4}::operator()() const::{lambda(float)#1})::{lambda(int, float)#1}>(long, at::PhiloxCudaState, at::native::templates::cuda::normal_and_transform<c10::BFloat16, float, at::CUDAGeneratorImpl*, at::native::templates::cuda::normal_kernel<at::CUDAGeneratorImpl*>(at::TensorBase const&, double, double, at::CUDAGeneratorImpl*)::{lambda()#1}::operator()() const::{lambda()#4}::operator()() const::{lambda(float)#1}>(at::TensorIteratorBase&, at::CUDAGeneratorImpl*, at::native::templates::cuda::normal_kernel<at::CUDAGeneratorImpl*>(at::TensorBase const&, double, double, at::CUDAGeneratorImpl*)::{lambda()#1}::operator()() const::{lambda()#4}::operator()() const::{lambda(float)#1})::{lambda(hiprandStatePhilox4_32_10*)#2}, at::native::(anonymous namespace)::distribution_nullary_kernel<c10::BFloat16, float, HIP_vector_type<float, 4u>, at::CUDAGeneratorImpl*, at::native::templates::cuda::normal_and_transform<c10::BFloat16, float, at::CUDAGeneratorImpl*, at::native::templates::cuda::normal_kernel<at::CUDAGeneratorImpl*>(at::TensorBase const&, double, double, at::CUDAGeneratorImpl*)::{lambda()#1}::operator()() const::{lambda()#4}::operator()() const::{lambda(float)#1}>(at::TensorIteratorBase&, at::CUDAGeneratorImpl*, at::native::templates::cuda::normal_kernel<at::CUDAGeneratorImpl*>(at::TensorBase const&, double, double, at::CUDAGeneratorImpl*)::{lambda()#1}::operator()() const::{lambda()#4}::operator()() const::{lambda(float)#1})::{lambda(hiprandStatePhilox4_32_10*)#2}, at::native::templates::cuda::normal_kernel<at::CUDAGeneratorImpl*>(at::TensorBase const&, double, double, at::CUDAGeneratorImpl*)::{lambda()#1}::operator()() const::{lambda()#4}::operator()() const::{lambda(float)#1}>(at::TensorIteratorBase&, at::CUDAGeneratorImpl*, at::native::templates::cuda::normal_and_transform<c10::BFloat16, float, at::CUDAGeneratorImpl*, at::native::templates::cuda::normal_kernel<at::CUDAGeneratorImpl*>(at::TensorBase const&, double, double, at::CUDAGeneratorImpl*)::{lambda()#1}::operator()() const::{lambda()#4}::operator()() const::{lambda(float)#1}>(at::TensorIteratorBase&, at::CUDAGeneratorImpl*, at::native::templates::cuda::normal_kernel<at::CUDAGeneratorImpl*>(at::TensorBase const&, double, double, at::CUDAGeneratorImpl*)::{lambda()#1}::operator()() const::{lambda()#4}::operator()() const::{lambda(float)#1})::{lambda(hiprandStatePhilox4_32_10*)#2} const&, at::native::templates::cuda::normal_kernel<at::CUDAGeneratorImpl*>(at::TensorBase const&, double, double, at::CUDAGeneratorImpl*)::{lambda()#1}::operator()() const::{lambda()#4}::operator()() const::{lambda(float)#1})::{lambda(int, float)#1})",
+     "calls": 1,
+     "total_us": 27.5
+    },
+    {
+     "kernel": "void at::native::vectorized_elementwise_kernel<4, at::native::BUnaryFunctor<float, float, float, at::native::binary_internal::MulFunctor<float> >, std::array<char*, 2ul> >(int, at::native::BUnaryFunctor<float, float, float, at::native::binary_internal::MulFunctor<float> >, std::array<char*, 2ul>)",
+     "calls": 1,
+     "total_us": 3.8
+    },
+    {
+     "kernel": "void at::native::elementwise_kernel_manual_unroll<128, 4, at::native::gpu_kernel_impl<at::native::(anonymous namespace)::pow_tensor_tensor_kernel(at::TensorIteratorBase&)::{lambda()#1}::operator()() const::{lambda()#7}::operator()() const::{lambda(float, float)#1}>(at::TensorIteratorBase&, at::native::(anonymous namespace)::pow_tensor_tensor_kernel(at::TensorIteratorBase&)::{lambda()#1}::operator()() const::{lambda()#7}::operator()() const::{lambda(float, float)#1} const&)::{lambda(int, bool)#2}>(int, at::native::gpu_kernel_impl<at::native::(anonymous namespace)::pow_tensor_tensor_kernel(at::TensorIteratorBase&)::{lambda()#1}::operator()() const::{lambda()#7}::operator()() const::{lambda(float, float)#1}>(at::TensorIteratorBase&, at::native::(anonymous namespace)::pow_tensor_tensor_kernel(at::TensorIteratorBase&)::{lambda()#1}::operator()() const::{lambda()#7}::operator()() const::{lambda(float, float)#1} const&)::{lambda(int, bool)#2})",
+     "calls": 1,
+     "total_us": 13.3
+    },
+    {
+     "kernel": "void at::native::vectorized_elementwise_kernel<4, at::native::reciprocal_kernel_cuda(at::TensorIteratorBase&)::{lambda()#1}::operator()() const::{lambda()#2}::operator()() const::{lambda(float)#1}, std::array<char*, 2ul> >(int, at::native::reciprocal_kernel_cuda(at::TensorIteratorBase&)::{lambda()#1}::operator()() const::{lambda()#2}::operator()() const::{lambda(float)#1}, std::array<char*, 2ul>)",
+     "calls": 1,
+     "total_us": 5.4
+    },
+    {
+     "kernel": "void at::native::vectorized_elementwise_kernel<4, at::native::AUnaryFunctor<float, float, float, at::native::binary_internal::MulFunctor<float> >, std::array<char*, 2ul> >(int, at::native::AUnaryFunctor<float, float, float, at::native::binary_internal::MulFunctor<float> >, std::array<char*, 2ul>)",
+     "calls": 1,
+     "total_us": 3.4
+    },
+    {
+     "kernel": "void at::native::elementwise_kernel_manual_unroll<128, 4, at::native::gpu_kernel_impl_nocast<at::native::BinaryFunctor<float, float, float, at::native::binary_internal::MulFunctor<float> > >(at::TensorIteratorBase&, at::native::BinaryFunctor<float, float, float, at::native::binary_internal::MulFunctor<float> > const&)::{lambda(int, bool)#1}>(int, at::native::gpu_kernel_impl_nocast<at::native::BinaryFunctor<float, float, float, at::native::binary_internal::MulFunctor<float> > >(at::TensorIteratorBase&, at::native::BinaryFunctor<float, float, float, at::native::binary_internal::MulFunctor<float> > const&)::{lambda(int, bool)#1})",
+     "calls": 1,
+     "total_us": 9.0
+    },
+    {
+     "kernel": "void at::native::vectorized_elementwise_kernel<4, at::native::cos_kernel_cuda(at::TensorIteratorBase&)::{lambda()#2}::operator()() const::{lambda()#2}::operator()() const::{lambda(float)#1}, std::array<char*, 2ul> >(int, at::native::cos_kernel_cuda(at::TensorIteratorBase&)::{lambda()#2}::operator()() const::{lambda()#2}::operator()() const::{lambda(float)#1}, std::array<char*, 2ul>)",
+     "calls": 1,
+     "total_us": 7.4
+    },
+    {
+     "kernel": "void at::native::vectorized_elementwise_kernel<4, at::native::sin_kernel_cuda(at::TensorIteratorBase&)::{lambda()#2}::operator()() const::{lambda()#2}::operator()() const::{lambda(float)#1}, std::array<char*, 2ul> >(int, at::native::sin_kernel_cuda(at::TensorIteratorBase&)::{lambda()#2}::operator()() const::{lambda()#2}::operator()() const::{lambda(float)#1}, std::array<char*, 2ul>)",
+     "calls": 1,
+     "total_us": 8.3
+    },
+    {
+     "kernel": "void at::native::(anonymous namespace)::CatArrayBatchedCopy_contig<at::native::(anonymous namespace)::OpaqueType<4u>, unsigned int, 2, 128, 1>(at::native::(anonymous namespace)::OpaqueType<4u>*, at::native::(anonymous namespace)::CatArrInputTensorMetadata<at::native::(anonymous namespace)::OpaqueType<4u>, unsigned int, 128, 1>, at::native::(anonymous namespace)::TensorSizeStride<unsigned int, 4u>, int, unsigned int)",
+     "calls": 1,
+     "total_us": 10.1
+    },
+    {
+     "kernel": "void at::native::vectorized_elementwise_kernel<4, at::native::bfloat16_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(float)#1}, std::array<char*, 2ul> >(int, at::native::bfloat16_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(float)#1}, std::array<char*, 2ul>)",
+     "calls": 1,
+     "total_us": 5.0
+    }
+   ]
+  },
+  {
+   "index": 2,
+   "label": "load/capture",
+   "dispatches": 180563,
+   "start_s": 735832.804,
+   "end_s": 735982.454,
+   "span_s": 149.65,
+   "patterns": {
+    "pathn_n": {
+     "calls": 441,
+     "total_us": 5628.9,
+     "instantiations": {
+      "void dense_gemm_n_kernel<1, 1, 2>(unsigned short const*, unsigned short const*, unsigned short*, float*, unsigned int*, int, int, int, int)": 150,
+      "void dense_gemm_n_kernel<2, 1, 2>(unsigned short const*, unsigned short const*, unsigned short*, float*, unsigned int*, int, int, int, int)": 81,
+      "void dense_gemm_n_kernel<2, 1, 4>(unsigned short const*, unsigned short const*, unsigned short*, float*, unsigned int*, int, int, int, int)": 80,
+      "void dense_gemm_n_kernel<1, 1, 4>(unsigned short const*, unsigned short const*, unsigned short*, float*, unsigned int*, int, int, int, int)": 80,
+      "void dense_gemm_n_kernel<2, 1, 8>(unsigned short const*, unsigned short const*, unsigned short*, float*, unsigned int*, int, int, int, int)": 40,
+      "void dense_gemm_n_kernel<1, 1, 8>(unsigned short const*, unsigned short const*, unsigned short*, float*, unsigned int*, int, int, int, int)": 10
+     }
+    },
+    "pathn_m": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "pathn_v": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "gemv_up": {
+     "calls": 240,
+     "total_us": 3719.3,
+     "instantiations": {
+      "void moe_gemv_up_kernel<8>(signed char const*, float const*, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, int, int, int, int, signed char*, float*, int, unsigned long long*)": 240
+     }
+    },
+    "gemv_down": {
+     "calls": 240,
+     "total_us": 5538.1,
+     "instantiations": {
+      "moe_gemv_down_kernel(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, int, int, int, int, int, float*, float const*, int, unsigned long long*)": 240
+     }
+    },
+    "moe_gemm_w4a8": {
+     "calls": 1760,
+     "total_us": 289710.1,
+     "instantiations": {
+      "void moe_gemm_w4a8_kernel<16, 2, 4, 64, 0, 1, 128, 0>(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, void*, int, int, int, int, int, int, unsigned long long*, signed char*, float*, float*, float const*, int const*, int, int*)": 640,
+      "void moe_gemm_w4a8_kernel<16, 1, 4, 64, 0, 1, 128, 0>(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, void*, int, int, int, int, int, int, unsigned long long*, signed char*, float*, float*, float const*, int const*, int, int*)": 480,
+      "void moe_gemm_w4a8_kernel<16, 1, 4, 64, 0, 1, 64, 0>(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, void*, int, int, int, int, int, int, unsigned long long*, signed char*, float*, float*, float const*, int const*, int, int*)": 280,
+      "void moe_gemm_w4a8_kernel<64, 0, 8, 64, 2, 1, 64, 0>(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, void*, int, int, int, int, int, int, unsigned long long*, signed char*, float*, float*, float const*, int const*, int, int*)": 240,
+      "void moe_gemm_w4a8_kernel<16, 2, 4, 64, 0, 1, 64, 0>(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, void*, int, int, int, int, int, int, unsigned long long*, signed char*, float*, float*, float const*, int const*, int, int*)": 120
+     }
+    },
+    "moe_topk": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "moe_hist": {
+     "calls": 1120,
+     "total_us": 3455.3,
+     "instantiations": {
+      "moe_hist_kernel(int const*, int*, int)": 1120
+     }
+    },
+    "moe_schedule": {
+     "calls": 1120,
+     "total_us": 10588.0,
+     "instantiations": {
+      "moe_schedule_kernel(int const*, int*, int*, int*, int*, int*, int*, int, int)": 1120
+     }
+    },
+    "moe_scatter": {
+     "calls": 1120,
+     "total_us": 3849.3,
+     "instantiations": {
+      "moe_scatter_kernel(int const*, int*, int*, int*, int)": 1120
+     }
+    },
+    "moe_align_fused": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "moe_act_quant": {
+     "calls": 1120,
+     "total_us": 27101.8,
+     "instantiations": {
+      "moe_act_quant_kernel(float const*, signed char*, float*, int)": 1120
+     }
+    },
+    "moe_prep": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "moe_silu_quant": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "moe_reduce": {
+     "calls": 120,
+     "total_us": 36521.1,
+     "instantiations": {
+      "void moe_reduce_kernel<float>(float const*, float const*, int const*, float*, int, int)": 120
+     }
+    },
+    "tensile_cijk": {
+     "calls": 10157,
+     "total_us": 831414.1,
+     "instantiations": {
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT64x16x64_MI16x16x1_SN_LDSB0_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA4_GRVWB4_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA16_LPB16_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT1_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG64_4_1_WGMXCC1": 1564,
+      "Cijk_SB_BiasS_HAS_ScaleAlphaVec_PostGSU8_VW4": 1455,
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT32x32x64_MI16x16x1_SN_LDSB0_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA16_LPB16_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT1_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG32_8_1_WGMXCC1": 1210,
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT64x32x64_MI16x16x1_SN_LDSB0_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA16_LPB16_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT2_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG32_8_1_WGMXCC1": 1178,
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT128x64x64_MI32x32x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA8_LPB8_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT2_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG64_4_1_WGMXCC1": 563,
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT96x32x64_MI16x16x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA16_LPB16_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT3_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG32_8_1_WGMXCC1": 482,
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT48x64x64_MI16x16x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA4_GRVWB4_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA16_LPB16_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT3_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG16_16_1_WGMXCC1": 482,
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT64x128x64_MI32x32x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA8_LPB8_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT2_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG32_8_1_WGMXCC1": 324,
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT128x32x64_MI32x32x1_SN_LDSB0_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA8_LPB8_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT1_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS0_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO0_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG128_2_1_WGMXCC1": 284,
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT96x64x64_MI16x16x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA16_LPB16_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT6_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG16_16_1_WGMXCC1": 282,
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT96x128x64_MI32x32x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA8_LPB8_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT3_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG32_8_1_WGMXCC1": 270,
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT128x256x32_MI32x32x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA8_LPB8_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT2_4_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG64_4_1_WGMXCC1": 247
+     }
+    },
+    "triton_fused_moe": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "custom_ar_store_partial": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "custom_ar_reduce_norm": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "cross_device_reduce": {
+     "calls": 491,
+     "total_us": 831758.1,
+     "instantiations": {
+      "void vllm::cross_device_reduce_1stage<__hip_bfloat16, 2>(vllm::RankData*, vllm::RankSignals, vllm::Signal*, __hip_bfloat16*, int, int, vllm::Gate0Cfg)": 491
+     }
+    },
+    "rocm_unquantized_gemm_llmm1": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "aiter_triton_gemm": {
+     "calls": 4554,
+     "total_us": 34015.5,
+     "instantiations": {
+      "triton_poi_fused_mul_silu_slice_0": 1120,
+      "triton_per_fused__to_copy_mean_pow_0": 840,
+      "triton_poi_fused__to_copy_add_mean_mul_pow_rocm_unquantized_gemm_rsqrt_sigmoid_view_1": 840,
+      "triton_poi_fused_add_all_reduce_2": 840,
+      "triton_poi_fused_add_bitwise_and_bitwise_or_ge_lt_mul_sub_0": 319,
+      "triton_poi_fused_mul_rocm_unquantized_gemm_sigmoid_view_0": 280,
+      "triton_poi_fused_add_all_reduce_1": 280,
+      "triton_poi_fused_repeat_0": 28,
+      "triton_poi_fused_add_bitwise_and_bitwise_not_bitwise_or_ge_lt_mul_sub_0": 6,
+      "triton_poi_fused_bitwise_and_bitwise_not_bitwise_or_ge_lt_1": 1
+     }
+    }
+   },
+   "top": [
+    {
+     "kernel": "void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<int>, std::array<char*, 1ul> >(int, at::native::FillFunctor<int>, std::array<char*, 1ul>)",
+     "calls": 41922,
+     "total_us": 7567246.0
+    },
+    {
+     "kernel": "__amd_rocclr_copyBuffer",
+     "calls": 34595,
+     "total_us": 143073.5
+    },
+    {
+     "kernel": "chunk_fwd_kernel_o",
+     "calls": 18299,
+     "total_us": 316771.7
+    },
+    {
+     "kernel": "chunk_scaled_dot_kkt_fwd_kernel",
+     "calls": 15424,
+     "total_us": 138643.9
+    },
+    {
+     "kernel": "merge_16x16_to_64x64_inverse_kernel",
+     "calls": 6335,
+     "total_us": 173776.2
+    },
+    {
+     "kernel": "recompute_w_u_fwd_kernel",
+     "calls": 4733,
+     "total_us": 96799.8
+    },
+    {
+     "kernel": "chunk_gated_delta_rule_fwd_kernel_h_blockdim64",
+     "calls": 4364,
+     "total_us": 117622.7
+    },
+    {
+     "kernel": "void at::native::vectorized_elementwise_kernel<4, at::native::bfloat16tofloat32_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(c10::BFloat16)#1}, std::array<char*, 2ul> >(int, at::native::bfloat16tofloat32_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(c10::BFloat16)#1}, std::array<char*, 2ul>)",
+     "calls": 2566,
+     "total_us": 10101.2
+    },
+    {
+     "kernel": "chunk_local_cumsum_scalar_kernel",
+     "calls": 2524,
+     "total_us": 7827.8
+    },
+    {
+     "kernel": "_hc_silu_kernel",
+     "calls": 2268,
+     "total_us": 5752.1
+    },
+    {
+     "kernel": "_hc_gate_mix_kernel",
+     "calls": 2268,
+     "total_us": 46045.4
+    },
+    {
+     "kernel": "_hc_combine_norm_kernel",
+     "calls": 2212,
+     "total_us": 71279.5
+    },
+    {
+     "kernel": "__amd_rocclr_fillBufferUnAligned",
+     "calls": 2183,
+     "total_us": 5888.9
+    },
+    {
+     "kernel": "void at::native::vectorized_elementwise_kernel<4, at::native::bfloat16_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(float)#1}, std::array<char*, 2ul> >(int, at::native::bfloat16_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(float)#1}, std::array<char*, 2ul>)",
+     "calls": 1841,
+     "total_us": 11124.6
+    },
+    {
+     "kernel": "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT64x16x64_MI16x16x1_SN_LDSB0_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA4_GRVWB4_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA16_LPB16_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT1_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG64_4_1_WGMXCC1",
+     "calls": 1564,
+     "total_us": 37056.8
+    },
+    {
+     "kernel": "Cijk_SB_BiasS_HAS_ScaleAlphaVec_PostGSU8_VW4",
+     "calls": 1455,
+     "total_us": 10087.0
+    },
+    {
+     "kernel": "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT32x32x64_MI16x16x1_SN_LDSB0_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA16_LPB16_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT1_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG32_8_1_WGMXCC1",
+     "calls": 1210,
+     "total_us": 30217.0
+    },
+    {
+     "kernel": "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT64x32x64_MI16x16x1_SN_LDSB0_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA16_LPB16_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT2_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG32_8_1_WGMXCC1",
+     "calls": 1178,
+     "total_us": 29055.7
+    },
+    {
+     "kernel": "void at::native::elementwise_kernel_manual_unroll<128, 8, at::native::gpu_kernel_impl_nocast<at::native::BinaryFunctor<c10::BFloat16, c10::BFloat16, c10::BFloat16, at::native::binary_internal::MulFunctor<float> > >(at::TensorIteratorBase&, at::native::BinaryFunctor<c10::BFloat16, c10::BFloat16, c10::BFloat16, at::native::binary_internal::MulFunctor<float> > const&)::{lambda(int, bool)#1}>(int, at::native::gpu_kernel_impl_nocast<at::native::BinaryFunctor<c10::BFloat16, c10::BFloat16, c10::BFloat16, at::native::binary_internal::MulFunctor<float> > >(at::TensorIteratorBase&, at::native::BinaryFunctor<c10::BFloat16, c10::BFloat16, c10::BFloat16, at::native::binary_internal::MulFunctor<float> > const&)::{lambda(int, bool)#1})",
+     "calls": 1140,
+     "total_us": 16348.2
+    },
+    {
+     "kernel": "triton_poi_fused_mul_silu_slice_0",
+     "calls": 1120,
+     "total_us": 12142.5
+    },
+    {
+     "kernel": "void at::native::vectorized_elementwise_kernel<8, at::native::sigmoid_kernel_cuda(at::TensorIteratorBase&)::{lambda()#2}::operator()() const::{lambda()#4}::operator()() const::{lambda(c10::BFloat16)#1}, std::array<char*, 2ul> >(int, at::native::sigmoid_kernel_cuda(at::TensorIteratorBase&)::{lambda()#2}::operator()() const::{lambda()#4}::operator()() const::{lambda(c10::BFloat16)#1}, std::array<char*, 2ul>)",
+     "calls": 1120,
+     "total_us": 6630.7
+    },
+    {
+     "kernel": "void vllm::moe::topkGating<8, 256, 4, 16, 64, int, __hip_bfloat16, (vllm::moe::ScoringFunc)0, false, false>(__hip_bfloat16 const*, bool const*, float*, int, int*, int*, int, int, int, bool, float const*, double, bool const*, int, long)",
+     "calls": 1120,
+     "total_us": 22033.0
+    },
+    {
+     "kernel": "moe_hist_kernel(int const*, int*, int)",
+     "calls": 1120,
+     "total_us": 3455.3
+    },
+    {
+     "kernel": "moe_schedule_kernel(int const*, int*, int*, int*, int*, int*, int*, int, int)",
+     "calls": 1120,
+     "total_us": 10588.0
+    },
+    {
+     "kernel": "moe_scatter_kernel(int const*, int*, int*, int*, int)",
+     "calls": 1120,
+     "total_us": 3849.3
+    },
+    {
+     "kernel": "moe_act_quant_kernel(float const*, signed char*, float*, int)",
+     "calls": 1120,
+     "total_us": 27101.8
+    },
+    {
+     "kernel": "void at::native::vectorized_elementwise_kernel<8, at::native::FillFunctor<c10::BFloat16>, std::array<char*, 1ul> >(int, at::native::FillFunctor<c10::BFloat16>, std::array<char*, 1ul>)",
+     "calls": 890,
+     "total_us": 2369.3
+    },
+    {
+     "kernel": "triton_per_fused__to_copy_mean_pow_0",
+     "calls": 840,
+     "total_us": 3894.5
+    },
+    {
+     "kernel": "triton_poi_fused__to_copy_add_mean_mul_pow_rocm_unquantized_gemm_rsqrt_sigmoid_view_1",
+     "calls": 840,
+     "total_us": 7636.5
+    },
+    {
+     "kernel": "triton_poi_fused_add_all_reduce_2",
+     "calls": 840,
+     "total_us": 5535.2
+    },
+    {
+     "kernel": "void at::native::elementwise_kernel_manual_unroll<128, 4, at::native::gpu_kernel_impl_nocast<at::native::BinaryFunctor<float, float, float, at::native::binary_internal::MulFunctor<float> > >(at::TensorIteratorBase&, at::native::BinaryFunctor<float, float, float, at::native::binary_internal::MulFunctor<float> > const&)::{lambda(int, bool)#1}>(int, at::native::gpu_kernel_impl_nocast<at::native::BinaryFunctor<float, float, float, at::native::binary_internal::MulFunctor<float> > >(at::TensorIteratorBase&, at::native::BinaryFunctor<float, float, float, at::native::binary_internal::MulFunctor<float> > const&)::{lambda(int, bool)#1})",
+     "calls": 721,
+     "total_us": 4910.5
+    },
+    {
+     "kernel": "void at::native::reduce_kernel<512, 1, at::native::ReduceOp<float, at::native::func_wrapper_t<float, at::native::sum_functor<float, float, float>::operator()(at::TensorIterator&)::{lambda(float, float)#1}>, unsigned int, float, 4, 4> >(at::native::ReduceOp<float, at::native::func_wrapper_t<float, at::native::sum_functor<float, float, float>::operator()(at::TensorIterator&)::{lambda(float, float)#1}>, unsigned int, float, 4, 4>)",
+     "calls": 720,
+     "total_us": 7564.4
+    },
+    {
+     "kernel": "_causal_conv1d_update_kernel",
+     "calls": 690,
+     "total_us": 2120.0
+    },
+    {
+     "kernel": "fused_recurrent_gated_delta_rule_packed_decode_kernel",
+     "calls": 690,
+     "total_us": 11566.7
+    },
+    {
+     "kernel": "void moe_gemm_w4a8_kernel<16, 2, 4, 64, 0, 1, 128, 0>(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, void*, int, int, int, int, int, int, unsigned long long*, signed char*, float*, float*, float const*, int const*, int, int*)",
+     "calls": 640,
+     "total_us": 10538.2
+    },
+    {
+     "kernel": "void wvSplitK_hf_sml_<__hip_bfloat16, 64, 1, 16, 8, 4, 2>(int, int, int, int, int, int, __hip_bfloat16 const*, __hip_bfloat16 const*, __hip_bfloat16 const*, __hip_bfloat16*, int, int)",
+     "calls": 573,
+     "total_us": 4046.9
+    },
+    {
+     "kernel": "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT128x64x64_MI32x32x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA8_LPB8_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT2_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG64_4_1_WGMXCC1",
+     "calls": 563,
+     "total_us": 40789.4
+    },
+    {
+     "kernel": "void wvSplitK_hf_sml_<__hip_bfloat16, 64, 2, 16, 8, 2, 1>(int, int, int, int, int, int, __hip_bfloat16 const*, __hip_bfloat16 const*, __hip_bfloat16 const*, __hip_bfloat16*, int, int)",
+     "calls": 504,
+     "total_us": 5074.0
+    },
+    {
+     "kernel": "void vllm::cross_device_reduce_1stage<__hip_bfloat16, 2>(vllm::RankData*, vllm::RankSignals, vllm::Signal*, __hip_bfloat16*, int, int, vllm::Gate0Cfg)",
+     "calls": 491,
+     "total_us": 831758.1
+    },
+    {
+     "kernel": "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT96x32x64_MI16x16x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA16_LPB16_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT3_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG32_8_1_WGMXCC1",
+     "calls": 482,
+     "total_us": 16337.9
+    }
+   ]
+  },
+  {
+   "index": 3,
+   "label": "warmup",
+   "dispatches": 27489,
+   "start_s": 735996.897,
+   "end_s": 735998.881,
+   "span_s": 1.985,
+   "patterns": {
+    "pathn_n": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "pathn_m": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "pathn_v": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "gemv_up": {
+     "calls": 600,
+     "total_us": 9322.4,
+     "instantiations": {
+      "void moe_gemv_up_kernel<8>(signed char const*, float const*, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, int, int, int, int, signed char*, float*, int, unsigned long long*)": 600
+     }
+    },
+    "gemv_down": {
+     "calls": 600,
+     "total_us": 14065.9,
+     "instantiations": {
+      "moe_gemv_down_kernel(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, int, int, int, int, int, float*, float const*, int, unsigned long long*)": 600
+     }
+    },
+    "moe_gemm_w4a8": {
+     "calls": 80,
+     "total_us": 25335.3,
+     "instantiations": {
+      "void moe_gemm_w4a8_kernel<32, 0, 8, 64, 1, 1, 64, 0>(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, void*, int, int, int, int, int, int, unsigned long long*, signed char*, float*, float*, float const*, int const*, int, int*)": 80
+     }
+    },
+    "moe_topk": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "moe_hist": {
+     "calls": 640,
+     "total_us": 2684.3,
+     "instantiations": {
+      "moe_hist_kernel(int const*, int*, int)": 640
+     }
+    },
+    "moe_schedule": {
+     "calls": 640,
+     "total_us": 6550.5,
+     "instantiations": {
+      "moe_schedule_kernel(int const*, int*, int*, int*, int*, int*, int*, int, int)": 640
+     }
+    },
+    "moe_scatter": {
+     "calls": 640,
+     "total_us": 2708.6,
+     "instantiations": {
+      "moe_scatter_kernel(int const*, int*, int*, int*, int)": 640
+     }
+    },
+    "moe_align_fused": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "moe_act_quant": {
+     "calls": 640,
+     "total_us": 11960.1,
+     "instantiations": {
+      "moe_act_quant_kernel(float const*, signed char*, float*, int)": 640
+     }
+    },
+    "moe_prep": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "moe_silu_quant": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "moe_reduce": {
+     "calls": 40,
+     "total_us": 2334.4,
+     "instantiations": {
+      "void moe_reduce_kernel<float>(float const*, float const*, int const*, float*, int, int)": 40
+     }
+    },
+    "tensile_cijk": {
+     "calls": 524,
+     "total_us": 32660.7,
+     "instantiations": {
+      "Cijk_SB_BiasS_HAS_ScaleAlphaVec_PostGSU8_VW4": 81,
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT256x128x32_MI32x32x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA8_LPB8_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT4_2_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG64_4_1_WGMXCC1": 81,
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT96x128x64_MI32x32x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA8_LPB8_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT3_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG32_8_1_WGMXCC1": 80,
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT128x96x64_MI32x32x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA8_LPB8_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT1_3_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG128_2_1_WGMXCC1": 41,
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT128x64x64_MI32x32x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA8_LPB8_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT2_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG64_4_1_WGMXCC1": 40,
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT64x32x64_MI16x16x1_SN_LDSB0_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA16_LPB16_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT2_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG32_8_1_WGMXCC1": 40,
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT64x64x64_MI32x32x1_SN_LDSB0_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA8_LPB8_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT1_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS0_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO0_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG64_4_1_WGMXCC1": 40,
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT64x128x64_MI32x32x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA8_LPB8_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT2_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG32_8_1_WGMXCC1": 40,
+      "Cijk_Ailk_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT64x64x32_MI16x16x4_SN_LDSB0_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA1_GRVWB1_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA0_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA0_LPB4_LPMXSA0_LPMXSB0_LPM0_LRVW4_LWPMn1_MIAV0_MIWT1_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS0_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA1_SS1_SPO0_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA0_WSGRB1_WS64_WG64_4_1_WGMXCC1": 40,
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT32x32x64_MI16x16x1_SN_LDSB0_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA16_LPB16_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT1_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG32_8_1_WGMXCC1": 30,
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT64x96x64_MI16x16x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA16_LPB16_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT2_3_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG32_8_1_WGMXCC1": 10,
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT160x96x64_MI16x16x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA16_LPB16_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT5_3_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS0_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO0_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG32_8_1_WGMXCC1": 1
+     }
+    },
+    "triton_fused_moe": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "custom_ar_store_partial": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "custom_ar_reduce_norm": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "cross_device_reduce": {
+     "calls": 1312,
+     "total_us": 785966.1,
+     "instantiations": {
+      "void vllm::cross_device_reduce_1stage<__hip_bfloat16, 2>(vllm::RankData*, vllm::RankSignals, vllm::Signal*, __hip_bfloat16*, int, int, vllm::Gate0Cfg)": 1312
+     }
+    },
+    "rocm_unquantized_gemm_llmm1": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "aiter_triton_gemm": {
+     "calls": 2447,
+     "total_us": 9688.8,
+     "instantiations": {
+      "triton_poi_fused_mul_silu_slice_0": 640,
+      "triton_per_fused__to_copy_mean_pow_0": 480,
+      "triton_poi_fused__to_copy_add_mean_mul_pow_rocm_unquantized_gemm_rsqrt_sigmoid_view_1": 480,
+      "triton_poi_fused_add_all_reduce_2": 480,
+      "triton_poi_fused_mul_rocm_unquantized_gemm_sigmoid_view_0": 160,
+      "triton_poi_fused_add_all_reduce_1": 160,
+      "triton_poi_fused_repeat_0": 16,
+      "triton_poi_fused_add_bitwise_and_bitwise_or_ge_lt_mul_sub_0": 15,
+      "triton_poi_fused_bitwise_and_bitwise_not_bitwise_or_ge_lt_1": 15,
+      "triton_poi_fused_add_bitwise_and_bitwise_not_bitwise_or_ge_lt_mul_sub_0": 1
+     }
+    }
+   },
+   "top": [
+    {
+     "kernel": "void wvSplitK_hf_sml_<__hip_bfloat16, 64, 2, 16, 8, 2, 1>(int, int, int, int, int, int, __hip_bfloat16 const*, __hip_bfloat16 const*, __hip_bfloat16 const*, __hip_bfloat16*, int, int)",
+     "calls": 3780,
+     "total_us": 36227.9
+    },
+    {
+     "kernel": "void wvSplitK_hf_sml_<__hip_bfloat16, 64, 1, 16, 8, 4, 1>(int, int, int, int, int, int, __hip_bfloat16 const*, __hip_bfloat16 const*, __hip_bfloat16 const*, __hip_bfloat16*, int, int)",
+     "calls": 2865,
+     "total_us": 16093.4
+    },
+    {
+     "kernel": "void vllm::cross_device_reduce_1stage<__hip_bfloat16, 2>(vllm::RankData*, vllm::RankSignals, vllm::Signal*, __hip_bfloat16*, int, int, vllm::Gate0Cfg)",
+     "calls": 1312,
+     "total_us": 785966.1
+    },
+    {
+     "kernel": "_hc_silu_kernel",
+     "calls": 1296,
+     "total_us": 5412.0
+    },
+    {
+     "kernel": "_hc_gate_mix_kernel",
+     "calls": 1296,
+     "total_us": 7129.7
+    },
+    {
+     "kernel": "_hc_combine_norm_kernel",
+     "calls": 1264,
+     "total_us": 8131.6
+    },
+    {
+     "kernel": "__amd_rocclr_fillBufferUnAligned",
+     "calls": 1240,
+     "total_us": 5229.6
+    },
+    {
+     "kernel": "__amd_rocclr_copyBuffer",
+     "calls": 1021,
+     "total_us": 4089.7
+    },
+    {
+     "kernel": "void at::native::vectorized_elementwise_kernel<4, at::native::bfloat16tofloat32_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(c10::BFloat16)#1}, std::array<char*, 2ul> >(int, at::native::bfloat16tofloat32_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(c10::BFloat16)#1}, std::array<char*, 2ul>)",
+     "calls": 656,
+     "total_us": 2903.8
+    },
+    {
+     "kernel": "triton_poi_fused_mul_silu_slice_0",
+     "calls": 640,
+     "total_us": 2935.8
+    },
+    {
+     "kernel": "void at::native::vectorized_elementwise_kernel<8, at::native::sigmoid_kernel_cuda(at::TensorIteratorBase&)::{lambda()#2}::operator()() const::{lambda()#4}::operator()() const::{lambda(c10::BFloat16)#1}, std::array<char*, 2ul> >(int, at::native::sigmoid_kernel_cuda(at::TensorIteratorBase&)::{lambda()#2}::operator()() const::{lambda()#4}::operator()() const::{lambda(c10::BFloat16)#1}, std::array<char*, 2ul>)",
+     "calls": 640,
+     "total_us": 3394.1
+    },
+    {
+     "kernel": "void at::native::elementwise_kernel_manual_unroll<128, 8, at::native::gpu_kernel_impl_nocast<at::native::BinaryFunctor<c10::BFloat16, c10::BFloat16, c10::BFloat16, at::native::binary_internal::MulFunctor<float> > >(at::TensorIteratorBase&, at::native::BinaryFunctor<c10::BFloat16, c10::BFloat16, c10::BFloat16, at::native::binary_internal::MulFunctor<float> > const&)::{lambda(int, bool)#1}>(int, at::native::gpu_kernel_impl_nocast<at::native::BinaryFunctor<c10::BFloat16, c10::BFloat16, c10::BFloat16, at::native::binary_internal::MulFunctor<float> > >(at::TensorIteratorBase&, at::native::BinaryFunctor<c10::BFloat16, c10::BFloat16, c10::BFloat16, at::native::binary_internal::MulFunctor<float> > const&)::{lambda(int, bool)#1})",
+     "calls": 640,
+     "total_us": 6198.2
+    },
+    {
+     "kernel": "void vllm::moe::topkGating<8, 256, 4, 16, 64, int, __hip_bfloat16, (vllm::moe::ScoringFunc)0, false, false>(__hip_bfloat16 const*, bool const*, float*, int, int*, int*, int, int, int, bool, float const*, double, bool const*, int, long)",
+     "calls": 640,
+     "total_us": 11075.8
+    },
+    {
+     "kernel": "moe_hist_kernel(int const*, int*, int)",
+     "calls": 640,
+     "total_us": 2684.3
+    },
+    {
+     "kernel": "moe_schedule_kernel(int const*, int*, int*, int*, int*, int*, int*, int, int)",
+     "calls": 640,
+     "total_us": 6550.5
+    },
+    {
+     "kernel": "moe_scatter_kernel(int const*, int*, int*, int*, int)",
+     "calls": 640,
+     "total_us": 2708.6
+    },
+    {
+     "kernel": "moe_act_quant_kernel(float const*, signed char*, float*, int)",
+     "calls": 640,
+     "total_us": 11960.1
+    },
+    {
+     "kernel": "void at::native::vectorized_elementwise_kernel<4, at::native::bfloat16_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(float)#1}, std::array<char*, 2ul> >(int, at::native::bfloat16_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(float)#1}, std::array<char*, 2ul>)",
+     "calls": 640,
+     "total_us": 2817.7
+    },
+    {
+     "kernel": "void moe_gemv_up_kernel<8>(signed char const*, float const*, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, int, int, int, int, signed char*, float*, int, unsigned long long*)",
+     "calls": 600,
+     "total_us": 9322.4
+    },
+    {
+     "kernel": "moe_gemv_down_kernel(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, int, int, int, int, int, float*, float const*, int, unsigned long long*)",
+     "calls": 600,
+     "total_us": 14065.9
+    },
+    {
+     "kernel": "triton_per_fused__to_copy_mean_pow_0",
+     "calls": 480,
+     "total_us": 2213.0
+    },
+    {
+     "kernel": "triton_poi_fused__to_copy_add_mean_mul_pow_rocm_unquantized_gemm_rsqrt_sigmoid_view_1",
+     "calls": 480,
+     "total_us": 2178.1
+    },
+    {
+     "kernel": "triton_poi_fused_add_all_reduce_2",
+     "calls": 480,
+     "total_us": 1072.5
+    },
+    {
+     "kernel": "_causal_conv1d_update_kernel",
+     "calls": 450,
+     "total_us": 2069.1
+    },
+    {
+     "kernel": "fused_recurrent_gated_delta_rule_packed_decode_kernel",
+     "calls": 450,
+     "total_us": 5303.0
+    },
+    {
+     "kernel": "void at::native::vectorized_elementwise_kernel<8, at::native::FillFunctor<c10::BFloat16>, std::array<char*, 1ul> >(int, at::native::FillFunctor<c10::BFloat16>, std::array<char*, 1ul>)",
+     "calls": 190,
+     "total_us": 873.4
+    },
+    {
+     "kernel": "_qsa_prepare_kernel",
+     "calls": 160,
+     "total_us": 1787.0
+    },
+    {
+     "kernel": "_qsa_mqa_paged_kernel",
+     "calls": 160,
+     "total_us": 3074.7
+    },
+    {
+     "kernel": "_expand_qsa_indices_kernel",
+     "calls": 160,
+     "total_us": 785.4
+    },
+    {
+     "kernel": "_qsa_sparse_paged_gqa_splitk_kernel",
+     "calls": 160,
+     "total_us": 18606.5
+    },
+    {
+     "kernel": "triton_poi_fused_mul_rocm_unquantized_gemm_sigmoid_view_0",
+     "calls": 160,
+     "total_us": 715.7
+    },
+    {
+     "kernel": "triton_poi_fused_add_all_reduce_1",
+     "calls": 160,
+     "total_us": 355.0
+    },
+    {
+     "kernel": "void vllm::topKPerRowDecode<512, true, true, false>(float const*, int const*, int*, int, int, int, int, int, float*, int, int const*, int*)",
+     "calls": 150,
+     "total_us": 644.2
+    },
+    {
+     "kernel": "void vllm::topKPerRowDecode<1024, true, false, true>(float const*, int const*, int*, int, int, int, int, int, float*, int, int const*, int*)",
+     "calls": 150,
+     "total_us": 690.7
+    },
+    {
+     "kernel": "_qsa_merge_splitk_kernel",
+     "calls": 150,
+     "total_us": 1641.1
+    },
+    {
+     "kernel": "Cijk_SB_BiasS_HAS_ScaleAlphaVec_PostGSU8_VW4",
+     "calls": 81,
+     "total_us": 803.7
+    },
+    {
+     "kernel": "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT256x128x32_MI32x32x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA8_LPB8_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT4_2_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG64_4_1_WGMXCC1",
+     "calls": 81,
+     "total_us": 7553.3
+    },
+    {
+     "kernel": "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT96x128x64_MI32x32x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA8_LPB8_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT3_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG32_8_1_WGMXCC1",
+     "calls": 80,
+     "total_us": 4614.9
+    },
+    {
+     "kernel": "void moe_gemm_w4a8_kernel<32, 0, 8, 64, 1, 1, 64, 0>(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, void*, int, int, int, int, int, int, unsigned long long*, signed char*, float*, float*, float const*, int const*, int, int*)",
+     "calls": 80,
+     "total_us": 25335.3
+    },
+    {
+     "kernel": "void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<int>, std::array<char*, 1ul> >(int, at::native::FillFunctor<int>, std::array<char*, 1ul>)",
+     "calls": 68,
+     "total_us": 295.2
+    }
+   ]
+  },
+  {
+   "index": 4,
+   "label": "A_c1",
+   "dispatches": 649299,
+   "start_s": 736010.89,
+   "end_s": 736018.331,
+   "span_s": 7.441,
+   "patterns": {
+    "pathn_n": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "pathn_m": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "pathn_v": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "gemv_up": {
+     "calls": 15240,
+     "total_us": 236710.0,
+     "instantiations": {
+      "void moe_gemv_up_kernel<8>(signed char const*, float const*, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, int, int, int, int, signed char*, float*, int, unsigned long long*)": 15240
+     }
+    },
+    "gemv_down": {
+     "calls": 15240,
+     "total_us": 357745.3,
+     "instantiations": {
+      "moe_gemv_down_kernel(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, int, int, int, int, int, float*, float const*, int, unsigned long long*)": 15240
+     }
+    },
+    "moe_gemm_w4a8": {
+     "calls": 240,
+     "total_us": 76625.8,
+     "instantiations": {
+      "void moe_gemm_w4a8_kernel<32, 0, 8, 64, 1, 1, 64, 0>(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, void*, int, int, int, int, int, int, unsigned long long*, signed char*, float*, float*, float const*, int const*, int, int*)": 240
+     }
+    },
+    "moe_topk": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "moe_hist": {
+     "calls": 15360,
+     "total_us": 64800.1,
+     "instantiations": {
+      "moe_hist_kernel(int const*, int*, int)": 15360
+     }
+    },
+    "moe_schedule": {
+     "calls": 15360,
+     "total_us": 157742.7,
+     "instantiations": {
+      "moe_schedule_kernel(int const*, int*, int*, int*, int*, int*, int*, int, int)": 15360
+     }
+    },
+    "moe_scatter": {
+     "calls": 15360,
+     "total_us": 65611.3,
+     "instantiations": {
+      "moe_scatter_kernel(int const*, int*, int*, int*, int)": 15360
+     }
+    },
+    "moe_align_fused": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "moe_act_quant": {
+     "calls": 15360,
+     "total_us": 287685.0,
+     "instantiations": {
+      "moe_act_quant_kernel(float const*, signed char*, float*, int)": 15360
+     }
+    },
+    "moe_prep": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "moe_silu_quant": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "moe_reduce": {
+     "calls": 120,
+     "total_us": 6860.1,
+     "instantiations": {
+      "void moe_reduce_kernel<float>(float const*, float const*, int const*, float*, int, int)": 120
+     }
+    },
+    "tensile_cijk": {
+     "calls": 1572,
+     "total_us": 98992.6,
+     "instantiations": {
+      "Cijk_SB_BiasS_HAS_ScaleAlphaVec_PostGSU8_VW4": 243,
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT256x128x32_MI32x32x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA8_LPB8_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT4_2_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG64_4_1_WGMXCC1": 243,
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT96x128x64_MI32x32x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA8_LPB8_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT3_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG32_8_1_WGMXCC1": 240,
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT128x96x64_MI32x32x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA8_LPB8_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT1_3_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG128_2_1_WGMXCC1": 123,
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT128x64x64_MI32x32x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA8_LPB8_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT2_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG64_4_1_WGMXCC1": 120,
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT64x32x64_MI16x16x1_SN_LDSB0_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA16_LPB16_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT2_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG32_8_1_WGMXCC1": 120,
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT64x64x64_MI32x32x1_SN_LDSB0_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA8_LPB8_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT1_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS0_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO0_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG64_4_1_WGMXCC1": 120,
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT64x128x64_MI32x32x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA8_LPB8_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT2_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG32_8_1_WGMXCC1": 120,
+      "Cijk_Ailk_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT64x64x32_MI16x16x4_SN_LDSB0_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA1_GRVWB1_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA0_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA0_LPB4_LPMXSA0_LPMXSB0_LPM0_LRVW4_LWPMn1_MIAV0_MIWT1_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS0_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA1_SS1_SPO0_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA0_WSGRB1_WS64_WG64_4_1_WGMXCC1": 120,
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT32x32x64_MI16x16x1_SN_LDSB0_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA16_LPB16_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT1_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG32_8_1_WGMXCC1": 90,
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT64x96x64_MI16x16x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA16_LPB16_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT2_3_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG32_8_1_WGMXCC1": 30,
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT160x96x64_MI16x16x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA16_LPB16_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT5_3_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS0_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO0_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG32_8_1_WGMXCC1": 3
+     }
+    },
+    "triton_fused_moe": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "custom_ar_store_partial": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "custom_ar_reduce_norm": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "cross_device_reduce": {
+     "calls": 31488,
+     "total_us": 1551125.2,
+     "instantiations": {
+      "void vllm::cross_device_reduce_1stage<__hip_bfloat16, 2>(vllm::RankData*, vllm::RankSignals, vllm::Signal*, __hip_bfloat16*, int, int, vllm::Gate0Cfg)": 31488
+     }
+    },
+    "rocm_unquantized_gemm_llmm1": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "aiter_triton_gemm": {
+     "calls": 58749,
+     "total_us": 220333.5,
+     "instantiations": {
+      "triton_poi_fused_mul_silu_slice_0": 15360,
+      "triton_per_fused__to_copy_mean_pow_0": 11520,
+      "triton_poi_fused__to_copy_add_mean_mul_pow_rocm_unquantized_gemm_rsqrt_sigmoid_view_1": 11520,
+      "triton_poi_fused_add_all_reduce_2": 11520,
+      "triton_poi_fused_mul_rocm_unquantized_gemm_sigmoid_view_0": 3840,
+      "triton_poi_fused_add_all_reduce_1": 3840,
+      "triton_poi_fused_repeat_0": 384,
+      "triton_poi_fused_add_bitwise_and_bitwise_or_ge_lt_mul_sub_0": 381,
+      "triton_poi_fused_bitwise_and_bitwise_not_bitwise_or_ge_lt_1": 381,
+      "triton_poi_fused_add_bitwise_and_bitwise_not_bitwise_or_ge_lt_mul_sub_0": 3
+     }
+    }
+   },
+   "top": [
+    {
+     "kernel": "void wvSplitK_hf_sml_<__hip_bfloat16, 64, 2, 16, 8, 2, 1>(int, int, int, int, int, int, __hip_bfloat16 const*, __hip_bfloat16 const*, __hip_bfloat16 const*, __hip_bfloat16*, int, int)",
+     "calls": 96012,
+     "total_us": 919665.1
+    },
+    {
+     "kernel": "void wvSplitK_hf_sml_<__hip_bfloat16, 64, 1, 16, 8, 4, 1>(int, int, int, int, int, int, __hip_bfloat16 const*, __hip_bfloat16 const*, __hip_bfloat16 const*, __hip_bfloat16*, int, int)",
+     "calls": 72771,
+     "total_us": 410260.0
+    },
+    {
+     "kernel": "void vllm::cross_device_reduce_1stage<__hip_bfloat16, 2>(vllm::RankData*, vllm::RankSignals, vllm::Signal*, __hip_bfloat16*, int, int, vllm::Gate0Cfg)",
+     "calls": 31488,
+     "total_us": 1551125.2
+    },
+    {
+     "kernel": "_hc_silu_kernel",
+     "calls": 31104,
+     "total_us": 129923.3
+    },
+    {
+     "kernel": "_hc_gate_mix_kernel",
+     "calls": 31104,
+     "total_us": 124382.2
+    },
+    {
+     "kernel": "__amd_rocclr_fillBufferUnAligned",
+     "calls": 30600,
+     "total_us": 129901.2
+    },
+    {
+     "kernel": "_hc_combine_norm_kernel",
+     "calls": 30336,
+     "total_us": 136029.7
+    },
+    {
+     "kernel": "__amd_rocclr_copyBuffer",
+     "calls": 22215,
+     "total_us": 80757.9
+    },
+    {
+     "kernel": "void at::native::vectorized_elementwise_kernel<4, at::native::bfloat16tofloat32_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(c10::BFloat16)#1}, std::array<char*, 2ul> >(int, at::native::bfloat16tofloat32_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(c10::BFloat16)#1}, std::array<char*, 2ul>)",
+     "calls": 15744,
+     "total_us": 67585.1
+    },
+    {
+     "kernel": "triton_poi_fused_mul_silu_slice_0",
+     "calls": 15360,
+     "total_us": 68170.9
+    },
+    {
+     "kernel": "void at::native::vectorized_elementwise_kernel<8, at::native::sigmoid_kernel_cuda(at::TensorIteratorBase&)::{lambda()#2}::operator()() const::{lambda()#4}::operator()() const::{lambda(c10::BFloat16)#1}, std::array<char*, 2ul> >(int, at::native::sigmoid_kernel_cuda(at::TensorIteratorBase&)::{lambda()#2}::operator()() const::{lambda()#4}::operator()() const::{lambda(c10::BFloat16)#1}, std::array<char*, 2ul>)",
+     "calls": 15360,
+     "total_us": 79946.7
+    },
+    {
+     "kernel": "void at::native::elementwise_kernel_manual_unroll<128, 8, at::native::gpu_kernel_impl_nocast<at::native::BinaryFunctor<c10::BFloat16, c10::BFloat16, c10::BFloat16, at::native::binary_internal::MulFunctor<float> > >(at::TensorIteratorBase&, at::native::BinaryFunctor<c10::BFloat16, c10::BFloat16, c10::BFloat16, at::native::binary_internal::MulFunctor<float> > const&)::{lambda(int, bool)#1}>(int, at::native::gpu_kernel_impl_nocast<at::native::BinaryFunctor<c10::BFloat16, c10::BFloat16, c10::BFloat16, at::native::binary_internal::MulFunctor<float> > >(at::TensorIteratorBase&, at::native::BinaryFunctor<c10::BFloat16, c10::BFloat16, c10::BFloat16, at::native::binary_internal::MulFunctor<float> > const&)::{lambda(int, bool)#1})",
+     "calls": 15360,
+     "total_us": 143272.7
+    },
+    {
+     "kernel": "void vllm::moe::topkGating<8, 256, 4, 16, 64, int, __hip_bfloat16, (vllm::moe::ScoringFunc)0, false, false>(__hip_bfloat16 const*, bool const*, float*, int, int*, int*, int, int, int, bool, float const*, double, bool const*, int, long)",
+     "calls": 15360,
+     "total_us": 264315.7
+    },
+    {
+     "kernel": "moe_hist_kernel(int const*, int*, int)",
+     "calls": 15360,
+     "total_us": 64800.1
+    },
+    {
+     "kernel": "moe_schedule_kernel(int const*, int*, int*, int*, int*, int*, int*, int, int)",
+     "calls": 15360,
+     "total_us": 157742.7
+    },
+    {
+     "kernel": "moe_scatter_kernel(int const*, int*, int*, int*, int)",
+     "calls": 15360,
+     "total_us": 65611.3
+    },
+    {
+     "kernel": "moe_act_quant_kernel(float const*, signed char*, float*, int)",
+     "calls": 15360,
+     "total_us": 287685.0
+    },
+    {
+     "kernel": "void at::native::vectorized_elementwise_kernel<4, at::native::bfloat16_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(float)#1}, std::array<char*, 2ul> >(int, at::native::bfloat16_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(float)#1}, std::array<char*, 2ul>)",
+     "calls": 15360,
+     "total_us": 65696.0
+    },
+    {
+     "kernel": "void moe_gemv_up_kernel<8>(signed char const*, float const*, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, int, int, int, int, signed char*, float*, int, unsigned long long*)",
+     "calls": 15240,
+     "total_us": 236710.0
+    },
+    {
+     "kernel": "moe_gemv_down_kernel(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, int, int, int, int, int, float*, float const*, int, unsigned long long*)",
+     "calls": 15240,
+     "total_us": 357745.3
+    },
+    {
+     "kernel": "triton_per_fused__to_copy_mean_pow_0",
+     "calls": 11520,
+     "total_us": 53551.5
+    },
+    {
+     "kernel": "triton_poi_fused__to_copy_add_mean_mul_pow_rocm_unquantized_gemm_rsqrt_sigmoid_view_1",
+     "calls": 11520,
+     "total_us": 49140.8
+    },
+    {
+     "kernel": "triton_poi_fused_add_all_reduce_2",
+     "calls": 11520,
+     "total_us": 22393.4
+    },
+    {
+     "kernel": "_causal_conv1d_update_kernel",
+     "calls": 11430,
+     "total_us": 52872.4
+    },
+    {
+     "kernel": "fused_recurrent_gated_delta_rule_packed_decode_kernel",
+     "calls": 11430,
+     "total_us": 137360.2
+    },
+    {
+     "kernel": "void at::native::vectorized_elementwise_kernel<8, at::native::FillFunctor<c10::BFloat16>, std::array<char*, 1ul> >(int, at::native::FillFunctor<c10::BFloat16>, std::array<char*, 1ul>)",
+     "calls": 3930,
+     "total_us": 18026.0
+    },
+    {
+     "kernel": "_qsa_prepare_kernel",
+     "calls": 3840,
+     "total_us": 40836.8
+    },
+    {
+     "kernel": "_qsa_mqa_paged_kernel",
+     "calls": 3840,
+     "total_us": 70603.9
+    },
+    {
+     "kernel": "_expand_qsa_indices_kernel",
+     "calls": 3840,
+     "total_us": 17083.0
+    },
+    {
+     "kernel": "_qsa_sparse_paged_gqa_splitk_kernel",
+     "calls": 3840,
+     "total_us": 207444.0
+    },
+    {
+     "kernel": "triton_poi_fused_mul_rocm_unquantized_gemm_sigmoid_view_0",
+     "calls": 3840,
+     "total_us": 15989.9
+    },
+    {
+     "kernel": "triton_poi_fused_add_all_reduce_1",
+     "calls": 3840,
+     "total_us": 7470.2
+    },
+    {
+     "kernel": "void vllm::topKPerRowDecode<512, true, true, false>(float const*, int const*, int*, int, int, int, int, int, float*, int, int const*, int*)",
+     "calls": 3810,
+     "total_us": 16373.5
+    },
+    {
+     "kernel": "void vllm::topKPerRowDecode<1024, true, false, true>(float const*, int const*, int*, int, int, int, int, int, float*, int, int const*, int*)",
+     "calls": 3810,
+     "total_us": 17617.4
+    },
+    {
+     "kernel": "_qsa_merge_splitk_kernel",
+     "calls": 3810,
+     "total_us": 41988.3
+    },
+    {
+     "kernel": "void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<int>, std::array<char*, 1ul> >(int, at::native::FillFunctor<int>, std::array<char*, 1ul>)",
+     "calls": 1548,
+     "total_us": 5402.9
+    },
+    {
+     "kernel": "void at::native::index_elementwise_kernel<128, 4, at::native::gpu_index_kernel<at::native::index_kernel_impl<at::native::OpaqueType<4> >(at::TensorIteratorBase&, c10::ArrayRef<long>, c10::ArrayRef<long>)::{lambda(char*, char const*, long)#1}>(at::TensorIteratorBase&, c10::ArrayRef<long>, c10::ArrayRef<long>, at::native::index_kernel_impl<at::native::OpaqueType<4> >(at::TensorIteratorBase&, c10::ArrayRef<long>, c10::ArrayRef<long>)::{lambda(char*, char const*, long)#1} const&, bool)::{lambda(int)#1}>(long, at::native::gpu_index_kernel<at::native::index_kernel_impl<at::native::OpaqueType<4> >(at::TensorIteratorBase&, c10::ArrayRef<long>, c10::ArrayRef<long>)::{lambda(char*, char const*, long)#1}>(at::TensorIteratorBase&, c10::ArrayRef<long>, c10::ArrayRef<long>, at::native::index_kernel_impl<at::native::OpaqueType<4> >(at::TensorIteratorBase&, c10::ArrayRef<long>, c10::ArrayRef<long>)::{lambda(char*, char const*, long)#1} const&, bool)::{lambda(int)#1})",
+     "calls": 1152,
+     "total_us": 5292.8
+    },
+    {
+     "kernel": "_build_qsa_metadata_kernel",
+     "calls": 768,
+     "total_us": 4030.4
+    },
+    {
+     "kernel": "_grouped_gemma_rmsnorm_kernel",
+     "calls": 768,
+     "total_us": 3349.1
+    },
+    {
+     "kernel": "void at::native::unrolled_elementwise_kernel<at::native::CUDAFunctor_add<int>, std::array<char*, 3ul>, 4, TrivialOffsetCalculator<2, unsigned int>, TrivialOffsetCalculator<1, unsigned int>, at::native::memory::LoadWithoutCast, at::native::memory::StoreWithoutCast>(int, at::native::CUDAFunctor_add<int>, std::array<char*, 3ul>, TrivialOffsetCalculator<2, unsigned int>, TrivialOffsetCalculator<1, unsigned int>, at::native::memory::LoadWithoutCast, at::native::memory::StoreWithoutCast)",
+     "calls": 387,
+     "total_us": 1299.2
+    }
+   ]
+  },
+  {
+   "index": 5,
+   "label": "A2_c1heavy",
+   "dispatches": 864998,
+   "start_s": 736030.349,
+   "end_s": 736042.218,
+   "span_s": 11.868,
+   "patterns": {
+    "pathn_n": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "pathn_m": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "pathn_v": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "gemv_up": {
+     "calls": 20400,
+     "total_us": 317016.3,
+     "instantiations": {
+      "void moe_gemv_up_kernel<8>(signed char const*, float const*, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, int, int, int, int, signed char*, float*, int, unsigned long long*)": 20400
+     }
+    },
+    "gemv_down": {
+     "calls": 20400,
+     "total_us": 478570.9,
+     "instantiations": {
+      "moe_gemv_down_kernel(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, int, int, int, int, int, float*, float const*, int, unsigned long long*)": 20400
+     }
+    },
+    "moe_gemm_w4a8": {
+     "calls": 160,
+     "total_us": 13299.9,
+     "instantiations": {
+      "void moe_gemm_w4a8_kernel<16, 1, 4, 64, 0, 1, 64, 0>(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, void*, int, int, int, int, int, int, unsigned long long*, signed char*, float*, float*, float const*, int const*, int, int*)": 80,
+      "void moe_gemm_w4a8_kernel<16, 2, 4, 64, 0, 1, 128, 0>(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, void*, int, int, int, int, int, int, unsigned long long*, signed char*, float*, float*, float const*, int const*, int, int*)": 80
+     }
+    },
+    "moe_topk": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "moe_hist": {
+     "calls": 20480,
+     "total_us": 87415.0,
+     "instantiations": {
+      "moe_hist_kernel(int const*, int*, int)": 20480
+     }
+    },
+    "moe_schedule": {
+     "calls": 20480,
+     "total_us": 210063.5,
+     "instantiations": {
+      "moe_schedule_kernel(int const*, int*, int*, int*, int*, int*, int*, int, int)": 20480
+     }
+    },
+    "moe_scatter": {
+     "calls": 20480,
+     "total_us": 85772.6,
+     "instantiations": {
+      "moe_scatter_kernel(int const*, int*, int*, int*, int)": 20480
+     }
+    },
+    "moe_align_fused": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "moe_act_quant": {
+     "calls": 20480,
+     "total_us": 379234.5,
+     "instantiations": {
+      "moe_act_quant_kernel(float const*, signed char*, float*, int)": 20480
+     }
+    },
+    "moe_prep": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "moe_silu_quant": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "moe_reduce": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "tensile_cijk": {
+     "calls": 968,
+     "total_us": 22225.2,
+     "instantiations": {
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT64x32x64_MI16x16x1_SN_LDSB0_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA16_LPB16_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT2_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG32_8_1_WGMXCC1": 240,
+      "Cijk_SB_BiasS_HAS_ScaleAlphaVec_PostGSU8_VW4": 162,
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT128x16x64_MI16x16x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA4_GRVWB4_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA16_LPB16_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT2_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG64_4_1_WGMXCC1": 162,
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT64x16x64_MI16x16x1_SN_LDSB0_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA4_GRVWB4_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA16_LPB16_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT1_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG64_4_1_WGMXCC1": 162,
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT32x32x64_MI16x16x1_SN_LDSB0_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA16_LPB16_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT1_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG32_8_1_WGMXCC1": 160,
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT128x32x64_MI32x32x1_SN_LDSB0_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA8_LPB8_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT1_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS0_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO0_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG128_2_1_WGMXCC1": 60,
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT96x32x64_MI16x16x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA16_LPB16_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT3_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG32_8_1_WGMXCC1": 20,
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT128x48x64_MI16x16x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA4_GRVWB4_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA16_LPB16_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT2_3_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG64_4_1_WGMXCC1": 2
+     }
+    },
+    "triton_fused_moe": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "custom_ar_store_partial": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "custom_ar_reduce_norm": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "cross_device_reduce": {
+     "calls": 41984,
+     "total_us": 1521597.6,
+     "instantiations": {
+      "void vllm::cross_device_reduce_1stage<__hip_bfloat16, 2>(vllm::RankData*, vllm::RankSignals, vllm::Signal*, __hip_bfloat16*, int, int, vllm::Gate0Cfg)": 41984
+     }
+    },
+    "rocm_unquantized_gemm_llmm1": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "aiter_triton_gemm": {
+     "calls": 78334,
+     "total_us": 292020.8,
+     "instantiations": {
+      "triton_poi_fused_mul_silu_slice_0": 20480,
+      "triton_per_fused__to_copy_mean_pow_0": 15360,
+      "triton_poi_fused__to_copy_add_mean_mul_pow_rocm_unquantized_gemm_rsqrt_sigmoid_view_1": 15360,
+      "triton_poi_fused_add_all_reduce_2": 15360,
+      "triton_poi_fused_mul_rocm_unquantized_gemm_sigmoid_view_0": 5120,
+      "triton_poi_fused_add_all_reduce_1": 5120,
+      "triton_poi_fused_repeat_0": 512,
+      "triton_poi_fused_add_bitwise_and_bitwise_or_ge_lt_mul_sub_0": 510,
+      "triton_poi_fused_bitwise_and_bitwise_not_bitwise_or_ge_lt_1": 510,
+      "triton_poi_fused_add_bitwise_and_bitwise_not_bitwise_or_ge_lt_mul_sub_0": 2
+     }
+    }
+   },
+   "top": [
+    {
+     "kernel": "void wvSplitK_hf_sml_<__hip_bfloat16, 64, 2, 16, 8, 2, 1>(int, int, int, int, int, int, __hip_bfloat16 const*, __hip_bfloat16 const*, __hip_bfloat16 const*, __hip_bfloat16*, int, int)",
+     "calls": 128520,
+     "total_us": 1234226.4
+    },
+    {
+     "kernel": "void wvSplitK_hf_sml_<__hip_bfloat16, 64, 1, 16, 8, 4, 1>(int, int, int, int, int, int, __hip_bfloat16 const*, __hip_bfloat16 const*, __hip_bfloat16 const*, __hip_bfloat16*, int, int)",
+     "calls": 97410,
+     "total_us": 545872.6
+    },
+    {
+     "kernel": "void vllm::cross_device_reduce_1stage<__hip_bfloat16, 2>(vllm::RankData*, vllm::RankSignals, vllm::Signal*, __hip_bfloat16*, int, int, vllm::Gate0Cfg)",
+     "calls": 41984,
+     "total_us": 1521597.6
+    },
+    {
+     "kernel": "_hc_silu_kernel",
+     "calls": 41472,
+     "total_us": 173346.2
+    },
+    {
+     "kernel": "_hc_gate_mix_kernel",
+     "calls": 41472,
+     "total_us": 154592.1
+    },
+    {
+     "kernel": "__amd_rocclr_fillBufferUnAligned",
+     "calls": 40960,
+     "total_us": 175610.0
+    },
+    {
+     "kernel": "_hc_combine_norm_kernel",
+     "calls": 40448,
+     "total_us": 170209.5
+    },
+    {
+     "kernel": "__amd_rocclr_copyBuffer",
+     "calls": 29402,
+     "total_us": 102658.1
+    },
+    {
+     "kernel": "void at::native::vectorized_elementwise_kernel<4, at::native::bfloat16tofloat32_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(c10::BFloat16)#1}, std::array<char*, 2ul> >(int, at::native::bfloat16tofloat32_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(c10::BFloat16)#1}, std::array<char*, 2ul>)",
+     "calls": 21152,
+     "total_us": 90461.9
+    },
+    {
+     "kernel": "void at::native::vectorized_elementwise_kernel<4, at::native::bfloat16_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(float)#1}, std::array<char*, 2ul> >(int, at::native::bfloat16_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(float)#1}, std::array<char*, 2ul>)",
+     "calls": 20560,
+     "total_us": 88393.7
+    },
+    {
+     "kernel": "triton_poi_fused_mul_silu_slice_0",
+     "calls": 20480,
+     "total_us": 91179.8
+    },
+    {
+     "kernel": "void vllm::moe::topkGating<8, 256, 4, 16, 64, int, __hip_bfloat16, (vllm::moe::ScoringFunc)0, false, false>(__hip_bfloat16 const*, bool const*, float*, int, int*, int*, int, int, int, bool, float const*, double, bool const*, int, long)",
+     "calls": 20480,
+     "total_us": 351699.7
+    },
+    {
+     "kernel": "void at::native::vectorized_elementwise_kernel<8, at::native::sigmoid_kernel_cuda(at::TensorIteratorBase&)::{lambda()#2}::operator()() const::{lambda()#4}::operator()() const::{lambda(c10::BFloat16)#1}, std::array<char*, 2ul> >(int, at::native::sigmoid_kernel_cuda(at::TensorIteratorBase&)::{lambda()#2}::operator()() const::{lambda()#4}::operator()() const::{lambda(c10::BFloat16)#1}, std::array<char*, 2ul>)",
+     "calls": 20480,
+     "total_us": 106103.7
+    },
+    {
+     "kernel": "void at::native::elementwise_kernel_manual_unroll<128, 8, at::native::gpu_kernel_impl_nocast<at::native::BinaryFunctor<c10::BFloat16, c10::BFloat16, c10::BFloat16, at::native::binary_internal::MulFunctor<float> > >(at::TensorIteratorBase&, at::native::BinaryFunctor<c10::BFloat16, c10::BFloat16, c10::BFloat16, at::native::binary_internal::MulFunctor<float> > const&)::{lambda(int, bool)#1}>(int, at::native::gpu_kernel_impl_nocast<at::native::BinaryFunctor<c10::BFloat16, c10::BFloat16, c10::BFloat16, at::native::binary_internal::MulFunctor<float> > >(at::TensorIteratorBase&, at::native::BinaryFunctor<c10::BFloat16, c10::BFloat16, c10::BFloat16, at::native::binary_internal::MulFunctor<float> > const&)::{lambda(int, bool)#1})",
+     "calls": 20480,
+     "total_us": 189493.7
+    },
+    {
+     "kernel": "moe_hist_kernel(int const*, int*, int)",
+     "calls": 20480,
+     "total_us": 87415.0
+    },
+    {
+     "kernel": "moe_schedule_kernel(int const*, int*, int*, int*, int*, int*, int*, int, int)",
+     "calls": 20480,
+     "total_us": 210063.5
+    },
+    {
+     "kernel": "moe_scatter_kernel(int const*, int*, int*, int*, int)",
+     "calls": 20480,
+     "total_us": 85772.6
+    },
+    {
+     "kernel": "moe_act_quant_kernel(float const*, signed char*, float*, int)",
+     "calls": 20480,
+     "total_us": 379234.5
+    },
+    {
+     "kernel": "void moe_gemv_up_kernel<8>(signed char const*, float const*, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, int, int, int, int, signed char*, float*, int, unsigned long long*)",
+     "calls": 20400,
+     "total_us": 317016.3
+    },
+    {
+     "kernel": "moe_gemv_down_kernel(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, int, int, int, int, int, float*, float const*, int, unsigned long long*)",
+     "calls": 20400,
+     "total_us": 478570.9
+    },
+    {
+     "kernel": "triton_per_fused__to_copy_mean_pow_0",
+     "calls": 15360,
+     "total_us": 71329.3
+    },
+    {
+     "kernel": "triton_poi_fused__to_copy_add_mean_mul_pow_rocm_unquantized_gemm_rsqrt_sigmoid_view_1",
+     "calls": 15360,
+     "total_us": 65259.2
+    },
+    {
+     "kernel": "triton_poi_fused_add_all_reduce_2",
+     "calls": 15360,
+     "total_us": 28869.2
+    },
+    {
+     "kernel": "_causal_conv1d_update_kernel",
+     "calls": 15300,
+     "total_us": 71029.9
+    },
+    {
+     "kernel": "fused_recurrent_gated_delta_rule_packed_decode_kernel",
+     "calls": 15300,
+     "total_us": 181965.2
+    },
+    {
+     "kernel": "void at::native::vectorized_elementwise_kernel<8, at::native::FillFunctor<c10::BFloat16>, std::array<char*, 1ul> >(int, at::native::FillFunctor<c10::BFloat16>, std::array<char*, 1ul>)",
+     "calls": 5180,
+     "total_us": 23909.3
+    },
+    {
+     "kernel": "_qsa_prepare_kernel",
+     "calls": 5120,
+     "total_us": 52123.5
+    },
+    {
+     "kernel": "_qsa_mqa_paged_kernel",
+     "calls": 5120,
+     "total_us": 97461.9
+    },
+    {
+     "kernel": "_expand_qsa_indices_kernel",
+     "calls": 5120,
+     "total_us": 22236.4
+    },
+    {
+     "kernel": "_qsa_sparse_paged_gqa_splitk_kernel",
+     "calls": 5120,
+     "total_us": 232420.2
+    },
+    {
+     "kernel": "_qsa_merge_splitk_kernel",
+     "calls": 5120,
+     "total_us": 56269.2
+    },
+    {
+     "kernel": "triton_poi_fused_mul_rocm_unquantized_gemm_sigmoid_view_0",
+     "calls": 5120,
+     "total_us": 21819.6
+    },
+    {
+     "kernel": "triton_poi_fused_add_all_reduce_1",
+     "calls": 5120,
+     "total_us": 9804.6
+    },
+    {
+     "kernel": "void vllm::topKPerRowDecode<512, true, true, false>(float const*, int const*, int*, int, int, int, int, int, float*, int, int const*, int*)",
+     "calls": 5100,
+     "total_us": 22351.8
+    },
+    {
+     "kernel": "void vllm::topKPerRowDecode<1024, true, false, true>(float const*, int const*, int*, int, int, int, int, int, float*, int, int const*, int*)",
+     "calls": 5100,
+     "total_us": 23799.3
+    },
+    {
+     "kernel": "void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<int>, std::array<char*, 1ul> >(int, at::native::FillFunctor<int>, std::array<char*, 1ul>)",
+     "calls": 2056,
+     "total_us": 5432.9
+    },
+    {
+     "kernel": "void at::native::index_elementwise_kernel<128, 4, at::native::gpu_index_kernel<at::native::index_kernel_impl<at::native::OpaqueType<4> >(at::TensorIteratorBase&, c10::ArrayRef<long>, c10::ArrayRef<long>)::{lambda(char*, char const*, long)#1}>(at::TensorIteratorBase&, c10::ArrayRef<long>, c10::ArrayRef<long>, at::native::index_kernel_impl<at::native::OpaqueType<4> >(at::TensorIteratorBase&, c10::ArrayRef<long>, c10::ArrayRef<long>)::{lambda(char*, char const*, long)#1} const&, bool)::{lambda(int)#1}>(long, at::native::gpu_index_kernel<at::native::index_kernel_impl<at::native::OpaqueType<4> >(at::TensorIteratorBase&, c10::ArrayRef<long>, c10::ArrayRef<long>)::{lambda(char*, char const*, long)#1}>(at::TensorIteratorBase&, c10::ArrayRef<long>, c10::ArrayRef<long>, at::native::index_kernel_impl<at::native::OpaqueType<4> >(at::TensorIteratorBase&, c10::ArrayRef<long>, c10::ArrayRef<long>)::{lambda(char*, char const*, long)#1} const&, bool)::{lambda(int)#1})",
+     "calls": 1536,
+     "total_us": 6987.2
+    },
+    {
+     "kernel": "_build_qsa_metadata_kernel",
+     "calls": 1024,
+     "total_us": 5163.3
+    },
+    {
+     "kernel": "_grouped_gemma_rmsnorm_kernel",
+     "calls": 1024,
+     "total_us": 4540.8
+    },
+    {
+     "kernel": "void at::native::unrolled_elementwise_kernel<at::native::CUDAFunctor_add<int>, std::array<char*, 3ul>, 4, TrivialOffsetCalculator<2, unsigned int>, TrivialOffsetCalculator<1, unsigned int>, at::native::memory::LoadWithoutCast, at::native::memory::StoreWithoutCast>(int, at::native::CUDAFunctor_add<int>, std::array<char*, 3ul>, TrivialOffsetCalculator<2, unsigned int>, TrivialOffsetCalculator<1, unsigned int>, at::native::memory::LoadWithoutCast, at::native::memory::StoreWithoutCast)",
+     "calls": 514,
+     "total_us": 1433.8
+    }
+   ]
+  },
+  {
+   "index": 6,
+   "label": "B_c8",
+   "dispatches": 170524,
+   "start_s": 736056.974,
+   "end_s": 736064.339,
+   "span_s": 7.365,
+   "patterns": {
+    "pathn_n": {
+     "calls": 41454,
+     "total_us": 521163.0,
+     "instantiations": {
+      "void dense_gemm_n_kernel<1, 1, 2>(unsigned short const*, unsigned short const*, unsigned short*, float*, unsigned int*, int, int, int, int)": 14100,
+      "void dense_gemm_n_kernel<2, 1, 2>(unsigned short const*, unsigned short const*, unsigned short*, float*, unsigned int*, int, int, int, int)": 7614,
+      "void dense_gemm_n_kernel<2, 1, 4>(unsigned short const*, unsigned short const*, unsigned short*, float*, unsigned int*, int, int, int, int)": 7520,
+      "void dense_gemm_n_kernel<1, 1, 4>(unsigned short const*, unsigned short const*, unsigned short*, float*, unsigned int*, int, int, int, int)": 7520,
+      "void dense_gemm_n_kernel<2, 1, 8>(unsigned short const*, unsigned short const*, unsigned short*, float*, unsigned int*, int, int, int, int)": 3760,
+      "void dense_gemm_n_kernel<1, 1, 8>(unsigned short const*, unsigned short const*, unsigned short*, float*, unsigned int*, int, int, int, int)": 940
+     }
+    },
+    "pathn_m": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "pathn_v": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "gemv_up": {
+     "calls": 65,
+     "total_us": 1021.8,
+     "instantiations": {
+      "void moe_gemv_up_kernel<8>(signed char const*, float const*, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, int, int, int, int, signed char*, float*, int, unsigned long long*)": 65
+     }
+    },
+    "gemv_down": {
+     "calls": 65,
+     "total_us": 1518.1,
+     "instantiations": {
+      "moe_gemv_down_kernel(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, int, int, int, int, int, float*, float const*, int, unsigned long long*)": 65
+     }
+    },
+    "moe_gemm_w4a8": {
+     "calls": 7840,
+     "total_us": 536002.9,
+     "instantiations": {
+      "void moe_gemm_w4a8_kernel<16, 1, 4, 64, 0, 1, 64, 0>(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, void*, int, int, int, int, int, int, unsigned long long*, signed char*, float*, float*, float const*, int const*, int, int*)": 3760,
+      "void moe_gemm_w4a8_kernel<16, 2, 4, 64, 0, 1, 64, 0>(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, void*, int, int, int, int, int, int, unsigned long long*, signed char*, float*, float*, float const*, int const*, int, int*)": 3760,
+      "void moe_gemm_w4a8_kernel<32, 0, 8, 64, 1, 1, 64, 0>(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, void*, int, int, int, int, int, int, unsigned long long*, signed char*, float*, float*, float const*, int const*, int, int*)": 240,
+      "void moe_gemm_w4a8_kernel<64, 0, 8, 64, 2, 1, 64, 0>(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, void*, int, int, int, int, int, int, unsigned long long*, signed char*, float*, float*, float const*, int const*, int, int*)": 80
+     }
+    },
+    "moe_topk": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "moe_hist": {
+     "calls": 3984,
+     "total_us": 16971.9,
+     "instantiations": {
+      "moe_hist_kernel(int const*, int*, int)": 3984
+     }
+    },
+    "moe_schedule": {
+     "calls": 3984,
+     "total_us": 41715.0,
+     "instantiations": {
+      "moe_schedule_kernel(int const*, int*, int*, int*, int*, int*, int*, int, int)": 3984
+     }
+    },
+    "moe_scatter": {
+     "calls": 3984,
+     "total_us": 17255.4,
+     "instantiations": {
+      "moe_scatter_kernel(int const*, int*, int*, int*, int)": 3984
+     }
+    },
+    "moe_align_fused": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "moe_act_quant": {
+     "calls": 3985,
+     "total_us": 81031.7,
+     "instantiations": {
+      "moe_act_quant_kernel(float const*, signed char*, float*, int)": 3985
+     }
+    },
+    "moe_prep": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "moe_silu_quant": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "moe_reduce": {
+     "calls": 160,
+     "total_us": 17810.8,
+     "instantiations": {
+      "void moe_reduce_kernel<float>(float const*, float const*, int const*, float*, int, int)": 160
+     }
+    },
+    "tensile_cijk": {
+     "calls": 2394,
+     "total_us": 266922.8,
+     "instantiations": {
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT96x128x64_MI32x32x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA8_LPB8_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT3_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG32_8_1_WGMXCC1": 361,
+      "Cijk_SB_BiasS_HAS_ScaleAlphaVec_PostGSU8_VW4": 243,
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT256x128x32_MI32x32x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA8_LPB8_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT4_2_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG64_4_1_WGMXCC1": 243,
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT128x96x64_MI32x32x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA8_LPB8_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT1_3_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG128_2_1_WGMXCC1": 204,
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT128x64x64_MI32x32x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA8_LPB8_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT2_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG64_4_1_WGMXCC1": 170,
+      "Cijk_Ailk_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT64x64x32_MI16x16x4_SN_LDSB0_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA1_GRVWB1_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA0_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA0_LPB4_LPMXSA0_LPMXSB0_LPM0_LRVW4_LWPMn1_MIAV0_MIWT1_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS0_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA1_SS1_SPO0_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA0_WSGRB1_WS64_WG64_4_1_WGMXCC1": 160,
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT64x32x64_MI16x16x1_SN_LDSB0_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA16_LPB16_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT2_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG32_8_1_WGMXCC1": 120,
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT64x64x64_MI32x32x1_SN_LDSB0_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA8_LPB8_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT1_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS0_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO0_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG64_4_1_WGMXCC1": 120,
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT64x128x64_MI32x32x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA8_LPB8_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT2_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG32_8_1_WGMXCC1": 120,
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT96x32x64_MI16x16x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA16_LPB16_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT3_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG32_8_1_WGMXCC1": 97,
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT128x16x64_MI16x16x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA4_GRVWB4_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA16_LPB16_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT2_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG64_4_1_WGMXCC1": 94,
+      "Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT64x16x64_MI16x16x1_SN_LDSB0_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA4_GRVWB4_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA16_LPB16_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT1_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG64_4_1_WGMXCC1": 94
+     }
+    },
+    "triton_fused_moe": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "custom_ar_store_partial": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "custom_ar_reduce_norm": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "cross_device_reduce": {
+     "calls": 8085,
+     "total_us": 4833134.6,
+     "instantiations": {
+      "void vllm::cross_device_reduce_1stage<__hip_bfloat16, 2>(vllm::RankData*, vllm::RankSignals, vllm::Signal*, __hip_bfloat16*, int, int, vllm::Gate0Cfg)": 8085
+     }
+    },
+    "rocm_unquantized_gemm_llmm1": {
+     "calls": 0,
+     "total_us": 0.0,
+     "instantiations": {}
+    },
+    "aiter_triton_gemm": {
+     "calls": 15140,
+     "total_us": 80129.8,
+     "instantiations": {
+      "triton_poi_fused_mul_silu_slice_0": 3984,
+      "triton_per_fused__to_copy_mean_pow_0": 2988,
+      "triton_poi_fused__to_copy_add_mean_mul_pow_rocm_unquantized_gemm_rsqrt_sigmoid_view_1": 2988,
+      "triton_poi_fused_add_all_reduce_2": 2988,
+      "triton_poi_fused_add_all_reduce_1": 997,
+      "triton_poi_fused_mul_rocm_unquantized_gemm_sigmoid_view_0": 996,
+      "triton_poi_fused_repeat_0": 99,
+      "triton_poi_fused_add_bitwise_and_bitwise_not_bitwise_or_ge_lt_mul_sub_0": 98,
+      "triton_poi_fused_add_bitwise_and_bitwise_or_ge_lt_mul_sub_0": 1,
+      "triton_poi_fused_bitwise_and_bitwise_not_bitwise_or_ge_lt_1": 1
+     }
+    }
+   },
+   "top": [
+    {
+     "kernel": "void dense_gemm_n_kernel<1, 1, 2>(unsigned short const*, unsigned short const*, unsigned short*, float*, unsigned int*, int, int, int, int)",
+     "calls": 14100,
+     "total_us": 136707.5
+    },
+    {
+     "kernel": "void vllm::cross_device_reduce_1stage<__hip_bfloat16, 2>(vllm::RankData*, vllm::RankSignals, vllm::Signal*, __hip_bfloat16*, int, int, vllm::Gate0Cfg)",
+     "calls": 8085,
+     "total_us": 4833134.6
+    },
+    {
+     "kernel": "_hc_silu_kernel",
+     "calls": 8068,
+     "total_us": 35174.9
+    },
+    {
+     "kernel": "_hc_gate_mix_kernel",
+     "calls": 8068,
+     "total_us": 51314.2
+    },
+    {
+     "kernel": "_hc_combine_norm_kernel",
+     "calls": 7870,
+     "total_us": 59845.8
+    },
+    {
+     "kernel": "__amd_rocclr_fillBufferUnAligned",
+     "calls": 7809,
+     "total_us": 34367.7
+    },
+    {
+     "kernel": "void dense_gemm_n_kernel<2, 1, 2>(unsigned short const*, unsigned short const*, unsigned short*, float*, unsigned int*, int, int, int, int)",
+     "calls": 7614,
+     "total_us": 78869.6
+    },
+    {
+     "kernel": "void dense_gemm_n_kernel<2, 1, 4>(unsigned short const*, unsigned short const*, unsigned short*, float*, unsigned int*, int, int, int, int)",
+     "calls": 7520,
+     "total_us": 119178.7
+    },
+    {
+     "kernel": "void dense_gemm_n_kernel<1, 1, 4>(unsigned short const*, unsigned short const*, unsigned short*, float*, unsigned int*, int, int, int, int)",
+     "calls": 7520,
+     "total_us": 58206.3
+    },
+    {
+     "kernel": "__amd_rocclr_copyBuffer",
+     "calls": 6026,
+     "total_us": 24110.5
+    },
+    {
+     "kernel": "void at::native::vectorized_elementwise_kernel<4, at::native::bfloat16tofloat32_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(c10::BFloat16)#1}, std::array<char*, 2ul> >(int, at::native::bfloat16tofloat32_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(c10::BFloat16)#1}, std::array<char*, 2ul>)",
+     "calls": 4084,
+     "total_us": 19961.0
+    },
+    {
+     "kernel": "moe_act_quant_kernel(float const*, signed char*, float*, int)",
+     "calls": 3985,
+     "total_us": 81031.7
+    },
+    {
+     "kernel": "void at::native::vectorized_elementwise_kernel<4, at::native::bfloat16_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(float)#1}, std::array<char*, 2ul> >(int, at::native::bfloat16_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(float)#1}, std::array<char*, 2ul>)",
+     "calls": 3985,
+     "total_us": 19400.4
+    },
+    {
+     "kernel": "triton_poi_fused_mul_silu_slice_0",
+     "calls": 3984,
+     "total_us": 35270.4
+    },
+    {
+     "kernel": "void at::native::vectorized_elementwise_kernel<8, at::native::sigmoid_kernel_cuda(at::TensorIteratorBase&)::{lambda()#2}::operator()() const::{lambda()#4}::operator()() const::{lambda(c10::BFloat16)#1}, std::array<char*, 2ul> >(int, at::native::sigmoid_kernel_cuda(at::TensorIteratorBase&)::{lambda()#2}::operator()() const::{lambda()#4}::operator()() const::{lambda(c10::BFloat16)#1}, std::array<char*, 2ul>)",
+     "calls": 3984,
+     "total_us": 21313.4
+    },
+    {
+     "kernel": "void at::native::elementwise_kernel_manual_unroll<128, 8, at::native::gpu_kernel_impl_nocast<at::native::BinaryFunctor<c10::BFloat16, c10::BFloat16, c10::BFloat16, at::native::binary_internal::MulFunctor<float> > >(at::TensorIteratorBase&, at::native::BinaryFunctor<c10::BFloat16, c10::BFloat16, c10::BFloat16, at::native::binary_internal::MulFunctor<float> > const&)::{lambda(int, bool)#1}>(int, at::native::gpu_kernel_impl_nocast<at::native::BinaryFunctor<c10::BFloat16, c10::BFloat16, c10::BFloat16, at::native::binary_internal::MulFunctor<float> > >(at::TensorIteratorBase&, at::native::BinaryFunctor<c10::BFloat16, c10::BFloat16, c10::BFloat16, at::native::binary_internal::MulFunctor<float> > const&)::{lambda(int, bool)#1})",
+     "calls": 3984,
+     "total_us": 44035.8
+    },
+    {
+     "kernel": "void vllm::moe::topkGating<8, 256, 4, 16, 64, int, __hip_bfloat16, (vllm::moe::ScoringFunc)0, false, false>(__hip_bfloat16 const*, bool const*, float*, int, int*, int*, int, int, int, bool, float const*, double, bool const*, int, long)",
+     "calls": 3984,
+     "total_us": 70655.1
+    },
+    {
+     "kernel": "moe_hist_kernel(int const*, int*, int)",
+     "calls": 3984,
+     "total_us": 16971.9
+    },
+    {
+     "kernel": "moe_schedule_kernel(int const*, int*, int*, int*, int*, int*, int*, int, int)",
+     "calls": 3984,
+     "total_us": 41715.0
+    },
+    {
+     "kernel": "moe_scatter_kernel(int const*, int*, int*, int*, int)",
+     "calls": 3984,
+     "total_us": 17255.4
+    },
+    {
+     "kernel": "void dense_gemm_n_kernel<2, 1, 8>(unsigned short const*, unsigned short const*, unsigned short*, float*, unsigned int*, int, int, int, int)",
+     "calls": 3760,
+     "total_us": 119819.7
+    },
+    {
+     "kernel": "void moe_gemm_w4a8_kernel<16, 1, 4, 64, 0, 1, 64, 0>(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, void*, int, int, int, int, int, int, unsigned long long*, signed char*, float*, float*, float const*, int const*, int, int*)",
+     "calls": 3760,
+     "total_us": 252950.1
+    },
+    {
+     "kernel": "void moe_gemm_w4a8_kernel<16, 2, 4, 64, 0, 1, 64, 0>(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, void*, int, int, int, int, int, int, unsigned long long*, signed char*, float*, float*, float const*, int const*, int, int*)",
+     "calls": 3760,
+     "total_us": 124875.8
+    },
+    {
+     "kernel": "triton_per_fused__to_copy_mean_pow_0",
+     "calls": 2988,
+     "total_us": 14325.5
+    },
+    {
+     "kernel": "triton_poi_fused__to_copy_add_mean_mul_pow_rocm_unquantized_gemm_rsqrt_sigmoid_view_1",
+     "calls": 2988,
+     "total_us": 14612.9
+    },
+    {
+     "kernel": "triton_poi_fused_add_all_reduce_2",
+     "calls": 2988,
+     "total_us": 7748.3
+    },
+    {
+     "kernel": "_causal_conv1d_update_kernel",
+     "calls": 2868,
+     "total_us": 13414.5
+    },
+    {
+     "kernel": "fused_recurrent_gated_delta_rule_packed_decode_kernel",
+     "calls": 2868,
+     "total_us": 59604.3
+    },
+    {
+     "kernel": "void at::native::vectorized_elementwise_kernel<8, at::native::FillFunctor<c10::BFloat16>, std::array<char*, 1ul> >(int, at::native::FillFunctor<c10::BFloat16>, std::array<char*, 1ul>)",
+     "calls": 1116,
+     "total_us": 5352.0
+    },
+    {
+     "kernel": "triton_poi_fused_add_all_reduce_1",
+     "calls": 997,
+     "total_us": 2518.1
+    },
+    {
+     "kernel": "_qsa_prepare_kernel",
+     "calls": 996,
+     "total_us": 15320.4
+    },
+    {
+     "kernel": "_qsa_mqa_paged_kernel",
+     "calls": 996,
+     "total_us": 44972.0
+    },
+    {
+     "kernel": "_expand_qsa_indices_kernel",
+     "calls": 996,
+     "total_us": 5148.5
+    },
+    {
+     "kernel": "_qsa_sparse_paged_gqa_splitk_kernel",
+     "calls": 996,
+     "total_us": 254671.8
+    },
+    {
+     "kernel": "triton_poi_fused_mul_rocm_unquantized_gemm_sigmoid_view_0",
+     "calls": 996,
+     "total_us": 4763.7
+    },
+    {
+     "kernel": "void vllm::topKPerRowDecode<512, true, true, false>(float const*, int const*, int*, int, int, int, int, int, float*, int, int const*, int*)",
+     "calls": 956,
+     "total_us": 4089.3
+    },
+    {
+     "kernel": "void vllm::topKPerRowDecode<1024, true, false, true>(float const*, int const*, int*, int, int, int, int, int, float*, int, int const*, int*)",
+     "calls": 956,
+     "total_us": 4404.3
+    },
+    {
+     "kernel": "_qsa_merge_splitk_kernel",
+     "calls": 956,
+     "total_us": 11383.3
+    },
+    {
+     "kernel": "void dense_gemm_n_kernel<1, 1, 8>(unsigned short const*, unsigned short const*, unsigned short*, float*, unsigned int*, int, int, int, int)",
+     "calls": 940,
+     "total_us": 8381.1
+    },
+    {
+     "kernel": "void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<int>, std::array<char*, 1ul> >(int, at::native::FillFunctor<int>, std::array<char*, 1ul>)",
+     "calls": 412,
+     "total_us": 1685.9
+    }
+   ]
+  }
+ ]
+}

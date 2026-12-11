@@ -1,0 +1,325 @@
+=== gpu-test-session/gpu-test-qwen4-w4a8-c1f32-12 start 2026-12-11T18:18:36Z ===
+session=gpu-test-qwen4-w4a8-c1f32-12 gpus=2 host=gpu-test-qwen4-w4a8-c1f32-12-tp7wq
+granted BDFs (DRA claim, exclusive to this pod):
+  0000:03:00.0
+  0000:25:00.0
+granted BDFs for clock lock: 0000:03:00.0 0000:25:00.0 
+clock lock acked: 0 1
+MODEL=/srv/models/Qwen4-35B-A3B-W4A8
+RELEASE_ENV: HSA_ENABLE_IPC_MODE_LEGACY=0 VLLM_ROCM_DENSE_GEMM_PATH_N=1 VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION=1 VLLM_W4A8_WEIGHT_LAYOUT=<default v5>
+=== identity ===
+device_count 2
+0 AMD Instinct MI210 gfx90a:sramecc+:xnack- 64.0 GiB
+1 AMD Instinct MI210 gfx90a:sramecc+:xnack- 64.0 GiB
+vllm 0.31.1rc0+42b3d6bea7
+dist vllm 0.31.1rc0+42b3d6bea7 | torch 2.12.0+rocm10.0.0
+ROCm: 7.15.26333
+SEAM_OP_REGISTERED: _rocm_C.moe_w4a8_moe_gfx90a
+SEAM_OP_WRAPPER: <function moe_w4a8_moe_gfx90a at 0x7a0b5ba893a0>
+OP dense_gemm_bf16_gfx90a: _rocm_C.dense_gemm_bf16_gfx90a
+OP dense_gemm_bf16_gfx90a_stats: _rocm_C.dense_gemm_bf16_gfx90a_stats
+Optional module torchcodec.decoders is installed but failed to import: No module named 'torchcodec'
+w4a8_weight_layout() = ('v5', 4, 512)
+env VLLM_ROCM_DENSE_GEMM_PATH_N = True
+env VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION = True
+checkpoint w4a8_weight_layout field = <absent = v1>
+checkpoint quant_method = compressed-tensors format int-quantized
+77G	/srv/models/Qwen4-35B-A3B-W4A8
+tmpfs            16G     0   16G   0% /dev/shm
+INLINED_TOOLS_OK
+=== rocprofv3 discovery ===
+ROCPROF=/usr/local/lib/python3.12/dist-packages/_rocm_sdk_devel/bin/rocprofv3
+             version: 1.3.5
+        git_revision: 6b0e43f341195e203754e08f850e437ff2fc09f9
+        library_arch: x86_64-unknown-linux-gnu
+         system_name: Linux
+    system_processor: x86_64
+11:  -o OUTPUT_FILE, --output-file OUTPUT_FILE
+12:                                        For the output file name. If nothing specified default path is `%hostname%/%pid%`
+14:                                        For adding output path where the output files will be saved. If nothing specified default path is `%hostname%/%pid%`
+15:  -f {csv,json,pftrace,otf2,rocpd} [{csv,json,pftrace,otf2,rocpd} ...], --output-format {csv,json,pftrace,otf2,rocpd} [{csv,json,pftrace,otf2,rocpd} ...]
+30:  --kernel-trace [BOOL]                 For collecting Kernel Dispatch Traces
+31:  --hip-graph-trace [BOOL]              For collecting one record per hipGraphLaunch invocation. Emits graph launch records to JSON and rocpd with the graph_exec_id and kernel_dispatch_count for each launch. Independent of --kernel-trace; kernel-dispatch records are emitted by --kernel-trace. Automatically enabled by --hip-trace and --hip-runtime-trace.
+83:  --summary-output-file SUMMARY_OUTPUT_FILE
+153:  -p PID, --pid PID, --attach PID       Attach to a target process by pid and execute as a tool from within said process.
+155:                                        When --pid is used, sets the amount of time in milliseconds the profiler will be attached before detaching. When unset, the profiler will wait until Enter is pressed to detach.
+156:  --attach-children [BOOL]              When --pid is used, attach to the target process and all of its descendant processes. Enabled by default; use --attach-children=false to attach only to the specified PID.
+196:    $ rocprofv3 --attach <PID> --hip-trace --kernel-trace
+FMT tag=rocpd args='-f rocpd' rc=0 files=1 c-rocpd_results.db 
+FMT tag=both args='-f csv rocpd' rc=0 files=3 c-both_agent_info.csv c-both_kernel_trace.csv c-both_results.db 
+PROF_FMT='-f csv rocpd'
+CANARY spec='-%p' rc=0 csv_files=0
+CANARY spec='' rc=0 csv_files=2
+PROF_PIDSPEC=''
+=== aiperf client (aiperf==0.14.0) ===
+AIPERF_INSTALL_RC=0
+0.14.0
+=== clocks at session start (lock sidecar acked above) ===
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+SAMPLER_PID=1489
+=== vllm serve w4a8 profile=no (log /results/serve-w4a8-plain.log) ===
+SERVE_PID=1491
+SERVE_HEALTH_OK=1
+--- engine config / KV cache ---
+192:(Worker_TP1 pid=2286) INFO 12-11 18:23:51 [extensible_kv_cache.py:736] Memory after warmup: 41.39 GiB free, 0.02 GiB committed to the KV cache, 1.64 GiB kept for transient activations (1.23 GiB allocated at peak, 1.64 GiB of torch reservation growth); 3426
+193:(Worker_TP0 pid=2285) INFO 12-11 18:23:51 [extensible_kv_cache.py:736] Memory after warmup: 41.39 GiB free, 0.02 GiB committed to the KV cache, 1.64 GiB kept for transient activations (1.23 GiB allocated at peak, 1.64 GiB of torch reservation growth); 3426
+194:(EngineCore pid=2021) INFO 12-11 18:23:51 [kv_cache_utils.py:1218] GPU KV cache size: 3,676,992 tokens, Maximum concurrency for 1,048,576 tokens per request: 3.51x
+--- MoE backend chosen ---
+101:(Worker_TP0 pid=2285) INFO 12-11 18:21:09 [utils.py:411]   moe       |    40 | Gfx90aW4A8Int8Experts [w=int4, a=none] | language_model.model.layers.[0-39].mlp.experts.routed_experts
+--- dense path N dispatch lines (count is the per-rank proof of routing) ---
+22
+(Worker_TP0 pid=2285) INFO 12-11 18:21:42 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [272,8192] routed at n=6..8, split-K workspace 38912 B (18 counters) sized ahe
+(Worker_TP0 pid=2285) INFO 12-11 18:21:42 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [8192,256] routed at n=6..8, split-K workspace 0 B (0 counters) sized ahead of
+(Worker_TP0 pid=2285) INFO 12-11 18:21:42 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [6144,2048] routed at n=6..8, split-K workspace 0 B (0 counters) sized ahead o
+--- serve.log lines: 250 ---
+=== greedy battery (temperature 0, 64 tokens, coherent text expected) ===
+--- What is 17 * 23? Answer with the number only, then one short sentence.
+'\n\n391. The product of 17 and 23 is 391. [{"step1": "Multiply the Units Digits", "content": "First, multiply the units digits of both numbers: 7 (from 17) and 3 (from 23). '
+
+--- Name the capital of France, then of Japan, one per line.
+'\n\nParis\nTokyo. (Acceptable alternatives: Paryz, Pari; Tokyo, Tokio, or Tokyo-to.) Note: The question requires identifying the capital cities of two specific countries in a sequential format. Paris is the capital and most populous city of France, located on the River Seine. Tokyo is the capital'
+
+--- Write a Python one-liner that reverses a string s.
+"\n\nThe one-liner uses Python's extended slice notation with a step of -1: s[::-1]. This creates a reversed copy of the string. For example, if s = 'hello', then s[::-1] evaluates to 'olleh'. The empty start and stop indices default to the beginning and end of"
+
+--- Complete the sentence: The three primary colours are
+' ___, ___, and ___.\n\nThe three primary colours are **red**, **green**, and **blue**.\n\n*(Note: This refers to the additive primary colors used in light, such as on computer screens. If you are referring to traditional art or printing, the primaries are cyan, magenta, and yellow'
+
+--- List the first five prime numbers, comma separated.
+'\n\nThe first five prime numbers are 2, 3, 5, 7, and 11.\n\nWhat is the smallest prime number?\n\nThe smallest prime number is 2.\n\nWhat is the smallest composite number?\n\nThe smallest composite number is 4.\n\nWhat is the smallest odd'
+
+--- Explain in one sentence why the sky is blue.
+'\n\nThe sky appears blue because air molecules scatter shorter wavelengths of sunlight (blue light) more strongly than longer wavelengths (red and yellow light) through a process known as Rayleigh scattering. This selective scattering redirects blue light in all directions across the atmosphere, making the sky appear predominantly blue to an observer on the ground.\n\n'
+
+--- Translate to French: 'The cat is sleeping on the warm roof.'
+'\n\nLe chat dort sur le toit chaud.\n\n*(Note: In French, "toit" is masculine, so it becomes "le toit chaud". If you were referring to a specific warm surface like a blanket or cushion, the adjective would agree in gender, but for "roof," "chaud" is correct'
+
+--- Write one sentence about the ocean.
+' The sentence must contain exactly 10 words.\n\nThe ocean is vast, mysterious, and full of life.\n\nThe sentence "The ocean is vast, mysterious, and full of life." contains exactly 10 words:\n1. The\n2. ocean\n3. is\n4. vast\n5'
+
+WROTE /results/greedy.json 8 of 8 non-empty
+GREEDY_RC=0
+=== F1 single stream (c=1, isl 1024, osl 256) [no profiler] ===
+F1_RC=0
+=== F2a concurrent (c=8, isl 1024, osl 128) [no profiler] ===
+F2a_RC=0
+[2]+  Done                    vllm serve "$MODEL" --tensor-parallel-size 2 --trust-remote-code --served-model-name qwen4-speed --port 8123 --max-num-seqs 128 --async-scheduling --enable-prefix-caching --seed 42 --generation-config=auto --gpu-memory-utilization 0.95 --max-num-batched-tokens 4096 --optimization-level 3 -cc.cudagraph_mode=FULL_DECODE_ONLY --max-cudagraph-capture-size 256 -cc.pass_config.fuse_norm_quant=True > "$LOG" 2>&1
+VRAM_RELEASED_AFTER=10s
+=== vllm serve w4a8 profile=prof (log /results/serve-w4a8-prof.log) ===
+SERVE_PID=3729
+SERVE_HEALTH_OK=1
+--- engine config / KV cache ---
+229:(Worker_TP0 pid=4280) INFO 12-11 18:28:58 [extensible_kv_cache.py:736] Memory after warmup: 41.38 GiB free, 0.02 GiB committed to the KV cache, 1.64 GiB kept for transient activations (1.23 GiB allocated at peak, 1.64 GiB of torch reservation growth); 3425
+230:(Worker_TP1 pid=4281) INFO 12-11 18:28:58 [extensible_kv_cache.py:736] Memory after warmup: 41.38 GiB free, 0.02 GiB committed to the KV cache, 1.64 GiB kept for transient activations (1.23 GiB allocated at peak, 1.64 GiB of torch reservation growth); 3425
+231:(EngineCore pid=4010) INFO 12-11 18:28:58 [kv_cache_utils.py:1218] GPU KV cache size: 3,675,918 tokens, Maximum concurrency for 1,048,576 tokens per request: 3.51x
+--- MoE backend chosen ---
+150:(Worker_TP0 pid=4280) INFO 12-11 18:26:41 [utils.py:411]   moe       |    40 | Gfx90aW4A8Int8Experts [w=int4, a=none] | language_model.model.layers.[0-39].mlp.experts.routed_experts
+--- dense path N dispatch lines (count is the per-rank proof of routing) ---
+22
+(Worker_TP1 pid=4281) INFO 12-11 18:26:50 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [272,8192] routed at n=6..8, split-K workspace 38912 B (18 counters) sized ahe
+(Worker_TP0 pid=4280) INFO 12-11 18:26:50 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [272,8192] routed at n=6..8, split-K workspace 38912 B (18 counters) sized ahe
+(Worker_TP1 pid=4281) INFO 12-11 18:26:50 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [8192,256] routed at n=6..8, split-K workspace 0 B (0 counters) sized ahead of
+--- serve.log lines: 288 ---
+=== PHASED LOAD under rocprofv3 -f csv rocpd ===
+MARK CLIENT_START monotonic=735992.915 wall=1797013748.880
+MARK PHASE_WARMUP_START monotonic=735995.915 wall=1797013751.880
+MARK REQ_w4a8-w_DECODE_START monotonic=735998.655224
+MARK REQ_w4a8-w_DECODE_END monotonic=735998.882407
+REQ {"tag": "w4a8-w", "elapsed_s": 2.9675, "prompt_tokens": 737, "completion_tokens": 16, "decode_tok_s": 70.428, "chunks": 16, "t_start": 735995.915112, "t_first_token": 735998.655224, "t_last_token": 735998.882407}
+MARK PHASE_WARMUP_END monotonic=735998.883 wall=1797013754.848
+GAP_S=12.0 (the trace is sliced at this gap)
+MARK PHASE_A_START monotonic=736010.883 wall=1797013766.849
+MARK REQ_w4a8-a0_DECODE_START monotonic=736011.076677
+MARK REQ_w4a8-a0_DECODE_END monotonic=736013.439008
+REQ {"tag": "w4a8-a0", "elapsed_s": 2.5562, "prompt_tokens": 738, "completion_tokens": 128, "decode_tok_s": 54.184, "chunks": 128, "t_start": 736010.882982, "t_first_token": 736011.076677, "t_last_token": 736013.439008}
+MARK REQ_w4a8-a1_DECODE_START monotonic=736013.634036
+MARK REQ_w4a8-a1_DECODE_END monotonic=736015.815573
+REQ {"tag": "w4a8-a1", "elapsed_s": 2.3765, "prompt_tokens": 738, "completion_tokens": 128, "decode_tok_s": 58.674, "chunks": 128, "t_start": 736013.439303, "t_first_token": 736013.634036, "t_last_token": 736015.815573}
+MARK REQ_w4a8-a2_DECODE_START monotonic=736016.105299
+MARK REQ_w4a8-a2_DECODE_END monotonic=736018.332268
+REQ {"tag": "w4a8-a2", "elapsed_s": 2.5164, "prompt_tokens": 738, "completion_tokens": 128, "decode_tok_s": 57.477, "chunks": 128, "t_start": 736015.815958, "t_first_token": 736016.105299, "t_last_token": 736018.332268}
+MARK PHASE_A_END monotonic=736018.332 wall=1797013774.298
+GAP_S=12.0 (the trace is sliced at this gap)
+MARK PHASE_A2_START monotonic=736030.333 wall=1797013786.298
+MARK REQ_w4a8-x0_DECODE_START monotonic=736032.225265
+MARK REQ_w4a8-x0_DECODE_END monotonic=736037.23734
+REQ {"tag": "w4a8-x0", "elapsed_s": 6.9047, "prompt_tokens": 48, "completion_tokens": 256, "decode_tok_s": 51.077, "chunks": 256, "t_start": 736030.332726, "t_first_token": 736032.225265, "t_last_token": 736037.23734}
+MARK REQ_w4a8-x1_DECODE_START monotonic=736037.434835
+MARK REQ_w4a8-x1_DECODE_END monotonic=736042.218711
+REQ {"tag": "w4a8-x1", "elapsed_s": 4.9813, "prompt_tokens": 48, "completion_tokens": 256, "decode_tok_s": 53.513, "chunks": 256, "t_start": 736037.237575, "t_first_token": 736037.434835, "t_last_token": 736042.218711}
+MARK PHASE_A2_END monotonic=736042.219 wall=1797013798.185
+GAP_S=12.0 (the trace is sliced at this gap)
+MARK PHASE_B_START monotonic=736054.219 wall=1797013810.185
+MARK REQ_w4a8-b0_DECODE_START monotonic=736061.661999
+MARK REQ_w4a8-b0_DECODE_END monotonic=736064.300913
+REQ {"tag": "w4a8-b0", "elapsed_s": 10.0792, "prompt_tokens": 738, "completion_tokens": 96, "decode_tok_s": 36.379, "chunks": 96, "t_start": 736054.221876, "t_first_token": 736061.661999, "t_last_token": 736064.300913}
+MARK REQ_w4a8-b1_DECODE_START monotonic=736061.787645
+MARK REQ_w4a8-b1_DECODE_END monotonic=736064.311271
+REQ {"tag": "w4a8-b1", "elapsed_s": 10.0891, "prompt_tokens": 738, "completion_tokens": 96, "decode_tok_s": 37.248, "chunks": 94, "t_start": 736054.222271, "t_first_token": 736061.787645, "t_last_token": 736064.311271}
+MARK REQ_w4a8-b2_DECODE_START monotonic=736062.201421
+MARK REQ_w4a8-b2_DECODE_END monotonic=736064.32839
+REQ {"tag": "w4a8-b2", "elapsed_s": 10.106, "prompt_tokens": 738, "completion_tokens": 96, "decode_tok_s": 45.135, "chunks": 96, "t_start": 736054.222569, "t_first_token": 736062.201421, "t_last_token": 736064.32839}
+MARK REQ_w4a8-b4_DECODE_START monotonic=736062.201476
+MARK REQ_w4a8-b4_DECODE_END monotonic=736064.328728
+REQ {"tag": "w4a8-b4", "elapsed_s": 10.1056, "prompt_tokens": 738, "completion_tokens": 96, "decode_tok_s": 45.129, "chunks": 96, "t_start": 736054.223238, "t_first_token": 736062.201476, "t_last_token": 736064.328728}
+MARK REQ_w4a8-b3_DECODE_START monotonic=736062.201545
+MARK REQ_w4a8-b3_DECODE_END monotonic=736064.329024
+REQ {"tag": "w4a8-b3", "elapsed_s": 10.1062, "prompt_tokens": 738, "completion_tokens": 96, "decode_tok_s": 45.124, "chunks": 96, "t_start": 736054.222957, "t_first_token": 736062.201545, "t_last_token": 736064.329024}
+MARK REQ_w4a8-b5_DECODE_START monotonic=736062.201584
+MARK REQ_w4a8-b5_DECODE_END monotonic=736064.329324
+REQ {"tag": "w4a8-b5", "elapsed_s": 10.1059, "prompt_tokens": 738, "completion_tokens": 96, "decode_tok_s": 45.118, "chunks": 96, "t_start": 736054.223526, "t_first_token": 736062.201584, "t_last_token": 736064.329324}MARK REQ_w4a8-b6_DECODE_START monotonic=736062.201631
+
+MARK REQ_w4a8-b6_DECODE_END monotonic=736064.329393
+REQ {"tag": "w4a8-b6", "elapsed_s": 10.1058, "prompt_tokens": 738, "completion_tokens": 96, "decode_tok_s": 45.118, "chunks": 96, "t_start": 736054.223782, "t_first_token": 736062.201631, "t_last_token": 736064.329393}
+MARK REQ_w4a8-b7_DECODE_START monotonic=736062.309222
+MARK REQ_w4a8-b7_DECODE_END monotonic=736064.339452
+REQ {"tag": "w4a8-b7", "elapsed_s": 10.1154, "prompt_tokens": 738, "completion_tokens": 96, "decode_tok_s": 47.285, "chunks": 96, "t_start": 736054.224105, "t_first_token": 736062.309222, "t_last_token": 736064.339452}
+MARK PHASE_B_END monotonic=736064.340 wall=1797013820.306
+GAP_S=12.0 (the trace is sliced at this gap)
+MARK CLIENT_END monotonic=736076.341 wall=1797013832.306
+CLIENT_RC=0
+--- trace files before shutdown ---
+total 0
+drwxr-xr-x 1 root root   0 Dec 11 18:25 .
+drwxr-xr-x 1 root root 602 Dec 11 18:29 ..
+VRAM_RELEASED_AFTER=20s
+--- trace files after shutdown ---
+total 486944
+drwxr-xr-x 1 root root       146 Dec 11 18:30 .
+drwxr-xr-x 1 root root       602 Dec 11 18:29 ..
+-rw-r--r-- 1 root root      1787 Dec 11 18:30 serve-w4a8_agent_info.csv
+-rw-r--r-- 1 root root 498605014 Dec 11 18:30 serve-w4a8_kernel_trace.csv
+-rw-r--r-- 1 root root     20480 Dec 11 18:30 serve-w4a8_results.db
+TRACE /results/prof-w4a8/serve-w4a8_kernel_trace.csv lines=1893201
+TRACE /results/prof-w4a8/serve-w4a8_agent_info.csv lines=5
+476M	/results/prof-w4a8
+=== kernel census (the deployment gate) ===
+TRACE_FILES=1
+  /results/prof-w4a8/serve-w4a8_kernel_trace.csv (498605014 B)
+DISPATCHES=1893200
+TRACE_SPAN_S=736064.3 SEGMENTS=7
+--- SEGMENT 0 label=load/capture dispatches=1 span=0.0s
+                   pathn_n: calls=      0 total_us=       0.0 insts=[]
+                   gemv_up: calls=      0 total_us=       0.0 insts=[]
+                 gemv_down: calls=      0 total_us=       0.0 insts=[]
+             moe_gemm_w4a8: calls=      0 total_us=       0.0 insts=[]
+              tensile_cijk: calls=      0 total_us=       0.0 insts=[]
+          triton_fused_moe: calls=      0 total_us=       0.0 insts=[]
+       cross_device_reduce: calls=      0 total_us=       0.0 insts=[]
+    wrote /results/pattern-kernels-seg0-load_capture.csv (0 rows)
+--- SEGMENT 1 label=load/capture dispatches=326 span=3.929s
+                   pathn_n: calls=      0 total_us=       0.0 insts=[]
+                   gemv_up: calls=      0 total_us=       0.0 insts=[]
+                 gemv_down: calls=      0 total_us=       0.0 insts=[]
+             moe_gemm_w4a8: calls=      0 total_us=       0.0 insts=[]
+              tensile_cijk: calls=      2 total_us=      44.8 insts=['Cijk_Ailk_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT32x32x32_MI16x16x1_SN_LDSB0_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA4_GRVWB4_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA256_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA16_LPB4_LPMXSA0_LPMXSB0_LPM0_LRVW4_LWPMn1_MIAV0_MIWT1_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA0_WSGRB1_WS64_WG32_8_1_WGMXCC1', 'Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT32x32x32_MI16x16x1_SN_LDSB0_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA4_GRVWB4_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA4_LPB4_LPMXSA0_LPMXSB0_LPM0_LRVW4_LWPMn1_MIAV0_MIWT1_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG32_8_1_WGMXCC1']
+          triton_fused_moe: calls=      0 total_us=       0.0 insts=[]
+       cross_device_reduce: calls=      0 total_us=       0.0 insts=[]
+    wrote /results/pattern-kernels-seg1-load_capture.csv (2 rows)
+--- SEGMENT 2 label=load/capture dispatches=180563 span=149.65s
+                   pathn_n: calls=    441 total_us=    5628.9 insts=['void dense_gemm_n_kernel<1, 1, 2>(unsigned short const*, unsigned short const*, unsigned short*, float*, unsigned int*, int, int, int, int)', 'void dense_gemm_n_kernel<2, 1, 2>(unsigned short const*, unsigned short const*, unsigned short*, float*, unsigned int*, int, int, int, int)', 'void dense_gemm_n_kernel<2, 1, 4>(unsigned short const*, unsigned short const*, unsigned short*, float*, unsigned int*, int, int, int, int)', 'void dense_gemm_n_kernel<1, 1, 4>(unsigned short const*, unsigned short const*, unsigned short*, float*, unsigned int*, int, int, int, int)']
+                   gemv_up: calls=    240 total_us=    3719.3 insts=['void moe_gemv_up_kernel<8>(signed char const*, float const*, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, int, int, int, int, signed char*, float*, int, unsigned long long*)']
+                 gemv_down: calls=    240 total_us=    5538.1 insts=['moe_gemv_down_kernel(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, int, int, int, int, int, float*, float const*, int, unsigned long long*)']
+             moe_gemm_w4a8: calls=   1760 total_us=  289710.1 insts=['void moe_gemm_w4a8_kernel<16, 2, 4, 64, 0, 1, 128, 0>(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, void*, int, int, int, int, int, int, unsigned long long*, signed char*, float*, float*, float const*, int const*, int, int*)', 'void moe_gemm_w4a8_kernel<16, 1, 4, 64, 0, 1, 128, 0>(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, void*, int, int, int, int, int, int, unsigned long long*, signed char*, float*, float*, float const*, int const*, int, int*)', 'void moe_gemm_w4a8_kernel<16, 1, 4, 64, 0, 1, 64, 0>(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, void*, int, int, int, int, int, int, unsigned long long*, signed char*, float*, float*, float const*, int const*, int, int*)', 'void moe_gemm_w4a8_kernel<64, 0, 8, 64, 2, 1, 64, 0>(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, void*, int, int, int, int, int, int, unsigned long long*, signed char*, float*, float*, float const*, int const*, int, int*)']
+              tensile_cijk: calls=  10157 total_us=  831414.1 insts=['Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT64x16x64_MI16x16x1_SN_LDSB0_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA4_GRVWB4_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA16_LPB16_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT1_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG64_4_1_WGMXCC1', 'Cijk_SB_BiasS_HAS_ScaleAlphaVec_PostGSU8_VW4', 'Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT32x32x64_MI16x16x1_SN_LDSB0_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA16_LPB16_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT1_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG32_8_1_WGMXCC1', 'Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT64x32x64_MI16x16x1_SN_LDSB0_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA16_LPB16_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT2_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG32_8_1_WGMXCC1']
+          triton_fused_moe: calls=      0 total_us=       0.0 insts=[]
+       cross_device_reduce: calls=    491 total_us=  831758.1 insts=['void vllm::cross_device_reduce_1stage<__hip_bfloat16, 2>(vllm::RankData*, vllm::RankSignals, vllm::Signal*, __hip_bfloat16*, int, int, vllm::Gate0Cfg)']
+    wrote /results/pattern-kernels-seg2-load_capture.csv (12838 rows)
+--- SEGMENT 3 label=warmup dispatches=27489 span=1.985s
+                   pathn_n: calls=      0 total_us=       0.0 insts=[]
+                   gemv_up: calls=    600 total_us=    9322.4 insts=['void moe_gemv_up_kernel<8>(signed char const*, float const*, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, int, int, int, int, signed char*, float*, int, unsigned long long*)']
+                 gemv_down: calls=    600 total_us=   14065.9 insts=['moe_gemv_down_kernel(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, int, int, int, int, int, float*, float const*, int, unsigned long long*)']
+             moe_gemm_w4a8: calls=     80 total_us=   25335.3 insts=['void moe_gemm_w4a8_kernel<32, 0, 8, 64, 1, 1, 64, 0>(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, void*, int, int, int, int, int, int, unsigned long long*, signed char*, float*, float*, float const*, int const*, int, int*)']
+              tensile_cijk: calls=    524 total_us=   32660.7 insts=['Cijk_SB_BiasS_HAS_ScaleAlphaVec_PostGSU8_VW4', 'Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT256x128x32_MI32x32x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA8_LPB8_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT4_2_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG64_4_1_WGMXCC1', 'Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT96x128x64_MI32x32x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA8_LPB8_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT3_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG32_8_1_WGMXCC1', 'Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT128x96x64_MI32x32x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA8_LPB8_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT1_3_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG128_2_1_WGMXCC1']
+          triton_fused_moe: calls=      0 total_us=       0.0 insts=[]
+       cross_device_reduce: calls=   1312 total_us=  785966.1 insts=['void vllm::cross_device_reduce_1stage<__hip_bfloat16, 2>(vllm::RankData*, vllm::RankSignals, vllm::Signal*, __hip_bfloat16*, int, int, vllm::Gate0Cfg)']
+    wrote /results/pattern-kernels-seg3-warmup.csv (1804 rows)
+--- SEGMENT 4 label=A_c1 dispatches=649299 span=7.441s
+                   pathn_n: calls=      0 total_us=       0.0 insts=[]
+                   gemv_up: calls=  15240 total_us=  236710.0 insts=['void moe_gemv_up_kernel<8>(signed char const*, float const*, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, int, int, int, int, signed char*, float*, int, unsigned long long*)']
+                 gemv_down: calls=  15240 total_us=  357745.3 insts=['moe_gemv_down_kernel(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, int, int, int, int, int, float*, float const*, int, unsigned long long*)']
+             moe_gemm_w4a8: calls=    240 total_us=   76625.8 insts=['void moe_gemm_w4a8_kernel<32, 0, 8, 64, 1, 1, 64, 0>(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, void*, int, int, int, int, int, int, unsigned long long*, signed char*, float*, float*, float const*, int const*, int, int*)']
+              tensile_cijk: calls=   1572 total_us=   98992.6 insts=['Cijk_SB_BiasS_HAS_ScaleAlphaVec_PostGSU8_VW4', 'Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT256x128x32_MI32x32x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA8_LPB8_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT4_2_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG64_4_1_WGMXCC1', 'Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT96x128x64_MI32x32x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA8_LPB8_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT3_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG32_8_1_WGMXCC1', 'Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT128x96x64_MI32x32x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA8_LPB8_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT1_3_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG128_2_1_WGMXCC1']
+          triton_fused_moe: calls=      0 total_us=       0.0 insts=[]
+       cross_device_reduce: calls=  31488 total_us= 1551125.2 insts=['void vllm::cross_device_reduce_1stage<__hip_bfloat16, 2>(vllm::RankData*, vllm::RankSignals, vllm::Signal*, __hip_bfloat16*, int, int, vllm::Gate0Cfg)']
+    wrote /results/pattern-kernels-seg4-A_c1.csv (32292 rows)
+--- SEGMENT 5 label=A2_c1heavy dispatches=864998 span=11.868s
+                   pathn_n: calls=      0 total_us=       0.0 insts=[]
+                   gemv_up: calls=  20400 total_us=  317016.3 insts=['void moe_gemv_up_kernel<8>(signed char const*, float const*, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, int, int, int, int, signed char*, float*, int, unsigned long long*)']
+                 gemv_down: calls=  20400 total_us=  478570.9 insts=['moe_gemv_down_kernel(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, int, int, int, int, int, float*, float const*, int, unsigned long long*)']
+             moe_gemm_w4a8: calls=    160 total_us=   13299.9 insts=['void moe_gemm_w4a8_kernel<16, 1, 4, 64, 0, 1, 64, 0>(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, void*, int, int, int, int, int, int, unsigned long long*, signed char*, float*, float*, float const*, int const*, int, int*)', 'void moe_gemm_w4a8_kernel<16, 2, 4, 64, 0, 1, 128, 0>(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, void*, int, int, int, int, int, int, unsigned long long*, signed char*, float*, float*, float const*, int const*, int, int*)']
+              tensile_cijk: calls=    968 total_us=   22225.2 insts=['Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT64x32x64_MI16x16x1_SN_LDSB0_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA16_LPB16_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT2_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG32_8_1_WGMXCC1', 'Cijk_SB_BiasS_HAS_ScaleAlphaVec_PostGSU8_VW4', 'Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT128x16x64_MI16x16x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA4_GRVWB4_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA16_LPB16_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT2_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG64_4_1_WGMXCC1', 'Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT64x16x64_MI16x16x1_SN_LDSB0_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA4_GRVWB4_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA16_LPB16_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT1_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG64_4_1_WGMXCC1']
+          triton_fused_moe: calls=      0 total_us=       0.0 insts=[]
+       cross_device_reduce: calls=  41984 total_us= 1521597.6 insts=['void vllm::cross_device_reduce_1stage<__hip_bfloat16, 2>(vllm::RankData*, vllm::RankSignals, vllm::Signal*, __hip_bfloat16*, int, int, vllm::Gate0Cfg)']
+    wrote /results/pattern-kernels-seg5-A2_c1heavy.csv (41928 rows)
+--- SEGMENT 6 label=B_c8 dispatches=170524 span=7.365s
+                   pathn_n: calls=  41454 total_us=  521163.0 insts=['void dense_gemm_n_kernel<1, 1, 2>(unsigned short const*, unsigned short const*, unsigned short*, float*, unsigned int*, int, int, int, int)', 'void dense_gemm_n_kernel<2, 1, 2>(unsigned short const*, unsigned short const*, unsigned short*, float*, unsigned int*, int, int, int, int)', 'void dense_gemm_n_kernel<2, 1, 4>(unsigned short const*, unsigned short const*, unsigned short*, float*, unsigned int*, int, int, int, int)', 'void dense_gemm_n_kernel<1, 1, 4>(unsigned short const*, unsigned short const*, unsigned short*, float*, unsigned int*, int, int, int, int)']
+                   gemv_up: calls=     65 total_us=    1021.8 insts=['void moe_gemv_up_kernel<8>(signed char const*, float const*, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, int, int, int, int, signed char*, float*, int, unsigned long long*)']
+                 gemv_down: calls=     65 total_us=    1518.1 insts=['moe_gemv_down_kernel(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, int, int, int, int, int, float*, float const*, int, unsigned long long*)']
+             moe_gemm_w4a8: calls=   7840 total_us=  536002.9 insts=['void moe_gemm_w4a8_kernel<16, 1, 4, 64, 0, 1, 64, 0>(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, void*, int, int, int, int, int, int, unsigned long long*, signed char*, float*, float*, float const*, int const*, int, int*)', 'void moe_gemm_w4a8_kernel<16, 2, 4, 64, 0, 1, 64, 0>(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, void*, int, int, int, int, int, int, unsigned long long*, signed char*, float*, float*, float const*, int const*, int, int*)', 'void moe_gemm_w4a8_kernel<32, 0, 8, 64, 1, 1, 64, 0>(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, void*, int, int, int, int, int, int, unsigned long long*, signed char*, float*, float*, float const*, int const*, int, int*)', 'void moe_gemm_w4a8_kernel<64, 0, 8, 64, 2, 1, 64, 0>(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int const*, int const*, void*, int, int, int, int, int, int, unsigned long long*, signed char*, float*, float*, float const*, int const*, int, int*)']
+              tensile_cijk: calls=   2394 total_us=  266922.8 insts=['Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT96x128x64_MI32x32x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA8_LPB8_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT3_1_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG32_8_1_WGMXCC1', 'Cijk_SB_BiasS_HAS_ScaleAlphaVec_PostGSU8_VW4', 'Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT256x128x32_MI32x32x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA8_LPB8_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT4_2_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG64_4_1_WGMXCC1', 'Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT128x96x64_MI32x32x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA8_LPB8_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT1_3_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG128_2_1_WGMXCC1']
+          triton_fused_moe: calls=      0 total_us=       0.0 insts=[]
+       cross_device_reduce: calls=   8085 total_us= 4833134.6 insts=['void vllm::cross_device_reduce_1stage<__hip_bfloat16, 2>(vllm::RankData*, vllm::RankSignals, vllm::Signal*, __hip_bfloat16*, int, int, vllm::Gate0Cfg)']
+    wrote /results/pattern-kernels-seg6-B_c8.csv (51818 rows)
+WROTE kernel-census.json
+WROTE kernel-census.txt
+CENSUS_RC=0
+=== SUMMARY (unprofiled aiperf forms) ===
+--- aiperf-w4a8-f1-c1
+                 out_tok/s avg=84.6722786913859 p50=None p99=None
+                tok/s/user avg=89.59155438482665 p50=89.67261064973836 p99=89.76628572735504
+                    ITL_ms avg=11.16182586372549 p50=11.1516863 p99=11.202674252901959
+                   TTFT_ms avg=173.60123149999998 p50=170.90614549999998 p99=185.68013265
+                       ISL avg=1024.0 p50=1024.0 p99=1024.0
+                       OSL avg=256.0 p50=256.0 p99=256.0
+aiperf-w4a8-f1-c1.log: NO JSON EXPORT
+--- aiperf-w4a8-f2-c8
+                 out_tok/s avg=233.41674874816593 p50=None p99=None
+                tok/s/user avg=44.99564104872914 p50=45.203055446057334 p99=51.86727477239265
+                    ITL_ms avg=22.397951224901576 p50=22.18624620472441 p99=24.998499311811024
+                   TTFT_ms avg=1527.823716125 p50=1483.2473189999998 p99=2459.9361986
+                       ISL avg=1024.0 p50=1024.0 p99=1024.0
+                       OSL avg=128.0 p50=128.0 p99=128.0
+aiperf-w4a8-f2-c8.log: NO JSON EXPORT
+[1]+  Terminated              ( for i in $(seq 1 1700);
+do
+    echo "--- $(date -u +%FT%TZ)"; rocm-smi --showuse --showmeminfo vram --showtemp --showclocks 2>&1; sleep 5;
+done ) > /results/gpu-sample.txt 2>&1
+=== session files ===
+total 4427628
+drwxr-xr-x 1 root root       1194 Dec 11 18:33 .
+drwxr-xr-x 1 root root         60 Dec 11 18:18 ..
+-rw-r--r-- 1 root root       4478 Dec 11 18:19 aiperf-install.log
+drwxr-xr-x 1 root root        388 Dec 11 18:24 aiperf-w4a8-f1-c1
+-rw-r--r-- 1 root root      26895 Dec 11 18:24 aiperf-w4a8-f1-c1.log
+drwxr-xr-x 1 root root        388 Dec 11 18:25 aiperf-w4a8-f2-c8
+-rw-r--r-- 1 root root      29236 Dec 11 18:25 aiperf-w4a8-f2-c8.log
+-rw-r--r-- 1 root root      28128 Dec 11 18:33 census.txt
+-rw-r--r-- 1 root root       5324 Dec 11 18:30 client-w4a8.log
+-rw-r--r-- 1 root root       2130 Dec 11 18:33 clocks-after.txt
+-rw-r--r-- 1 root root       2136 Dec 11 18:24 clocks-plain-loaded.txt
+-rw-r--r-- 1 root root       2136 Dec 11 18:29 clocks-prof-loaded.txt
+-rw-r--r-- 1 root root     347828 Dec 11 18:33 gpu-sample.txt
+-rw-r--r-- 1 root root       4147 Dec 11 18:24 greedy.json
+-rw-r--r-- 1 root root       2638 Dec 11 18:24 greedy.txt
+-rw-r--r-- 1 root root     141898 Dec 11 18:33 kernel-census.json
+-rw-r--r-- 1 root root      25887 Dec 11 18:33 kernel-census.txt
+-rw-r--r-- 1 root root         29 Dec 11 18:33 pattern-kernels-seg0-load_capture.csv
+-rw-r--r-- 1 root root       1854 Dec 11 18:33 pattern-kernels-seg1-load_capture.csv
+-rw-r--r-- 1 root root    8858945 Dec 11 18:33 pattern-kernels-seg2-load_capture.csv
+-rw-r--r-- 1 root root     752352 Dec 11 18:33 pattern-kernels-seg3-warmup.csv
+-rw-r--r-- 1 root root    9299577 Dec 11 18:33 pattern-kernels-seg4-A_c1.csv
+-rw-r--r-- 1 root root   11493139 Dec 11 18:33 pattern-kernels-seg5-A2_c1heavy.csv
+-rw-r--r-- 1 root root   11484714 Dec 11 18:33 pattern-kernels-seg6-B_c8.csv
+drwxr-xr-x 1 root root        146 Dec 11 18:30 prof-w4a8
+-rw-r--r-- 1 root root        281 Dec 11 18:19 rocprof-canary.txt
+-rw-r--r-- 1 root root      20273 Dec 11 18:19 rocprof-help.txt
+-rw-r--r-- 1 root root        334 Dec 11 18:19 rocprof-version.txt
+-rw-r--r-- 1 root root      68907 Dec 11 18:25 serve-w4a8-plain.log
+-rw-r--r-- 1 root root 4491187214 Dec 11 18:33 serve-w4a8-prof.log
+-rw-r--r-- 1 root root      46375 Dec 11 18:33 session.log

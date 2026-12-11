@@ -1,0 +1,230 @@
+=== segment 0 load/capture dispatches=1 span=0.0s
+       1          0.2us  8
+=== segment 1 load/capture dispatches=326 span=3.929s
+     117        144.8us  void at::native::vectorized_elementwise_kernel<8, at::native::FillFunctor<c10::BFloat16>, std::array<char*, 1ul> >(int, at::native::FillFunctor<c10::B
+      89        464.6us  __amd_rocclr_fillBufferUnAligned
+      88        337.3us  __amd_rocclr_copyBuffer
+       7         11.2us  void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<int>, std::array<char*, 1ul> >(int, at::native::FillFunctor<int>, std::array
+       4         15.4us  void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<float>, std::array<char*, 1ul> >(int, at::native::FillFunctor<float>, std::a
+       3          5.9us  void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<long>, std::array<char*, 1ul> >(int, at::native::FillFunctor<long>, std::arr
+       2        416.6us  ncclDevKernel_Generic_4(ncclDevKernelArgsStorage<4096ul>)
+       2          4.0us  void (anonymous namespace)::elementwise_kernel_with_index<int, at::native::arange_cuda_out(c10::Scalar const&, c10::Scalar const&, c10::Scalar const&,
+       1          5.8us  __amd_rocclr_initHeap
+       1         23.4us  Cijk_Ailk_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT32x32x32_MI16x16x1_SN_LDSB0_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DT
+       1         21.4us  Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT32x32x32_MI16x16x1_SN_LDSB0_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DT
+       1          3.2us  void at::native::vectorized_elementwise_kernel<16, at::native::FillFunctor<bool>, std::array<char*, 1ul> >(int, at::native::FillFunctor<bool>, std::ar
+       1         27.5us  void at::native::(anonymous namespace)::distribution_elementwise_grid_stride_kernel<float, 4, at::native::templates::cuda::normal_and_transform<c10::B
+       1          3.8us  void at::native::vectorized_elementwise_kernel<4, at::native::BUnaryFunctor<float, float, float, at::native::binary_internal::MulFunctor<float> >, std
+       1         13.3us  void at::native::elementwise_kernel_manual_unroll<128, 4, at::native::gpu_kernel_impl<at::native::(anonymous namespace)::pow_tensor_tensor_kernel(at::
+       1          5.4us  void at::native::vectorized_elementwise_kernel<4, at::native::reciprocal_kernel_cuda(at::TensorIteratorBase&)::{lambda()#1}::operator()() const::{lamb
+       1          3.4us  void at::native::vectorized_elementwise_kernel<4, at::native::AUnaryFunctor<float, float, float, at::native::binary_internal::MulFunctor<float> >, std
+       1          9.0us  void at::native::elementwise_kernel_manual_unroll<128, 4, at::native::gpu_kernel_impl_nocast<at::native::BinaryFunctor<float, float, float, at::native
+       1          7.4us  void at::native::vectorized_elementwise_kernel<4, at::native::cos_kernel_cuda(at::TensorIteratorBase&)::{lambda()#2}::operator()() const::{lambda()#2}
+       1          8.3us  void at::native::vectorized_elementwise_kernel<4, at::native::sin_kernel_cuda(at::TensorIteratorBase&)::{lambda()#2}::operator()() const::{lambda()#2}
+       1         10.1us  void at::native::(anonymous namespace)::CatArrayBatchedCopy_contig<at::native::(anonymous namespace)::OpaqueType<4u>, unsigned int, 2, 128, 1>(at::nat
+       1          5.0us  void at::native::vectorized_elementwise_kernel<4, at::native::bfloat16_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(float)#1}, std::array<char*,
+=== segment 2 load/capture dispatches=180563 span=149.65s
+   41922    7567246.0us  void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<int>, std::array<char*, 1ul> >(int, at::native::FillFunctor<int>, std::array
+   34595     143073.5us  __amd_rocclr_copyBuffer
+   18299     316771.7us  chunk_fwd_kernel_o
+   15424     138643.9us  chunk_scaled_dot_kkt_fwd_kernel
+    6335     173776.2us  merge_16x16_to_64x64_inverse_kernel
+    4733      96799.8us  recompute_w_u_fwd_kernel
+    4364     117622.7us  chunk_gated_delta_rule_fwd_kernel_h_blockdim64
+    2566      10101.2us  void at::native::vectorized_elementwise_kernel<4, at::native::bfloat16tofloat32_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(c10::BFloat16)#1}, 
+    2524       7827.8us  chunk_local_cumsum_scalar_kernel
+    2268       5752.1us  _hc_silu_kernel
+    2268      46045.4us  _hc_gate_mix_kernel
+    2212      71279.5us  _hc_combine_norm_kernel
+    2183       5888.9us  __amd_rocclr_fillBufferUnAligned
+    1841      11124.6us  void at::native::vectorized_elementwise_kernel<4, at::native::bfloat16_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(float)#1}, std::array<char*,
+    1564      37056.8us  Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT64x16x64_MI16x16x1_SN_LDSB0_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DT
+    1455      10087.0us  Cijk_SB_BiasS_HAS_ScaleAlphaVec_PostGSU8_VW4
+    1210      30217.0us  Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT32x32x64_MI16x16x1_SN_LDSB0_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DT
+    1178      29055.7us  Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT64x32x64_MI16x16x1_SN_LDSB0_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DT
+    1140      16348.2us  void at::native::elementwise_kernel_manual_unroll<128, 8, at::native::gpu_kernel_impl_nocast<at::native::BinaryFunctor<c10::BFloat16, c10::BFloat16, c
+    1120      12142.5us  triton_poi_fused_mul_silu_slice_0
+    1120       6630.7us  void at::native::vectorized_elementwise_kernel<8, at::native::sigmoid_kernel_cuda(at::TensorIteratorBase&)::{lambda()#2}::operator()() const::{lambda(
+    1120      22033.0us  void vllm::moe::topkGating<8, 256, 4, 16, 64, int, __hip_bfloat16, (vllm::moe::ScoringFunc)0, false, false>(__hip_bfloat16 const*, bool const*, float*
+    1120       3455.3us  moe_hist_kernel(int const*, int*, int)
+    1120      10588.0us  moe_schedule_kernel(int const*, int*, int*, int*, int*, int*, int*, int, int)
+    1120       3849.3us  moe_scatter_kernel(int const*, int*, int*, int*, int)
+    1120      27101.8us  moe_act_quant_kernel(float const*, signed char*, float*, int)
+     890       2369.3us  void at::native::vectorized_elementwise_kernel<8, at::native::FillFunctor<c10::BFloat16>, std::array<char*, 1ul> >(int, at::native::FillFunctor<c10::B
+     840       3894.5us  triton_per_fused__to_copy_mean_pow_0
+     840       7636.5us  triton_poi_fused__to_copy_add_mean_mul_pow_rocm_unquantized_gemm_rsqrt_sigmoid_view_1
+     840       5535.2us  triton_poi_fused_add_all_reduce_2
+     721       4910.5us  void at::native::elementwise_kernel_manual_unroll<128, 4, at::native::gpu_kernel_impl_nocast<at::native::BinaryFunctor<float, float, float, at::native
+     720       7564.4us  void at::native::reduce_kernel<512, 1, at::native::ReduceOp<float, at::native::func_wrapper_t<float, at::native::sum_functor<float, float, float>::ope
+     690       2120.0us  _causal_conv1d_update_kernel
+     690      11566.7us  fused_recurrent_gated_delta_rule_packed_decode_kernel
+     640      10538.2us  void moe_gemm_w4a8_kernel<16, 2, 4, 64, 0, 1, 128, 0>(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*,
+     573       4046.9us  void wvSplitK_hf_sml_<__hip_bfloat16, 64, 1, 16, 8, 4, 2>(int, int, int, int, int, int, __hip_bfloat16 const*, __hip_bfloat16 const*, __hip_bfloat16 c
+     563      40789.4us  Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT128x64x64_MI32x32x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_D
+     504       5074.0us  void wvSplitK_hf_sml_<__hip_bfloat16, 64, 2, 16, 8, 2, 1>(int, int, int, int, int, int, __hip_bfloat16 const*, __hip_bfloat16 const*, __hip_bfloat16 c
+     491     831758.1us  void vllm::cross_device_reduce_1stage<__hip_bfloat16, 2>(vllm::RankData*, vllm::RankSignals, vllm::Signal*, __hip_bfloat16*, int, int, vllm::Gate0Cfg)
+     482      16337.9us  Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT96x32x64_MI16x16x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DT
+=== segment 3 warmup dispatches=27489 span=1.985s
+    3780      36227.9us  void wvSplitK_hf_sml_<__hip_bfloat16, 64, 2, 16, 8, 2, 1>(int, int, int, int, int, int, __hip_bfloat16 const*, __hip_bfloat16 const*, __hip_bfloat16 c
+    2865      16093.4us  void wvSplitK_hf_sml_<__hip_bfloat16, 64, 1, 16, 8, 4, 1>(int, int, int, int, int, int, __hip_bfloat16 const*, __hip_bfloat16 const*, __hip_bfloat16 c
+    1312     785966.1us  void vllm::cross_device_reduce_1stage<__hip_bfloat16, 2>(vllm::RankData*, vllm::RankSignals, vllm::Signal*, __hip_bfloat16*, int, int, vllm::Gate0Cfg)
+    1296       5412.0us  _hc_silu_kernel
+    1296       7129.7us  _hc_gate_mix_kernel
+    1264       8131.6us  _hc_combine_norm_kernel
+    1240       5229.6us  __amd_rocclr_fillBufferUnAligned
+    1021       4089.7us  __amd_rocclr_copyBuffer
+     656       2903.8us  void at::native::vectorized_elementwise_kernel<4, at::native::bfloat16tofloat32_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(c10::BFloat16)#1}, 
+     640       2935.8us  triton_poi_fused_mul_silu_slice_0
+     640       3394.1us  void at::native::vectorized_elementwise_kernel<8, at::native::sigmoid_kernel_cuda(at::TensorIteratorBase&)::{lambda()#2}::operator()() const::{lambda(
+     640       6198.2us  void at::native::elementwise_kernel_manual_unroll<128, 8, at::native::gpu_kernel_impl_nocast<at::native::BinaryFunctor<c10::BFloat16, c10::BFloat16, c
+     640      11075.8us  void vllm::moe::topkGating<8, 256, 4, 16, 64, int, __hip_bfloat16, (vllm::moe::ScoringFunc)0, false, false>(__hip_bfloat16 const*, bool const*, float*
+     640       2684.3us  moe_hist_kernel(int const*, int*, int)
+     640       6550.5us  moe_schedule_kernel(int const*, int*, int*, int*, int*, int*, int*, int, int)
+     640       2708.6us  moe_scatter_kernel(int const*, int*, int*, int*, int)
+     640      11960.1us  moe_act_quant_kernel(float const*, signed char*, float*, int)
+     640       2817.7us  void at::native::vectorized_elementwise_kernel<4, at::native::bfloat16_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(float)#1}, std::array<char*,
+     600       9322.4us  void moe_gemv_up_kernel<8>(signed char const*, float const*, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int con
+     600      14065.9us  moe_gemv_down_kernel(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int cons
+     480       2213.0us  triton_per_fused__to_copy_mean_pow_0
+     480       2178.1us  triton_poi_fused__to_copy_add_mean_mul_pow_rocm_unquantized_gemm_rsqrt_sigmoid_view_1
+     480       1072.5us  triton_poi_fused_add_all_reduce_2
+     450       2069.1us  _causal_conv1d_update_kernel
+     450       5303.0us  fused_recurrent_gated_delta_rule_packed_decode_kernel
+     190        873.4us  void at::native::vectorized_elementwise_kernel<8, at::native::FillFunctor<c10::BFloat16>, std::array<char*, 1ul> >(int, at::native::FillFunctor<c10::B
+     160       1787.0us  _qsa_prepare_kernel
+     160       3074.7us  _qsa_mqa_paged_kernel
+     160        785.4us  _expand_qsa_indices_kernel
+     160      18606.5us  _qsa_sparse_paged_gqa_splitk_kernel
+     160        715.7us  triton_poi_fused_mul_rocm_unquantized_gemm_sigmoid_view_0
+     160        355.0us  triton_poi_fused_add_all_reduce_1
+     150        644.2us  void vllm::topKPerRowDecode<512, true, true, false>(float const*, int const*, int*, int, int, int, int, int, float*, int, int const*, int*)
+     150        690.7us  void vllm::topKPerRowDecode<1024, true, false, true>(float const*, int const*, int*, int, int, int, int, int, float*, int, int const*, int*)
+     150       1641.1us  _qsa_merge_splitk_kernel
+      81        803.7us  Cijk_SB_BiasS_HAS_ScaleAlphaVec_PostGSU8_VW4
+      81       7553.3us  Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT256x128x32_MI32x32x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_
+      80       4614.9us  Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT96x128x64_MI32x32x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_D
+      80      25335.3us  void moe_gemm_w4a8_kernel<32, 0, 8, 64, 1, 1, 64, 0>(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*, 
+      68        295.2us  void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<int>, std::array<char*, 1ul> >(int, at::native::FillFunctor<int>, std::array
+=== segment 4 A_c1 dispatches=649299 span=7.441s
+   96012     919665.1us  void wvSplitK_hf_sml_<__hip_bfloat16, 64, 2, 16, 8, 2, 1>(int, int, int, int, int, int, __hip_bfloat16 const*, __hip_bfloat16 const*, __hip_bfloat16 c
+   72771     410260.0us  void wvSplitK_hf_sml_<__hip_bfloat16, 64, 1, 16, 8, 4, 1>(int, int, int, int, int, int, __hip_bfloat16 const*, __hip_bfloat16 const*, __hip_bfloat16 c
+   31488    1551125.2us  void vllm::cross_device_reduce_1stage<__hip_bfloat16, 2>(vllm::RankData*, vllm::RankSignals, vllm::Signal*, __hip_bfloat16*, int, int, vllm::Gate0Cfg)
+   31104     129923.3us  _hc_silu_kernel
+   31104     124382.2us  _hc_gate_mix_kernel
+   30600     129901.2us  __amd_rocclr_fillBufferUnAligned
+   30336     136029.7us  _hc_combine_norm_kernel
+   22215      80757.9us  __amd_rocclr_copyBuffer
+   15744      67585.1us  void at::native::vectorized_elementwise_kernel<4, at::native::bfloat16tofloat32_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(c10::BFloat16)#1}, 
+   15360      68170.9us  triton_poi_fused_mul_silu_slice_0
+   15360      79946.7us  void at::native::vectorized_elementwise_kernel<8, at::native::sigmoid_kernel_cuda(at::TensorIteratorBase&)::{lambda()#2}::operator()() const::{lambda(
+   15360     143272.7us  void at::native::elementwise_kernel_manual_unroll<128, 8, at::native::gpu_kernel_impl_nocast<at::native::BinaryFunctor<c10::BFloat16, c10::BFloat16, c
+   15360     264315.7us  void vllm::moe::topkGating<8, 256, 4, 16, 64, int, __hip_bfloat16, (vllm::moe::ScoringFunc)0, false, false>(__hip_bfloat16 const*, bool const*, float*
+   15360      64800.1us  moe_hist_kernel(int const*, int*, int)
+   15360     157742.7us  moe_schedule_kernel(int const*, int*, int*, int*, int*, int*, int*, int, int)
+   15360      65611.3us  moe_scatter_kernel(int const*, int*, int*, int*, int)
+   15360     287685.0us  moe_act_quant_kernel(float const*, signed char*, float*, int)
+   15360      65696.0us  void at::native::vectorized_elementwise_kernel<4, at::native::bfloat16_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(float)#1}, std::array<char*,
+   15240     236710.0us  void moe_gemv_up_kernel<8>(signed char const*, float const*, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int con
+   15240     357745.3us  moe_gemv_down_kernel(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int cons
+   11520      53551.5us  triton_per_fused__to_copy_mean_pow_0
+   11520      49140.8us  triton_poi_fused__to_copy_add_mean_mul_pow_rocm_unquantized_gemm_rsqrt_sigmoid_view_1
+   11520      22393.4us  triton_poi_fused_add_all_reduce_2
+   11430      52872.4us  _causal_conv1d_update_kernel
+   11430     137360.2us  fused_recurrent_gated_delta_rule_packed_decode_kernel
+    3930      18026.0us  void at::native::vectorized_elementwise_kernel<8, at::native::FillFunctor<c10::BFloat16>, std::array<char*, 1ul> >(int, at::native::FillFunctor<c10::B
+    3840      40836.8us  _qsa_prepare_kernel
+    3840      70603.9us  _qsa_mqa_paged_kernel
+    3840      17083.0us  _expand_qsa_indices_kernel
+    3840     207444.0us  _qsa_sparse_paged_gqa_splitk_kernel
+    3840      15989.9us  triton_poi_fused_mul_rocm_unquantized_gemm_sigmoid_view_0
+    3840       7470.2us  triton_poi_fused_add_all_reduce_1
+    3810      16373.5us  void vllm::topKPerRowDecode<512, true, true, false>(float const*, int const*, int*, int, int, int, int, int, float*, int, int const*, int*)
+    3810      17617.4us  void vllm::topKPerRowDecode<1024, true, false, true>(float const*, int const*, int*, int, int, int, int, int, float*, int, int const*, int*)
+    3810      41988.3us  _qsa_merge_splitk_kernel
+    1548       5402.9us  void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<int>, std::array<char*, 1ul> >(int, at::native::FillFunctor<int>, std::array
+    1152       5292.8us  void at::native::index_elementwise_kernel<128, 4, at::native::gpu_index_kernel<at::native::index_kernel_impl<at::native::OpaqueType<4> >(at::TensorIte
+     768       4030.4us  _build_qsa_metadata_kernel
+     768       3349.1us  _grouped_gemma_rmsnorm_kernel
+     387       1299.2us  void at::native::unrolled_elementwise_kernel<at::native::CUDAFunctor_add<int>, std::array<char*, 3ul>, 4, TrivialOffsetCalculator<2, unsigned int>, Tr
+=== segment 5 A2_c1heavy dispatches=864998 span=11.868s
+  128520    1234226.4us  void wvSplitK_hf_sml_<__hip_bfloat16, 64, 2, 16, 8, 2, 1>(int, int, int, int, int, int, __hip_bfloat16 const*, __hip_bfloat16 const*, __hip_bfloat16 c
+   97410     545872.6us  void wvSplitK_hf_sml_<__hip_bfloat16, 64, 1, 16, 8, 4, 1>(int, int, int, int, int, int, __hip_bfloat16 const*, __hip_bfloat16 const*, __hip_bfloat16 c
+   41984    1521597.6us  void vllm::cross_device_reduce_1stage<__hip_bfloat16, 2>(vllm::RankData*, vllm::RankSignals, vllm::Signal*, __hip_bfloat16*, int, int, vllm::Gate0Cfg)
+   41472     173346.2us  _hc_silu_kernel
+   41472     154592.1us  _hc_gate_mix_kernel
+   40960     175610.0us  __amd_rocclr_fillBufferUnAligned
+   40448     170209.5us  _hc_combine_norm_kernel
+   29402     102658.1us  __amd_rocclr_copyBuffer
+   21152      90461.9us  void at::native::vectorized_elementwise_kernel<4, at::native::bfloat16tofloat32_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(c10::BFloat16)#1}, 
+   20560      88393.7us  void at::native::vectorized_elementwise_kernel<4, at::native::bfloat16_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(float)#1}, std::array<char*,
+   20480      91179.8us  triton_poi_fused_mul_silu_slice_0
+   20480     351699.7us  void vllm::moe::topkGating<8, 256, 4, 16, 64, int, __hip_bfloat16, (vllm::moe::ScoringFunc)0, false, false>(__hip_bfloat16 const*, bool const*, float*
+   20480     106103.7us  void at::native::vectorized_elementwise_kernel<8, at::native::sigmoid_kernel_cuda(at::TensorIteratorBase&)::{lambda()#2}::operator()() const::{lambda(
+   20480     189493.7us  void at::native::elementwise_kernel_manual_unroll<128, 8, at::native::gpu_kernel_impl_nocast<at::native::BinaryFunctor<c10::BFloat16, c10::BFloat16, c
+   20480      87415.0us  moe_hist_kernel(int const*, int*, int)
+   20480     210063.5us  moe_schedule_kernel(int const*, int*, int*, int*, int*, int*, int*, int, int)
+   20480      85772.6us  moe_scatter_kernel(int const*, int*, int*, int*, int)
+   20480     379234.5us  moe_act_quant_kernel(float const*, signed char*, float*, int)
+   20400     317016.3us  void moe_gemv_up_kernel<8>(signed char const*, float const*, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int con
+   20400     478570.9us  moe_gemv_down_kernel(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*, int const*, int const*, int cons
+   15360      71329.3us  triton_per_fused__to_copy_mean_pow_0
+   15360      65259.2us  triton_poi_fused__to_copy_add_mean_mul_pow_rocm_unquantized_gemm_rsqrt_sigmoid_view_1
+   15360      28869.2us  triton_poi_fused_add_all_reduce_2
+   15300      71029.9us  _causal_conv1d_update_kernel
+   15300     181965.2us  fused_recurrent_gated_delta_rule_packed_decode_kernel
+    5180      23909.3us  void at::native::vectorized_elementwise_kernel<8, at::native::FillFunctor<c10::BFloat16>, std::array<char*, 1ul> >(int, at::native::FillFunctor<c10::B
+    5120      52123.5us  _qsa_prepare_kernel
+    5120      97461.9us  _qsa_mqa_paged_kernel
+    5120      22236.4us  _expand_qsa_indices_kernel
+    5120     232420.2us  _qsa_sparse_paged_gqa_splitk_kernel
+    5120      56269.2us  _qsa_merge_splitk_kernel
+    5120      21819.6us  triton_poi_fused_mul_rocm_unquantized_gemm_sigmoid_view_0
+    5120       9804.6us  triton_poi_fused_add_all_reduce_1
+    5100      22351.8us  void vllm::topKPerRowDecode<512, true, true, false>(float const*, int const*, int*, int, int, int, int, int, float*, int, int const*, int*)
+    5100      23799.3us  void vllm::topKPerRowDecode<1024, true, false, true>(float const*, int const*, int*, int, int, int, int, int, float*, int, int const*, int*)
+    2056       5432.9us  void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<int>, std::array<char*, 1ul> >(int, at::native::FillFunctor<int>, std::array
+    1536       6987.2us  void at::native::index_elementwise_kernel<128, 4, at::native::gpu_index_kernel<at::native::index_kernel_impl<at::native::OpaqueType<4> >(at::TensorIte
+    1024       5163.3us  _build_qsa_metadata_kernel
+    1024       4540.8us  _grouped_gemma_rmsnorm_kernel
+     514       1433.8us  void at::native::unrolled_elementwise_kernel<at::native::CUDAFunctor_add<int>, std::array<char*, 3ul>, 4, TrivialOffsetCalculator<2, unsigned int>, Tr
+=== segment 6 B_c8 dispatches=170524 span=7.365s
+   14100     136707.5us  void dense_gemm_n_kernel<1, 1, 2>(unsigned short const*, unsigned short const*, unsigned short*, float*, unsigned int*, int, int, int, int)
+    8085    4833134.6us  void vllm::cross_device_reduce_1stage<__hip_bfloat16, 2>(vllm::RankData*, vllm::RankSignals, vllm::Signal*, __hip_bfloat16*, int, int, vllm::Gate0Cfg)
+    8068      35174.9us  _hc_silu_kernel
+    8068      51314.2us  _hc_gate_mix_kernel
+    7870      59845.8us  _hc_combine_norm_kernel
+    7809      34367.7us  __amd_rocclr_fillBufferUnAligned
+    7614      78869.6us  void dense_gemm_n_kernel<2, 1, 2>(unsigned short const*, unsigned short const*, unsigned short*, float*, unsigned int*, int, int, int, int)
+    7520     119178.7us  void dense_gemm_n_kernel<2, 1, 4>(unsigned short const*, unsigned short const*, unsigned short*, float*, unsigned int*, int, int, int, int)
+    7520      58206.3us  void dense_gemm_n_kernel<1, 1, 4>(unsigned short const*, unsigned short const*, unsigned short*, float*, unsigned int*, int, int, int, int)
+    6026      24110.5us  __amd_rocclr_copyBuffer
+    4084      19961.0us  void at::native::vectorized_elementwise_kernel<4, at::native::bfloat16tofloat32_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(c10::BFloat16)#1}, 
+    3985      81031.7us  moe_act_quant_kernel(float const*, signed char*, float*, int)
+    3985      19400.4us  void at::native::vectorized_elementwise_kernel<4, at::native::bfloat16_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(float)#1}, std::array<char*,
+    3984      35270.4us  triton_poi_fused_mul_silu_slice_0
+    3984      21313.4us  void at::native::vectorized_elementwise_kernel<8, at::native::sigmoid_kernel_cuda(at::TensorIteratorBase&)::{lambda()#2}::operator()() const::{lambda(
+    3984      44035.8us  void at::native::elementwise_kernel_manual_unroll<128, 8, at::native::gpu_kernel_impl_nocast<at::native::BinaryFunctor<c10::BFloat16, c10::BFloat16, c
+    3984      70655.1us  void vllm::moe::topkGating<8, 256, 4, 16, 64, int, __hip_bfloat16, (vllm::moe::ScoringFunc)0, false, false>(__hip_bfloat16 const*, bool const*, float*
+    3984      16971.9us  moe_hist_kernel(int const*, int*, int)
+    3984      41715.0us  moe_schedule_kernel(int const*, int*, int*, int*, int*, int*, int*, int, int)
+    3984      17255.4us  moe_scatter_kernel(int const*, int*, int*, int*, int)
+    3760     119819.7us  void dense_gemm_n_kernel<2, 1, 8>(unsigned short const*, unsigned short const*, unsigned short*, float*, unsigned int*, int, int, int, int)
+    3760     252950.1us  void moe_gemm_w4a8_kernel<16, 1, 4, 64, 0, 1, 64, 0>(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*, 
+    3760     124875.8us  void moe_gemm_w4a8_kernel<16, 2, 4, 64, 0, 1, 64, 0>(signed char const*, float const*, int, unsigned char const*, float const*, int, int, int const*, 
+    2988      14325.5us  triton_per_fused__to_copy_mean_pow_0
+    2988      14612.9us  triton_poi_fused__to_copy_add_mean_mul_pow_rocm_unquantized_gemm_rsqrt_sigmoid_view_1
+    2988       7748.3us  triton_poi_fused_add_all_reduce_2
+    2868      13414.5us  _causal_conv1d_update_kernel
+    2868      59604.3us  fused_recurrent_gated_delta_rule_packed_decode_kernel
+    1116       5352.0us  void at::native::vectorized_elementwise_kernel<8, at::native::FillFunctor<c10::BFloat16>, std::array<char*, 1ul> >(int, at::native::FillFunctor<c10::B
+     997       2518.1us  triton_poi_fused_add_all_reduce_1
+     996      15320.4us  _qsa_prepare_kernel
+     996      44972.0us  _qsa_mqa_paged_kernel
+     996       5148.5us  _expand_qsa_indices_kernel
+     996     254671.8us  _qsa_sparse_paged_gqa_splitk_kernel
+     996       4763.7us  triton_poi_fused_mul_rocm_unquantized_gemm_sigmoid_view_0
+     956       4089.3us  void vllm::topKPerRowDecode<512, true, true, false>(float const*, int const*, int*, int, int, int, int, int, float*, int, int const*, int*)
+     956       4404.3us  void vllm::topKPerRowDecode<1024, true, false, true>(float const*, int const*, int*, int, int, int, int, int, float*, int, int const*, int*)
+     956      11383.3us  _qsa_merge_splitk_kernel
+     940       8381.1us  void dense_gemm_n_kernel<1, 1, 8>(unsigned short const*, unsigned short const*, unsigned short*, float*, unsigned int*, int, int, int, int)
+     412       1685.9us  void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<int>, std::array<char*, 1ul> >(int, at::native::FillFunctor<int>, std::array
