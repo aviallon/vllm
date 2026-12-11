@@ -3440,7 +3440,11 @@ __global__ void __launch_bounds__(512, 1)
   __syncthreads();
   if (!s_last)
     return;
-  const int n4 = (M * K) >> 2;
+  // The tile is [M, N]: N is the OUTPUT width here, K is the contraction (I),
+  // so `M * K` converts only the first row of the output — 256 of 2048 values
+  // at the serving shape, which is what session fuse-chain-kernel-9 measured as
+  // 1792/2048 wrong with the other seven eighths left at their memset.
+  const int n4 = (M * N) >> 2;
   for (int i = tid; i < n4; i += 512) {
     const float4 v = reinterpret_cast<const float4*>(acc)[i];
     __hip_bfloat162 lo;
