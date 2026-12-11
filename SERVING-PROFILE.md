@@ -264,6 +264,10 @@ refuses) one.
    weight-bandwidth-bound at 1 byte/weight; fewer in practice, because part of
    each 9 µs call is launch and tail. It is also the only way the 0.81× ever
    becomes ≥ 1.0×, since BF16 keeps the same weights in bf16.*
+   **Followed up in `DENSE-LINEAR-PROPOSAL.md`**: the bucket is 444 dispatches
+   (one of them `lm_head`, 494 µs), it is vLLM's own `wvSplitK` rather than
+   hipBLASLt at c=1, 45 % of it is a per-dispatch floor, and the cheapest first
+   lever is a dense bf16 kernel for n ≥ 6 rather than the int4 treatment.
 2. **The W4A8 op's per-call wrapper, 1.87 ms/step at c=1 (16 % of the step).**
    Four helper kernels (hist/schedule/scatter/act_quant) plus two dtype casts
    plus two memsets per call, every call, whatever `M`. `moe_act_quant_kernel`
