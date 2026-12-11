@@ -67,6 +67,8 @@ include = ["vllm*"]
 # are the shell/Python it embeds verbatim, not code ruff can measure.
 "tools/w4a8-wave12/make_e2e_session.py" = ["E501"]
 "tools/w4a8-bm1/make_sessions.py" = ["E501"]
+"tools/w4a8-fuse-chain/gpu-test/make_sessions_w3.py" = ["E501"]
+"tools/w4a8-fuse-chain/gpu-test/make_sessions_repair.py" = ["E501"]
 # Platform implementations and CUDA-specific weight transfer use torch.cuda directly.
 "vllm/platforms/**" = ["TID251"]
 "vllm/device_allocator/**" = ["TID251"]
