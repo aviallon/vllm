@@ -146,7 +146,7 @@ AB_WHY = """# The same A/B as w3-probe-1, now across two ALGORITHMS instead of t
 # taken over the same load and the same flags."""
 
 SESSION = {
-    "probe": dict(name="w3-probe-1", payloads=("topk_bench.py",)),
+    "probe": dict(name="w3-probe-2", payloads=("topk_bench.py",)),
     "ab": dict(
         name="w3-ab-1",
         payloads=("topk_bench.py", "probe.py", "client.py", "census.py", "extract.py"),

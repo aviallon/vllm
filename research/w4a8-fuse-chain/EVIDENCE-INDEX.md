@@ -62,3 +62,29 @@ specs), and the all-cards co-tenant sampler.
 
 `tools/w4a8-fuse-chain/evidence-*/build-*.log` (1.9 MB each) stay untracked:
 they are build transcripts, and the digests they produced are in the index.
+
+## W3 session (2026-12-12, the router)
+
+Image `v0.31.1rc0-b8d9baa54d-justai120`
+(`sha256:6296e1da25ad1d2ccc077e46b97b8e51b4889c343ada606cdd3d58fa49b7e75c`,
+the row-select top-k) against `justai130`'s own session numbers.
+
+| what | where |
+|---|---|
+| build (gates, wheel, push, digest) | `tools/w4a8-fuse-chain/evidence-b8d9baa54d/` |
+| session spec renderer (probe + A/B) | `tools/w4a8-fuse-chain/gpu-test/make_sessions_w3.py` |
+| the router A/B (numerics + timing) | `tools/w4a8-fuse-chain/gpu-test/payload/topk_bench.py` |
+| top-k buckets of a kernel trace | `tools/w4a8-fuse-chain/topk_census.py` |
+| session numbers out of the exports | `tools/w4a8-fuse-chain/w3_summary.py` |
+| GPU-less compile + ISA of the TU | `tools/w4a8-fuse-chain/gpu-test/scripts/local-hipify-compile.sh` |
+| report | `research/w4a8-fuse-chain/REPORT-W3-ROUTER.md` |
+
+Node-side `/srv/gpu-test-sessions/gpu-test-w3-ab-1/`; locally
+`~/.local/share/w4a8-fuse-chain-evidence/w3-ab-1/`: the fetched results, the
+aiperf exports, the probes, `topk-bench.json` and `topk-pcdef.json` (the router's
+per-grid buckets), and the 352 MB rocprofv3 trace
+`prof-pcdef/serve-pcdef_kernel_trace.csv` (regenerable from the spec).
+
+The ISA evidence behind §2's table is **not** in git: it is regenerable in one
+command from any checkout (`local-hipify-compile.sh` writes `topk.s` and
+`cc.log`), and it is 400 k lines of disassembly.

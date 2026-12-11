@@ -91,17 +91,21 @@ def run_topk(
     return s
 
 
-def bench(fn, iters: int = 200, warmup: int = 20) -> float:
+def bench(fn, iters: int = 200, warmup: int = 20, repeats: int = 5) -> float:
+    """Best of `repeats` runs: the launch path's own jitter only ever adds."""
     for _ in range(warmup):
         fn()
     torch.accelerator.synchronize()
-    start, end = torch.cuda.Event(True), torch.cuda.Event(True)
-    start.record()
-    for _ in range(iters):
-        fn()
-    end.record()
-    torch.accelerator.synchronize()
-    return start.elapsed_time(end) * 1000.0 / iters  # us per launch
+    best = float("inf")
+    for _ in range(repeats):
+        start, end = torch.cuda.Event(True), torch.cuda.Event(True)
+        start.record()
+        for _ in range(iters):
+            fn()
+        end.record()
+        torch.accelerator.synchronize()
+        best = min(best, start.elapsed_time(end) * 1000.0 / iters)
+    return best
 
 
 def main() -> int:
@@ -138,6 +142,11 @@ def main() -> int:
             )
         )
         w_ref, i_ref = ref_topk(logits, k, renormalize, sigmoid)
+        # A padded row keeps its scores but is handed index -1 by both
+        # selections; the reference does not model the mask, so those slots are
+        # compared against -1 instead of the expert it would have picked.
+        if padding is not None:
+            i_ref[padding] = -1
         ref_idx = int((new["ids"] != i_ref).sum())
         ref_w = float((new["weights"] - w_ref).abs().max())
         cases.append(
@@ -198,7 +207,7 @@ def main() -> int:
         print("  REF", c)
 
     # ---- 2. timing decomposition ------------------------------------------
-    print("\n=== timing (us per launch, 200 launches + 20 warmup) ===")
+    print("\n=== timing (us per launch, best of 5 x 200 launches) ===")
     timing = {}
     tiny_a = torch.empty(1, device=DEV)
     tiny_b = torch.empty(1, device=DEV)
