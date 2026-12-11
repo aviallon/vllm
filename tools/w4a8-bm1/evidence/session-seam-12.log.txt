@@ -1,0 +1,84 @@
+=== gpu-test-session/gpu-test-w4a8-bm1-seam-12 start 2026-12-11T06:40:23Z ===
+session=gpu-test-w4a8-bm1-seam-12 gpus=1 host=gpu-test-w4a8-bm1-seam-12-j5scq
+granted BDFs (DRA claim, exclusive to this pod):
+  0000:63:00.0
+=== identity ===
+IMAGE=y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-a95c896262-justai125@sha256:7a8f31d6b30c2da30873d1057a6793e74d538d9700b3fdec5a7b98096cd214e8
+vllm 0.31.1rc0+a95c896262
+dev 0 AMD Instinct MI210 gfx90a:sramecc+:xnack-
+rocprofv3: /usr/local/lib/python3.12/dist-packages/_rocm_sdk_devel/bin/rocprofv3
+=== payload ===
+__init__.py
+test_moe_w4a8_gfx90a_integration.py
+=== A. the seam's GPU integration suite: default layout (v5), then v1 ===
+PYTEST_V5_RC=1
+E         
+E         + torch.Size([16, 4, 8704])
+E         -     16,...
+E         - (
+E         ...Full output truncated (3 lines hidden), use '-vv' to show
+E         At index 1 diff: 4 != 256
+E         Full diff:
+E       AssertionError: assert torch.Size([16, 4, 8704]) == (16, 256, 128)
+FAILED tests/kernels/moe/test_moe_w4a8_gfx90a_integration.py::test_op_matches_reference[1]
+FAILED tests/kernels/moe/test_moe_w4a8_gfx90a_integration.py::test_op_matches_reference[4]
+FAILED tests/kernels/moe/test_moe_w4a8_gfx90a_integration.py::test_op_matches_reference[8]
+FAILED tests/kernels/moe/test_moe_w4a8_gfx90a_integration.py::test_mutation_flipped_nibble_changes_output
+FAILED tests/kernels/moe/test_moe_w4a8_gfx90a_integration.py::test_mutation_corrupted_scale_changes_output
+FAILED tests/kernels/moe/test_moe_w4a8_gfx90a_integration.py::test_method_stack_all_M_through_kernel
+PYTEST_V1_RC=0
+sed: can't read /work/pytest.log: No such file or directory
+grep: /work/pytest.log: No such file or directory
+tail: cannot open '/work/pytest.log' for reading: No such file or directory
+=== B. op vs reference AT THE SERVING SHAPE: M=1 GEMV band, M=8 control ===
+Optional module torchcodec.decoders is installed but failed to import: No module named 'torchcodec'
+SEAM layout for the reference arms: ('v1', 0, 0)
+Optional module torchcodec.decoders is installed but failed to import: No module named 'torchcodec'
+W1211 06:41:41.880518     438 queue_controller.cpp:170] [queue-intercept] device-memory ring-buffer requested but profiling requires system-memory InterceptQueue; falling back to system-memory ring for agent 436273264 (priority and CU-mask from the descriptor are not preserved)
+SERVE_SHAPE M=1 path_expected=GEMV band (M==1 && total<=8) rel_dev=3.888e-07 gate=0.001
+SERVE_SHAPE M=8 path_expected=GEMM (M>1) rel_dev=4.142e-07 gate=0.001
+SERVE_SHAPE_VERDICT PASS
+SERVE_SHAPE_RC=0
+=== C. which kernel ran: rocprofv3 kernel trace, both arms ===
+---- trace tail M=1 ----
+E1211 06:41:57.172019     595 output_stream.cpp:110] Opened result file: /tmp/kt1/kt_agent_info.csv
+W1211 06:41:57.172284     595 simple_timer.cpp:55] [rocprofv3] output generation ::     0.011582 sec
+W1211 06:41:57.174296     595 simple_timer.cpp:55] [rocprofv3] tool finalization ::     0.013615 sec
+---- trace tail M=8 ----
+E1211 06:42:12.215708     766 output_stream.cpp:110] Opened result file: /tmp/kt8/kt_agent_info.csv
+W1211 06:42:12.215983     766 simple_timer.cpp:55] [rocprofv3] output generation ::     0.011600 sec
+W1211 06:42:12.217984     766 simple_timer.cpp:55] [rocprofv3] tool finalization ::     0.013622 sec
+KT M=1 total_dispatches=231
+  KT M=1 __amd_rocclr_fillBufferUnAligned                                       n=46
+  KT M=1 __amd_rocclr_copyBuffer                                                n=26
+  KT M=1 moe_hist_kernel(int const*, int*, int)                                 n=23
+  KT M=1 moe_schedule_kernel(int const*, int*, int*, int*, int*, int*, int*, in n=23
+  KT M=1 moe_act_quant_kernel(float const*, signed char*, float*, int)          n=23
+  KT M=1 moe_scatter_kernel(int const*, int*, int*, int*, int)                  n=23
+  KT M=1 void moe_gemv_up_kernel<8>(signed char const*, float const*, unsigned  n=23
+  KT M=1 moe_gemv_down_kernel(signed char const*, float const*, int, unsigned c n=23
+  KT M=1 void at::native::elementwise_kernel_manual_unroll<128, 4, at::native:: n=2
+  KT M=1 void at::native::vectorized_elementwise_kernel<4, at::native::compare_ n=2
+  KT M=1 void at::native::vectorized_elementwise_kernel<4, at::native::CUDAFunc n=2
+  KT M=1 void at::native::vectorized_elementwise_kernel<4, at::native::(anonymo n=2
+  KT M=1 void at::native::elementwise_kernel_manual_unroll<128, 4, at::native:: n=2
+  KT M=1 void at::native::elementwise_kernel_manual_unroll<128, 4, at::native:: n=2
+KT M=1 gemv_dispatches=46 gemm_dispatches=0
+KT M=8 total_dispatches=230
+  KT M=8 __amd_rocclr_fillBufferUnAligned                                       n=46
+  KT M=8 __amd_rocclr_copyBuffer                                                n=25
+  KT M=8 moe_hist_kernel(int const*, int*, int)                                 n=23
+  KT M=8 moe_schedule_kernel(int const*, int*, int*, int*, int*, int*, int*, in n=23
+  KT M=8 moe_scatter_kernel(int const*, int*, int*, int*, int)                  n=23
+  KT M=8 moe_act_quant_kernel(float const*, signed char*, float*, int)          n=23
+  KT M=8 void moe_gemm_w4a8_kernel<16, 2, 4, 64, 0, 2, 64, 0>(signed char const n=23
+  KT M=8 void moe_gemm_w4a8_kernel<16, 1, 4, 64, 0, 2, 64, 0>(signed char const n=23
+  KT M=8 void at::native::elementwise_kernel_manual_unroll<128, 4, at::native:: n=2
+  KT M=8 void at::native::vectorized_elementwise_kernel<4, at::native::compare_ n=2
+  KT M=8 void at::native::vectorized_elementwise_kernel<4, at::native::CUDAFunc n=2
+  KT M=8 void at::native::vectorized_elementwise_kernel<4, at::native::(anonymo n=2
+  KT M=8 void at::native::elementwise_kernel_manual_unroll<128, 4, at::native:: n=2
+  KT M=8 void at::native::elementwise_kernel_manual_unroll<128, 4, at::native:: n=2
+KT M=8 gemv_dispatches=0 gemm_dispatches=46
+=== SEAM SESSION END ===
+=== gpu-test-session/gpu-test-w4a8-bm1-seam-12 end 2026-12-11T06:42:15Z rc=0 ===

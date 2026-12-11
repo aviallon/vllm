@@ -1,0 +1,45 @@
+=== gpu-test-session/gpu-test-w4a8-bm1-serve-4 start 2026-12-11T06:17:45Z ===
+session=gpu-test-w4a8-bm1-serve-4 gpus=2 host=gpu-test-w4a8-bm1-serve-4-pppcl
+granted BDFs (DRA claim, exclusive to this pod):
+  0000:43:00.0
+  0000:63:00.0
+IMAGE=y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-a95c896262-justai125@sha256:7a8f31d6b30c2da30873d1057a6793e74d538d9700b3fdec5a7b98096cd214e8
+=== identity ===
+vllm 0.31.1rc0+a95c896262
+dev 0 AMD Instinct MI210 gfx90a:sramecc+:xnack- 64.0 GiB
+dev 1 AMD Instinct MI210 gfx90a:sramecc+:xnack- 64.0 GiB
+Optional module torchcodec.decoders is installed but failed to import: No module named 'torchcodec'
+SEAM_OP_SCHEMA: {'': _rocm_C::moe_w4a8_moe_gfx90a(Tensor($0! -> ) out, Tensor x, Tensor topk_ids, Tensor topk_weights, Tensor w13, Tensor w13_scale, Tensor w2, Tensor w2_scale, int topk, int weight_layout, int wpad) -> ()}
+W4A8_LAYOUT: ('v5', 4, 512)
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 47.0
+GPU[0]		: Temperature (Sensor junction) (C): 50.0
+GPU[0]		: Temperature (Sensor memory) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 57.0
+=== vllm serve (TP=2, the wave-12 campaign's serving flags) ===
+SERVE_ARGS --tensor-parallel-size 2 --trust-remote-code --served-model-name qwen4-speed --port 8123 --max-num-seqs 128 --async-scheduling --enable-prefix-caching --seed 42 --generation-config=auto --gpu-memory-utilization 0.95 --max-num-batched-tokens 4096 --optimization-level 3 -cc.cudagraph_mode=FULL_DECODE_ONLY --max-cudagraph-capture-size 256 -cc.pass_config.fuse_norm_quant=True --performance-mode interactivity
+SERVE_HEALTH_OK=1
+102:(Worker_TP0 pid=552) INFO 12-11 06:19:47 [utils.py:411]   moe       |    40 | Gfx90aW4A8Int8Experts [w=int4, a=none] | language_model.model.layers.[0-39].mlp.experts.routed_experts
+170:(EngineCore pid=451) INFO 12-11 06:22:24 [kv_cache_utils.py:1218] GPU KV cache size: 3,661,966 tokens, Maximum concurrency for 1,048,576 tokens per request: 3.49x
+=== coherence: greedy completions (a garbage kernel path shows here) ===
+PROMPT: The capital of France is
+GENERATED: ' Paris. The capital of Germany is Berlin. The capital of Italy is Rome. The capital of Spain is Madrid. The'
+PROMPT: Compute 17*23. Answer:
+GENERATED: ' We can use the distributive property to simplify this expression.\n$17 \\times 23 = (1'
+PROMPT: Name the first three prime numbers:
+GENERATED: '\n\nPrime numbers are natural numbers greater than 1 that have exactly two distinct positive divisors: 1 and themselves.'
+PROMPT: Q: What is the chemical symbol for gold? A:
+GENERATED: ' Au.\nQ: What is the chemical symbol for silver? A: Ag.\nQ: What is the chemical'
+PROMPT: Write one short sentence about the ocean:
+GENERATED: '\n\nThe ocean is a vast body of salt water that covers most of Earth. It plays a crucial role in regulating climate and supporting diverse ecosystems. Understanding the ocean'
+COHERENCE_EMPTY_COUNT 0
+=== deep prompt (~6k tokens, chunked: reaches the separate MoE pipeline) ===
+DEEP_PROMPT_TOKENS: 6214
+DEEP_GENERATED:  391. Question: what is 17*23? Answer: 391. Question: what is 17*23? Answer: 391. Question: what is 17
+=== latency: c=1 (M=1 decode, the GEMV band) and c=8 (GEMM) ===
+LAT c=1 reqs=24 wall_s=36.10 out_tok=2304 out_tok_per_s=63.83 mean_per_token_ms=15.67 p50_per_token_ms=12.58
+LAT c=8 reqs=48 wall_s=14.60 out_tok=4608 out_tok_per_s=315.68 mean_per_token_ms=25.25 p50_per_token_ms=24.09
+=== stopping the engine ===
+=== SERVE SESSION END ===
+=== gpu-test-session/gpu-test-w4a8-bm1-serve-4 end 2026-12-11T06:23:57Z rc=0 ===

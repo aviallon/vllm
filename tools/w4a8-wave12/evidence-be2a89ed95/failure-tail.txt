@@ -1,0 +1,9 @@
+5764:/src/vllm/build/temp.linux-x86_64-cpython-312/csrc/rocm/moe_w4a8_gfx90a.hip:481:7: error: too few arguments to function call, expected 27, have 25
+5765-  481 |       hipLaunchKernelGGL(kern, grid, blk, 0, stream, d_xq, d_xscale, 1, d_w13,
+5766-      |       ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+5767-  482 |                          d_w13s, wlayout_i, wpad_i, d_sorted, d_bexpert, d_brow0,
+--
+5896:/src/vllm/build/temp.linux-x86_64-cpython-312/csrc/rocm/moe_w4a8_gfx90a.hip:523:9: error: too few arguments to function call, expected 27, have 25
+5897-  523 |         hipLaunchKernelGGL(kern, grid, blk, 0, stream, d_yq, as2, as_stride,
+5898-      |         ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+5899-  524 |                            d_w2, d_w2s, wlayout_i, wpad_i, d_sorted, d_bexpert,

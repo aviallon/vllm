@@ -1,0 +1,80 @@
+=== gpu-test-session/gpu-test-w4a8-bm1-art-8 start 2026-12-11T06:30:15Z ===
+session=gpu-test-w4a8-bm1-art-8 gpus=1 host=gpu-test-w4a8-bm1-art-8-z8zrh
+granted BDFs (DRA claim, exclusive to this pod):
+  0000:63:00.0
+=== identity ===
+IMAGE=y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-a95c896262-justai125@sha256:7a8f31d6b30c2da30873d1057a6793e74d538d9700b3fdec5a7b98096cd214e8
+vllm 0.31.1rc0+a95c896262
+dev 0 AMD Instinct MI210 gfx90a:sramecc+:xnack-
+HIP version: 7.15.26333-0000000
+AMD clang version 23.0.0git (https://github.com/ROCm/llvm-project.git 8f497e0992fb7513f7f78a6f6b6f1056c375e961)
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 45.0
+GPU[0]		: Temperature (Sensor junction) (C): 45.0
+GPU[0]		: Temperature (Sensor memory) (C): 40.0
+=== payloads (xz+base64: the argv limit is 128 KiB per argument) ===
+-rw-r--r-- 1 root root 287590 Dec 11 06:30 moe_w4a8.hip
+-rw-r--r-- 1 root root  37729 Dec 11 06:30 verify_numeric_bf16.py
+moe_w4a8.hip: OK
+=== A. the vendored artifact rebuilds with the image's own hipcc ===
+BUILD_RC=0
+=== B. the harness's internal checksum oracle at M=1 (the GEMV band) ===
+=== C. external fp64 reference: M=1 (GEMV) and M=8 (GEMM control) ===
+----- dumps M=1 -----
+gemv (M=1 streaming): ON (gate_up+silu+quant and down+reduce, 2 launches) — shape ok, gate_up batch 8 groups
+occupancy [gemv_up]: VGPR=129  scratch=0 B  static LDS=256 B  block=512 threads  resident blocks/CU=1  waves/CU=8
+occupancy [gemv_down]: VGPR=124  scratch=0 B  static LDS=0 B  block=512 threads  resident blocks/CU=2  waves/CU=16
+dump-mid: num.M1.xq.bin (2048 bytes)
+dump-mid: num.M1.xs.bin (4 bytes)
+dump-mid: num.M1.sorted.bin (32 bytes)
+dump-mid: num.M1.inv.bin (32 bytes)
+dump-mid: num.M1.bexpert.bin (32 bytes)
+dump-mid: num.M1.brow0.bin (32 bytes)
+dump-mid: num.M1.bnrows.bin (32 bytes)
+dump-mid: num.M1.yq.bin (2048 bytes)
+dump-mid: num.M1.ys.bin (256 bytes)
+VERIFY_M1_RC=0
+
+=== num.M1  (M=1 E=256 topk=8 hidden=2048 inter=256 seed=42 y=per-32) ===
+  [EXACT] G0a xq/xs            PASS  2048/2048 int8 codes identical (worst |delta| 0 LSB); per-token scale bit-identical: True
+  [EXACT] G0b schedule         PASS  both schedules resolve for every (token, expert); identical order
+  [EXACT] G0c y format         PASS  per-32-group int8 scales in the dump, reference evaluated the same way: True
+  [TOL  ] G1  ys               PASS  silu-mul int8 scale, max rel diff 2.78e-07 (gate 1e-06); 64 scales
+  [TOL  ] G2  yq               PASS  int8 down input: 2048/2048 codes identical, worst |delta| 0 LSB, 0.0000% differ (gate: <= 1 LSB and <= 0.1% differing)
+  [TOL  ] G3  out vs R_exact   PASS  max|d| 5.2629e-03 = 5.82e-07 x rms (rms 9.0479e+03, max|ref| 3.1555e+04); max|d|/max|ref| 1.67e-07; 1-cos 9.44e-15
+  [INFO ] I1  out vs R_bf16    PASS  max|d| 4.3743e+02 = 4.84e-02 x rms (rms 9.0374e+03, max|ref| 3.1286e+04); max|d|/max|ref| 1.40e-02; 1-cos 7.78e-05
+           [informational: W4A8 vs BF16 of the same dequantized layer, NOT a gate]
+
+VERDICT: PASS
+----- dumps M=8 -----
+gemv (M=1 streaming): off (shape/band) — shape ok
+dump-mid: num.M8.xq.bin (16384 bytes)
+dump-mid: num.M8.xs.bin (32 bytes)
+dump-mid: num.M8.sorted.bin (256 bytes)
+dump-mid: num.M8.inv.bin (256 bytes)
+dump-mid: num.M8.bexpert.bin (220 bytes)
+dump-mid: num.M8.brow0.bin (220 bytes)
+dump-mid: num.M8.bnrows.bin (220 bytes)
+dump-mid: num.M8.yq.bin (16384 bytes)
+dump-mid: num.M8.ys.bin (2048 bytes)
+dump-out: num.M8.out.f32 (16384 floats)
+VERIFY_M8_RC=0
+
+=== num.M8  (M=8 E=256 topk=8 hidden=2048 inter=256 seed=42 y=per-32) ===
+  [EXACT] G0a xq/xs            PASS  16384/16384 int8 codes identical (worst |delta| 0 LSB); per-token scale bit-identical: True
+  [EXACT] G0b schedule         PASS  both schedules resolve for every (token, expert); identical order
+  [EXACT] G0c y format         PASS  per-32-group int8 scales in the dump, reference evaluated the same way: True
+  [TOL  ] G1  ys               PASS  silu-mul int8 scale, max rel diff 5.66e-07 (gate 1e-06); 512 scales
+  [TOL  ] G2  yq               PASS  int8 down input: 16384/16384 codes identical, worst |delta| 0 LSB, 0.0000% differ (gate: <= 1 LSB and <= 0.1% differing)
+  [TOL  ] G3  out vs R_exact   PASS  max|d| 6.0364e-03 = 6.80e-07 x rms (rms 8.8732e+03, max|ref| 3.6480e+04); max|d|/max|ref| 1.65e-07; 1-cos 9.44e-15
+  [INFO ] I1  out vs R_bf16    PASS  max|d| 6.7669e+02 = 7.62e-02 x rms (rms 8.8751e+03, max|ref| 3.6359e+04); max|d|/max|ref| 1.86e-02; 1-cos 1.03e-04
+           [informational: W4A8 vs BF16 of the same dequantized layer, NOT a gate]
+
+VERDICT: PASS
+=== clocks after ===
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 45.0
+GPU[0]		: Temperature (Sensor junction) (C): 45.0
+GPU[0]		: Temperature (Sensor memory) (C): 40.0
+=== ART SESSION END ===
+=== gpu-test-session/gpu-test-w4a8-bm1-art-8 end 2026-12-11T06:32:16Z rc=0 ===
