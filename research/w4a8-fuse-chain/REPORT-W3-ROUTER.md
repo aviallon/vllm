@@ -41,9 +41,10 @@ prefill ones. Bucketing the same trace by **grid shape** separates them
 Rows per launch follow from the instantiation: `topkGating<8,256,4,16,64,int,
 __hip_bfloat16,…>` → `VPT=8`, `THREADS_PER_ROW = 256/8 = 32`,
 `ROWS_PER_WARP = 64/32 = 2`, `WARPS_PER_TB = 4` → 8 rows/block, so grid 64 = 512
-rows. At c=1 the engine feeds **512 rows per launch** (the decode batch padded to
-the captured graph size, times the two ranks of the tensor-parallel group), 40
-launches per step, one per layer.
+rows. At c=1 the engine feeds **512 rows per launch** — the grid says 512, i.e.
+the decode batch padded to the captured graph size times the two ranks *(a
+reading of the shape, not measured as such)* — 40 launches per step, one per
+layer.
 
 Two facts that decide what W3 can be worth:
 
@@ -67,8 +68,8 @@ the float loop: per k-round, a local argmax plus **five shuffle rounds of three
 shuffles** (`max_for_choice`, `max`, `expert`), then a dynamic-index clear of the
 winning slot in an 8-entry register array.
 
-`redux.sync` does not exist on AMD: `grep -r reduce_max_sync` over the image's
-HIP headers returns nothing (ROCm 7.15 / `_rocm_sdk_devel`). So the port cannot
+`redux.sync` does not exist on AMD: searching the image's HIP headers for
+`reduce_max_sync` returns nothing (ROCm 7.15, `_rocm_sdk_devel/include/hip`). So the port cannot
 be "the same two instructions"; it has to be the same *algorithm* spelled with
 butterflies. Spelled naively — a max butterfly, then a min butterfly among the
 lanes that hold the max — it would take **ten dependent rounds per k-round where
