@@ -102,6 +102,15 @@ RUN grep -q '_W4A8_LAYOUT_IDS = {"v1": 0, "v2": 1, "v5": 4}' \
       /src/vllm/vllm/model_executor/layers/fused_moe/experts/w4a8_hip_gfx90a_moe.py \
  && echo "layout plumbing gates OK (loader + experts read one source)"
 
+# Gate 1w -- the router's row-select selection is both WIRED and COMPILED IN.
+# It lived behind a CUDA-only flag, so a tree can carry the path and still take
+# the generic loop on gfx90a; the launcher's lane choice and the instantiation's
+# own name in the shipped _moe_C close both halves.
+RUN grep -q 'static constexpr int ROW_SELECT_LANES = MIN(WARP_SIZE_PARAM, 32);' \
+      /src/vllm/csrc/moe/topk_softmax_kernels.cu \
+ && grep -q 'VLLM_TOPK_HAS_ROW_SELECT' /src/vllm/csrc/moe/topk_softmax_kernels.cu \
+ && echo "router gate OK (row-select lane group wired)"
+
 # Gate 3 -- merge lineage (the campaign work this branch descends from is IN
 # the tree the wheel is compiled from). Fail BEFORE the compile.
 RUN test -f /src/vllm/vllm/compilation/passes/fusion/ar_norm_quant_fusion.py \
@@ -151,5 +160,11 @@ RUN python3 -m pip uninstall -y vllm \
 RUN python3 -c "import importlib.metadata as m; import orjson; print('serve-time imports OK:', orjson.__version__, m.version('tilelang'), m.version('apache-tvm-ffi'))"
 
 COPY verify_wave12_identity.py /opt/overlay/verify_wave12_identity.py
+# The row-select top-k has to be in the BINARY, not only in the source: its
+# mangled name (FULL_WARP_SELECT = true, int32 indices, bf16 input, 256 experts
+# on a 64-lane wave) is what this greps for, and the generic-only build has zero.
+RUN SO=$(ls /usr/local/lib/python3.12/dist-packages/vllm/_moe_C*.so) \
+ && grep -aq 'topkGatingILi8ELi256ELi4ELi16ELi64Ei14__hip_bfloat16LNS0_11ScoringFuncE0ELb1ELb0' "$SO" \
+ && echo "router gate OK (row-select top-k instantiation in the shipped _moe_C)"
 RUN HIP_VISIBLE_DEVICES= ROCR_VISIBLE_DEVICES= \
       python3 /opt/overlay/verify_wave12_identity.py "${VLLM_VERSION}"
