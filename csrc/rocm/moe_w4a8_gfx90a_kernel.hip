@@ -869,83 +869,144 @@ __global__ void moe_align_fused_kernel(const int32_t* __restrict__ topk_ids,
 }
 
 // -----------------------------------------------------------------------------
-// 3. act_quant: x [M, K] fp32 -> x_q [M, K] int8 + x_scale [M] fp32
-// (per-token symmetric). One wavefront per token.
+// 3. act_quant: x [M, K] (float or bf16) -> x_q [M, K] int8 + x_scale [M] fp32
+// (per-token symmetric). One block per token.
 //
-// WAVE 6 (opt-targets): VECTORIZED and register-resident. The wave-3/4 form
-// did K/64 = 32 DEPENDENT scalar loads (8 KB per row) in a `for (k = lane; k <
-// K; k += 64)` loop, then re-read the row for the quantize pass. At M=1 that
-// is ONE wavefront on ONE CU, so the whole cost is 64 serialised HBM
-// round-trips: the profile attributed 16.2 µs to this kernel at M=1, for 8 KB
-// of traffic. Now: 16 B float4 loads (8 per lane at K=2048), values kept in
-// registers for the quantize pass (no second read), and one packed 4-byte
-// store per float4. The fallback below keeps the generic scalar path for
-// K > 2048 (nv > MAXV*64), unchanged.
-__global__ void moe_act_quant_kernel(const float* __restrict__ x,
-                                     int8_t* __restrict__ x_q,
-                                     float* __restrict__ x_scale, int K) {
-  const int t = blockIdx.x;
-  const int lane = threadIdx.x; // blockDim.x == 64
-  const int nv = K >> 2;        // float4 elements per row
-  constexpr int MAXV = 8;       // 8 float4 = 32 floats per lane = K<=2048
-  const float4* row4 = reinterpret_cast<const float4*>(x + (size_t)t * K);
-  int* orow4 = reinterpret_cast<int*>(x_q + (size_t)t * K);
-  const bool in_regs = nv <= MAXV * 64;
+// WAVE 6 (opt-targets): VECTORIZED and register-resident: 16 B loads, values
+// kept in registers for the quantize pass (no second read), one packed 4-byte
+// store per 4 codes.
+//
+// FUSE-CHAIN (W1): the row is templated on the caller's dtype, so a bf16 input
+// is widened in-register instead of by a separate torch kernel. Widening is
+// exact, so the row maximum, s = m/127 and every moe_q8() below compute the
+// SAME numbers as the fp32 kernel on a pre-widened copy: the cast is deleted,
+// not approximated. __half is deliberately not instantiated — the serving
+// dtype is bf16, and a fp16 caller keeps the (single) widening copy.
+__device__ __forceinline__ float moe_widen(__hip_bfloat16 v) {
+  return __bfloat162float(v);
+}
+__device__ __forceinline__ float moe_widen(float v) { return v; }
 
-  float4 v[MAXV];
+// One 16-byte chunk of a row -> CV floats, widened.
+__device__ __forceinline__ void moe_load_chunk(const float* p, float* v) {
+  const float4 u = *reinterpret_cast<const float4*>(p);
+  v[0] = u.x;
+  v[1] = u.y;
+  v[2] = u.z;
+  v[3] = u.w;
+}
+__device__ __forceinline__ void moe_load_chunk(const __hip_bfloat16* p,
+                                               float* v) {
+  const uint4 u = *reinterpret_cast<const uint4*>(p);
+  const __hip_bfloat162 p0 = *reinterpret_cast<const __hip_bfloat162*>(&u.x);
+  const __hip_bfloat162 p1 = *reinterpret_cast<const __hip_bfloat162*>(&u.y);
+  const __hip_bfloat162 p2 = *reinterpret_cast<const __hip_bfloat162*>(&u.z);
+  const __hip_bfloat162 p3 = *reinterpret_cast<const __hip_bfloat162*>(&u.w);
+  v[0] = __bfloat162float(p0.x);
+  v[1] = __bfloat162float(p0.y);
+  v[2] = __bfloat162float(p1.x);
+  v[3] = __bfloat162float(p1.y);
+  v[4] = __bfloat162float(p2.x);
+  v[5] = __bfloat162float(p2.y);
+  v[6] = __bfloat162float(p3.x);
+  v[7] = __bfloat162float(p3.y);
+}
+template <typename XT>
+struct MoeChunk; // values per 16-byte load
+template <>
+struct MoeChunk<float> {
+  enum { CV = 4 };
+};
+template <>
+struct MoeChunk<__hip_bfloat16> {
+  enum { CV = 8 };
+};
+
+// Per-token symmetric int8 quantization of ONE row, reading the caller's dtype
+// and widening in-register. `sm` is at least 32 ints of shared scratch (the
+// cross-warp reduction); `NT` is blockDim.x. Returns the row scale.
+template <typename XT>
+__device__ __forceinline__ float moe_quant_row(const XT* __restrict__ xrow,
+                                               int8_t* __restrict__ orow,
+                                               int K, int tid, int NT, int* sm) {
+  constexpr int CV = MoeChunk<XT>::CV; // values in one 16-byte load
+  constexpr int MAXC = 32 / CV;        // chunks a lane keeps in registers
+  const int nch = K / CV;
+  const bool in_regs = (K % CV) == 0 && nch <= MAXC * NT;
+
+  float v[32];
   float m = 0.0f;
   if (in_regs) {
 #pragma unroll
-    for (int j = 0; j < MAXV; j++) {
-      const int idx = lane + j * 64;
-      if (idx < nv) {
-        v[j] = row4[idx];
-        m = fmaxf(m, fmaxf(fmaxf(fabsf(v[j].x), fabsf(v[j].y)),
-                           fmaxf(fabsf(v[j].z), fabsf(v[j].w))));
+    for (int j = 0; j < MAXC; j++) {
+      const int idx = tid + j * NT;
+      if (idx < nch) {
+        moe_load_chunk(xrow + (size_t)idx * CV, v + CV * j);
+#pragma unroll
+        for (int q = 0; q < CV; q++)
+          m = fmaxf(m, fabsf(v[CV * j + q]));
       }
     }
   } else {
-    const float* row = x + (size_t)t * K;
-    for (int k = lane; k < K; k += 64)
-      m = fmaxf(m, fabsf(row[k]));
+    for (int k = tid; k < K; k += NT)
+      m = fmaxf(m, fabsf(moe_widen(xrow[k])));
   }
-  // shared tree max (see moe_topk_kernel: no 32-bit shuffle masks on wave64)
-  __shared__ float redm[64];
-  redm[lane] = m;
-  __syncthreads();
-  for (int s = 32; s > 0; s >>= 1) {
-    if (lane < s)
-      redm[lane] = fmaxf(redm[lane], redm[lane + s]);
-    __syncthreads();
-  }
-  m = redm[0];
 
-  float s = m / 127.0f;
+  // Row maximum: warp shuffle, then one cross-warp pass. A maximum is exact and
+  // associative, so the reduction tree cannot change the value.
+  float* red = reinterpret_cast<float*>(sm);
+  const int nwarp = NT >> 5;
+  float mw = m;
+#pragma unroll
+  for (int st = 16; st > 0; st >>= 1)
+    mw = fmaxf(mw, __shfl_xor(mw, st));
+  if ((tid & 31) == 0)
+    red[tid >> 5] = mw;
+  __syncthreads();
+  float m2 = 0.0f;
+  for (int i = 0; i < nwarp; i++)
+    m2 = fmaxf(m2, red[i]);
+  float s = m2 / 127.0f;
   if (s == 0.0f)
     s = 1.0f;
 
   if (in_regs) {
+    int* ochunk = reinterpret_cast<int*>(orow); // 4 codes per dword
 #pragma unroll
-    for (int j = 0; j < MAXV; j++) {
-      const int idx = lane + j * 64;
-      if (idx < nv) {
-        const uint32_t q0 = (uint32_t)(uint8_t)moe_q8(v[j].x, s);
-        const uint32_t q1 = (uint32_t)(uint8_t)moe_q8(v[j].y, s);
-        const uint32_t q2 = (uint32_t)(uint8_t)moe_q8(v[j].z, s);
-        const uint32_t q3 = (uint32_t)(uint8_t)moe_q8(v[j].w, s);
-        orow4[idx] = (int)(q0 | (q1 << 8) | (q2 << 16) | (q3 << 24));
+    for (int j = 0; j < MAXC; j++) {
+      const int idx = tid + j * NT;
+      if (idx < nch) {
+#pragma unroll
+        for (int g = 0; g < CV / 4; g++) {
+          const int b = CV * j + 4 * g;
+          const uint32_t q0 = (uint32_t)(uint8_t)moe_q8(v[b + 0], s);
+          const uint32_t q1 = (uint32_t)(uint8_t)moe_q8(v[b + 1], s);
+          const uint32_t q2 = (uint32_t)(uint8_t)moe_q8(v[b + 2], s);
+          const uint32_t q3 = (uint32_t)(uint8_t)moe_q8(v[b + 3], s);
+          ochunk[idx * (CV / 4) + g] =
+              (int)(q0 | (q1 << 8) | (q2 << 16) | (q3 << 24));
+        }
       }
     }
   } else {
-    const float* row = x + (size_t)t * K;
-    int8_t* orow = x_q + (size_t)t * K;
-    for (int k = lane; k < K; k += 64)
-      orow[k] = (int8_t)moe_q8(row[k], s);
+    for (int k = tid; k < K; k += NT)
+      orow[k] = (int8_t)moe_q8(moe_widen(xrow[k]), s);
   }
-  if (lane == 0)
-    x_scale[t] = s;
+  return s;
 }
 
+template <typename XT>
+__global__ void moe_act_quant_kernel(const XT* __restrict__ x,
+                                     int8_t* __restrict__ x_q,
+                                     float* __restrict__ x_scale, int K) {
+  const int t = blockIdx.x; // blockDim.x == 64
+  __shared__ float red[64];
+  const float s =
+      moe_quant_row<XT>(x + (size_t)t * K, x_q + (size_t)t * K, K, threadIdx.x,
+                        64, reinterpret_cast<int*>(red));
+  if (threadIdx.x == 0)
+    x_scale[t] = s;
+}
 // WAVE 6 A/B arm: the wave-3/4 scalar act_quant, kept verbatim so the
 // vectorization can be measured against it IN THE SAME SESSION
 // (-DMOE_ACTQ_V1=1 selects it at the launch site).
@@ -993,7 +1054,8 @@ __global__ void moe_act_quant_kernel_v1(const float* __restrict__ x,
 //     blockDim >= E). The quantizer is written for an arbitrary blockDim: each
 //     lane owns nv/blockDim float4s.
 // -----------------------------------------------------------------------------
-__global__ void moe_prep_kernel(const float* __restrict__ x,
+template <typename XT>
+__global__ void moe_prep_kernel(const XT* __restrict__ x,
                                 int8_t* __restrict__ x_q,
                                 float* __restrict__ x_scale, int K,
                                 const int32_t* __restrict__ topk_ids,
@@ -1178,91 +1240,156 @@ __global__ void moe_prep_kernel(const float* __restrict__ x,
   }
 
   // ---- input quantizer, for token t = blockIdx.x - 1 ----
+  // FUSE-CHAIN (W1): the row is quantized straight from the caller's dtype via
+  // moe_quant_row (see its comment), so no widened copy of x exists anywhere.
   const int t = blockIdx.x - 1;
-  const int nv = K >> 2; // float4 elements per row
-  constexpr int MAXV = 8;
-  const float4* row4 = reinterpret_cast<const float4*>(x + (size_t)t * K);
-  int* orow4 = reinterpret_cast<int*>(x_q + (size_t)t * K);
-  const int per_lane = (nv + NT - 1) / NT;
-  const bool in_regs = per_lane <= MAXV;
-  float4 v[MAXV];
-  float m = 0.0f;
-  if (in_regs) {
+  const float s = moe_quant_row<XT>(x + (size_t)t * K, x_q + (size_t)t * K, K,
+                                    tid, NT, sm);
+  if (tid == 0)
+    x_scale[t] = s;
+}
+// -----------------------------------------------------------------------------
+// 3c. prep for the DECODE BAND: the same launch contract as moe_prep_kernel
+//     (align + input quantizer + atomic-target zeroing, one launch, blocks
+//     1..M quantize), with an align block that sorts nothing.
+//
+// Why: moe_prep_kernel's block 0 is moe_align_fused_kernel — a histogram, two
+// E-wide prefix scans and an atomic scatter — for total = M*topk <= 32 slots
+// over E = 256 experts. At that size every slot's position is simply
+//     pos(i) = offsets[expert(i)] + rank of i among the earlier slots of its
+// expert
+// and the rank is at most `total - 1` compares. So the whole schedule is one
+// histogram (<=32 atomics), one two-level prefix scan and one direct scatter,
+// with no cursor array, no global counts round-trip and no second pass.
+//
+// Requirements (host-enforced): E <= blockDim.x, total <= 32; the prefill and
+// GEMM bands keep moe_prep_kernel. The artifacts are the same three arrays the
+// GEMM/GEMV grid consumes (offsets, sorted_token_ids/inv_slot, block table,
+// num_blocks) with the same values: only the intra-expert ORDER of the compact
+// rows can differ (slot order here, atomic arrival order there), and the output
+// is order-invariant because every slot is computed independently.
+// -----------------------------------------------------------------------------
+template <typename XT>
+__global__ void moe_prep_decode_kernel(const XT* __restrict__ x,
+                                       int8_t* __restrict__ x_q,
+                                       float* __restrict__ x_scale, int K,
+                                       const int32_t* __restrict__ topk_ids,
+                                       int32_t* __restrict__ offsets,
+                                       int32_t* __restrict__ sorted_token_ids,
+                                       int32_t* __restrict__ inv_slot,
+                                       int32_t* __restrict__ block_expert,
+                                       int32_t* __restrict__ block_row0,
+                                       int32_t* __restrict__ block_nrows,
+                                       int* __restrict__ num_blocks_out, int E,
+                                       int total, int BM,
+                                       float* __restrict__ zout, int zn,
+                                       float* __restrict__ zint, int zn2) {
+  extern __shared__ int sm[];
+  const int tid = threadIdx.x;
+  const int NT = blockDim.x;
+
+  if (zout != nullptr) {
+    const int stride = gridDim.x * NT;
+    for (int i = blockIdx.x * NT + tid; i < zn; i += stride)
+      zout[i] = 0.0f;
+  }
+  // Same contract as moe_prep_kernel (the split-K partial buffer), so the two
+  // are interchangeable at the launch site.
+  if (zint != nullptr) {
+    const int stride = gridDim.x * NT;
+    for (int i = blockIdx.x * NT + tid; i < zn2; i += stride)
+      zint[i] = 0.0f;
+  }
+
+  if (blockIdx.x == 0) {
+    int* cnt = sm;         // [E] row counts (LDS only: never round-tripped)
+    int* off = sm + E;     // [E] exclusive row prefix
+    int* blk = sm + 2 * E; // [E] exclusive block prefix
+    int* wsr = sm + 3 * E; // [32] per-warp row totals
+    int* wsb = wsr + 32;   // [32] per-warp block totals
+    int* ids = wsb + 32;   // [total] the flattened topk ids
+
+    for (int e = tid; e < E; e += NT)
+      cnt[e] = 0;
+    for (int i = tid; i < total; i += NT)
+      ids[i] = topk_ids[i];
+    __syncthreads();
+    for (int i = tid; i < total; i += NT)
+      atomicAdd(&cnt[ids[i]], 1);
+    __syncthreads();
+    {
+      const int lane = tid & 31, w = tid >> 5;
+      const int nw = (E + 31) >> 5;
+      int rv = (tid < E) ? cnt[tid] : 0;
+      int bv = (tid < E) ? (cnt[tid] + BM - 1) / BM : 0;
 #pragma unroll
-    for (int j = 0; j < MAXV; j++) {
-      const int idx = tid + j * NT;
-      if (j < per_lane && idx < nv) {
-        v[j] = row4[idx];
-        m = fmaxf(m, fmaxf(fmaxf(fabsf(v[j].x), fabsf(v[j].y)),
-                           fmaxf(fabsf(v[j].z), fabsf(v[j].w))));
+      for (int o = 1; o < 32; o <<= 1) {
+        const int rr = __shfl_up(rv, o), bb = __shfl_up(bv, o);
+        if (lane >= o) {
+          rv += rr;
+          bv += bb;
+        }
+      }
+      if (lane == 31)
+        wsr[w] = rv;
+      if (lane == 31)
+        wsb[w] = bv;
+      __syncthreads();
+      if (tid < 32) {
+        int sr = (tid < nw) ? wsr[tid] : 0;
+        int sb = (tid < nw) ? wsb[tid] : 0;
+#pragma unroll
+        for (int o = 1; o < 32; o <<= 1) {
+          const int rr = __shfl_up(sr, o), bb = __shfl_up(sb, o);
+          if (lane >= o) {
+            sr += rr;
+            sb += bb;
+          }
+        }
+        wsr[tid] = sr;
+        wsb[tid] = sb;
+      }
+      __syncthreads();
+      // Inclusive -> exclusive: off[e] is expert e's first row, blk[e] its
+      // first block, so the table below needs no search.
+      if (tid < E) {
+        const int br = (w > 0) ? wsr[w - 1] : 0;
+        const int bb = (w > 0) ? wsb[w - 1] : 0;
+        off[tid] = rv + br - cnt[tid];
+        blk[tid] = bv + bb - (cnt[tid] + BM - 1) / BM;
+      }
+      __syncthreads();
+    }
+    if (tid < E)
+      offsets[tid] = off[tid];
+    if (tid == 0)
+      *num_blocks_out =
+          (E > 0) ? blk[E - 1] + (cnt[E - 1] + BM - 1) / BM : 0;
+    for (int e = tid; e < E; e += NT) {
+      const int nb = (cnt[e] + BM - 1) / BM;
+      for (int k = 0; k < nb; k++) {
+        const int rem = cnt[e] - k * BM;
+        block_expert[blk[e] + k] = e;
+        block_row0[blk[e] + k] = off[e] + k * BM;
+        block_nrows[blk[e] + k] = rem < BM ? rem : BM;
       }
     }
-  } else {
-    const float* row = x + (size_t)t * K;
-    for (int k = tid; k < K; k += NT)
-      m = fmaxf(m, fabsf(row[k]));
-  }
-#if MOE_ACTRED_OLD
-  float* red = reinterpret_cast<float*>(sm); // [NT] scratch
-  red[tid] = m;
-  __syncthreads();
-  // 4-way chunk reduction (4 threads, each over NT/4 lanes): 3 barriers
-  // instead of log2(NT) levels of a tree.
-  float* p4 = red + NT;
-  const int qchunk = (NT + 3) / 4;
-  if (tid < 4) {
-    float acc = 0.0f;
-    const int hi = (tid + 1) * qchunk < NT ? (tid + 1) * qchunk : NT;
-    for (int i = tid * qchunk; i < hi; i++)
-      acc = fmaxf(acc, red[i]);
-    p4[tid] = acc;
-  }
-  __syncthreads();
-  m = fmaxf(fmaxf(p4[0], p4[1]), fmaxf(p4[2], p4[3]));
-#else
-  // WAVE 13 (M=1): warp-shuffle maximum, then one cross-warp pass. The wave-6
-  // form handed the reduction to FOUR threads that each walked NT/4 = 64
-  // strided LDS words in a dependent `fmaxf` chain (#LDS latency x 64, i.e.
-  // ~2000 cycles of a 10 us prep kernel at M=1, where this launch is one of
-  // two blocks in the whole grid). Five shuffles inside each warp plus a
-  // 32-word LDS pass that every thread folds in parallel is the same maximum
-  // in the same fmaxf order per lane... and it is the same value either way:
-  // a maximum is associative and exact.
-  float* p4 = reinterpret_cast<float*>(sm); // [nwarp] per-warp maxima
-  float mw = m;
-#pragma unroll
-  for (int st = 16; st > 0; st >>= 1)
-    mw = fmaxf(mw, __shfl_xor(mw, st));
-  const int nwarp = NT >> 5;
-  if ((tid & 31) == 0 && (tid >> 5) < 32)
-    p4[tid >> 5] = mw;
-  __syncthreads();
-  float m2 = 0.0f;
-  for (int i = 0; i < nwarp; i++)
-    m2 = fmaxf(m2, p4[i]);
-  m = m2;
-#endif
-  float s = m / 127.0f;
-  if (s == 0.0f)
-    s = 1.0f;
-  if (in_regs) {
-#pragma unroll
-    for (int j = 0; j < MAXV; j++) {
-      const int idx = tid + j * NT;
-      if (j < per_lane && idx < nv) {
-        const uint32_t q0 = (uint32_t)(uint8_t)moe_q8(v[j].x, s);
-        const uint32_t q1 = (uint32_t)(uint8_t)moe_q8(v[j].y, s);
-        const uint32_t q2 = (uint32_t)(uint8_t)moe_q8(v[j].z, s);
-        const uint32_t q3 = (uint32_t)(uint8_t)moe_q8(v[j].w, s);
-        orow4[idx] = (int)(q0 | (q1 << 8) | (q2 << 16) | (q3 << 24));
-      }
+    __syncthreads();
+    for (int i = tid; i < total; i += NT) {
+      const int e = ids[i];
+      int pos = off[e];
+      for (int j = 0; j < i; j++)
+        pos += (ids[j] == e) ? 1 : 0;
+      sorted_token_ids[pos] = i;
+      inv_slot[i] = pos;
     }
-  } else {
-    const float* row = x + (size_t)t * K;
-    int8_t* orow = x_q + (size_t)t * K;
-    for (int k = tid; k < K; k += NT)
-      orow[k] = (int8_t)moe_q8(row[k], s);
+    return;
   }
+
+  // ---- input quantizer, for token t = blockIdx.x - 1 ----
+  const int t = blockIdx.x - 1;
+  const float s = moe_quant_row<XT>(x + (size_t)t * K, x_q + (size_t)t * K, K,
+                                    tid, NT, sm);
   if (tid == 0)
     x_scale[t] = s;
 }
@@ -3208,6 +3335,124 @@ __global__ void __launch_bounds__(512, 1)
   }
 }
 
+// down, GEMV regime, SINGLE-ROUNDING output (FUSE-CHAIN W1b): byte-identical
+// arithmetic to moe_gemv_down_kernel — the topk expert contributions are still
+// fp32 atomics into `acc`, so the row is summed in fp32 and rounded ONCE — but
+// the rounding now happens in this launch instead of in a separate torch kernel
+// (out.copy_(fp32_acc), 3.1 us of pure dispatch at M=1).
+//
+// The last block to finish its atomics converts the whole [M, K] tile and
+// resets the counter, so the next layer's launch starts from zero. Blocks that
+// exit early (b >= *num_blocks_p) do not vote: only work-issuing blocks count.
+__global__ void __launch_bounds__(512, 1)
+    moe_gemv_down_out_kernel(
+        const int8_t* __restrict__ A, const float* __restrict__ A_scale,
+        int a_scale_stride, const uint8_t* __restrict__ W,
+        const float* __restrict__ W_scale, int wlayout, int wpad,
+        const int32_t* __restrict__ sorted_token_ids,
+        const int32_t* __restrict__ num_blocks_p,
+        const int32_t* __restrict__ block_expert,
+        const int32_t* __restrict__ block_row0,
+        const int32_t* __restrict__ block_nrows, int K, int N, int Ngroups,
+        int topk_div, int a_is_slot, float* __restrict__ acc,
+        const float* __restrict__ topk_weights,
+        __hip_bfloat16* __restrict__ outb, int* __restrict__ ctr, int M,
+        int checksum_expert, unsigned long long* __restrict__ checksum) {
+  constexpr int RB = W_V2_RB;
+  const int b = blockIdx.x;
+  if (b >= *num_blocks_p)
+    return;
+  const int rb = blockIdx.y;
+  const int n0 = rb * RB;
+  const int nrows = block_nrows[b];
+  const int sExpert = block_expert[b];
+  const int row0 = block_row0[b];
+  const int tid = threadIdx.x;
+  const int n = tid >> 3;
+  const int s = tid & 7;
+  const int lane = tid & 63;
+  const int ng32 = K >> 5;
+  const int tile_stride = moe_gemv_tile_stride(wlayout, N);
+  const int ncol = n0 + n;
+  const uint8_t* wrow = W + w_off(wlayout, sExpert, ncol, 0, N, K, wpad);
+
+  for (int r = 0; r < nrows; r++) {
+    const int flat = sorted_token_ids[row0 + r];
+    const int arow = a_is_slot ? (row0 + r) : (flat / topk_div);
+    const int8_t* arow_p = A + (size_t)arow * K;
+    float accf = 0.0f;
+    int ck = 0;
+    uint4 wg[8];
+#pragma unroll
+    for (int i = 0; i < 8; i++) {
+      const int sp = s + 8 * i;
+      if (sp < ng32)
+        wg[i] = *reinterpret_cast<const uint4*>(
+            wrow + (size_t)(sp >> 1) * tile_stride + (size_t)(sp & 1) * 16);
+    }
+#pragma unroll
+    for (int i = 0; i < 8; i++) {
+      const int sp = s + 8 * i;
+      if (sp >= ng32)
+        break;
+      const int v = moe_gemv_dot32(
+          wg[i], reinterpret_cast<const int*>(arow_p + (size_t)sp * 32));
+      const float as = A_scale[(size_t)(row0 + r) * a_scale_stride + sp];
+      accf += (float)v *
+              (as * W_scale[((size_t)sExpert * N + ncol) * Ngroups + (sp >> 2)]);
+      ck += v;
+    }
+    const int base = lane & ~7;
+    float tot = 0.0f;
+    int ckt = 0;
+#pragma unroll
+    for (int i = 0; i < 8; i++) {
+      const float o = __shfl(accf, base + i);
+      const int oi = __shfl(ck, base + i);
+      if (s == 0) {
+        tot = (i == 0) ? o : tot + o;
+        ckt += oi;
+      }
+    }
+    if (s == 0) {
+      moe_atomic_add_f32(acc + (size_t)(flat / topk_div) * N + ncol,
+                         tot * topk_weights[flat]);
+      if (checksum_expert >= 0 && sExpert == checksum_expert && ckt != 0)
+        atomicAdd(reinterpret_cast<unsigned long long*>(checksum),
+                  (unsigned long long)(long long)ckt);
+    }
+  }
+
+  // ---- the row must be rounded once: the last arriving block does it ----
+  __shared__ int s_last;
+  __threadfence();
+  // Every block with b < *num_blocks_p issues work and therefore votes, so the
+  // arrival count is gridDim.y * num_blocks — device-side, no host sync.
+  if (tid == 0)
+    s_last = (atomicAdd(ctr, 1) == *num_blocks_p * (int)gridDim.y - 1) ? 1 : 0;
+  __syncthreads();
+  if (!s_last)
+    return;
+  const int n4 = (M * K) >> 2;
+  for (int i = tid; i < n4; i += 512) {
+    const float4 v = reinterpret_cast<const float4*>(acc)[i];
+    __hip_bfloat162 lo;
+    __hip_bfloat162 hi;
+    lo.x = __float2bfloat16(v.x);
+    lo.y = __float2bfloat16(v.y);
+    hi.x = __float2bfloat16(v.z);
+    hi.y = __float2bfloat16(v.w);
+    uint2 o;
+    o.x = *reinterpret_cast<const uint32_t*>(&lo);
+    o.y = *reinterpret_cast<const uint32_t*>(&hi);
+    reinterpret_cast<uint2*>(outb)[i] = o;
+  }
+  __syncthreads();
+  if (tid == 0)
+    *ctr = 0;
+}
+
+
 // -----------------------------------------------------------------------------
 // 5. silu_mul_quant — SEPARATE-pipeline path ONLY (A/B evidence for the
 //    fused gemm1 epilogue; the default fused path never launches it).
@@ -3373,6 +3618,22 @@ struct Cfg {
   // OFF by default, and with it off the eligibility expression is the wave-14
   // one character for character; the log prints when the arm fires.
   bool gemv_force = false;
+  // FUSE-CHAIN: the dtypes the kernel READS and WRITES. 1 = bf16, i.e. the
+  // widening (input) / narrowing (output) happens inside the kernel instead of
+  // in a separate torch cast kernel. --x-round bf16 rounds the SAME x for both
+  // arms, so a fp32-vs-bf16 A/B compares one kernel's arithmetic against the
+  // other's and not two different inputs.
+  int act_dtype = 0; // 0 = fp32 x, 1 = bf16 x
+  int out_dtype = 0; // 0 = fp32 out (+ a fp32->bf16 cast node), 1 = bf16 out
+  bool x_round = false;
+  // FUSE-CHAIN (W2): the decode band's lean align (moe_prep_decode_kernel)
+  // instead of the fused single-workgroup form. Gated to E <= blockDim.x and
+  // total <= 32 by the launch site, never by a silent shape test in the kernel.
+  bool prep_fast = false;
+  // FUSE-CHAIN: run the fp32-cast pipeline once first and diff the two arms
+  // (x_q/x_scale bitwise, out at bf16-ulp level). The gate that proves the cast
+  // fusion changed nothing but the dtype.
+  bool ab_casts = false;
   // --dump-mid PREFIX: write every intermediate buffer (x_q, x_scale, sorted,
   // inv, block table, y_q, y_scale) so two builds can be diffed byte for byte
   // — the tool that localises a silent divergence to ONE stage.
@@ -4471,6 +4732,8 @@ static void usage(const char* p) {
           "          [--checksum on|off] [--dump-mid PREFIX]\n"
           "          [--gemv on|off] [--gemv-gmax 4|8|16]\n"
           "          [--gemv-force on|off]  (crossover measurement arm)\n"
+          "          [--act-dtype f32|bf16] [--out-dtype f32|bf16]\n"
+          "          [--x-round bf16] [--prep-fast on|off] [--ab-casts on|off]\n"
           "          [--quick] [--dump-out PREFIX]\n",
           p);
   exit(2);
@@ -4516,6 +4779,27 @@ int main(int argc, char** argv) {
       if (v == "on") cfg.gemv_force = true;
       else if (v == "off") cfg.gemv_force = false;
       else { fprintf(stderr, "--gemv-force must be on or off\n"); exit(2); }
+    }
+    else if (a == "--act-dtype" || a == "--out-dtype") {
+      std::string v = argv[++i];
+      int d;
+      if (v == "f32") d = 0;
+      else if (v == "bf16") d = 1;
+      else { fprintf(stderr, "%s must be f32 or bf16\n", a.c_str()); exit(2); }
+      if (a == "--act-dtype") cfg.act_dtype = d; else cfg.out_dtype = d;
+    }
+    else if (a == "--x-round") {
+      std::string v = argv[++i];
+      if (v != "bf16") { fprintf(stderr, "--x-round takes bf16\n"); exit(2); }
+      cfg.x_round = true;
+    }
+    else if (a == "--prep-fast" || a == "--ab-casts") {
+      std::string v = argv[++i];
+      bool on;
+      if (v == "on") on = true;
+      else if (v == "off") on = false;
+      else { fprintf(stderr, "%s must be on or off\n", a.c_str()); exit(2); }
+      if (a == "--prep-fast") cfg.prep_fast = on; else cfg.ab_casts = on;
     }
     else if (a == "--gemv") {
       if (i + 1 >= argc) { fprintf(stderr, "missing value for --gemv\n"); exit(2); }
@@ -5110,6 +5394,11 @@ int main(int argc, char** argv) {
     W2dev = &w2v2;
   }
   for (auto& v : x) v = rng.normal();
+  // FUSE-CHAIN: ONE input for both arms. Widening bf16 -> fp32 is exact, so
+  // rounding x here and feeding either the fp32 or the bf16 kernel must produce
+  // the SAME x_q/x_scale; --ab-casts checks exactly that identity.
+  if (cfg.x_round || cfg.act_dtype == 1)
+    for (auto& v : x) v = bf16_round(v);
   if (cfg.router_suite) {
     Rng srng(cfg.seed ^ 0x0151A98Cu);
     fill_suite_logits(M, E, logits, srng);
@@ -5156,6 +5445,11 @@ int main(int argc, char** argv) {
 
   HIP_CHECK(hipMalloc(&d_logits, (size_t)M * E * 4));
   HIP_CHECK(hipMalloc(&d_x, (size_t)M * K * 4));
+  // FUSE-CHAIN buffers: the bf16 view of x (the same values, half the bytes),
+  // the bf16 output the last down-GEMV block writes, and its arrival counter.
+  __hip_bfloat16* d_xb = nullptr;
+  __hip_bfloat16* d_outb = nullptr;
+  int* d_ctr = nullptr;
   HIP_CHECK(hipMalloc(&d_xq, (size_t)M * K));
   HIP_CHECK(hipMalloc(&d_xscale, (size_t)M * 4));
   HIP_CHECK(hipMalloc(&d_topk, (size_t)total * 4));
@@ -5181,6 +5475,25 @@ int main(int argc, char** argv) {
   HIP_CHECK(hipMemcpy(d_logits, logits.data(), (size_t)M * E * 4,
                       hipMemcpyHostToDevice));
   HIP_CHECK(hipMemcpy(d_x, x.data(), (size_t)M * K * 4, hipMemcpyHostToDevice));
+  if (cfg.act_dtype == 1) {
+    std::vector<uint16_t> xb((size_t)M * K);
+    for (size_t i = 0; i < xb.size(); i++) {
+      uint32_t u;
+      const float r = bf16_round(x[i]);
+      std::memcpy(&u, &r, 4);
+      xb[i] = (uint16_t)(u >> 16);
+    }
+    HIP_CHECK(hipMalloc(&d_xb, (size_t)M * K * 2));
+    HIP_CHECK(hipMemcpy(d_xb, xb.data(), (size_t)M * K * 2,
+                        hipMemcpyHostToDevice));
+  }
+  if (cfg.out_dtype == 1) {
+    HIP_CHECK(hipMalloc(&d_outb, (size_t)M * K * 2));
+    HIP_CHECK(hipMalloc(&d_ctr, 4));
+    // The kernel resets the counter after each conversion, so one zeroing here
+    // covers every rep.
+    HIP_CHECK(hipMemset(d_ctr, 0, 4));
+  }
   HIP_CHECK(hipMemcpy(d_w13, W13dev->data(), W13dev->size(),
                       hipMemcpyHostToDevice));
   HIP_CHECK(hipMemcpy(d_w13s, w13s.data(), w13s.size() * 4,
@@ -5302,6 +5615,9 @@ int main(int argc, char** argv) {
       ((size_t)4 * E + 64 > (size_t)prep_nt + 8 ? (size_t)4 * E + 64
                                                 : (size_t)prep_nt + 8) *
       sizeof(int);
+  // FUSE-CHAIN (W2): the lean align keeps the flat ids in LDS too (3E + 64 ints
+  // of tables + `total` ids), and it is only ever launched where total <= 32.
+  const size_t prep_fast_sh = prep_sh + (size_t)total * sizeof(int);
   // WAVE 13: the split-K path leans on the prep launch for BOTH zeroings (the
   // atomic target and the fp32 partial buffer). A build without it would run
   // atomics onto uninitialised memory and look merely noisy, so refuse here
@@ -5373,14 +5689,29 @@ int main(int argc, char** argv) {
     } else if (prep_fused) {
       // WAVE 6b: align (block 0) + input quantizer (blocks 1..M) in one
       // launch — see moe_prep_kernel. Stage 2 then launches nothing.
-      HIP_LAUNCH(hipLaunchKernelGGL(
-          moe_prep_kernel, dim3(1 + M), dim3(prep_nt), prep_sh, g_stream, d_x,
-          d_xq, d_xscale, K, d_topk, d_offsets, d_sorted, d_inv, d_bexpert,
-          d_brow0, d_bnrows, d_nblocks, E, total, BM, zero_in_prep ? d_out_p
-                                                                  : nullptr,
-          zero_in_prep ? M * K : 0,
-          (zero_in_prep && ks1_on) ? d_inter_p : nullptr,
-          (zero_in_prep && ks1_on) ? (int)ks_zero_floats : 0));
+      // FUSE-CHAIN: the quantizer reads the caller's dtype (bf16 widening is
+      // in-register), and at total <= 32 the lean align replaces block 0.
+      const bool pf = cfg.prep_fast && E <= prep_nt && total <= 32;
+      auto PREP = [&](auto kern, const auto* xp) {
+        HIP_LAUNCH(hipLaunchKernelGGL(
+            kern, dim3(1 + M), dim3(prep_nt), pf ? prep_fast_sh : prep_sh,
+            g_stream, xp, d_xq, d_xscale, K, d_topk, d_offsets, d_sorted,
+            d_inv, d_bexpert, d_brow0, d_bnrows, d_nblocks, E, total, BM,
+            zero_in_prep ? d_out_p : nullptr, zero_in_prep ? M * K : 0,
+            (zero_in_prep && ks1_on) ? d_inter_p : nullptr,
+            (zero_in_prep && ks1_on) ? (int)ks_zero_floats : 0));
+      };
+      if (cfg.act_dtype == 1) {
+        if (pf)
+          PREP(moe_prep_decode_kernel<__hip_bfloat16>, d_xb);
+        else
+          PREP(moe_prep_kernel<__hip_bfloat16>, d_xb);
+      } else {
+        if (pf)
+          PREP(moe_prep_decode_kernel<float>, d_x);
+        else
+          PREP(moe_prep_kernel<float>, d_x);
+      }
     } else if (MOE_ABL_ALIGN) {
       // ablation: no align launches at all
     } else if (align_fused) {
@@ -5411,9 +5742,14 @@ int main(int argc, char** argv) {
     } else if (MOE_ACTQ_V1)
       HIP_LAUNCH(hipLaunchKernelGGL(moe_act_quant_kernel_v1, dim3(M), dim3(64),
                                     0, g_stream, d_x, d_xq, d_xscale, K));
+    else if (cfg.act_dtype == 1)
+      HIP_LAUNCH(hipLaunchKernelGGL(moe_act_quant_kernel<__hip_bfloat16>,
+                                    dim3(M), dim3(64), 0, g_stream, d_xb, d_xq,
+                                    d_xscale, K));
     else
-      HIP_LAUNCH(hipLaunchKernelGGL(moe_act_quant_kernel, dim3(M), dim3(64), 0,
-                                    g_stream, d_x, d_xq, d_xscale, K));
+      HIP_LAUNCH(hipLaunchKernelGGL(moe_act_quant_kernel<float>, dim3(M),
+                                    dim3(64), 0, g_stream, d_x, d_xq, d_xscale,
+                                    K));
     tock(2, timed);
 
     // The checksum memset is a diagnostic: with --checksum off nothing reads
@@ -5514,12 +5850,23 @@ int main(int argc, char** argv) {
       // The expert's weighted contribution is atomically added to out, whose
       // zeroing rode inside the fused prep launch (as EPI 2's always did).
       dim3 grid(nblocks_max, N2 / W_V2_RB, 1);
-      report_occupancy("gemv_down", moe_gemv_down_kernel, 512);
-      HIP_LAUNCH(hipLaunchKernelGGL(
-          moe_gemv_down_kernel, grid, dim3(512), 0, g_stream, d_yq_p, d_ys32_p,
-          I / 32, d_w2, d_w2s, cfg.wlayout, cfg.wpad, d_sorted, d_nblocks,
-          d_bexpert, d_brow0, d_bnrows, I, N2, Ng2, topk, 1, d_out_p, d_topkw,
-          cks_expert, d_ck2));
+      if (cfg.out_dtype == 1) {
+        // FUSE-CHAIN (W1b): the last arriving block rounds the fp32
+        // accumulator to bf16, so no fp32->out cast node is launched.
+        report_occupancy("gemv_down_out", moe_gemv_down_out_kernel, 512);
+        HIP_LAUNCH(hipLaunchKernelGGL(
+            moe_gemv_down_out_kernel, grid, dim3(512), 0, g_stream, d_yq_p,
+            d_ys32_p, I / 32, d_w2, d_w2s, cfg.wlayout, cfg.wpad, d_sorted,
+            d_nblocks, d_bexpert, d_brow0, d_bnrows, I, N2, Ng2, topk, 1,
+            d_out_p, d_topkw, d_outb, d_ctr, M, cks_expert, d_ck2));
+      } else {
+        report_occupancy("gemv_down", moe_gemv_down_kernel, 512);
+        HIP_LAUNCH(hipLaunchKernelGGL(
+            moe_gemv_down_kernel, grid, dim3(512), 0, g_stream, d_yq_p,
+            d_ys32_p, I / 32, d_w2, d_w2s, cfg.wlayout, cfg.wpad, d_sorted,
+            d_nblocks, d_bexpert, d_brow0, d_bnrows, I, N2, Ng2, topk, 1,
+            d_out_p, d_topkw, cks_expert, d_ck2));
+      }
     } else if (want(5)) {
       // WAVE 13: the fused gemm2 already accumulates with atomics, so a K-split
       // costs it nothing but the extra grid dimension (each block's flush is
@@ -5569,6 +5916,34 @@ int main(int argc, char** argv) {
     }
     tock(6, timed && stage_active[6]);
   };
+
+  // FUSE-CHAIN (--ab-casts): ONE reference run with both casts present (fp32 x,
+  // fp32 out), snapshotted before the measured arm. Same x (rounded to bf16
+  // when the bf16 arm runs), same weights, same routing: any difference below
+  // is the kernel's, not the input's.
+  std::vector<int8_t> ab_xq;
+  std::vector<float> ab_xs, ab_outf;
+  if (cfg.ab_casts) {
+    const int ad = cfg.act_dtype, od = cfg.out_dtype;
+    cfg.act_dtype = 0;
+    cfg.out_dtype = 0;
+    run_rep(false, true);
+    HIP_CHECK(hipDeviceSynchronize());
+    ab_xq.resize((size_t)M * K);
+    ab_xs.resize((size_t)M);
+    ab_outf.resize((size_t)M * K);
+    HIP_CHECK(hipMemcpy(ab_xq.data(), d_xq, ab_xq.size(),
+                        hipMemcpyDeviceToHost));
+    HIP_CHECK(hipMemcpy(ab_xs.data(), d_xscale, ab_xs.size() * 4,
+                        hipMemcpyDeviceToHost));
+    HIP_CHECK(hipMemcpy(ab_outf.data(), d_out_p, ab_outf.size() * 4,
+                        hipMemcpyDeviceToHost));
+    cfg.act_dtype = ad;
+    cfg.out_dtype = od;
+    printf("ab-casts: reference arm captured (fp32 x, fp32 out; act_dtype=%d "
+           "out_dtype=%d is the measured arm)\n",
+           cfg.act_dtype, cfg.out_dtype);
+  }
 
   for (int rep = 0; rep < BENCH_REPS; rep++) {
     run_rep(cfg.bench);
@@ -5800,8 +6175,22 @@ int main(int argc, char** argv) {
                       hipMemcpyDeviceToHost));
   HIP_CHECK(hipMemcpy(h_bnrows.data(), d_bnrows, (size_t)nblocks_h * 4,
                       hipMemcpyDeviceToHost));
-  HIP_CHECK(hipMemcpy(h_out.data(), d_out_p, (size_t)M * K * 4,
-                      hipMemcpyDeviceToHost));
+  if (cfg.out_dtype == 1) {
+    // bf16 output: widen for the gates (the fp32 accumulator stays in d_out_p
+    // for the determinism check).
+    std::vector<uint16_t> hb((size_t)M * K);
+    HIP_CHECK(hipMemcpy(hb.data(), d_outb, (size_t)M * K * 2,
+                        hipMemcpyDeviceToHost));
+    for (size_t i = 0; i < hb.size(); i++) {
+      const uint32_t u = (uint32_t)hb[i] << 16;
+      float f;
+      std::memcpy(&f, &u, 4);
+      h_out[i] = f;
+    }
+  } else {
+    HIP_CHECK(hipMemcpy(h_out.data(), d_out_p, (size_t)M * K * 4,
+                        hipMemcpyDeviceToHost));
+  }
   unsigned long long h_ck1 = 0, h_ck2 = 0;
   HIP_CHECK(hipMemcpy(&h_ck1, d_ck1, 8, hipMemcpyDeviceToHost));
   HIP_CHECK(hipMemcpy(&h_ck2, d_ck2, 8, hipMemcpyDeviceToHost));
@@ -5835,7 +6224,8 @@ int main(int argc, char** argv) {
           (size_t)total * (cfg.pipeline_separate ? 4 : (I / 32) * 4));
   }
 
-  // --dump-out: the final out [M, K] fp32 (determinism / cross-process diff)
+  // --dump-out: the final out [M, K] in the dtype the kernel WROTE (fp32, or
+  // bf16 = M*K*2 raw bytes when --out-dtype bf16), for a cross-arm diff.
   if (!cfg.dump_out.empty()) {
     std::string p = cfg.dump_out;
     FILE* f = fopen(p.c_str(), "wb");
@@ -5843,9 +6233,17 @@ int main(int argc, char** argv) {
       fprintf(stderr, "cannot open %s\n", p.c_str());
       exit(2);
     }
-    fwrite(h_out.data(), 4, h_out.size(), f);
+    if (cfg.out_dtype == 1) {
+      std::vector<uint16_t> hb((size_t)M * K);
+      HIP_CHECK(hipMemcpy(hb.data(), d_outb, hb.size() * 2,
+                          hipMemcpyDeviceToHost));
+      fwrite(hb.data(), 2, hb.size(), f);
+      printf("dump-out: %s (%zu bf16 values)\n", p.c_str(), hb.size());
+    } else {
+      fwrite(h_out.data(), 4, h_out.size(), f);
+      printf("dump-out: %s (%zu floats)\n", p.c_str(), h_out.size());
+    }
     fclose(f);
-    printf("dump-out: %s (%zu floats)\n", p.c_str(), h_out.size());
   }
 
   if (!cfg.quick) {
@@ -6039,6 +6437,59 @@ int main(int argc, char** argv) {
            h_ck1, h_ck2);
   }
 
+  // ---- --ab-casts: the fused arm against the fp32-cast arm, same inputs ----
+  if (cfg.ab_casts) {
+    std::vector<int8_t> h_xq((size_t)M * K);
+    std::vector<float> h_xs((size_t)M);
+    HIP_CHECK(hipMemcpy(h_xq.data(), d_xq, h_xq.size(),
+                        hipMemcpyDeviceToHost));
+    HIP_CHECK(hipMemcpy(h_xs.data(), d_xscale, h_xs.size() * 4,
+                        hipMemcpyDeviceToHost));
+    int xq_diff = 0, xs_diff = 0;
+    for (size_t i = 0; i < h_xq.size(); i++)
+      xq_diff += (h_xq[i] != ab_xq[i]) ? 1 : 0;
+    for (size_t i = 0; i < h_xs.size(); i++)
+      xs_diff += (std::memcmp(&h_xs[i], &ab_xs[i], 4) != 0) ? 1 : 0;
+    printf("ab-casts x_q/x_scale vs fp32-cast arm: %d/%zu codes differ, %d/%zu "
+           "scales differ (gate: 0/0 — widening bf16->fp32 is exact)\n",
+           xq_diff, h_xq.size(), xs_diff, h_xs.size());
+    if (xq_diff || xs_diff)
+      ok = false;
+    int n_diff = 0, n_gt1 = 0;
+    double dmax = 0;
+    for (size_t i = 0; i < h_out.size(); i++) {
+      double dd = fabs((double)h_out[i] - (double)ab_outf[i]);
+      dmax = fmax(dmax, dd);
+      if (cfg.out_dtype == 1) {
+        const float rb = bf16_round(ab_outf[i]);
+        uint32_t ua, ub;
+        std::memcpy(&ua, &h_out[i], 4);
+        std::memcpy(&ub, &rb, 4);
+        const int32_t oa =
+            (int32_t)((ua & 0x80000000u) ? ~ua : (ua | 0x80000000u));
+        const int32_t ob =
+            (int32_t)((ub & 0x80000000u) ? ~ub : (ub | 0x80000000u));
+        const int dup = (oa > ob ? oa - ob : ob - oa) >> 16;
+        if (dup)
+          n_diff++;
+        if (dup > 1)
+          n_gt1++;
+      }
+    }
+    printf("ab-casts out vs fp32-cast arm: max abs diff=%.3e%s\n", dmax,
+           cfg.out_dtype == 1 ? "" : " (fp32 out: gate <= 1e-4*rms below)");
+    if (cfg.out_dtype == 1) {
+      // bf16(fused fp32 accumulator) vs bf16(reference fp32 accumulator):
+      // the accumulators differ only by atomic ORDER (fp32 ulps), so a bf16
+      // rounding boundary can flip. Count them; more than 1 ulp is a fault.
+      printf("ab-casts bf16 out vs bf16(fp32-cast arm): %d/%zu elements differ "
+             "(atomic order), %d beyond 1 bf16 ulp (gate: 0 beyond 1 ulp)\n",
+             n_diff, h_out.size(), n_gt1);
+      if (n_gt1)
+        ok = false;
+    }
+  }
+
   double max_abs = 0;
   if (!cfg.quick) {
     // final output — tolerance-based. Gate: max abs diff <= 1e-2 * rms(ref)
@@ -6051,7 +6502,12 @@ int main(int argc, char** argv) {
     // so the measured number is never hidden. Mutations (error ~1e5) fail
     // either gate.
     const bool is_variant_b = !cfg.pipeline_separate && cfg.reduce_bf16;
-    const double tol_mult = is_variant_b ? 4e-2 : 1e-2;
+    // FUSE-CHAIN: a bf16 OUTPUT carries the same ~2^-9 relative rounding the
+    // bf16-partial variant does, one rounding for the whole row, so it gets the
+    // same 4e-2*rms bound; the exact statement is the bf16-ulp line below and
+    // the --ab-casts diff, not this tolerance.
+    const bool is_bf16_out = cfg.out_dtype == 1;
+    const double tol_mult = (is_variant_b || is_bf16_out) ? 4e-2 : 1e-2;
     double max_rel = 0, ref_max = 0, sq_sum = 0;
     for (size_t i = 0; i < h_out.size(); i++) {
       double d = fabs((double)h_out[i] - R.out[i]);
@@ -6070,12 +6526,36 @@ int main(int argc, char** argv) {
            is_variant_b ? ", bf16-partial variant; fp32 gate 1e-2*rms ="
                         : "",
            max_rel, ref_max, rms);
-    if (is_variant_b)
-      printf("  variant B: bf16-partial gate %.0e*rms = %.6e (fp32 gate "
-             "1e-2*rms = %.6e shown for transparency)\n",
-             tol_mult, abs_tol, 1e-2 * rms);
+    if (is_variant_b || is_bf16_out)
+      printf("  %s gate %.0e*rms = %.6e (fp32 gate 1e-2*rms = %.6e shown for "
+             "transparency)\n",
+             is_bf16_out ? "bf16-output" : "variant B: bf16-partial", tol_mult,
+             abs_tol, 1e-2 * rms);
     if (max_abs > abs_tol)
       ok = false;
+    if (is_bf16_out) {
+      // The decisive bf16 statement: how far is each element from the
+      // reference ROUNDED THE SAME WAY, in bf16 ulps?
+      int n_diff = 0, n_gt1 = 0;
+      for (size_t i = 0; i < h_out.size(); i++) {
+        const float rb = bf16_round((float)R.out[i]);
+        uint32_t ua, ub;
+        std::memcpy(&ua, &h_out[i], 4);
+        std::memcpy(&ub, &rb, 4);
+        const int32_t oa = (int32_t)((ua & 0x80000000u) ? ~ua : (ua | 0x80000000u));
+        const int32_t ob = (int32_t)((ub & 0x80000000u) ? ~ub : (ub | 0x80000000u));
+        const int dup = (oa > ob ? oa - ob : ob - oa) >> 16;
+        if (dup)
+          n_diff++;
+        if (dup > 1)
+          n_gt1++;
+      }
+      printf("  bf16 out vs bf16(reference): %d/%zu elements differ, %d beyond "
+             "1 bf16 ulp (gate: 0 beyond 1 ulp)\n",
+             n_diff, h_out.size(), n_gt1);
+      if (n_gt1)
+        ok = false;
+    }
   }
 
   // ---- determinism check: two extra full pipeline runs. Variant A's

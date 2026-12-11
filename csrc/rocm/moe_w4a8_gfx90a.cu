@@ -39,7 +39,8 @@
 //     Every other M keeps the GEMM path verbatim.
 //
 // Layout contract (the kernel's public format):
-//   x          [M, K]           fp32 (the wrapper casts bf16/fp16 input up)
+//   x          [M, K]           bf16 (quantized in-register) or fp32; fp16 is
+//                               widened by the wrapper
 //   w13        uint8, 2 int4 codes/byte ALONG K, low nibble = even k, KERNEL
 //                               nibble convention (code>=0 ? code : code+16,
 //                               moe_w4a8.hip:3001-3005; decoded by moe_dq4
@@ -63,8 +64,8 @@
 //                               V2/V5 [E, K/RB, nkt*RB*KBB (+ wpad)]
 //   w2_scale   [E, K, I/128]    fp32
 //   topk_ids   [M, topk]        int32, topk_weights [M, topk] fp32
-//   out        [M, K]           any float dtype (gemm2 accumulates fp32,
-//                               the wrapper casts down)
+//   out        [M, K]           bf16 written by the down GEMV's last block, or
+//                               any float dtype via the fp32 accumulator
 //
 // Checksums: checksum_expert = -1 — the kernel's diagnostic int32 pre-scale
 // checksums stay OFF (they exist for the standalone harness's run-to-run
@@ -74,6 +75,8 @@
 #include <torch/all.h>
 #include <c10/cuda/CUDAGuard.h>
 #include <ATen/cuda/CUDAContext.h>
+
+#include <cstdlib>
 
 #include <hip/hip_runtime.h>
 
@@ -109,6 +112,28 @@
 
 namespace vllm {
 namespace gfx90a_w4a8 {
+
+// The decode seam's three fusions, one runtime switch so a single image can
+// measure them as separate arms (the same mechanism VLLM_ROCM_DENSE_GEMM_PATH_N
+// uses for the path-N linears). Bits:
+//   1  W1  the kernels read x in its own dtype and write the caller's dtype:
+//          no bf16->fp32 widening copy, no fp32 accumulator copy-down.
+//   2  W2  one prep launch (align + input quantize + accumulator zeroing)
+//          replaces memset + histogram + schedule + scatter + act_quant +
+//          memset. Decode band only (E <= 256, total <= 32).
+//   4  W3  the router (see csrc/moe/topk_softmax_kernels.cu).
+// The DEFAULT is the whole chain: a path that is proved to run and is neutral
+// still becomes the default, or it dies unexercised. 0 restores the pre-chain
+// path verbatim.
+static inline int fuse_chain_flags() {
+  static const int flags = [] {
+    const char* e = std::getenv("VLLM_W4A8_FUSE_CHAIN");
+    if (e == nullptr || *e == '\0') return 7;
+    const int v = std::atoi(e);
+    return (v < 0 || v > 7) ? 7 : v;
+  }();
+  return flags;
+}
 
 constexpr int kBlockN = BLOCK_N; // 64, from the vendored file
 constexpr int kGroupK = GROUP_K; // 128, from the vendored file
@@ -217,6 +242,8 @@ void moe_w4a8_moe_gfx90a(
               strstr(props->gcnArchName, "gfx90a") != nullptr,
               "moe_w4a8_moe_gfx90a: device is not gfx90a (gcnArchName='",
               props ? props->gcnArchName : "?", "')");
+
+  const int chain = vllm::gfx90a_w4a8::fuse_chain_flags();
 
   TORCH_CHECK(out.dim() == 2 && x.dim() == 2, "out/x must be 2-D");
   TORCH_CHECK(out.scalar_type() == x.scalar_type(),
@@ -395,8 +422,17 @@ void moe_w4a8_moe_gfx90a(
   unsigned long long* d_ck2 =
       reinterpret_cast<unsigned long long*>(base + o.ck2);
 
-  auto out_f32 = at::empty({M, K}, x.options().dtype(at::kFloat));
+  // W1b: when the caller's dtype is bf16 and the down GEMV serves this shape,
+  // the last block rounds the fp32 accumulator in its own launch and the
+  // fp32->out copy node disappears. The arrival counter rides in the same
+  // allocation, so the accumulator zeroing already covers it.
+  const bool direct_out =
+      (out.scalar_type() == at::kBFloat16) && (chain & 1) && use_gemv;
+  auto out_f32 = at::empty({static_cast<int64_t>(M) * K + (direct_out ? 8 : 0)},
+                           x.options().dtype(at::kFloat));
   float* d_out = out_f32.data_ptr<float>();
+  int* d_ctr = direct_out ? reinterpret_cast<int*>(d_out + (size_t)M * K) : nullptr;
+  const int n_zero = direct_out ? (M * K + 8) : (M * K);
 
   // Separate-pipeline buffers (allocated ONLY when the rule selects it):
   //   inter  [total, N1] fp32  — gemm1 EPI0 output
@@ -413,13 +449,18 @@ void moe_w4a8_moe_gfx90a(
     d_eout = t_eout.data_ptr<float>();
   }
 
-  // Inputs: the act_quant kernel reads fp32 x; widening bf16/fp16 -> fp32 is
-  // exact, done by torch's dtype-converting copy (one extra tensor only when
-  // the input is not already fp32). Route tensors go in as-is.
+  // Inputs: W1 lets the quantizer read the caller's own dtype — the widening
+  // bf16->fp32 is exact, so doing it in-register computes the same maximum,
+  // the same scale and the same codes as the widened copy did. fp16 and fp32
+  // keep the old path: only bf16 is instantiated in the kernel, and only bf16
+  // is what serving feeds it.
   at::Tensor x32;
-  const float* d_x;
+  const float* d_x = nullptr;
+  const __hip_bfloat16* d_xb = nullptr;
   if (x.scalar_type() == at::kFloat) {
     d_x = x.data_ptr<float>();
+  } else if (x.scalar_type() == at::kBFloat16 && (chain & 1)) {
+    d_xb = reinterpret_cast<const __hip_bfloat16*>(x.data_ptr());
   } else {
     x32 = at::empty({M, K}, x.options().dtype(at::kFloat));
     x32.copy_(x);
@@ -436,22 +477,50 @@ void moe_w4a8_moe_gfx90a(
   // d_c_unused = the yq pointer; hipLaunchKernelGGL type-checks every arg).
   void* d_c_unused = d_yq;
 
-  // ---- align: ragged schedule, fully device-side (no host sync) ----
-  const int hist_blocks = (total + 255) / 256;
-  const size_t sched_sh = (static_cast<size_t>(E) + 2048) * sizeof(int);
-  W4A8_GFX90A_CHECK(
-      hipMemsetAsync(d_counts, 0, static_cast<size_t>(E) * 4, stream));
-  hipLaunchKernelGGL(moe_hist_kernel, dim3(hist_blocks), dim3(256), 0, stream,
-                     d_topk, d_counts, total);
-  hipLaunchKernelGGL(moe_schedule_kernel, dim3(1), dim3(1024), sched_sh,
-                     stream, d_counts, d_offsets, d_cursor, d_bexpert,
-                     d_brow0, d_bnrows, d_nblocks, E, BM);
-  hipLaunchKernelGGL(moe_scatter_kernel, dim3(hist_blocks), dim3(256), 0,
-                     stream, d_topk, d_cursor, d_sorted, d_inv, total);
-
-  // ---- act quant: per-token dynamic symmetric int8, scale = max|x|/127 ----
-  hipLaunchKernelGGL(moe_act_quant_kernel, dim3(M), dim3(64), 0, stream, d_x,
-                     d_xq, d_xscale, K);
+  // ---- align + act quant -------------------------------------------------
+  // W2: at the decode band the whole prep is ONE launch — the ragged schedule
+  // (histogram, prefixes, block table, slot scatter) and the input quantizer
+  // run as sibling blocks, and the atomic target is zeroed on the way. That
+  // replaces memset + hist + schedule + scatter + act_quant + memset, i.e. six
+  // dependent launches for a few KiB of data each.
+  const bool prep_fused = (chain & 2) && (E <= 256) && (total <= 32) &&
+                          !separate;
+  if (prep_fused) {
+    // shared: 4*E + 64 ints of tables/scan scratch + the prefetched ids.
+    const size_t sh = (static_cast<size_t>(4) * E + 64 + total) * sizeof(int);
+    if (d_xb != nullptr) {
+      hipLaunchKernelGGL(moe_prep_decode_kernel<__hip_bfloat16>, dim3(1 + M),
+                         dim3(256), sh, stream, d_xb, d_xq, d_xscale, K, d_topk,
+                         d_offsets, d_sorted, d_inv, d_bexpert, d_brow0,
+                         d_bnrows, d_nblocks, E, total, BM, d_out, n_zero,
+                         nullptr, 0);
+    } else {
+      hipLaunchKernelGGL(moe_prep_decode_kernel<float>, dim3(1 + M), dim3(256),
+                         sh, stream, d_x, d_xq, d_xscale, K, d_topk, d_offsets,
+                         d_sorted, d_inv, d_bexpert, d_brow0, d_bnrows,
+                         d_nblocks, E, total, BM, d_out, n_zero, nullptr, 0);
+    }
+  } else {
+    const int hist_blocks = (total + 255) / 256;
+    const size_t sched_sh = (static_cast<size_t>(E) + 2048) * sizeof(int);
+    W4A8_GFX90A_CHECK(
+        hipMemsetAsync(d_counts, 0, static_cast<size_t>(E) * 4, stream));
+    hipLaunchKernelGGL(moe_hist_kernel, dim3(hist_blocks), dim3(256), 0, stream,
+                       d_topk, d_counts, total);
+    hipLaunchKernelGGL(moe_schedule_kernel, dim3(1), dim3(1024), sched_sh,
+                       stream, d_counts, d_offsets, d_cursor, d_bexpert,
+                       d_brow0, d_bnrows, d_nblocks, E, BM);
+    hipLaunchKernelGGL(moe_scatter_kernel, dim3(hist_blocks), dim3(256), 0,
+                       stream, d_topk, d_cursor, d_sorted, d_inv, total);
+    // act quant: per-token dynamic symmetric int8, scale = max|x|/127
+    if (d_xb != nullptr) {
+      hipLaunchKernelGGL(moe_act_quant_kernel<__hip_bfloat16>, dim3(M),
+                         dim3(64), 0, stream, d_xb, d_xq, d_xscale, K);
+    } else {
+      hipLaunchKernelGGL(moe_act_quant_kernel<float>, dim3(M), dim3(64), 0,
+                         stream, d_x, d_xq, d_xscale, K);
+    }
+  }
 
   // ---- gemm1 (gate_up). Template-argument launches go through dispatch_gemm
   // (the kernel's own instantiation dispatcher) via a (kern, blk) lambda —
@@ -507,10 +576,22 @@ void moe_w4a8_moe_gfx90a(
   //   separate (EPI 0): per-ROW A scales (stride 1), writes fp32 expert
   //            partials to C=eout (out is filled by the reduce below).
   {
-    if (!separate)
+    // The atomic target must be zeroed; W2's prep launch already did it (and
+    // it also zeroed the arrival counter that follows it).
+    if (!separate && !prep_fused)
       W4A8_GFX90A_CHECK(hipMemsetAsync(
-          d_out, 0, static_cast<size_t>(M) * K * 4, stream));
-    if (use_gemv) {
+          d_out, 0, static_cast<size_t>(n_zero) * 4, stream));
+    if (use_gemv && direct_out) {
+      // W1b: same arithmetic as the plain GEMV — fp32 atomics — with the
+      // rounding to bf16 done by the last arriving block.
+      dim3 grid(nblocks_max, N2 / W_V2_RB, 1);
+      hipLaunchKernelGGL(moe_gemv_down_out_kernel, grid, dim3(512), 0, stream,
+                         d_yq, d_ys32, I / 32, d_w2, d_w2s, wlayout_i, wpad_i,
+                         d_sorted, d_nblocks, d_bexpert, d_brow0, d_bnrows, I,
+                         N2, Ng2, topk_i, 1, d_out, d_topkw,
+                         reinterpret_cast<__hip_bfloat16*>(out.data_ptr()),
+                         d_ctr, M, -1, d_ck2);
+    } else if (use_gemv) {
       // down as a GEMV: one block per (expert, 64-row region), thread = one
       // 32-k subgroup, so the thread's int32 IS the reference's flush unit.
       dim3 grid(nblocks_max, N2 / W_V2_RB, 1);
@@ -546,7 +627,10 @@ void moe_w4a8_moe_gfx90a(
   }
 
   // ---- cast fp32 accumulator down to the output dtype ----
-  out.copy_(out_f32);
+  // W1b folded this into the down GEMV for the decode band; everywhere else
+  // (the GEMM band, fp16/fp32 callers) the copy stays.
+  if (!direct_out)
+    out.copy_(out_f32);
 
   auto err = hipGetLastError();
   TORCH_CHECK(err == hipSuccess, "moe_w4a8_moe_gfx90a: device error: ",
