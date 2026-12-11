@@ -281,9 +281,17 @@ __launch_bounds__(TPB) __global__ void moeTopK(
   #define VLLM_TOPK_HAS_WARP_REDUX 0
 #endif
 
-#if VLLM_TOPK_HAS_WARP_REDUX
-// The selections of one row that one full warp owns. Lane i holds selection i.
-struct FullWarpTopk
+// One row per lane group, with its k selections kept in registers: redux.sync on
+// SM80, the butterfly over the row's own half wave on ROCm's 64-lane wavefronts.
+#if VLLM_TOPK_HAS_WARP_REDUX || defined(USE_ROCM)
+  #define VLLM_TOPK_HAS_ROW_SELECT 1
+#else
+  #define VLLM_TOPK_HAS_ROW_SELECT 0
+#endif
+
+#if VLLM_TOPK_HAS_ROW_SELECT
+// The selections of one row that one lane group owns. Lane i holds selection i.
+struct RowTopk
 {
     float score;        // Score of selection `lane`; 0 for lanes >= k.
     int expert;         // Expert of selection `lane`; 0 for lanes >= k.
@@ -291,21 +299,21 @@ struct FullWarpTopk
 };
 
 /*
-  Top-k selection for a row that one full warp owns, without a correction bias. The result is bitwise identical
+  Top-k selection for a row that one lane group owns, without a correction bias. The result is bitwise identical
   to the shuffle butterfly in topkGating: scores are >= +0 after the NaN/Inf clamp, so their bits order like the
-  values, and ties go to the lowest expert. Each round is two redux.sync ops (max key, then min expert among the
-  lanes that hold it), and only the lane that owned the winner rescans its slots. The selections stay in
-  registers, so the caller writes the row once. Needs k <= WARP_SIZE_PARAM and all lanes of the warp active.
+  values, and ties go to the lowest expert. Each round is one reduction over the group, and only the lane that
+  owned the winner rescans its slots. The selections stay in registers, so the caller writes the row once. Needs
+  k <= LANES_PER_ROW and all lanes of the group active.
 */
-template <int VPT, int ELTS_PER_LDG, int WARP_SIZE_PARAM>
-__device__ __forceinline__ FullWarpTopk selectTopkFullWarp(
+template <int VPT, int ELTS_PER_LDG, int LANES_PER_ROW>
+__device__ __forceinline__ RowTopk selectTopkRow(
     const float (&scores)[VPT], const int lane, const int first_col, const int k)
 {
-    static_assert(WARP_SIZE_PARAM == 32, "redux.sync reduces a 32-lane warp");
-    constexpr uint32_t kFullWarpMask = 0xffffffffu;
+    static_assert(LANES_PER_ROW > 0 && (LANES_PER_ROW & (LANES_PER_ROW - 1)) == 0,
+                  "the selection reduces over a power-of-two lane group");
     constexpr uint32_t kSelectedKey = 0u;
     constexpr uint32_t kNoCandidate = 0xffffffffu;
-    constexpr int COLS_PER_GROUP_LDG = ELTS_PER_LDG * WARP_SIZE_PARAM;
+    constexpr int COLS_PER_GROUP_LDG = ELTS_PER_LDG * LANES_PER_ROW;
 
     // A finite score >= +0 has bits <= 0x7f7fffff, so the +1 cannot overflow and keeps a +0 score above
     // kSelectedKey.
@@ -333,10 +341,26 @@ __device__ __forceinline__ FullWarpTopk selectTopkFullWarp(
     };
     scan_lane();
 
-    FullWarpTopk result{0.f, 0, 0.f};
+    RowTopk result{0.f, 0, 0.f};
     for (int k_idx = 0; k_idx < k; ++k_idx) {
-        const uint32_t max_key = __reduce_max_sync(kFullWarpMask, best_key);
-        const uint32_t expert = __reduce_min_sync(kFullWarpMask, best_key == max_key ? best_expert : kNoCandidate);
+#if VLLM_TOPK_HAS_WARP_REDUX
+        static_assert(LANES_PER_ROW == 32, "redux.sync reduces a 32-lane warp");
+        constexpr uint32_t kAllLanes = 0xffffffffu;
+        const uint32_t max_key = __reduce_max_sync(kAllLanes, best_key);
+        const uint32_t expert = __reduce_min_sync(kAllLanes, best_key == max_key ? best_expert : kNoCandidate);
+#else
+        // The winner is the lane with the largest key and, among those, the lowest expert. Packing both into one
+        // value keeps that a single butterfly: a max followed by a min would take twice the rounds the float loop
+        // it replaces spends on its three shuffles.
+        uint64_t best = (static_cast<uint64_t>(best_key) << 32) | (kNoCandidate - best_expert);
+#pragma unroll
+        for (int mask = LANES_PER_ROW / 2; mask > 0; mask /= 2) {
+            const uint64_t other = VLLM_SHFL_XOR_SYNC_WIDTH(best, mask, LANES_PER_ROW);
+            best = other > best ? other : best;
+        }
+        const uint32_t max_key = static_cast<uint32_t>(best >> 32);
+        const uint32_t expert = kNoCandidate - static_cast<uint32_t>(best);
+#endif
         const float score = __uint_as_float(max_key - 1u);
         result.selected_sum += score;
         if (lane == k_idx) {
@@ -580,11 +604,11 @@ __launch_bounds__(WARPS_PER_CTA* WARP_SIZE_PARAM) __global__
 
     static constexpr int COLS_PER_GROUP_LDG = ELTS_PER_LDG * THREADS_PER_ROW;
 
-#if VLLM_TOPK_HAS_WARP_REDUX
-    // The launcher sets FULL_WARP_SELECT only for full-warp rows without a bias and with k <= WARP_SIZE_PARAM.
+#if VLLM_TOPK_HAS_ROW_SELECT
+    // The launcher sets FULL_WARP_SELECT only when one row owns one lane group, without a bias, with
+    // k <= that group.
     if constexpr (FULL_WARP_SELECT) {
-      static_assert(THREADS_PER_ROW == WARP_SIZE_PARAM, "FULL_WARP_SELECT needs one row per warp");
-      const FullWarpTopk selection = selectTopkFullWarp<VPT, ELTS_PER_LDG, WARP_SIZE_PARAM>(
+      const RowTopk selection = selectTopkRow<VPT, ELTS_PER_LDG, THREADS_PER_ROW>(
           row_chunk, thread_group_idx, first_elt_read_by_thread, k);
       if (thread_group_idx < k) {
         // Same weight arithmetic as the loop below: score * (routed_scaling_factor / renormalization sum).
@@ -758,6 +782,11 @@ void topkGatingLauncherHelper(const InputType* input, const bool* finished, floa
     const int num_blocks = (num_warps + WARPS_PER_TB - 1) / WARPS_PER_TB;
 
     dim3 block_dim(WARP_SIZE_PARAM, WARPS_PER_TB);
+    // One row per lane group is what lets the selection keep its k results in registers, so the group has to be
+    // one a single reduction covers: the whole warp on CUDA, a half wave on ROCm's 64-lane wavefronts.
+    static constexpr int ROW_SELECT_LANES = MIN(WARP_SIZE_PARAM, 32);
+    static constexpr bool kRowSelectShape = !PADDED && Constants::THREADS_PER_ROW == ROW_SELECT_LANES;
+    const bool use_row_select = kRowSelectShape && bias == nullptr && k <= ROW_SELECT_LANES;
 #ifndef USE_ROCM
     // Pre-SM90 cannot use PDL, but the attribute still adds a programmatic edge to captured CUDA graphs.
     static const bool use_pdl = get_device_prop()->major >= 9;
@@ -770,13 +799,13 @@ void topkGatingLauncherHelper(const InputType* input, const bool* finished, floa
     attr.val.programmaticStreamSerializationAllowed = 1;
     config.attrs = &attr;
     config.numAttrs = use_pdl ? 1 : 0;
-    // A separate instantiation for the full-warp redux.sync selection leaves the code generation of the existing
-    // loop (used with a bias, k > WARP_SIZE_PARAM, sub-warp or masked rows) unchanged. Before SM80 the device code
-    // of this instantiation is the existing loop.
+    // A separate instantiation for the row-select selection leaves the code generation of the existing loop (used
+    // with a bias, k > the row's lane group, sub-warp or masked rows) unchanged. Before SM80 the device code of
+    // this instantiation is the existing loop.
     auto kernel =
         topkGating<VPT, EXPERTS, WARPS_PER_TB, BYTES_PER_LDG, WARP_SIZE_PARAM, IndType, InputType, SF, false, PADDED>;
-    if constexpr (!PADDED && Constants::THREADS_PER_ROW == WARP_SIZE_PARAM) {
-        if (bias == nullptr && k <= WARP_SIZE_PARAM) {
+    if constexpr (kRowSelectShape) {
+        if (use_row_select) {
             kernel = topkGating<VPT, EXPERTS, WARPS_PER_TB, BYTES_PER_LDG, WARP_SIZE_PARAM, IndType, InputType, SF, true>;
         }
     }
@@ -787,7 +816,14 @@ void topkGatingLauncherHelper(const InputType* input, const bool* finished, floa
         end_expert, renormalize, bias, routed_scaling_factor, is_padding, num_cols, row_stride);
     STD_TORCH_CHECK(err == cudaSuccess, "PDL topkGating launch failed: ", cudaGetErrorString(err));
 #else
-    topkGating<VPT, EXPERTS, WARPS_PER_TB, BYTES_PER_LDG, WARP_SIZE_PARAM, IndType, InputType, SF, false, PADDED><<<num_blocks, block_dim, 0, stream>>>(
+    auto kernel =
+        topkGating<VPT, EXPERTS, WARPS_PER_TB, BYTES_PER_LDG, WARP_SIZE_PARAM, IndType, InputType, SF, false, PADDED>;
+    if constexpr (kRowSelectShape) {
+        if (use_row_select) {
+            kernel = topkGating<VPT, EXPERTS, WARPS_PER_TB, BYTES_PER_LDG, WARP_SIZE_PARAM, IndType, InputType, SF, true, PADDED>;
+        }
+    }
+    kernel<<<num_blocks, block_dim, 0, stream>>>(
         input, finished, output, num_rows, indices, source_row, k, start_expert, end_expert, renormalize, bias, routed_scaling_factor, is_padding,
         num_cols, row_stride);
 #endif
