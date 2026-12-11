@@ -1,0 +1,4 @@
+# Session deposit dir of the gpu-test harness (`submit` copies the spec here,
+# `done` archives it under done/). Throwaway specs: the durable one lives in
+# sessions/, rendered by make_session.py.
+queue/

@@ -1,0 +1,6 @@
+{"arm": "A", "rank": 1, "kind": "row", "size_bytes": 4096, "numel": 2048, "custom_should": true, "qr_should": null, "custom_us_eager": 21.081629674881697}
+{"arm": "A", "rank": 1, "kind": "custom_graph", "size_bytes": 4096, "us": 5.900673710218653}
+{"arm": "A", "rank": 1, "kind": "row", "size_bytes": 32768, "numel": 16384, "custom_should": true, "qr_should": null, "custom_us_eager": 21.306099952198565}
+{"arm": "A", "rank": 1, "kind": "custom_graph", "size_bytes": 32768, "us": 7.092746942894669}
+{"arm": "A", "rank": 1, "kind": "row", "size_bytes": 81920, "numel": 40960, "custom_should": true, "qr_should": null, "custom_us_eager": 24.03318474534899}
+{"arm": "A", "rank": 1, "kind": "custom_graph", "size_bytes": 81920, "us": 9.990371366190473}

@@ -1,0 +1,12 @@
+{"arm": "C", "rank": 1, "kind": "row", "size_bytes": 4096, "numel": 2048, "custom_should": true, "qr_should": true, "qr_quant_level_for_size": 0, "custom_us_eager": 20.431859884411097}
+{"arm": "C", "rank": 1, "kind": "qrrow", "size_bytes": 4096, "diff_max_abs": 0.015625, "diff_max_rel": 0.007407407276332378, "identical": false, "qr_us_eager": 19.87195515539497}
+{"arm": "C", "rank": 1, "kind": "custom_graph", "size_bytes": 4096, "us": 5.6881463246011155}
+{"arm": "C", "rank": 1, "kind": "qr_graph", "size_bytes": 4096, "us": 10.204470145697819}
+{"arm": "C", "rank": 1, "kind": "row", "size_bytes": 32768, "numel": 16384, "custom_should": true, "qr_should": true, "qr_quant_level_for_size": 0, "custom_us_eager": 20.977884996682405}
+{"arm": "C", "rank": 1, "kind": "qrrow", "size_bytes": 32768, "diff_max_abs": 0.015625, "diff_max_rel": 0.007751937955617905, "identical": false, "qr_us_eager": 12.71598506718874}
+{"arm": "C", "rank": 1, "kind": "custom_graph", "size_bytes": 32768, "us": 7.040105496033481}
+{"arm": "C", "rank": 1, "kind": "qr_graph", "size_bytes": 32768, "us": 10.316901224120178}
+{"arm": "C", "rank": 1, "kind": "row", "size_bytes": 81920, "numel": 40960, "custom_should": true, "qr_should": true, "qr_quant_level_for_size": 0, "custom_us_eager": 21.037094993516803}
+{"arm": "C", "rank": 1, "kind": "qrrow", "size_bytes": 81920, "diff_max_abs": 0.015625, "diff_max_rel": 0.007751937955617905, "identical": false, "qr_us_eager": 12.804149882867932}
+{"arm": "C", "rank": 1, "kind": "custom_graph", "size_bytes": 81920, "us": 10.010232884868435}
+{"arm": "C", "rank": 1, "kind": "qr_graph", "size_bytes": 81920, "us": 11.956200597058164}

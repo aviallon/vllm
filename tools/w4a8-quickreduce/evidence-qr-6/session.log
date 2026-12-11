@@ -1,0 +1,246 @@
+=== gpu-test-session/gpu-test-w4a8-qr-6 start 2026-12-11T10:50:04Z ===
+session=gpu-test-w4a8-qr-6 gpus=2 host=gpu-test-w4a8-qr-6-6x4pb
+granted BDFs (DRA claim, exclusive to this pod):
+  0000:c3:00.0
+  0000:e3:00.0
+=== identity ===
+device_count 2
+0 AMD Instinct MI210 gfx90a:sramecc+:xnack- 64.0 GiB
+1 AMD Instinct MI210 gfx90a:sramecc+:xnack- 64.0 GiB
+vllm 0.31.1rc0+05ebd35c43 torch 2.12.0+rocm10.0.0
+qr_max_size_bytes 2147483648
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 38.0
+GPU[0]		: Temperature (Sensor junction) (C): 45.0
+GPU[0]		: Temperature (Sensor memory) (C): 53.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 52.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 52.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 53.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 52.0
+GPU[1]		: Temperature (Sensor edge) (C): 41.0
+GPU[1]		: Temperature (Sensor junction) (C): 43.0
+GPU[1]		: Temperature (Sensor memory) (C): 41.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 39.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 40.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 41.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 37.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (800Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (800Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+=== hip ipc probe: LEGACY=1 (the value the image bakes) ===
+=== environment ===
+  /dev/shm: tmpfs            16G  8.0K   16G   1% /dev/shm
+  RLIMIT_MEMLOCK: 8192
+  CapEff:	00000000a80425fb
+  CapBnd:	00000000a80425fb
+  HSA_ENABLE_IPC_MODE_LEGACY = '1'
+  HSA_FORCE_FINE_GRAIN_PCIE = None
+  device: AMD Instinct MI210 gfx90a:sramecc+:xnack-
+=== primitives ===
+  hipMalloc(4 MiB)                                 OK 0x7d89a4600000
+  hipIpcGetMemHandle(hipMalloc'ed)                 FAIL invalid argument
+  header constants: header not readable
+=== engine entry point ===
+  ops.allocate_shared_buffer_and_handle(1 MiB)     FAIL RuntimeError: CUDA error: invalid argument
+  ops.allocate_shared_buffer_and_handle(8 MiB)     FAIL RuntimeError: CUDA error: invalid argument
+=== image identity ===
+  vllm: 0.31.1rc0+05ebd35c43
+=== hip ipc probe: LEGACY=0 (what the serving pods export) ===
+=== environment ===
+  /dev/shm: tmpfs            16G  8.0K   16G   1% /dev/shm
+  RLIMIT_MEMLOCK: 8192
+  CapEff:	00000000a80425fb
+  CapBnd:	00000000a80425fb
+  HSA_ENABLE_IPC_MODE_LEGACY = '0'
+  HSA_FORCE_FINE_GRAIN_PCIE = None
+  device: AMD Instinct MI210 gfx90a:sramecc+:xnack-
+=== primitives ===
+  hipMalloc(4 MiB)                                 OK 0x721868e00000
+  hipIpcGetMemHandle(hipMalloc'ed)                 OK 
+  header constants: header not readable
+=== engine entry point ===
+  ops.allocate_shared_buffer_and_handle(1 MiB)     OK 125440142344192
+  ops.allocate_shared_buffer_and_handle(8 MiB)     OK 125440131858432
+=== image identity ===
+  vllm: 0.31.1rc0+05ebd35c43
+=== hip ipc probe done ===
+=== arm A  env:  ===
+Optional module torchcodec.decoders is installed but failed to import: No module named 'torchcodec'
+Optional module torchcodec.decoders is installed but failed to import: No module named 'torchcodec'
+W1211 10:50:31.041142     314 queue_controller.cpp:170] [queue-intercept] device-memory ring-buffer requested but profiling requires system-memory InterceptQueue; falling back to system-memory ring for agent 587803296 (priority and CU-mask from the descriptor are not preserved)
+W1211 10:50:31.042892     315 queue_controller.cpp:170] [queue-intercept] device-memory ring-buffer requested but profiling requires system-memory InterceptQueue; falling back to system-memory ring for agent 377242064 (priority and CU-mask from the descriptor are not preserved)
+[ar-retrait] waitb_spin=1 nosync=0
+[ar-retrait] waitb_spin=1 nosync=0
+{"arm": "A", "rank": 0, "kind": "init", "arch": "gfx90a:sramecc+:xnack-", "device": "AMD Instinct MI210", "vllm_version": "0.31.1rc0+05ebd35c43", "torch_version": "2.12.0+rocm10.0.0", "ipc_legacy": "0", "env": {"VLLM_ROCM_QUICK_REDUCE_QUANTIZATION": null, "VLLM_ROCM_QUICK_REDUCE_MIN_SIZE_BYTES_MB": null, "VLLM_ROCM_QUICK_REDUCE_MAX_SIZE_BYTES_MB": null, "VLLM_ROCM_QUICK_REDUCE_CAST_BF16_TO_FP16": null, "VLLM_ROCM_QUICK_REDUCE_QUANTIZATION_MIN_SIZE_KB": null, "VLLM_BATCH_INVARIANT": null}, "qr_max_size_bytes": 2147483648, "custom_ar_disabled": false, "custom_fully_connected": true, "qr_disabled": true}
+{"arm": "A", "rank": 1, "kind": "row", "size_bytes": 4096, "numel": 2048, "custom_should": true, "qr_should": null, "custom_us_eager": 21.081629674881697}{"arm": "A", "rank": 0, "kind": "row", "size_bytes": 4096, "numel": 2048, "custom_should": true, "qr_should": null, "custom_us_eager": 21.029330091550946}
+
+W1211 10:50:31.178305     314 queue_controller.cpp:170] [queue-intercept] device-memory ring-buffer requested but profiling requires system-memory InterceptQueue; falling back to system-memory ring for agent 587803296 (priority and CU-mask from the descriptor are not preserved)
+W1211 10:50:31.178427     315 queue_controller.cpp:170] [queue-intercept] device-memory ring-buffer requested but profiling requires system-memory InterceptQueue; falling back to system-memory ring for agent 377242064 (priority and CU-mask from the descriptor are not preserved)
+W1211 10:50:31.191132     315 queue_controller.cpp:170] [queue-intercept] device-memory ring-buffer requested but profiling requires system-memory InterceptQueue; falling back to system-memory ring for agent 377242064 (priority and CU-mask from the descriptor are not preserved)
+W1211 10:50:31.191569     314 queue_controller.cpp:170] [queue-intercept] device-memory ring-buffer requested but profiling requires system-memory InterceptQueue; falling back to system-memory ring for agent 587803296 (priority and CU-mask from the descriptor are not preserved)
+{"arm": "A", "rank": 0, "kind": "custom_graph", "size_bytes": 4096, "us": 5.900252485511507}{"arm": "A", "rank": 1, "kind": "custom_graph", "size_bytes": 4096, "us": 5.900673710218653}
+
+{"arm": "A", "rank": 0, "kind": "row", "size_bytes": 32768, "numel": 16384, "custom_should": true, "qr_should": null, "custom_us_eager": 21.315974881872535}
+{"arm": "A", "rank": 1, "kind": "row", "size_bytes": 32768, "numel": 16384, "custom_should": true, "qr_should": null, "custom_us_eager": 21.306099952198565}
+W1211 10:50:31.228635     314 queue_controller.cpp:170] [queue-intercept] device-memory ring-buffer requested but profiling requires system-memory InterceptQueue; falling back to system-memory ring for agent 587803296 (priority and CU-mask from the descriptor are not preserved)
+W1211 10:50:31.228713     315 queue_controller.cpp:170] [queue-intercept] device-memory ring-buffer requested but profiling requires system-memory InterceptQueue; falling back to system-memory ring for agent 377242064 (priority and CU-mask from the descriptor are not preserved)
+{"arm": "A", "rank": 1, "kind": "custom_graph", "size_bytes": 32768, "us": 7.092746942894669}{"arm": "A", "rank": 0, "kind": "custom_graph", "size_bytes": 32768, "us": 7.092587794631538}
+
+{"arm": "A", "rank": 1, "kind": "row", "size_bytes": 81920, "numel": 40960, "custom_should": true, "qr_should": null, "custom_us_eager": 24.03318474534899}{"arm": "A", "rank": 0, "kind": "row", "size_bytes": 81920, "numel": 40960, "custom_should": true, "qr_should": null, "custom_us_eager": 24.03703983873129}
+
+{"arm": "A", "rank": 0, "kind": "custom_graph", "size_bytes": 81920, "us": 9.992894526321168}{"arm": "A", "rank": 1, "kind": "custom_graph", "size_bytes": 81920, "us": 9.990371366190473}
+
+===== ARM A summary =====
+  rank 0: done
+  rank 1: done
+=== arm A rc=0 ===
+=== arm D  env: VLLM_ROCM_QUICK_REDUCE_QUANTIZATION=INT8 ===
+Optional module torchcodec.decoders is installed but failed to import: No module named 'torchcodec'
+Optional module torchcodec.decoders is installed but failed to import: No module named 'torchcodec'
+W1211 10:50:46.090181     510 queue_controller.cpp:170] [queue-intercept] device-memory ring-buffer requested but profiling requires system-memory InterceptQueue; falling back to system-memory ring for agent 652606800 (priority and CU-mask from the descriptor are not preserved)
+W1211 10:50:46.091495     511 queue_controller.cpp:170] [queue-intercept] device-memory ring-buffer requested but profiling requires system-memory InterceptQueue; falling back to system-memory ring for agent 611651968 (priority and CU-mask from the descriptor are not preserved)
+[ar-retrait] waitb_spin=1 nosync=0
+[ar-retrait] waitb_spin=1 nosync=0
+{"arm": "D", "rank": 0, "kind": "init", "arch": "gfx90a:sramecc+:xnack-", "device": "AMD Instinct MI210", "vllm_version": "0.31.1rc0+05ebd35c43", "torch_version": "2.12.0+rocm10.0.0", "ipc_legacy": "0", "env": {"VLLM_ROCM_QUICK_REDUCE_QUANTIZATION": "INT8", "VLLM_ROCM_QUICK_REDUCE_MIN_SIZE_BYTES_MB": null, "VLLM_ROCM_QUICK_REDUCE_MAX_SIZE_BYTES_MB": null, "VLLM_ROCM_QUICK_REDUCE_CAST_BF16_TO_FP16": null, "VLLM_ROCM_QUICK_REDUCE_QUANTIZATION_MIN_SIZE_KB": null, "VLLM_BATCH_INVARIANT": null}, "qr_max_size_bytes": 2147483648, "custom_ar_disabled": false, "custom_fully_connected": true, "qr_disabled": false, "qr_min_size_bytes": null, "qr_quant_level": "INT8", "qr_use_fp16_kernels": true, "qr_table_min_size_bytes": 2097152}
+{"arm": "D", "rank": 0, "kind": "row", "size_bytes": 4096, "numel": 2048, "custom_should": true, "qr_should": false, "qr_quant_level_for_size": 1, "custom_us_eager": 20.73898504022509}{"arm": "D", "rank": 1, "kind": "row", "size_bytes": 4096, "numel": 2048, "custom_should": true, "qr_should": false, "qr_quant_level_for_size": 1, "custom_us_eager": 20.830960129387677}
+
+{"arm": "D", "rank": 1, "kind": "qrrow", "size_bytes": 4096, "diff_max_abs": 0.0390625, "diff_max_rel": 5.15625, "identical": false, "qr_us_eager": 22.317409748211503}{"arm": "D", "rank": 0, "kind": "qrrow", "size_bytes": 4096, "diff_max_abs": 0.0390625, "diff_max_rel": 5.15625, "identical": false, "qr_us_eager": 22.30959478765726}
+
+W1211 10:50:46.484488     511 queue_controller.cpp:170] [queue-intercept] device-memory ring-buffer requested but profiling requires system-memory InterceptQueue; falling back to system-memory ring for agent 611651968 (priority and CU-mask from the descriptor are not preserved)
+W1211 10:50:46.484956     510 queue_controller.cpp:170] [queue-intercept] device-memory ring-buffer requested but profiling requires system-memory InterceptQueue; falling back to system-memory ring for agent 652606800 (priority and CU-mask from the descriptor are not preserved)
+W1211 10:50:46.503673     511 queue_controller.cpp:170] [queue-intercept] device-memory ring-buffer requested but profiling requires system-memory InterceptQueue; falling back to system-memory ring for agent 611651968 (priority and CU-mask from the descriptor are not preserved)
+W1211 10:50:46.504892     510 queue_controller.cpp:170] [queue-intercept] device-memory ring-buffer requested but profiling requires system-memory InterceptQueue; falling back to system-memory ring for agent 652606800 (priority and CU-mask from the descriptor are not preserved)
+{"arm": "D", "rank": 1, "kind": "custom_graph", "size_bytes": 4096, "us": 5.922190243060269}{"arm": "D", "rank": 0, "kind": "custom_graph", "size_bytes": 4096, "us": 5.921737784974095}
+
+W1211 10:50:46.539286     511 queue_controller.cpp:170] [queue-intercept] device-memory ring-buffer requested but profiling requires system-memory InterceptQueue; falling back to system-memory ring for agent 611651968 (priority and CU-mask from the descriptor are not preserved)
+W1211 10:50:46.539503     510 queue_controller.cpp:170] [queue-intercept] device-memory ring-buffer requested but profiling requires system-memory InterceptQueue; falling back to system-memory ring for agent 652606800 (priority and CU-mask from the descriptor are not preserved)
+{"arm": "D", "rank": 1, "kind": "qr_graph", "size_bytes": 4096, "us": 20.427681738510728}{"arm": "D", "rank": 0, "kind": "qr_graph", "size_bytes": 4096, "us": 20.42638108122912}
+
+{"arm": "D", "rank": 1, "kind": "row", "size_bytes": 32768, "numel": 16384, "custom_should": true, "qr_should": false, "qr_quant_level_for_size": 1, "custom_us_eager": 22.77536957990378}
+{"arm": "D", "rank": 0, "kind": "row", "size_bytes": 32768, "numel": 16384, "custom_should": true, "qr_should": false, "qr_quant_level_for_size": 1, "custom_us_eager": 22.779525024816394}
+{"arm": "D", "rank": 1, "kind": "qrrow", "size_bytes": 32768, "diff_max_abs": 0.046875, "diff_max_rel": 22460.9375, "identical": false, "qr_us_eager": 21.400030236691236}{"arm": "D", "rank": 0, "kind": "qrrow", "size_bytes": 32768, "diff_max_abs": 0.046875, "diff_max_rel": 22460.9375, "identical": false, "qr_us_eager": 21.4026850881055}
+
+{"arm": "D", "rank": 0, "kind": "custom_graph", "size_bytes": 32768, "us": 7.04734390260788}{"arm": "D", "rank": 1, "kind": "custom_graph", "size_bytes": 32768, "us": 7.046329882563795}
+
+{"arm": "D", "rank": 1, "kind": "qr_graph", "size_bytes": 32768, "us": 20.483096922384348}{"arm": "D", "rank": 0, "kind": "qr_graph", "size_bytes": 32768, "us": 20.483219513397028}
+
+{"arm": "D", "rank": 1, "kind": "row", "size_bytes": 81920, "numel": 40960, "custom_should": true, "qr_should": false, "qr_quant_level_for_size": 1, "custom_us_eager": 22.733889636583626}{"arm": "D", "rank": 0, "kind": "row", "size_bytes": 81920, "numel": 40960, "custom_should": true, "qr_should": false, "qr_quant_level_for_size": 1, "custom_us_eager": 22.742809960618615}
+
+{"arm": "D", "rank": 1, "kind": "qrrow", "size_bytes": 81920, "diff_max_abs": 0.046875, "diff_max_rel": 36621.09375, "identical": false, "qr_us_eager": 22.02100004069507}{"arm": "D", "rank": 0, "kind": "qrrow", "size_bytes": 81920, "diff_max_abs": 0.046875, "diff_max_rel": 36621.09375, "identical": false, "qr_us_eager": 22.019045427441597}
+
+{"arm": "D", "rank": 1, "kind": "custom_graph", "size_bytes": 81920, "us": 10.004648782608168}{"arm": "D", "rank": 0, "kind": "custom_graph", "size_bytes": 81920, "us": 10.00566280265225}
+
+{"arm": "D", "rank": 1, "kind": "qr_graph", "size_bytes": 81920, "us": 21.6550286717304}{"arm": "D", "rank": 0, "kind": "qr_graph", "size_bytes": 81920, "us": 21.65783903697824}
+
+===== ARM D summary =====
+  rank 0: done
+  rank 1: done
+=== arm D rc=0 ===
+=== arm B  env: VLLM_ROCM_QUICK_REDUCE_QUANTIZATION=INT8 VLLM_ROCM_QUICK_REDUCE_MIN_SIZE_BYTES_MB=0 ===
+Optional module torchcodec.decoders is installed but failed to import: No module named 'torchcodec'
+Optional module torchcodec.decoders is installed but failed to import: No module named 'torchcodec'
+W1211 10:51:01.008965     706 queue_controller.cpp:170] [queue-intercept] device-memory ring-buffer requested but profiling requires system-memory InterceptQueue; falling back to system-memory ring for agent 634895136 (priority and CU-mask from the descriptor are not preserved)
+W1211 10:51:01.008961     707 queue_controller.cpp:170] [queue-intercept] device-memory ring-buffer requested but profiling requires system-memory InterceptQueue; falling back to system-memory ring for agent 1218942128 (priority and CU-mask from the descriptor are not preserved)
+[ar-retrait] waitb_spin=1 nosync=0
+[ar-retrait] waitb_spin=1 nosync=0
+{"arm": "B", "rank": 0, "kind": "init", "arch": "gfx90a:sramecc+:xnack-", "device": "AMD Instinct MI210", "vllm_version": "0.31.1rc0+05ebd35c43", "torch_version": "2.12.0+rocm10.0.0", "ipc_legacy": "0", "env": {"VLLM_ROCM_QUICK_REDUCE_QUANTIZATION": "INT8", "VLLM_ROCM_QUICK_REDUCE_MIN_SIZE_BYTES_MB": "0", "VLLM_ROCM_QUICK_REDUCE_MAX_SIZE_BYTES_MB": null, "VLLM_ROCM_QUICK_REDUCE_CAST_BF16_TO_FP16": null, "VLLM_ROCM_QUICK_REDUCE_QUANTIZATION_MIN_SIZE_KB": null, "VLLM_BATCH_INVARIANT": null}, "qr_max_size_bytes": 2147483648, "custom_ar_disabled": false, "custom_fully_connected": true, "qr_disabled": false, "qr_min_size_bytes": null, "qr_quant_level": "INT8", "qr_use_fp16_kernels": true, "qr_table_min_size_bytes": 2097152}
+{"arm": "B", "rank": 1, "kind": "row", "size_bytes": 4096, "numel": 2048, "custom_should": true, "qr_should": true, "qr_quant_level_for_size": 1, "custom_us_eager": 21.615184959955513}{"arm": "B", "rank": 0, "kind": "row", "size_bytes": 4096, "numel": 2048, "custom_should": true, "qr_should": true, "qr_quant_level_for_size": 1, "custom_us_eager": 21.64714504033327}
+
+{"arm": "B", "rank": 0, "kind": "qrrow", "size_bytes": 4096, "diff_max_abs": 0.0390625, "diff_max_rel": 5.15625, "identical": false, "qr_us_eager": 22.346615442074835}{"arm": "B", "rank": 1, "kind": "qrrow", "size_bytes": 4096, "diff_max_abs": 0.0390625, "diff_max_rel": 5.15625, "identical": false, "qr_us_eager": 22.34771498478949}
+
+W1211 10:51:01.384619     706 queue_controller.cpp:170] [queue-intercept] device-memory ring-buffer requested but profiling requires system-memory InterceptQueue; falling back to system-memory ring for agent 634895136 (priority and CU-mask from the descriptor are not preserved)
+W1211 10:51:01.384621     707 queue_controller.cpp:170] [queue-intercept] device-memory ring-buffer requested but profiling requires system-memory InterceptQueue; falling back to system-memory ring for agent 1218942128 (priority and CU-mask from the descriptor are not preserved)
+W1211 10:51:01.398185     707 queue_controller.cpp:170] [queue-intercept] device-memory ring-buffer requested but profiling requires system-memory InterceptQueue; falling back to system-memory ring for agent 1218942128 (priority and CU-mask from the descriptor are not preserved)
+W1211 10:51:01.398454     706 queue_controller.cpp:170] [queue-intercept] device-memory ring-buffer requested but profiling requires system-memory InterceptQueue; falling back to system-memory ring for agent 634895136 (priority and CU-mask from the descriptor are not preserved)
+{"arm": "B", "rank": 0, "kind": "custom_graph", "size_bytes": 4096, "us": 5.916685927886425}{"arm": "B", "rank": 1, "kind": "custom_graph", "size_bytes": 4096, "us": 5.916520107037774}
+
+W1211 10:51:01.435903     706 queue_controller.cpp:170] [queue-intercept] device-memory ring-buffer requested but profiling requires system-memory InterceptQueue; falling back to system-memory ring for agent 634895136 (priority and CU-mask from the descriptor are not preserved)
+W1211 10:51:01.435940     707 queue_controller.cpp:170] [queue-intercept] device-memory ring-buffer requested but profiling requires system-memory InterceptQueue; falling back to system-memory ring for agent 1218942128 (priority and CU-mask from the descriptor are not preserved)
+{"arm": "B", "rank": 0, "kind": "qr_graph", "size_bytes": 4096, "us": 20.426282909040044}{"arm": "B", "rank": 1, "kind": "qr_graph", "size_bytes": 4096, "us": 20.421793252774854}
+
+{"arm": "B", "rank": 0, "kind": "row", "size_bytes": 32768, "numel": 16384, "custom_should": true, "qr_should": true, "qr_quant_level_for_size": 1, "custom_us_eager": 22.905715159140527}{"arm": "B", "rank": 1, "kind": "row", "size_bytes": 32768, "numel": 16384, "custom_should": true, "qr_should": true, "qr_quant_level_for_size": 1, "custom_us_eager": 22.90897013153881}
+
+{"arm": "B", "rank": 1, "kind": "qrrow", "size_bytes": 32768, "diff_max_abs": 0.046875, "diff_max_rel": 22460.9375, "identical": false, "qr_us_eager": 21.097860299050808}{"arm": "B", "rank": 0, "kind": "qrrow", "size_bytes": 32768, "diff_max_abs": 0.046875, "diff_max_rel": 22460.9375, "identical": false, "qr_us_eager": 21.103069884702563}
+
+{"arm": "B", "rank": 1, "kind": "custom_graph", "size_bytes": 32768, "us": 7.05049023963511}{"arm": "B", "rank": 0, "kind": "custom_graph", "size_bytes": 32768, "us": 7.0513762028251845}
+
+{"arm": "B", "rank": 1, "kind": "qr_graph", "size_bytes": 32768, "us": 20.459638454201748}{"arm": "B", "rank": 0, "kind": "qr_graph", "size_bytes": 32768, "us": 20.45724995252563}
+
+{"arm": "B", "rank": 1, "kind": "row", "size_bytes": 81920, "numel": 40960, "custom_should": true, "qr_should": true, "qr_quant_level_for_size": 1, "custom_us_eager": 22.988520213402808}{"arm": "B", "rank": 0, "kind": "row", "size_bytes": 81920, "numel": 40960, "custom_should": true, "qr_should": true, "qr_quant_level_for_size": 1, "custom_us_eager": 22.997185005806386}
+
+{"arm": "B", "rank": 0, "kind": "qrrow", "size_bytes": 81920, "diff_max_abs": 0.046875, "diff_max_rel": 36621.09375, "identical": false, "qr_us_eager": 21.887749899178743}{"arm": "B", "rank": 1, "kind": "qrrow", "size_bytes": 81920, "diff_max_abs": 0.046875, "diff_max_rel": 36621.09375, "identical": false, "qr_us_eager": 21.888450137339532}
+
+{"arm": "B", "rank": 1, "kind": "custom_graph", "size_bytes": 81920, "us": 10.015034165074368}{"arm": "B", "rank": 0, "kind": "custom_graph", "size_bytes": 81920, "us": 10.015162150943425}
+
+{"arm": "B", "rank": 1, "kind": "qr_graph", "size_bytes": 81920, "us": 21.516328688892646}{"arm": "B", "rank": 0, "kind": "qr_graph", "size_bytes": 81920, "us": 21.51748290421759}
+
+===== ARM B summary =====
+  rank 0: done
+  rank 1: done
+=== arm B rc=0 ===
+=== arm C  env: VLLM_ROCM_QUICK_REDUCE_QUANTIZATION=FP VLLM_ROCM_QUICK_REDUCE_MIN_SIZE_BYTES_MB=0 ===
+Optional module torchcodec.decoders is installed but failed to import: No module named 'torchcodec'
+Optional module torchcodec.decoders is installed but failed to import: No module named 'torchcodec'
+W1211 10:51:16.085776     903 queue_controller.cpp:170] [queue-intercept] device-memory ring-buffer requested but profiling requires system-memory InterceptQueue; falling back to system-memory ring for agent 568181504 (priority and CU-mask from the descriptor are not preserved)
+W1211 10:51:16.087043     902 queue_controller.cpp:170] [queue-intercept] device-memory ring-buffer requested but profiling requires system-memory InterceptQueue; falling back to system-memory ring for agent 293758160 (priority and CU-mask from the descriptor are not preserved)
+[ar-retrait] waitb_spin=1 nosync=0
+[ar-retrait] waitb_spin=1 nosync=0
+{"arm": "C", "rank": 0, "kind": "init", "arch": "gfx90a:sramecc+:xnack-", "device": "AMD Instinct MI210", "vllm_version": "0.31.1rc0+05ebd35c43", "torch_version": "2.12.0+rocm10.0.0", "ipc_legacy": "0", "env": {"VLLM_ROCM_QUICK_REDUCE_QUANTIZATION": "FP", "VLLM_ROCM_QUICK_REDUCE_MIN_SIZE_BYTES_MB": "0", "VLLM_ROCM_QUICK_REDUCE_MAX_SIZE_BYTES_MB": null, "VLLM_ROCM_QUICK_REDUCE_CAST_BF16_TO_FP16": null, "VLLM_ROCM_QUICK_REDUCE_QUANTIZATION_MIN_SIZE_KB": null, "VLLM_BATCH_INVARIANT": null}, "qr_max_size_bytes": 2147483648, "custom_ar_disabled": false, "custom_fully_connected": true, "qr_disabled": false, "qr_min_size_bytes": null, "qr_quant_level": "FP", "qr_use_fp16_kernels": true, "qr_table_min_size_bytes": 1048576}
+{"arm": "C", "rank": 1, "kind": "row", "size_bytes": 4096, "numel": 2048, "custom_should": true, "qr_should": true, "qr_quant_level_for_size": 0, "custom_us_eager": 20.731724798679352}{"arm": "C", "rank": 0, "kind": "row", "size_bytes": 4096, "numel": 2048, "custom_should": true, "qr_should": true, "qr_quant_level_for_size": 0, "custom_us_eager": 20.610844949260354}
+
+{"arm": "C", "rank": 0, "kind": "qrrow", "size_bytes": 4096, "diff_max_abs": 0.015625, "diff_max_rel": 0.007407407276332378, "identical": false, "qr_us_eager": 13.393154949881136}{"arm": "C", "rank": 1, "kind": "qrrow", "size_bytes": 4096, "diff_max_abs": 0.015625, "diff_max_rel": 0.007407407276332378, "identical": false, "qr_us_eager": 13.056125026196241}
+
+W1211 10:51:16.472171     902 queue_controller.cpp:170] [queue-intercept] device-memory ring-buffer requested but profiling requires system-memory InterceptQueue; falling back to system-memory ring for agent 293758160 (priority and CU-mask from the descriptor are not preserved)
+W1211 10:51:16.472206     903 queue_controller.cpp:170] [queue-intercept] device-memory ring-buffer requested but profiling requires system-memory InterceptQueue; falling back to system-memory ring for agent 568181504 (priority and CU-mask from the descriptor are not preserved)
+W1211 10:51:16.485865     903 queue_controller.cpp:170] [queue-intercept] device-memory ring-buffer requested but profiling requires system-memory InterceptQueue; falling back to system-memory ring for agent 568181504 (priority and CU-mask from the descriptor are not preserved)
+W1211 10:51:16.490720     902 queue_controller.cpp:170] [queue-intercept] device-memory ring-buffer requested but profiling requires system-memory InterceptQueue; falling back to system-memory ring for agent 293758160 (priority and CU-mask from the descriptor are not preserved)
+{"arm": "C", "rank": 0, "kind": "custom_graph", "size_bytes": 4096, "us": 5.84687130446205}{"arm": "C", "rank": 1, "kind": "custom_graph", "size_bytes": 4096, "us": 5.847073185666487}
+
+W1211 10:51:16.523435     902 queue_controller.cpp:170] [queue-intercept] device-memory ring-buffer requested but profiling requires system-memory InterceptQueue; falling back to system-memory ring for agent 293758160 (priority and CU-mask from the descriptor are not preserved)
+W1211 10:51:16.523495     903 queue_controller.cpp:170] [queue-intercept] device-memory ring-buffer requested but profiling requires system-memory InterceptQueue; falling back to system-memory ring for agent 568181504 (priority and CU-mask from the descriptor are not preserved)
+{"arm": "C", "rank": 1, "kind": "qr_graph", "size_bytes": 4096, "us": 10.29006408516136}{"arm": "C", "rank": 0, "kind": "qr_graph", "size_bytes": 4096, "us": 10.289825575721519}
+
+{"arm": "C", "rank": 0, "kind": "row", "size_bytes": 32768, "numel": 16384, "custom_should": true, "qr_should": true, "qr_quant_level_for_size": 0, "custom_us_eager": 24.637070018798113}
+{"arm": "C", "rank": 1, "kind": "row", "size_bytes": 32768, "numel": 16384, "custom_should": true, "qr_should": true, "qr_quant_level_for_size": 0, "custom_us_eager": 24.662974756211042}
+{"arm": "C", "rank": 1, "kind": "qrrow", "size_bytes": 32768, "diff_max_abs": 0.015625, "diff_max_rel": 0.007751937955617905, "identical": false, "qr_us_eager": 14.289800310507417}{"arm": "C", "rank": 0, "kind": "qrrow", "size_bytes": 32768, "diff_max_abs": 0.015625, "diff_max_rel": 0.007751937955617905, "identical": false, "qr_us_eager": 14.279980096034706}
+
+{"arm": "C", "rank": 0, "kind": "custom_graph", "size_bytes": 32768, "us": 7.044265214240223}{"arm": "C", "rank": 1, "kind": "custom_graph", "size_bytes": 32768, "us": 7.040697510535942}
+
+{"arm": "C", "rank": 0, "kind": "qr_graph", "size_bytes": 32768, "us": 10.37996461069802}{"arm": "C", "rank": 1, "kind": "qr_graph", "size_bytes": 32768, "us": 10.379451247522743}
+
+{"arm": "C", "rank": 1, "kind": "row", "size_bytes": 81920, "numel": 40960, "custom_should": true, "qr_should": true, "qr_quant_level_for_size": 0, "custom_us_eager": 22.982609807513654}{"arm": "C", "rank": 0, "kind": "row", "size_bytes": 81920, "numel": 40960, "custom_should": true, "qr_should": true, "qr_quant_level_for_size": 0, "custom_us_eager": 23.077739751897752}
+
+{"arm": "C", "rank": 1, "kind": "qrrow", "size_bytes": 81920, "diff_max_abs": 0.015625, "diff_max_rel": 0.007751937955617905, "identical": false, "qr_us_eager": 14.339694753289223}{"arm": "C", "rank": 0, "kind": "qrrow", "size_bytes": 81920, "diff_max_abs": 0.015625, "diff_max_rel": 0.007751937955617905, "identical": false, "qr_us_eager": 14.353915466926992}
+
+{"arm": "C", "rank": 0, "kind": "custom_graph", "size_bytes": 81920, "us": 10.03559083939053}{"arm": "C", "rank": 1, "kind": "custom_graph", "size_bytes": 81920, "us": 10.036629278258214}
+
+{"arm": "C", "rank": 0, "kind": "qr_graph", "size_bytes": 81920, "us": 12.193035998767833}{"arm": "C", "rank": 1, "kind": "qr_graph", "size_bytes": 81920, "us": 12.193891438428404}
+
+===== ARM C summary =====
+  rank 0: done
+  rank 1: done
+=== arm C rc=0 ===
+=== session files ===
+total 60
+drwxr-xr-x 1 root root   278 Dec 11 10:51 .
+drwxr-xr-x 1 root root    40 Dec 11 10:50 ..
+-rw-r--r-- 1 root root  1358 Dec 11 10:50 qr-A-rank0.jsonl
+-rw-r--r-- 1 root root   749 Dec 11 10:50 qr-A-rank1.jsonl
+-rw-r--r-- 1 root root  2351 Dec 11 10:51 qr-B-rank0.jsonl
+-rw-r--r-- 1 root root  1621 Dec 11 10:51 qr-B-rank1.jsonl
+-rw-r--r-- 1 root root  2377 Dec 11 10:51 qr-C-rank0.jsonl
+-rw-r--r-- 1 root root  1654 Dec 11 10:51 qr-C-rank1.jsonl
+-rw-r--r-- 1 root root  2349 Dec 11 10:50 qr-D-rank0.jsonl
+-rw-r--r-- 1 root root  1623 Dec 11 10:50 qr-D-rank1.jsonl
+-rw-r--r-- 1 root root 28181 Dec 11 10:51 session.log
+=== QR PROBE DONE ===

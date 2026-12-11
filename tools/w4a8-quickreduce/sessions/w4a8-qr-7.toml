@@ -1,0 +1,479 @@
+# QuickReduce vs CUSTOM all-reduce at the Qwen4-35B-A3B W4A8 payload sizes,
+# TP=2 on 2x MI210 (gfx90a), on the wheel that served the model.
+#
+# The question: the engine ships a second ROCm collective (`quick_all_reduce`,
+# quantised, two-phase) that is DISABLED by default and absent from the served
+# dispatch chain (`Using ['CUSTOM', 'PYNCCL']`). Is enabling it a lever?
+#
+# What is measured, per arm, on the engine's own classes (CustomAllreduce /
+# QuickAllReduce built on a gloo group exactly as CudaCommunicator does):
+#   * `should_custom_ar` / `should_quick_allreduce` at 4096 B (c1: 1x2048x2),
+#     32768 B (c8: 8x2048x2) and 81920 B (the DeepSeek-V4.1 c8 reference);
+#   * per-call cost of each, eager AND inside an 80-call CUDA graph (the
+#     regime the server runs), so the numbers include no Python tax;
+#   * the numeric distance between the two collectives' outputs.
+#
+# Arms differ only by environment, and all four run back-to-back in one pod so
+# they share clocks and neighbours:
+#   A  (unset)                     the engine default = the served path
+#   D  INT8                        the flag alone: initialises, stays ineligible
+#   B  INT8 + MIN_SIZE_BYTES_MB=0  the flag made reachable
+#   C  FP   + MIN_SIZE_BYTES_MB=0  same, lossless codec
+#
+# `hip_ipc_probe.py` runs first, twice: the image BAKES
+# `HSA_ENABLE_IPC_MODE_LEGACY=1` (`docker/Dockerfile.rocm:404`) and on gfx90a
+# that breaks `hipIpcGetMemHandle`/`hsa_amd_ipc_memory_create` with
+# INVALID_ARGUMENT -- which is exactly how the first run of this session died.
+# Production serving pods export `=0`; the two runs below reproduce both sides
+# in one pod. Resources match the serving session that hosts this model on the
+# same node (22 CPU / 94Gi / 16Gi shm).
+owner = "w4a8-quickreduce"
+gpus = 2
+lock_clocks = false
+image = "y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-05ebd35c43-justai121@sha256:649411d4e0de241baa44275be6bcfaa536d1d668ef5a33bb1730839918f9f9bf"
+active_deadline_seconds = 1800
+results = true
+cpu = "22"
+memory = "94Gi"
+shm_size = "16Gi"
+
+script = '''
+set -uo pipefail
+mkdir -p /work /results
+cat > /work/qr_probe.py <<'QRPROBE'
+# SPDX-License-Identifier: Apache-2.0
+"""QuickReduce vs CUSTOM all-reduce, at the payload sizes Qwen4-35B-A3B emits.
+
+Both communicators are the engine's own classes
+(`vllm.distributed.device_communicators.{custom_all_reduce,quick_all_reduce}`)
+constructed on a gloo group exactly as `CudaCommunicator` does, and timed
+through the entry points the engine calls (`custom_all_reduce` under
+`CustomAllreduce.capture()` for graphs, `quick_all_reduce` after its own
+predicate) -- not through the kernels' lower-level `all_reduce`.
+
+Arms differ only by environment (vLLM reads these at import):
+  A  unset                     -> VLLM_ROCM_QUICK_REDUCE_QUANTIZATION=NONE, the
+                                  engine default, i.e. what the serve ran
+  D  INT8                        the flag alone
+  B  INT8 + MIN_SIZE_BYTES_MB=0  the flag made reachable
+  C  FP   + MIN_SIZE_BYTES_MB=0  same, lossless codec
+
+Payloads are the model's real RowParallel all-reduce sizes (hidden_size 2048,
+bf16, from /srv/models/Qwen4-35B-A3B-W4A8/config.json): c1 = 1x2048x2 = 4096 B,
+c8 = 8x2048x2 = 32768 B. 81920 B is the DeepSeek-V4.1 c8 reference point
+(8x5120x2), so the two models' numbers compare without a unit change.
+
+Every measurement is STREAMED (stdout + /results/qr-<arm>-rank<r>.jsonl) as
+soon as it is taken: a GPU fault kills the process, and a run whose numbers
+only exist in a final summary loses all of them (measured, first attempt).
+"""
+
+import contextlib
+import json
+import os
+import time
+import traceback
+
+import torch
+import torch.distributed as dist
+
+ARM = os.environ.get("QR_ARM", "A")
+SIZES = (4096, 32768, 81920)
+CALLS_PER_STEP = 82  # 2 per layer x 40 layers + tail (trace: 81.8 / 82.4)
+
+
+def bench(fn, iters=200, warmup=30):
+    for _ in range(warmup):
+        fn()
+    torch.accelerator.synchronize()
+    t0 = time.perf_counter()
+    for _ in range(iters):
+        fn()
+    torch.accelerator.synchronize()
+    return (time.perf_counter() - t0) / iters * 1e6
+
+
+def bench_graph(g, replay_iters=CALLS_PER_STEP, rounds=20, warmup=5):
+    """Replay an 82-call CUDA graph -- the regime the server actually runs."""
+    for _ in range(warmup):
+        g.replay()
+    torch.accelerator.synchronize()
+    t0 = time.perf_counter()
+    for _ in range(rounds):
+        g.replay()
+    torch.accelerator.synchronize()
+    return (time.perf_counter() - t0) / rounds / replay_iters * 1e6
+
+
+def capture(n_calls, fn):
+    stream = torch.cuda.Stream()
+    stream.wait_stream(torch.cuda.current_stream())
+    with torch.cuda.stream(stream):
+        for _ in range(3):
+            fn()
+    torch.cuda.current_stream().wait_stream(stream)
+    torch.accelerator.synchronize()
+    g = torch.cuda.CUDAGraph()
+    with torch.cuda.graph(g):
+        for _ in range(n_calls):
+            fn()
+    return g
+
+
+def child(rank, world, outq):
+    rec = {"rank": rank}
+    path = f"/results/qr-{ARM}-rank{rank}.jsonl"
+
+    def emit(kind, **fields):
+        line = json.dumps({"arm": ARM, "rank": rank, "kind": kind, **fields})
+        with open(path, "a") as fh:
+            fh.write(line + "\n")
+        print(line, flush=True)
+
+    try:
+        dist.init_process_group("gloo", rank=rank, world_size=world)
+        torch.accelerator.set_device_index(rank)
+        dev = torch.device(f"cuda:{rank}")
+
+        import vllm
+        from vllm.distributed.device_communicators.custom_all_reduce import (
+            CustomAllreduce,
+        )
+        from vllm.distributed.device_communicators.quick_all_reduce import (
+            QuickAllReduce,
+        )
+
+        props = torch.cuda.get_device_properties(rank)
+        rec["arch"] = getattr(props, "gcnArchName", "?")
+        rec["device"] = props.name
+        rec["vllm_version"] = vllm.__version__
+        rec["torch_version"] = torch.__version__
+        rec["ipc_legacy"] = os.environ.get("HSA_ENABLE_IPC_MODE_LEGACY")
+        rec["env"] = {
+            k: os.environ.get(k)
+            for k in (
+                "VLLM_ROCM_QUICK_REDUCE_QUANTIZATION",
+                "VLLM_ROCM_QUICK_REDUCE_MIN_SIZE_BYTES_MB",
+                "VLLM_ROCM_QUICK_REDUCE_MAX_SIZE_BYTES_MB",
+                "VLLM_ROCM_QUICK_REDUCE_CAST_BF16_TO_FP16",
+                "VLLM_ROCM_QUICK_REDUCE_QUANTIZATION_MIN_SIZE_KB",
+                "VLLM_BATCH_INVARIANT",
+            )
+        }
+        rec["qr_max_size_bytes"] = int(vllm._custom_ops.qr_max_size())
+
+        ca = CustomAllreduce(group=dist.group.WORLD, device=dev)
+        qr = QuickAllReduce(group=dist.group.WORLD, device=dev)
+        rec["custom_ar_disabled"] = bool(ca.disabled)
+        rec["custom_fully_connected"] = bool(getattr(ca, "fully_connected", None))
+        rec["qr_disabled"] = bool(qr.disabled)
+        if not qr.disabled:
+            rec["qr_min_size_bytes"] = int(qr.qr_min_size) if qr.qr_min_size else None
+            rec["qr_quant_level"] = qr.qr_quant_level.name
+            rec["qr_use_fp16_kernels"] = bool(qr.use_fp16_kernels)
+            rec["qr_table_min_size_bytes"] = int(
+                qr._QR_MIN_SIZE[(torch.float16, qr.world_size)][qr.qr_quant_level.value]
+            )
+        if rank == 0:
+            emit("init", **{k: v for k, v in rec.items() if k != "rank"})
+
+        torch.manual_seed(1234 + rank)
+        for size_bytes in SIZES:
+            numel = size_bytes // 2  # bf16
+            inp = torch.randn(numel, dtype=torch.bfloat16, device=dev)
+            row = {"size_bytes": size_bytes, "numel": numel}
+            row["custom_should"] = bool(ca.should_custom_ar(inp))
+            row["qr_should"] = (
+                bool(qr.should_quick_allreduce(inp)) if not qr.disabled else None
+            )
+            if not qr.disabled:
+                row["qr_quant_level_for_size"] = qr._get_qr_quant_level(inp)
+
+            # reference: the CUSTOM one-shot kernel, through the engine's entry
+            ref = ca.custom_all_reduce(inp)
+            torch.accelerator.synchronize()
+            row["custom_us_eager"] = bench(lambda t=inp: ca.custom_all_reduce(t))
+            emit("row", **row)
+
+            if not qr.disabled:
+                got = qr.quick_all_reduce(inp)
+                torch.accelerator.synchronize()
+                diff = (got.float() - ref.float()).abs()
+                qrow = {
+                    "size_bytes": size_bytes,
+                    "diff_max_abs": float(diff.max()),
+                    "diff_max_rel": float(
+                        (diff / ref.float().abs().clamp_min(1e-6)).max()
+                    ),
+                    "identical": bool(torch.equal(got, ref)),
+                    "qr_us_eager": bench(lambda t=inp: qr.quick_all_reduce(t)),
+                }
+                emit("qrrow", **qrow)
+
+            try:
+                with ca.capture():
+                    g = capture(CALLS_PER_STEP, lambda t=inp: ca.custom_all_reduce(t))
+                emit("custom_graph", size_bytes=size_bytes, us=bench_graph(g))
+            except Exception as exc:  # noqa: BLE001 - recorded, never hidden
+                emit(
+                    "custom_graph_error",
+                    size_bytes=size_bytes,
+                    error=f"{type(exc).__name__}: {exc}",
+                )
+            if not qr.disabled:
+                try:
+                    g = capture(CALLS_PER_STEP, lambda t=inp: qr.quick_all_reduce(t))
+                    emit("qr_graph", size_bytes=size_bytes, us=bench_graph(g))
+                except Exception as exc:  # noqa: BLE001
+                    emit(
+                        "qr_graph_error",
+                        size_bytes=size_bytes,
+                        error=f"{type(exc).__name__}: {exc}",
+                    )
+
+        ca.close()
+        qr.close()
+        dist.destroy_process_group()
+        rec["done"] = True
+    except Exception as exc:  # noqa: BLE001
+        rec["error"] = f"{type(exc).__name__}: {exc}"
+        rec["traceback"] = traceback.format_exc()
+        print(rec["traceback"], flush=True)
+        with contextlib.suppress(Exception):
+            emit("error", error=rec["error"])
+    finally:
+        outq.put(rec)
+
+
+def main():
+    import socket
+
+    import torch.multiprocessing as mp
+
+    os.makedirs("/results", exist_ok=True)
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    os.environ["MASTER_ADDR"] = "127.0.0.1"
+    os.environ["MASTER_PORT"] = str(port)
+
+    ctx = mp.get_context("spawn")
+    outq = ctx.Queue()
+    procs = [ctx.Process(target=child, args=(r, 2, outq)) for r in (0, 1)]
+    for p in procs:
+        p.start()
+
+    recs = []
+    deadline = time.time() + 240
+    while len(recs) < 2 and time.time() < deadline:
+        with contextlib.suppress(Exception):  # empty queue: keep waiting
+            recs.append(outq.get(timeout=5))
+    for p in procs:
+        p.join(timeout=30)
+
+    print(f"===== ARM {ARM} summary =====", flush=True)
+    for r in sorted(recs, key=lambda r: r["rank"]):
+        status = "done" if r.get("done") else r.get("error", "no record")
+        print(f"  rank {r['rank']}: {status}", flush=True)
+    if len(recs) < 2:
+        print(f"  MISSING records: got {len(recs)}/2 (see the jsonl above)", flush=True)
+
+
+if __name__ == "__main__":
+    main()
+QRPROBE
+
+cat > /work/hip_ipc_probe.py <<'HIPIPC'
+# SPDX-License-Identifier: Apache-2.0
+"""Which HIP call fails when the custom all-reduce allocates its buffer?
+
+`CustomAllreduce.create_shared_buffer` -> `ops.allocate_shared_buffer_and_handle`
+-> `hipExtMallocWithFlags(size, hipDeviceMallocUncached)` + `hipIpcGetMemHandle`.
+The prod engine runs that same call on the same wheel, so a session pod that
+refuses it is a pod difference, and knowing WHICH primitive returns
+hipErrorInvalidValue is the whole diagnosis.
+
+Each step is attempted separately, in this order, so the first failure names the
+primitive instead of hiding behind a torch error message. The flag constants are
+read from the image's own HIP header rather than guessed, and the pointers are
+passed with the signatures the API declares (an earlier version passed `void**`
+where `void*` was expected and "proved" a failure that was its own bug).
+"""
+
+import ctypes
+import os
+import pathlib
+import subprocess
+
+import torch
+
+HEADER = "/opt/rocm/include/hip/hip_runtime_api.h"
+
+
+def libhip():
+    for name in ("libamdhip64.so", "libamdhip64.so.7", "libamdhip64.so.6"):
+        try:
+            return ctypes.CDLL(name)
+        except OSError:
+            continue
+    raise RuntimeError("libamdhip64 not loadable by ctypes")
+
+
+def header_flags():
+    """The hipDeviceMalloc* constants, from the header this runtime ships."""
+    out = {}
+    try:
+        text = pathlib.Path(HEADER).read_text()
+    except OSError:
+        return out
+    for line in text.splitlines():
+        if "hipDeviceMalloc" not in line or "define" not in line:
+            continue
+        parts = line.split()
+        name = parts[1]
+        try:
+            out[name] = int(parts[2], 0)
+        except (IndexError, ValueError):
+            continue
+    return out
+
+
+def report(label, ok, detail=""):
+    print(f"  {label:<48} {'OK' if ok else 'FAIL'} {detail}")
+
+
+def main():
+    print("=== environment ===")
+    print("  /dev/shm:", os.popen("df -h /dev/shm | tail -1").read().strip() or "?")
+    print("  RLIMIT_MEMLOCK:", os.popen("ulimit -l").read().strip())
+    for line in pathlib.Path("/proc/self/status").read_text().splitlines():
+        if line.startswith(("CapEff", "CapBnd")):
+            print("  " + line)
+    for key in ("HSA_ENABLE_IPC_MODE_LEGACY", "HSA_FORCE_FINE_GRAIN_PCIE"):
+        print(f"  {key} = {os.environ.get(key)!r}")
+
+    torch.accelerator.set_device_index(0)
+    props = torch.cuda.get_device_properties(0)
+    print("  device:", props.name, getattr(props, "gcnArchName", "?"))
+    torch.zeros(8, device="cuda")  # a live context, as in the engine
+    torch.accelerator.synchronize()
+
+    hip = libhip()
+    hip.hipGetErrorString.restype = ctypes.c_char_p
+    hip.hipGetErrorString.argtypes = [ctypes.c_int]
+    hip.hipMalloc.argtypes = [ctypes.POINTER(ctypes.c_void_p), ctypes.c_size_t]
+    hip.hipIpcGetMemHandle.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    hip.hipExtMallocWithFlags.argtypes = [
+        ctypes.POINTER(ctypes.c_void_p),
+        ctypes.c_size_t,
+        ctypes.c_uint,
+    ]
+    hip.hipIpcOpenMemHandle.argtypes = [
+        ctypes.POINTER(ctypes.c_void_p),
+        ctypes.c_void_p,
+        ctypes.c_uint,
+    ]
+
+    def errstr(code):
+        return hip.hipGetErrorString(code).decode()
+
+    def ipc_handle(ptr):
+        handle = (ctypes.c_char * 64)()
+        rc = hip.hipIpcGetMemHandle(
+            ctypes.cast(ctypes.byref(handle), ctypes.c_void_p),
+            ctypes.c_void_p(ptr.value),
+        )
+        return rc, handle
+
+    print("=== primitives ===")
+    ptr = ctypes.c_void_p()
+    rc = hip.hipMalloc(ctypes.byref(ptr), ctypes.c_size_t(4 << 20))
+    report("hipMalloc(4 MiB)", rc == 0, errstr(rc) if rc else hex(ptr.value or 0))
+    if rc == 0:
+        rc2, _ = ipc_handle(ptr)
+        report("hipIpcGetMemHandle(hipMalloc'ed)", rc2 == 0, errstr(rc2) if rc2 else "")
+
+    flags = header_flags()
+    print(f"  header constants: {flags or 'header not readable'}")
+    for name, value in sorted(flags.items(), key=lambda kv: kv[1]):
+        uptr = ctypes.c_void_p()
+        rc3 = hip.hipExtMallocWithFlags(ctypes.byref(uptr), 4 << 20, value)
+        detail3 = errstr(rc3) if rc3 else ""
+        report(f"hipExtMallocWithFlags({name}=0x{value:x})", rc3 == 0, detail3)
+        if rc3 == 0:
+            rc4, _ = ipc_handle(uptr)
+            detail4 = errstr(rc4) if rc4 else ""
+            report(f"  + hipIpcGetMemHandle({name})", rc4 == 0, detail4)
+
+    print("=== engine entry point ===")
+    from vllm import _custom_ops as ops
+
+    for size in (1 << 20, 8 << 20):
+        try:
+            p, h = ops.allocate_shared_buffer_and_handle(size)
+            label = f"ops.allocate_shared_buffer_and_handle({size >> 20} MiB)"
+            report(label, True, str(p))
+        except Exception as exc:  # noqa: BLE001
+            report(
+                f"ops.allocate_shared_buffer_and_handle({size >> 20} MiB)",
+                False,
+                f"{type(exc).__name__}: {str(exc).splitlines()[0]}",
+            )
+
+    print("=== image identity ===")
+    print(
+        "  vllm:",
+        subprocess.run(
+            ["python3", "-c", "import vllm;print(vllm.__version__)"],
+            capture_output=True,
+            text=True,
+        ).stdout.strip(),
+    )
+
+
+if __name__ == "__main__":
+    main()
+HIPIPC
+
+echo "=== identity ==="
+python3 - <<'PYEOF'
+import torch
+print("device_count", torch.cuda.device_count())
+for i in range(torch.cuda.device_count()):
+    p = torch.cuda.get_device_properties(i)
+    print(i, p.name, getattr(p, "gcnArchName", "?"),
+          round(p.total_memory / 2**30, 1), "GiB")
+import vllm, torch.version
+print("vllm", vllm.__version__, "torch", torch.__version__)
+from vllm import _custom_ops as ops
+print("qr_max_size_bytes", ops.qr_max_size())
+PYEOF
+rocm-smi --showclocks --showtemp 2>/dev/null | head -30 || true
+
+echo "=== hip ipc probe: LEGACY=1 (the value the image bakes) ==="
+env HSA_ENABLE_IPC_MODE_LEGACY=1 python3 /work/hip_ipc_probe.py 2>&1 | grep -v queue_controller
+echo "=== hip ipc probe: LEGACY=0 (what the serving pods export) ==="
+env HSA_ENABLE_IPC_MODE_LEGACY=0 python3 /work/hip_ipc_probe.py 2>&1 | grep -v queue_controller
+echo "=== hip ipc probe done ==="
+
+# The servicing sessions export this; without it the collectives cannot
+# allocate their IPC buffers on gfx90a.
+export HSA_ENABLE_IPC_MODE_LEGACY=0
+
+run_arm() {
+  local arm="$1"; shift
+  echo "=== arm $arm  env: $* ==="
+  timeout -k 5 300 env QR_ARM="$arm" VLLM_LOGGING_LEVEL=INFO "$@" python3 /work/qr_probe.py
+  echo "=== arm $arm rc=$? ==="
+}
+
+run_arm A
+run_arm D VLLM_ROCM_QUICK_REDUCE_QUANTIZATION=INT8
+run_arm B VLLM_ROCM_QUICK_REDUCE_QUANTIZATION=INT8 VLLM_ROCM_QUICK_REDUCE_MIN_SIZE_BYTES_MB=0
+run_arm C VLLM_ROCM_QUICK_REDUCE_QUANTIZATION=FP VLLM_ROCM_QUICK_REDUCE_MIN_SIZE_BYTES_MB=0
+
+echo "=== session files ==="
+ls -la /results
+echo "=== QR PROBE DONE ==="
+exit 0
+'''

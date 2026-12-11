@@ -1,0 +1,7 @@
+{"arm": "A", "rank": 0, "kind": "init", "arch": "gfx90a:sramecc+:xnack-", "device": "AMD Instinct MI210", "vllm_version": "0.31.1rc0+05ebd35c43", "torch_version": "2.12.0+rocm10.0.0", "ipc_legacy": "0", "env": {"VLLM_ROCM_QUICK_REDUCE_QUANTIZATION": null, "VLLM_ROCM_QUICK_REDUCE_MIN_SIZE_BYTES_MB": null, "VLLM_ROCM_QUICK_REDUCE_MAX_SIZE_BYTES_MB": null, "VLLM_ROCM_QUICK_REDUCE_CAST_BF16_TO_FP16": null, "VLLM_ROCM_QUICK_REDUCE_QUANTIZATION_MIN_SIZE_KB": null, "VLLM_BATCH_INVARIANT": null}, "qr_max_size_bytes": 2147483648, "custom_ar_disabled": false, "custom_fully_connected": true, "qr_disabled": true}
+{"arm": "A", "rank": 0, "kind": "row", "size_bytes": 4096, "numel": 2048, "custom_should": true, "qr_should": null, "custom_us_eager": 21.029330091550946}
+{"arm": "A", "rank": 0, "kind": "custom_graph", "size_bytes": 4096, "us": 5.900252485511507}
+{"arm": "A", "rank": 0, "kind": "row", "size_bytes": 32768, "numel": 16384, "custom_should": true, "qr_should": null, "custom_us_eager": 21.315974881872535}
+{"arm": "A", "rank": 0, "kind": "custom_graph", "size_bytes": 32768, "us": 7.092587794631538}
+{"arm": "A", "rank": 0, "kind": "row", "size_bytes": 81920, "numel": 40960, "custom_should": true, "qr_should": null, "custom_us_eager": 24.03703983873129}
+{"arm": "A", "rank": 0, "kind": "custom_graph", "size_bytes": 81920, "us": 9.992894526321168}

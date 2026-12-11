@@ -1,0 +1,13 @@
+{"arm": "B", "rank": 0, "kind": "init", "arch": "gfx90a:sramecc+:xnack-", "device": "AMD Instinct MI210", "vllm_version": "0.31.1rc0+05ebd35c43", "torch_version": "2.12.0+rocm10.0.0", "ipc_legacy": "0", "env": {"VLLM_ROCM_QUICK_REDUCE_QUANTIZATION": "INT8", "VLLM_ROCM_QUICK_REDUCE_MIN_SIZE_BYTES_MB": "0", "VLLM_ROCM_QUICK_REDUCE_MAX_SIZE_BYTES_MB": null, "VLLM_ROCM_QUICK_REDUCE_CAST_BF16_TO_FP16": null, "VLLM_ROCM_QUICK_REDUCE_QUANTIZATION_MIN_SIZE_KB": null, "VLLM_BATCH_INVARIANT": null}, "qr_max_size_bytes": 2147483648, "custom_ar_disabled": false, "custom_fully_connected": true, "qr_disabled": false, "qr_min_size_bytes": null, "qr_quant_level": "INT8", "qr_use_fp16_kernels": true, "qr_table_min_size_bytes": 2097152}
+{"arm": "B", "rank": 0, "kind": "row", "size_bytes": 4096, "numel": 2048, "custom_should": true, "qr_should": true, "qr_quant_level_for_size": 1, "custom_us_eager": 21.64714504033327}
+{"arm": "B", "rank": 0, "kind": "qrrow", "size_bytes": 4096, "diff_max_abs": 0.0390625, "diff_max_rel": 5.15625, "identical": false, "qr_us_eager": 22.346615442074835}
+{"arm": "B", "rank": 0, "kind": "custom_graph", "size_bytes": 4096, "us": 5.916685927886425}
+{"arm": "B", "rank": 0, "kind": "qr_graph", "size_bytes": 4096, "us": 20.426282909040044}
+{"arm": "B", "rank": 0, "kind": "row", "size_bytes": 32768, "numel": 16384, "custom_should": true, "qr_should": true, "qr_quant_level_for_size": 1, "custom_us_eager": 22.905715159140527}
+{"arm": "B", "rank": 0, "kind": "qrrow", "size_bytes": 32768, "diff_max_abs": 0.046875, "diff_max_rel": 22460.9375, "identical": false, "qr_us_eager": 21.103069884702563}
+{"arm": "B", "rank": 0, "kind": "custom_graph", "size_bytes": 32768, "us": 7.0513762028251845}
+{"arm": "B", "rank": 0, "kind": "qr_graph", "size_bytes": 32768, "us": 20.45724995252563}
+{"arm": "B", "rank": 0, "kind": "row", "size_bytes": 81920, "numel": 40960, "custom_should": true, "qr_should": true, "qr_quant_level_for_size": 1, "custom_us_eager": 22.997185005806386}
+{"arm": "B", "rank": 0, "kind": "qrrow", "size_bytes": 81920, "diff_max_abs": 0.046875, "diff_max_rel": 36621.09375, "identical": false, "qr_us_eager": 21.887749899178743}
+{"arm": "B", "rank": 0, "kind": "custom_graph", "size_bytes": 81920, "us": 10.015162150943425}
+{"arm": "B", "rank": 0, "kind": "qr_graph", "size_bytes": 81920, "us": 21.51748290421759}
