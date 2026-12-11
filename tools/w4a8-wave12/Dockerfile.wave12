@@ -11,7 +11,7 @@
 #     tuning for dsv41, and this image's MoE path is the vendored HIP kernel;
 #   - NEW gates pin the artifact itself: the vendored kernel's sha256, its V5
 #     address path, its --wlayout/--wpad kernel arguments, the loader's layout
-#     switch, and (gate 1b) the M=1 GEMV both vendored and launched. A wheel
+#     switch, and (gate 1b) the GEMV both vendored and launched at its band. A wheel
 #     built from a tree whose kernel is not the one the E2E claims to measure
 #     fails HERE, before the compile.
 #
@@ -54,16 +54,19 @@ RUN test -f /src/vllm/csrc/rocm/moe_w4a8_gfx90a_kernel.hip \
  && grep -q 'wlayout_i, wpad_i' /src/vllm/csrc/rocm/moe_w4a8_gfx90a.cu \
  && echo "kernel gates OK (sha256 + V5 address path + wlayout/wpad args)"
 
-# Gate 1b -- the M=1 GEMV is vendored AND dispatched. A tree that carries the
-# two kernels without wiring them (or wires kernels the artifact does not
-# define) builds and serves, and silently never runs the BM=1 path: fail here.
+# Gate 1b -- the GEMV is vendored, dispatched, and at the band it is shipped
+# with. A tree that carries the two kernels without wiring them (or wires
+# kernels the artifact does not define) builds and serves, and silently never
+# runs the BM=1 path; a tree whose band silently shrank back to M==1 loses the
+# M=2..4 rows. Fail here, before the compile.
 RUN grep -q 'moe_gemv_up_kernel' /src/vllm/csrc/rocm/moe_w4a8_gfx90a_kernel.hip \
  && grep -q 'moe_gemv_down_kernel' /src/vllm/csrc/rocm/moe_w4a8_gfx90a_kernel.hip \
  && grep -q '#define MOE_GEMV_M1 1' /src/vllm/csrc/rocm/moe_w4a8_gfx90a_kernel.hip \
  && grep -q 'moe_sdot4' /src/vllm/csrc/rocm/moe_w4a8_gfx90a_kernel.hip \
  && grep -q 'moe_gemv_up_kernel<kGemvGmax>' /src/vllm/csrc/rocm/moe_w4a8_gfx90a.cu \
  && grep -q 'hipLaunchKernelGGL(moe_gemv_down_kernel' /src/vllm/csrc/rocm/moe_w4a8_gfx90a.cu \
- && echo "M=1 GEMV gates OK (kernels vendored + launched)"
+ && grep -qE '\(M <= 4\) *&& *\(total <= 32\) *&&$' /src/vllm/csrc/rocm/moe_w4a8_gfx90a.cu \
+ && echo "GEMV gates OK (kernels vendored + launched, band M<=4)"
 
 # Gate 2 -- the loader can produce the layout the kernel reads.
 RUN grep -q '_W4A8_LAYOUT_IDS = {"v1": 0, "v2": 1, "v5": 4}' \
