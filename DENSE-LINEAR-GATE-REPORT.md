@@ -32,20 +32,22 @@ Sessions (all finished and `done`, logs under
 1. **The shipped path is not leaving a generic win on the table.** At n = 1,
    `wvSplitK` (the shipped choice for all 443 non-`lm_head` modules) is the
    fastest of the implementations present in the image on 11 of the 14 distinct
-   (M, K) pairs, at 33-1403 GB/s over the twelve with a meaningful byte
-   count (`shared_expert_gate` reads 4 kB and wins at 1 GB/s by construction). `F.linear` never wins at n = 1 (1.1× to 11.6×
-   slower, and 1.2-4.8× on everything between the head and the 4 kB weight), and aiter's `tuned_gemm` is 2× slower again.
+   (M, K) pairs, at 33-1403 GB/s over the thirteen with a meaningful byte
+   count (`shared_expert_gate` reads 4 kB and wins at 1 GB/s by construction).
+   `F.linear` never wins at n = 1 (1.1× to 11.6× slower, and 1.2-4.8× on
+   everything between the head and the 4 kB weight), and aiter's `tuned_gemm`
+   is 2× slower again where it runs at all.
 2. **The one exception is `lm_head`, and it is worth fixing without a kernel.**
    A single row against a weight over the skinny weight cap streams at
    1028 GB/s on `wvSplitK` and **1295 GB/s on `LLMM1`** — a kernel that already
    exists in this tree but that the dispatcher can never reach, because the
    `wvSplitK` branch above it matches first. Cost at c=1: 494.9 µs → 392.6 µs.
    Implemented as a branch-order change gated on the weight cap; measured
-   through the dispatcher it is **494.4 → 365.0 µs, −129 µs/step**, −4.4 % of
-   the dense bucket and −1 % of the c=1 step.
+   through the dispatcher it is **494.4 → 365.0 µs, −129 µs/step**, −3.1 % of
+   the dense bucket and −0.96 % of the c=1 step.
 3. **Preferring LLMM1 everywhere at n = 1 would be a net loss** (+0.200 ms per
-   step): it is 0.74-0.96× `wvSplitK` on every smaller shape. The narrow,
-   cap-scoped rule is the whole win.
+   step): it is 0.74-0.98× `wvSplitK` on the ten smaller families that have a
+   number. The narrow, cap-scoped rule is the whole win.
 4. **At n ≥ 6 the cliff is real and nothing in the image fixes it.** The
    families lose 2× to 8× of their n = 1 streaming rate: `mlp.gate` 275 → 67
    GB/s, `shared_expert.gate_up` 422 → 121, `qsa.qkv_proj` 1403 → 578. Of the
