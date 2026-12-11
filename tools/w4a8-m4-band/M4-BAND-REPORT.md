@@ -159,8 +159,11 @@ served.
 * between those pushes another session merged `w4a8-linear-gate-v1` into
   `gfx90a` (`a2a9cedce8`, dense-linear gate + LM-head LLMM1 dispatch fix, none
   of this branch's files touched). The remaining two commits were rebased onto
-  that tip (`10968b5046`, `9bb830778a`) and fast-forwarded in, so `gfx90a` is
-  now `9bb830778a` and the push was `a2a9cedce8..9bb830778a`;
+  that tip (`10968b5046`, `9bb830778a`) and fast-forwarded in, and pushed as
+  `a2a9cedce8..9bb830778a`. The doc-only commits of this report follow
+  `9bb830778a`, so the branch tip moves after them; the commits to read are
+  `e31a4897` (band), `7ad37d6a` (build gate), `8eebdde264` (sessions + report),
+  `10968b5046`/`9bb830778a` (tooling + review fixes).
 * every commit is GPG-signed (`%G? = G`) and carries
   `Assisted-by: deepseek/deepseek-v4.1-flash-1017`.
 
@@ -310,7 +313,7 @@ unchanged from wave-12's 2.27×.
 |---|---|
 | band | `csrc/rocm/moe_w4a8_gfx90a.cu`: `(M <= 4) && (total <= 32)`, commit `e31a4897` |
 | build gate | `Dockerfile.wave12` gate 1b pins that expression, commit `7ad37d6a` |
-| merge | `gfx90a` = `9bb830778a` (band `e31a4897`, band build gate `7ad37d6a`, report `8eebdde264`, tooling `10968b5046`, review fixes `9bb830778a`), pushed to `git@github.com:aviallon/vllm.git` |
+| merge | on `gfx90a`, pushed to `git@github.com:aviallon/vllm.git`: band `e31a4897`, band build gate `7ad37d6a`, sessions + report `8eebdde264`, tooling + review fixes `10968b5046`/`9bb830778a` |
 | image to USE | `y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-7ad37d6a2e-justai126@sha256:72bc22346bfeb21a2544d5def1cec5fd71b545d6462ce54fd1e2d4ce7c880e65` |
 | image NOT to use | `justai122` (cannot import) and, for this band, `justai124`/`justai125` (they ship `M == 1`) — all three untouched |
 | sessions | `w4a8-m4-band-{art-1,art-2,seam-2,e2e-w4a8-11,e2e-bf16-12,e2e-w4a8-13,e2e-bf16-14}`, all `done`; evidence in `~/.local/share/w4a8-m4-band-evidence/` and on the node under `/srv/gpu-test-sessions/` |
