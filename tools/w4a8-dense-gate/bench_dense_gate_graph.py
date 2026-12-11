@@ -306,7 +306,6 @@ def main() -> int:
             "wall",
             "cpu",
             "weight_MB",
-            "gbs_cold",
             "rel_err",
         ]
     )

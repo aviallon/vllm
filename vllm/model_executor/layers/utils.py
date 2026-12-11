@@ -599,13 +599,16 @@ def rocm_unquantized_gemm_impl(
         and lmhead_skinny_guard_permits(weight, n)
     )
 
-    # A single row against a weight too large for the memory-side cache is the
-    # one case where wvSplitK loses to LLMM1: on lm_head's shape
-    # ([124160, 2048], 508.6 MB) LLMM1 streams at 1295 GB/s against wvSplitK's
-    # 1005, and LLMM1 loses at every smaller shape (measured on MI210/gfx90a,
-    # tools/w4a8-dense-gate). So it only takes the single-row calls the weight
-    # cap above already refuses, and the cap stays the one place that number
-    # lives.
+    # LLMM1 takes a single row, and two disjoint sets of shapes want it. The
+    # first is the one the skinny block cannot serve at all: wvSplitK needs
+    # m == 1 or m > 8, so for 2 <= m <= 8 LLMM1 is the only skinny kernel.
+    # The second is a weight too large for the memory-side cache, where one
+    # row over it streams faster through LLMM1: measured on lm_head's shape
+    # ([124160, 2048], 508.6 MB) 1295 GB/s against wvSplitK's 1028 (MI210/
+    # gfx90a, tools/w4a8-dense-gate). That is one measured point either side of
+    # the cap (1.04x slower at 42 MB, 1.26x faster at 508.6 MB), so the cap
+    # decides it rather than an interpolated crossover. LLMM1 loses on every
+    # shape between those two, and wvSplitK keeps them.
     use_llmm1 = (
         skinny_gemm_enabled
         and weight.is_contiguous()
@@ -613,7 +616,7 @@ def rocm_unquantized_gemm_impl(
         and m % 4 == 0
         and n == 1
         and k <= 8192
-        and weight.nbytes > _skinny_gemm_max_weight_bytes()
+        and (not (m == 1 or m > 8) or weight.nbytes > _skinny_gemm_max_weight_bytes())
     )
 
     if use_llmm1:

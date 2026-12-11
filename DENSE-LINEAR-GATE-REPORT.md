@@ -32,8 +32,9 @@ Sessions (all finished and `done`, logs under
 1. **The shipped path is not leaving a generic win on the table.** At n = 1,
    `wvSplitK` (the shipped choice for all 443 non-`lm_head` modules) is the
    fastest of the implementations present in the image on 11 of the 14 distinct
-   (M, K) pairs, at 200-1400 GB/s. `F.linear` never wins at n = 1 (it is 1.4×
-   to 6.6× slower), and aiter's `tuned_gemm` is 2× slower again.
+   (M, K) pairs, at 33-1403 GB/s over the twelve with a meaningful byte
+   count (`shared_expert_gate` reads 4 kB and wins at 1 GB/s by construction). `F.linear` never wins at n = 1 (1.1× to 11.6×
+   slower, and 1.2-4.8× on everything between the head and the 4 kB weight), and aiter's `tuned_gemm` is 2× slower again.
 2. **The one exception is `lm_head`, and it is worth fixing without a kernel.**
    A single row against a weight over the skinny weight cap streams at
    1028 GB/s on `wvSplitK` and **1295 GB/s on `LLMM1`** — a kernel that already
@@ -60,10 +61,11 @@ Sessions (all finished and `done`, logs under
    so the "45 % of the bucket is a floor" claim is a kernel property, not a
    launch artifact. A new kernel's fixed cost has to get under ~2 µs to matter,
    and that is worth 1.7 ms/step at c=1 on its own.
-6. **The gfx90a `n == 5` exclusion is right as a blanket rule** (dropping it
-   everywhere costs +8.56 ms/step, dominated by `lm_head` at 2.16 ms and
-   `in_proj_qkvz` at 111 µs against 38) **but wrong for the four small
-   families**, where `wvSplitK` at n = 5 is 1.3-4.8× faster than the
+6. **The gfx90a `n == 5` exclusion is right as a blanket rule** — dropping it
+   costs +6.95 ms/step with the weight cap still in force (+8.56 ms if the cap
+   goes too), the largest single term being `hc.up`/`mixer.up` at +4.54 ms
+   because n = 5 means five passes over a 4.19 MB weight — **but wrong for the
+   four small families**, where `wvSplitK` at n = 5 is 1.3-4.8× faster than the
    `F.linear` the exclusion forces: −2.20 ms/step at c = 5, unclaimed.
 
 ---
@@ -121,9 +123,13 @@ kernels between these GEMMs.
 
 ## 2. n = 1: who is fastest, per shape (the c=1 regime)
 
-Times are cold per-call GPU µs (protocol B). `GB/s` counts the weight bytes
-read per call. `best` is over the implementations that ran, excluding the
-dispatcher itself (which is the shipped decision, not an alternative).
+Times are per-call GPU µs (protocol B). For the ten families under 16 MB of
+weight that is the cold number; the four above it (`in_proj_qkvz`,
+`qkv_proj`, `ple.kv_proj`, `lm_head`) report the L2-warm one, because 16 MB is
+already twice the L2 and flushing in front of them would measure the flush.
+`GB/s` counts the weight bytes read per call. `best` is over the
+implementations that ran, excluding the dispatcher itself (which is the shipped
+decision, not an alternative).
 
 | family | /step | shipped | us | GB/s | LLMM1 | F.linear | aiter_tgemm | best |
 |---|---:|---|---:|---:|---:|---:|---:|---|
@@ -150,13 +156,15 @@ Verdicts that matter:
 * `gdn.in_proj_ba` (M=32, K=2048) and `hc.up` (M=8192, K=256) are the other two
   places `LLMM1` is marginally ahead (1.14× and 1.02×), on 0.13 MB and 4.19 MB
   of weight. Both are inside a 40-dispatch family: **+15 µs and +10 µs per
-  step, i.e. noise-level, and not worth a second rule** — `LLMM1` is 0.74-0.96×
-  on the other eleven.
+  step, i.e. noise-level, and not worth a second rule** — `LLMM1` is 0.74-0.98×
+  on the ten other families that have a number (`shared_expert_gate` has m = 1,
+  which LLMM1 cannot take).
 * **The floor is visible in that table** as `mlp.shared_expert_gate`
   (4 kB of weight, 3.75 µs), `mlp.gate` (1 MB, 3.82 µs) and
-  `gdn.in_proj_ba` (0.13 MB, 3.99 µs). Those three are 12 % of the bucket's
-  dispatches and read 0.2 % of its bytes: 110 dispatches × ~3.9 µs = 0.43 ms
-  for 6 MB of weight.
+  `gdn.in_proj_ba` (0.13 MB, 3.99 µs). Those three are 110 of the 444
+  dispatches (24.8 %) and cost ~3.9 µs each — 0.43 ms, 11.6 % of the bucket's
+  time — while streaming 46 MB/step of 2.73 GB (1.7 %). Their unique weights
+  total 1.2 MB.
 
 ---
 
@@ -216,7 +224,9 @@ the quantity the `lm_head` guard already keys on, so there is still exactly one
 place that decides "too big for the skinny path".
 
 **Why the ordering had to be qualified.** Putting `LLMM1` first unconditionally
-costs **+0.200 ms** per step (it is 0.74-1.0× on the other thirteen families).
+costs **+0.200 ms** per step (it is 0.74-1.14× on the other thirteen:
+worse on ten, ahead on `gdn.in_proj_ba`, `hc.up` and — the whole point — the
+head).
 Restricted to the over-cap weight it is the reverse: **−102 µs** from the
 per-family table, **−129 µs** measured end to end through the dispatcher.
 
@@ -233,15 +243,16 @@ per-family table, **−129 µs** measured end to end through the dispatcher.
 | `qsa.qkv_proj` | 10 | 16.25 | 15.46 | −0.79 | −8 |
 | `ple.kv_proj` | 1 | 36.24 | 34.97 | −1.26 | −1 |
 | `lm_head` | 1 | **494.37** | **364.99** | **−129.38** | **−129** |
-| *(other 8 families)* | 136 | — | — | ±0.8 | ±30 |
+| *(other 8 families)* | 172 | — | — | ±0.8 | ±30 |
 | **bucket at c=1** | **444** | **4.201 ms** | **4.016 ms** | | **−0.186 ms** |
 
-Every row except `lm_head` moves by less than the run-to-run spread (± 0.8 µs
-on these shapes; the same families differ by 10-15 % between the two sessions).
-Only `lm_head` is outside it. The absolute bucket figure here (4.201 ms) is
-higher than the gate's (3.696 ms) because the two runs were separate; the
-**delta is the reliable number**, and it is −4.4 % of the bucket, −1 % of the
-13.40 ms c=1 step.
+Every row except `lm_head` moves by less than the run-to-run spread (± 0.8 µs;
+the same families differ by 10-15 % between two sessions). The bucket total
+therefore carries −56 µs of movement on families the change does not touch, and
+only **−129 µs** of the −0.186 ms is attributable: **−3.1 % of this bucket,
+−0.96 % of the 13.40 ms c=1 step.** The absolute bucket figure (4.201 ms) is
+above the gate's (3.696 ms) because the two runs were separate; the per-shape
+delta is what is worth reading, and only `lm_head`'s is outside the noise.
 
 **Numerics of the swap**, on `lm_head`'s real shape ([124160, 2048], one row),
 against a chunked fp32 reference:
@@ -299,6 +310,12 @@ the weight, so it depends entirely on the weight size:
 | `qsa.indexer.index_qk_proj` | 10 | 17.59 | 17.72 | −1 |
 | **all 444** | | | | **+8557** |
 
+`lm_head`'s +1.61 ms row would not actually be incurred by dropping the
+exclusion alone: at 508.6 MB the weight cap already refuses `wvSplitK` from
+n = 2, so removing the n == 5 clause changes nothing for it — the +8.56 ms total
+is the "drop the exclusion *and* the cap" figure, "+6.95 ms" the exclusion
+alone. It is quoted both ways for that reason.
+
 So the blanket exclusion is correct, and the four small families
 (`mlp.gate`, `shared_expert_gate`, `in_proj_ba`, `shared_expert.gate_up`) are
 leaving **−2.20 ms/step** on the table at c = 5, where today the *whole* bucket
@@ -326,17 +343,18 @@ Measured at n = 6, 8, 16 and 32 (12.80 / 12.76 / 16.44 / 13.96 µs): it is the
 only family in the bucket where the fix already exists.
 
 **Q2 — `lm_head` in scope.** Yes, and it is the one place where a change pays
-without a kernel: 19 % of the bucket's bytes, 12.4 % of its time, and the only
-shape that reaches 1295 GB/s. §4.
+without a kernel: 19 % of the bucket's bytes, 13.4 % of its time in this replay (12.4 %
+of the trace's 3.986 ms), and the only shape that reaches 1295 GB/s. §4.
 
 ---
 
 ## 6. The target the L1 kernel must beat
 
-Per family, from §2 and §3: the time a kernel has to beat at each n, in µs, is
-today's shipped value; the GB/s it has to beat is today's **n = 1** value of the
-same family (a weight-streamed kernel reaches it at n = 1 already, so it is a
-demonstrated rate, not a wish).
+Per family, from §2 and §3: the time to beat at n = 1 is the *best measured*
+one (for three families that is LLMM1, for the head it is LLMM1 after a kernel
+that does not exist yet would be unfair — it is what is reachable today); the
+GB/s to beat is the same family's n = 1 rate, which a weight-streamed kernel
+already reaches there, so it is a demonstrated rate and not a wish.
 
 | family | M | K | MB | n=1 target | n≥6 target (GB/s) | now at n=8 |
 |---|---:|---:|---:|---:|---:|---:|
@@ -353,7 +371,7 @@ demonstrated rate, not a wish).
 | `qsa.qkv_proj` | 4608 | 2048 | 18.87 | 13.46 µs / 1403 GB/s | ≥ 1403 | 578 |
 | `qsa.indexer.index_qk_proj` | 640 | 2048 | 2.62 | 5.66 µs / 464 GB/s | ≥ 464 | 168 |
 | `ple.kv_proj` | 10240 | 2048 | 41.94 | 31.87 µs / 1316 GB/s | ≥ 1316 | 752 |
-| `lm_head` | 124160 | 2048 | 508.59 | **392.64 µs / 1295 GB/s** | ≥ 1295 | 918 |
+| `lm_head` | 124160 | 2048 | 508.56 | **392.64 µs / 1295 GB/s** | ≥ 1295 | 918 |
 
 Two constraints that follow from the measurements and are worth stating as
 design requirements rather than numbers:
@@ -404,6 +422,11 @@ python3 tools/w4a8-dense-gate/report_tables.py  results/dense-gate-graph.csv
 python3 tools/w4a8-dense-gate/make_fix_session.py f.toml
 gfx90a-kernels/tools/gpu-test-session-16443.sh submit f.toml
 ```
+
+The gate CSV's header carries a `gbs_cold` column the writer never fills, so
+its `rel_err` values sit under that name (`report_tables.py` recomputes GB/s
+from `weight_MB` and never reads either). The header is fixed in the tool; the
+evidence file from the run keeps it.
 
 Evidence: `~/.local/share/w4a8-dense-gate/evidence-gate3/dense-gate-graph.csv`
 (883 rows: 14 shapes × 9 n-values × every implementation, with the protocol-A

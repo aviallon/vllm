@@ -287,6 +287,9 @@ def _llmm1_dispatch(monkeypatch, x, w):
         # LLMM1 needs m % 4 == 0; an over-cap weight without it keeps
         # wvSplitK.
         ((32321, 5120), 1, False),
+        # wvSplitK needs m == 1 or m > 8, so 2 <= m <= 8 is LLMM1's by
+        # construction; the cap must not take that away.
+        ((8, 2048), 1, True),
         # n >= 2 has one weight pass per row: LLMM1 is n==1 only, so the
         # guard and the cap alone decide.
         (BIG_SHAPE, 4, False),
