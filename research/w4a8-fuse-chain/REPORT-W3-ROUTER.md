@@ -79,9 +79,12 @@ k-round (two `ds_bpermute` per round, issued together), where CUDA keeps its two
 `redux.sync` ops. Both spellings select the same expert: max by key, then lowest
 expert among equals.
 
-The static evidence that the compile did what the paragraph says — same TU, the
-wheel's own hipify + hipcc (image `justai130`, `-O3`, gfx90a), instantiation
-`<VPT=8, E=256, 4 warps, 16 B/ldg, 64-lane wave, int32 ids, bf16>`:
+The static evidence that the compile did what the paragraph says — the image's
+own toolchain (its `hipify.py` and hipcc, so the same flags the wheel uses,
+`-O3`, gfx90a), both instantiations of
+`<VPT=8, E=256, 4 warps, 16 B/ldg, 64-lane wave, int32 ids, bf16>`. The generic
+arm's device body is untouched by this port — only which instantiation the
+launcher picks changed — so its column is the shipped code:
 
 | | generic loop | row-select | |
 |---|---:|---:|---|
@@ -252,3 +255,30 @@ corrected harness on this image, queued) is the only number still outstanding.
   selection forced back to the generic loop, i.e. the `bias=zeros` trick at the
   engine level, which is not reachable from the served path.
 
+
+## 7. Integration
+
+| | |
+|---|---|
+| image | `y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-b8d9baa54d-justai120` |
+| digest | `sha256:6296e1da25ad1d2ccc077e46b97b8e51b4889c343ada606cdd3d58fa49b7e75c` (both tags of the build resolve to it) |
+| built from | `b8d9baa54d`; `git diff b8d9baa54d..dc6aede5ec -- csrc vllm` is **empty**, so the image carries the merged code |
+| merge | `gfx90a` fast-forwarded `745d9f5c30 → dc6aede5ec` in the `vllm-gfx90a` worktree (no force, no rewrite) |
+| push | `git push git@github.com:aviallon/vllm.git gfx90a:gfx90a` → `745d9f5c30..dc6aede5ec`, fast-forward |
+
+The push carries the W1/W2 commits too (`aec0d0b555`, `0abf3aef31`, `9aed6f74ef`,
+`7575dfc943`, `92bfab1f1b`): they were the branch's unpushed base, they are the
++10.5 % this wave starts from, and the W3 commits cannot be separated from them
+without rewriting measured history.
+
+**The six W3 commits are unsigned.** The signing agent's passphrase prompt went
+unanswered at 22:50 and again at 23:10 (the operator was on the message surface,
+not at a terminal), and re-signing rewrites the SHA10 the image tag cites
+(`b8d9baa54d`), so it is the operator's call whether to re-sign and rebuild or
+accept the unsigned six. Recorded here rather than silently.
+
+Coherence on the shipped image, c=1, every request correct and on-topic:
+`17*23 → 391`, capitals, the Python one-liner, the French translation, 8/8. The
+concurrency bracket reproduces the **pre-existing** `n >= 5` degeneracy
+(`2/5` at n=5, `1/8` at n=8) exactly as the anchor does — unchanged, not this
+change's to fix.
