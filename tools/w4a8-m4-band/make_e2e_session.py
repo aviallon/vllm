@@ -233,6 +233,11 @@ gpus = 2
 lock_clocks = false
 image = "@IMAGE@"
 active_deadline_seconds = @DEADLINE@
+# A finished-or-failed Job keeps its pod (and its log) for an hour: with the
+# wave-12 default (ttl 0) a session that dies in 20 s leaves NOTHING behind,
+# which is how a missing /srv/models mount had to be diagnosed from the
+# results hostPath instead of from the pod log.
+ttl_seconds_after_finished = 3600
 results = true
 cpu = "@CPU@"
 memory = "@MEMORY@"

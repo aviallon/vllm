@@ -1,4 +1,4 @@
-# Qwen4-35B-A3B SPEED measurement, arm = w4a8, on the WAVE-12 wheel
+# Qwen4-35B-A3B SPEED measurement, arm = bf16, on the WAVE-12 wheel
 # (y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-7ad37d6a2e-justai126@sha256:72bc22346bfeb21a2544d5def1cec5fd71b545d6462ce54fd1e2d4ce7c880e65), TP=2 on 2x MI210 (gfx90a). Same image, same day, same harness, same
 # serve flags and same aiperf seed as the other arm — only the checkpoint
 # differs (the W4A8 arm's MoE runs the wave-12 vendored HIP kernel with the V5
@@ -17,6 +17,11 @@ gpus = 2
 lock_clocks = false
 image = "y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-7ad37d6a2e-justai126@sha256:72bc22346bfeb21a2544d5def1cec5fd71b545d6462ce54fd1e2d4ce7c880e65"
 active_deadline_seconds = 9000
+# A finished-or-failed Job keeps its pod (and its log) for an hour: with the
+# wave-12 default (ttl 0) a session that dies in 20 s leaves NOTHING behind,
+# which is how a missing /srv/models mount had to be diagnosed from the
+# results hostPath instead of from the pod log.
+ttl_seconds_after_finished = 3600
 results = true
 cpu = "22"
 memory = "94Gi"
@@ -31,9 +36,9 @@ env = { VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS = "0" }
 script = '''
 set -uo pipefail
 mkdir -p /work /results
-MODEL="/srv/models/Qwen4-35B-A3B-W4A8"
-ARM="w4a8"
-echo "=== arm=$ARM model=$MODEL forms=f1,f2,f3 tag=m4-w4a8-p2 ==="
+MODEL="/srv/models/Qwen4-35B-A3B"
+ARM="bf16"
+echo "=== arm=$ARM model=$MODEL forms=f1,f2,f3 tag=m4-bf16 ==="
 [ -f "$MODEL/config.json" ] || { echo "FATAL: $MODEL/config.json absent (host_mounts not applied)"; exit 1; }
 
 echo "=== identity (wave-12 wheel) ==="
@@ -98,7 +103,7 @@ unset VLLM_LOGGING_LEVEL
 
 FORM_FAILED=0
 
-echo "=== vllm serve arm=w4a8 mode=interactivity (forms f1,f2) ==="
+echo "=== vllm serve arm=bf16 mode=interactivity (forms f1,f2) ==="
 echo "SERVE_ARGS --tensor-parallel-size 2 --trust-remote-code --served-model-name qwen4-speed --port 8123 --max-num-seqs 128 --async-scheduling --enable-prefix-caching --seed 42 --generation-config=auto --gpu-memory-utilization 0.95 --max-num-batched-tokens 4096 --optimization-level 3 -cc.cudagraph_mode=FULL_DECODE_ONLY --max-cudagraph-capture-size 256 -cc.pass_config.fuse_norm_quant=True --performance-mode interactivity"
 vllm serve "$MODEL" --tensor-parallel-size 2 --trust-remote-code --served-model-name qwen4-speed --port 8123 --max-num-seqs 128 --async-scheduling --enable-prefix-caching --seed 42 --generation-config=auto --gpu-memory-utilization 0.95 --max-num-batched-tokens 4096 --optimization-level 3 -cc.cudagraph_mode=FULL_DECODE_ONLY --max-cudagraph-capture-size 256 -cc.pass_config.fuse_norm_quant=True --performance-mode interactivity > /results/serve-interactivity.log 2>&1 &
 SERVE_PID=$!
@@ -146,7 +151,7 @@ timeout -k 10 1800 /work/av/bin/aiperf profile \
 --model qwen4-speed --streaming --endpoint-type completions --tokenizer "$MODEL" --tokenizer-trust-remote-code --url http://127.0.0.1:8123 --use-server-token-count --random-seed 1234 --ui none --export-level summary \
   --concurrency 1 --request-count 4 --isl 1024 --osl 512 --warmup-request-count 2 \
   --shared-system-prompt-length 256 --extra-inputs min_tokens:512 \
-  --output-artifact-dir /results/m4-w4a8-p2-f1-c1 > /results/m4-w4a8-p2-f1-c1.log 2>&1
+  --output-artifact-dir /results/m4-bf16-f1-c1 > /results/m4-bf16-f1-c1.log 2>&1
 echo "F1_RC=$?"
 
 echo "=== F2a concurrent (c=8, isl~1k, osl 256) ==="
@@ -154,7 +159,7 @@ timeout -k 10 1800 /work/av/bin/aiperf profile \
 --model qwen4-speed --streaming --endpoint-type completions --tokenizer "$MODEL" --tokenizer-trust-remote-code --url http://127.0.0.1:8123 --use-server-token-count --random-seed 1234 --ui none --export-level summary \
   --concurrency 8 --request-count 32 --isl 1024 --osl 256 --warmup-request-count 8 \
   --shared-system-prompt-length 256 --extra-inputs min_tokens:256 \
-  --output-artifact-dir /results/m4-w4a8-p2-f2-c8 > /results/m4-w4a8-p2-f2-c8.log 2>&1
+  --output-artifact-dir /results/m4-bf16-f2-c8 > /results/m4-bf16-f2-c8.log 2>&1
 echo "F2a_RC=$?"
 
 echo "=== F2b concurrent (c=32, isl~1k, osl 256) ==="
@@ -162,7 +167,7 @@ timeout -k 10 2400 /work/av/bin/aiperf profile \
 --model qwen4-speed --streaming --endpoint-type completions --tokenizer "$MODEL" --tokenizer-trust-remote-code --url http://127.0.0.1:8123 --use-server-token-count --random-seed 1234 --ui none --export-level summary \
   --concurrency 32 --request-count 128 --isl 1024 --osl 256 --warmup-request-count 32 \
   --shared-system-prompt-length 256 --extra-inputs min_tokens:256 \
-  --output-artifact-dir /results/m4-w4a8-p2-f2-c32 > /results/m4-w4a8-p2-f2-c32.log 2>&1
+  --output-artifact-dir /results/m4-bf16-f2-c32 > /results/m4-bf16-f2-c32.log 2>&1
 echo "F2b_RC=$?"
 
 else
@@ -176,7 +181,7 @@ sleep 10
 rocm-smi --showmeminfo vram > /results/vram-after-interactivity.txt 2>&1
 echo "SERVE_STOPPED=interactivity"
 
-echo "=== vllm serve arm=w4a8 mode=throughput (forms f3) ==="
+echo "=== vllm serve arm=bf16 mode=throughput (forms f3) ==="
 echo "SERVE_ARGS --tensor-parallel-size 2 --trust-remote-code --served-model-name qwen4-speed --port 8123 --max-num-seqs 128 --async-scheduling --enable-prefix-caching --seed 42 --generation-config=auto --gpu-memory-utilization 0.95 --max-num-batched-tokens 4096 --optimization-level 3 -cc.cudagraph_mode=FULL_DECODE_ONLY --max-cudagraph-capture-size 256 -cc.pass_config.fuse_norm_quant=True --performance-mode throughput"
 vllm serve "$MODEL" --tensor-parallel-size 2 --trust-remote-code --served-model-name qwen4-speed --port 8123 --max-num-seqs 128 --async-scheduling --enable-prefix-caching --seed 42 --generation-config=auto --gpu-memory-utilization 0.95 --max-num-batched-tokens 4096 --optimization-level 3 -cc.cudagraph_mode=FULL_DECODE_ONLY --max-cudagraph-capture-size 256 -cc.pass_config.fuse_norm_quant=True --performance-mode throughput > /results/serve-throughput.log 2>&1 &
 SERVE_PID=$!
@@ -224,7 +229,7 @@ timeout -k 10 3000 /work/av/bin/aiperf profile \
 --model qwen4-speed --streaming --endpoint-type completions --tokenizer "$MODEL" --tokenizer-trust-remote-code --url http://127.0.0.1:8123 --use-server-token-count --random-seed 1234 --ui none --export-level summary \
   --concurrency 1 --request-count 1 --isl 734003 --isl-stddev 0 --osl 64 \
   --extra-inputs min_tokens:64 \
-  --output-artifact-dir /results/m4-w4a8-p2-f3-prefill > /results/m4-w4a8-p2-f3-prefill.log 2>&1
+  --output-artifact-dir /results/m4-bf16-f3-prefill > /results/m4-bf16-f3-prefill.log 2>&1
 echo "F3_RC=$?"
 
 else
@@ -260,7 +265,7 @@ FIELDS = [
     ("benchmark_duration", "dur_s"),
     ("prefill_throughput_per_user", "prefill_tok/s/user"),
 ]
-for d in sorted(glob.glob("/results/m4-w4a8-p2-f*")):
+for d in sorted(glob.glob("/results/m4-bf16-f*")):
     js = glob.glob(os.path.join(d, "profile_export_aiperf.json"))
     if not js:
         continue
@@ -277,6 +282,6 @@ kill "$SAMPLER" 2>/dev/null
 echo "sampler stopped"
 echo "=== session files ==="
 ls -la /results
-echo "=== ARM w4a8 DONE (form_failed=$FORM_FAILED) ==="
+echo "=== ARM bf16 DONE (form_failed=$FORM_FAILED) ==="
 exit 0
 '''
