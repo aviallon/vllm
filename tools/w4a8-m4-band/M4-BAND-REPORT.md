@@ -249,7 +249,7 @@ unchanged from wave-12's 2.27×.
 * Against the wave-12 anchor (same flags, same node, same harness) the c=1
   ratio moves from **0.811–0.813×** to **0.867–0.879×** (ITL 12.12 → 11.29–11.32
   ms), c=8 from **1.036–1.042×** to **1.042–1.062×**, c=32 from
-  **1.018–1.012×** to **1.027–1.012×**, prefill from **0.927–0.969×** to
+  **1.012–1.018×** to **1.012–1.027×**, prefill from **0.927–0.969×** to
   **0.945–0.961×**. c=8/c=32/prefill are parity within the noise floor the
   wave-12 report states (±3–4 % cross-session, F3 the noisiest form).
   **The c=1 gain (0.811 → 0.87, +7 %) is attributed to the sequence
@@ -312,12 +312,12 @@ unchanged from wave-12's 2.27×.
 | item | state |
 |---|---|
 | band | `csrc/rocm/moe_w4a8_gfx90a.cu`: `(M <= 4) && (total <= 32)`, commit `e31a4897` |
-| build gate | `Dockerfile.wave12` gate 1b pins that expression, commit `7ad37d6a` |
+| build gate | `Dockerfile.wave12` pins that expression: gate 1b in the build that ran (`7ad37d6a`), split out as gate 1c afterwards (`9bb830778a`) |
 | merge | on `gfx90a`, pushed to `git@github.com:aviallon/vllm.git`: band `e31a4897`, band build gate `7ad37d6a`, sessions + report `8eebdde264`, tooling + review fixes `10968b5046`/`9bb830778a` |
 | image to USE | `y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-7ad37d6a2e-justai126@sha256:72bc22346bfeb21a2544d5def1cec5fd71b545d6462ce54fd1e2d4ce7c880e65` |
 | image NOT to use | `justai122` (cannot import) and, for this band, `justai124`/`justai125` (they ship `M == 1`) — all three untouched |
 | sessions | `w4a8-m4-band-{art-1,art-2,seam-2,e2e-w4a8-11,e2e-bf16-12,e2e-w4a8-13,e2e-bf16-14}`, all `done`; evidence in `~/.local/share/w4a8-m4-band-evidence/` and on the node under `/srv/gpu-test-sessions/` |
-| specs | generators + the small session specs in `tools/w4a8-m4-band/`; the 120 KB artifact spec is regenerated from the kernel sha256 it pins |
+| specs | the generators, the specs actually submitted and the report are all in `tools/w4a8-m4-band/` (the artifact spec carries the kernel xz+base64, which is why it is 121 KB) |
 
 ## 8. Glossary
 
