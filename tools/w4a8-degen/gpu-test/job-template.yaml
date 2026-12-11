@@ -1,0 +1,156 @@
+# gpu-test-session — MANIFESTE MODÈLE (job de session de test GPU).
+#
+# Rendu par scripts/gpu-test-session.sh (substitution python3 stdlib, aucune
+# dépendance) puis `kubectl apply -f -`. DEUX objets par session :
+#
+#   1. un ResourceClaimTemplate (le request DRA de la session) ;
+#   2. le Job batch/v1 suspendu, admis et sérialisé par la ClusterQueue Kueue
+#      `gpu-test`.
+#
+# EXCEPTION EXPLICITE À LA RÈGLE « pas de kubectl apply ad-hoc » (AGENTS.md) :
+# autorisée le 2026-10-20 par l'opérateur pour les jobs de test one-shot — le
+# release Helm par session était overkill. Tout ce qui est durable reste
+# helmfile (la queue = release `gpu-test-queue`, le DeviceClass =
+# release `dra-deviceclass`, le mapping de quota Kueue = release `kueue`).
+#
+# GPU : chemin ResourceClaimTemplate (DRA natif), REMPLACÉ le 2026-10-22
+# l'ancien chemin extended-resource (`amd.com/gpu-test` en requests/limits,
+# qui synthétisait un claim `exactly` sur un DeviceClass épinglé à un NUMA —
+# « le problème est que tu limites au numa node zero », critique opérateur).
+# La contrainte « N GPU sur le MÊME NUMA, n'importe lequel » est maintenant
+# exprimée DANS le claim :
+#
+#   - `exactly: {deviceClassName: gpu.amd.com-test, count: N}` sur la classe
+#     qui couvre les 8 cartes ;
+#   - `constraints: [{matchAttribute: gpu.amd.com/numaNode, requests: [gpus]}]`
+#     = le mécanisme DRA natif pour « mêmes devices, même valeur d'attribut »
+#     (l'exemple du doc API est littéralement le NUMA). Le scheduler choisit
+#     le NUMA qui peut servir les N cartes — aucun pinning.
+#
+# Quota Kueue : le chemin template exige un `resources.deviceClassMappings`
+# dans la Configuration Kueue (gpu.amd.com-test -> amd.com/gpu-test, release
+# `kueue`, helmfile/values/kueue.yaml). Kueue compte `count` sous ce nom — la
+# contrainte NUMA est invisible au comptage (elle ne change pas le nombre de
+# devices). ⚠ Kueue v0.19.6 REJETTE `firstAvailable` dans les templates de
+# claim (« FirstAvailable device selection is not supported »,
+# pkg/dra/claims.go) : le motif firstAvailable-sur-pools-NUMA des claims P/D
+# n'est pas exprimable côté quota tant que Kueue n'est pas en >= 0.20
+# (gate KueueDRAIntegrationPrioritizedList).
+#
+# Placeholders de substitution : une ligne entière = bloc (indentation
+# absolue portée par la valeur), sinon scalaire dans la ligne. Le rendu
+# refuse s'il reste un placeholder non remplacé. Voir scripts/gpu-test-session.sh.
+apiVersion: resource.k8s.io/v1
+kind: ResourceClaimTemplate
+metadata:
+  name: __NAME__
+  # FORCÉ : la LocalQueue gpu-test vit dans microbench, et kubectl apply sans
+  # -n suivrait le namespace du contexte kubeconfig (mesuré : les jobs sont
+  # partis dans vllm une fois). Les deux côtés le portent (manifeste + -n).
+  namespace: microbench
+  labels:
+    app.kubernetes.io/name: gpu-test-session
+    app.kubernetes.io/instance: __NAME__
+  annotations:
+    gpu-test.aragorn/session: "__SESSION__"
+    gpu-test.aragorn/owner: "__OWNER__"
+spec:
+  spec:
+    devices:
+      requests:
+        - name: gpus
+          exactly:
+            deviceClassName: gpu.amd.com-test
+            allocationMode: ExactCount
+            count: __GPUS__
+      constraints:
+        # Tous les devices alloués pour la requête `gpus` doivent partager la
+        # MÊME valeur de gpu.amd.com/numaNode (attribut publié par le driver
+        # sur les 8 cartes) = les N cartes sur le même NUMA, lequel qu'il soit.
+        - matchAttribute: gpu.amd.com/numaNode
+          requests:
+            - gpus
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: __NAME__
+  namespace: microbench
+  labels:
+    app.kubernetes.io/name: gpu-test-session
+    app.kubernetes.io/instance: __NAME__
+    kueue.x-k8s.io/queue-name: gpu-test
+  annotations:
+    gpu-test.aragorn/session: "__SESSION__"
+    gpu-test.aragorn/owner: "__OWNER__"
+spec:
+  suspend: true
+  backoffLimit: 0
+  ttlSecondsAfterFinished: __TTL__
+__OPTIONAL_JOB_FIELDS__
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gpu-test-session
+        app.kubernetes.io/instance: __NAME__
+    spec:
+      restartPolicy: Never
+      # Le claim de la session : créé par le kube-scheduler à partir du
+      # ResourceClaimTemplate ci-dessus (un claim exclusif par pod).
+      resourceClaims:
+        - name: gpus
+          resourceClaimTemplateName: __NAME__
+__OPTIONAL_POD_FIELDS__
+      imagePullSecrets:
+        - name: regcred
+      containers:
+        - name: session
+          image: __IMAGE__
+          imagePullPolicy: IfNotPresent
+          # root, mais SANS privileged : le pod ne voit que les cartes que DRA
+          # lui a attribuées (nœuds CDI), jamais les 8 cartes du node.
+          securityContext:
+            runAsUser: 0
+__CAPS__
+          command: ["/bin/bash", "-c"]
+          args:
+            - |
+__SESSION_BODY__
+          env:
+            - name: HOME
+              value: /work
+            - name: PYTHONUNBUFFERED
+              value: "1"
+            - name: SESSION_NAME
+              value: "__SESSION__"
+            - name: SESSION_GPUS
+              value: "__GPUS__"
+__ENV_VARS__
+          resources:
+            # PAS de GPU ici : les GPU se demandent par le claim DRA ci-dessus
+            # (chemin ResourceClaimTemplate — Kueue compte `count` via le
+            # deviceClassMapping gpu.amd.com-test -> amd.com/gpu-test).
+            requests:
+              cpu: "__CPU__"
+              memory: __MEMORY__
+            limits:
+              cpu: "__CPU__"
+              memory: __MEMORY__
+            claims:
+              - name: gpus
+          volumeMounts:
+            - name: work
+              mountPath: /work
+__RESULTS_MOUNT__
+__SHM_MOUNT__
+__SYNC_MOUNT__
+__HOST_MOUNTS__
+__EXTRA_CONTAINERS__
+      volumes:
+        - name: work
+          emptyDir:
+            sizeLimit: 20Gi
+__RESULTS_VOLUME__
+__SHM_VOLUME__
+__SYNC_VOLUME__
+__HOST_VOLUMES__
