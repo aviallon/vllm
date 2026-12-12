@@ -10,11 +10,13 @@ measurement of `sub-409`.
 
 **Verdict.** The deployment's own release switch is the defect. With TP=2 and
 `VLLM_ROCM_DENSE_GEMM_PATH_N=1` (the value `vllm-qwen4-w4a8/values.yaml` ships,
-credited with +14.0 % per-user throughput **at c=8**), a decode step of 5 to 8
-sequences is degenerate; with the flag at its upstream default (0) it is at the
-model's floor. The "5 requests" threshold is not a scheduler or batching
-boundary: it is the CUDA-graph request bucket (1,2,4,8,16,…) carrying 5..7
-requests into an **8-row** forward pass, which is inside path N's 6..8-row band.
+credited with +14.0 % per-user throughput **at c=8**), a decode step of **6 to 8
+rows** is degenerate; with the flag at its upstream default (0) it is at the
+model's floor. Eager, with the padding removed, 5 rows is on the floor and 6 is
+not — 6 is exactly `_PATH_N_MIN_TOKENS`. Under the default graph mode the
+capture bucket pads a step of 5..7 requests to 8 rows, which is why the operator
+sees the cliff at "5 concurrent requests": the cliff is at 6 rows, the graph
+moves it to 5 requests.
 
 ## 1. The link that was missing: the served TP=1 engine is clean
 
@@ -66,6 +68,26 @@ A second engine (`degen-tpctrl-1 base`) reproduces it exactly:
 So the degeneracy stops at 16 rows. `--max-num-seqs 4` (§2) is clean, and the
 default configuration is clean at 16. The broken configurations are exactly
 those whose forward pass is **5 to 8 rows wide**.
+
+### 3.1 Eager removes the padding, and the band edge is exactly 6
+
+With `cudagraph_mode=NONE` a 5-sequence step really runs 5 rows, so the 5-versus-6
+question becomes measurable (`degen-edge-1`, TP=2, three repetitions each):
+
+| rows in the step | 4 | 5 | **6** | 7 | 8 | 16 |
+|---|---|---|---|---|---|---|
+| ok/total | 9/12 | **12/15** | 6/18 | 9/21 | 0/24 | 43/48 |
+| floor | 9/12 | 12/15 | 15/18 | 18/21 | 21/24 | 42/48 |
+
+5 rows is **on the floor** and 6 is not: the boundary is 6, which is exactly
+where path N starts (`_PATH_N_MIN_TOKENS = 6`). Repetition by repetition, n=6
+scores 0/6, 4/6, 2/6 and n=7 scores 0/7, 6/7, 3/7 — the flakiness of a sequence
+tipped into a degenerate attractor, not the determinism of a wrong kernel.
+
+That closes the loop with the served threshold: under the default graph mode a
+step of 5, 6 or 7 requests is padded to the 8-row capture bucket, so requests
+5..7 reach the 6..8 band and the operator sees "5 concurrent requests" as the
+cliff. The cliff is at 6 rows; the graph moves it to 5 requests.
 
 ## 4. Path N is the switch, and the deployment turns it on
 
@@ -132,10 +154,15 @@ measured; what is not independently measured is the density threshold itself.
 | `fnq0` | `-cc.pass_config.fuse_norm_quant=False` | 2/15 | 1/24 | excluded |
 | `skinny0` | `VLLM_ROCM_USE_SKINNY_GEMM=0` (the 4→5 dense band: `wvSplitK` serves n≤4 and is excluded at n==5) | 4/15 | 1/24 | excluded |
 | `unitout0` | `VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION=0` | 8/15 | 2/24 | excluded |
+| `unfused` | the fork's fused QSA prepare, which `supports_fused_pre_indexer` accepts **only when the per-rank kv-head count is 1**, i.e. only at TP≥2 (2 kv heads / TP2). Proven engaged: both ranks print `supports_fused_pre_indexer -> False`. n=16 stays at 43/48, its floor | 1/15 | 0/24 | excluded |
 
 plus `sub-408`'s seven (W4A8 GEMV band via `chunk4`, path N at the time,
 `cudagraph_mode=NONE`, `--disable-custom-all-reduce`, prefix caching,
 `--async-scheduling`, QSA split-K), each with its instrument proved engaged.
+The `unfused` arm is worth noting on its own: it was the only TP=2-**only** code
+path in this model (the earlier QSA arm row-looped the sparse *attention*, never
+this prepare kernel), and excluding it leaves path N as the only band-scoped
+dispatch in the stack.
 
 `VLLM_BATCH_INVARIANT` remains unusable on this model ("not supported for
 GDN_ATTN"), so the one arm that would have made every reduction batch-shape
@@ -183,10 +210,8 @@ is bit-identical to the fall-through, which is not what the campaign measured.
 
 ## 9. What is not established
 
-* **The exact 5-versus-6 row edge.** With graphs, a 5-request step is padded to 8
-  rows, so n=5..8 and "6..8 rows on the wire" are the same experiment. Path N
-  serves 6..8; `degen-edge-1` (eager, n = 4,5,6,7,8,16) separates them and its
-  result is not in this report.
+* **The exact 5-versus-6 row edge** — settled in §3.1: 5 rows is on the floor,
+  6 is not, in eager.
 * **The kernel census** (n=4 vs n=5 under rocprofv3, `degen-band-1`) was
   abandoned: under the profiler this checkpoint's weight load crawls to
   28 s/shard (the identical load takes 2 s/shard unprofiled), so a profiled
@@ -194,6 +219,10 @@ is bit-identical to the fall-through, which is not what the campaign measured.
   needs the profiler attached to an already-warm engine, not wrapping it.
 * **Whether a density threshold exists at TP=1** (§5): measured only as "TP=1
   with 5 routed families stays on the floor at every n up to 16".
+* **Which of the 11 TP=2 families carries the damage.** The kernel is 1-ULP
+  equivalent on all of them in isolation, so the answer is "all of them, in
+  aggregate"; a single-family exclusion would be the next measurement if the
+  density reading has to be replaced by a mechanism.
 
 ## 10. Evidence
 
