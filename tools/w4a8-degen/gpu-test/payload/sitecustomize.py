@@ -31,6 +31,7 @@ import sys
 
 MOE_MODULE = "vllm.model_executor.layers.fused_moe.experts.w4a8_hip_gfx90a_moe"
 QSA_MODULE = "vllm.models.qwen4_exp.amd.ops.qsa"
+QSA_PREPARE_MODULE = "vllm.models.qwen4_exp.amd.ops.qsa_prepare"
 
 
 def _patch_moe_chunk4(module) -> None:
@@ -109,9 +110,29 @@ def _patch_qsa_rowloop(module) -> None:
     print("[degen-dbg] qsa rowloop armed", flush=True)
 
 
+def _patch_qsa_unfused(module) -> None:
+    """Force the UNFUSED QSA pre-indexer.
+
+    `supports_fused_pre_indexer` accepts the fused kernel only if
+    `num_kv_heads == 1`, and that is the PER-RANK count: 2 kv heads at TP=1,
+    1 at TP=2. So the fused prepare (`qwen4_exp_qsa_prepare_with_output`, a
+    fork-only fused norm/rope/gate/indexer-state kernel) runs ONLY when the
+    engine is tensor-parallel, which is the one structural difference between
+    the served TP=1 engine (clean at n = 8) and the served TP=2 engine (0/16
+    there). `QSAIndexer` does `from .qsa_prepare import ... supports_fused_pre_indexer`
+    at import time, so patching the function on the module it is imported FROM,
+    before qsa_indexer is imported, is what reaches it.
+    """
+    state = {"calls": 0}
+    module.supports_fused_pre_indexer = lambda *a, **k: False
+    print("[degen-dbg] qsa unfused ARMED: supports_fused_pre_indexer -> False",
+          flush=True)
+
+
 _SWITCHES = {
     "VLLM_DBG_MOE_CHUNK4": (MOE_MODULE, _patch_moe_chunk4),
     "VLLM_DBG_QSA_ROWLOOP": (QSA_MODULE, _patch_qsa_rowloop),
+    "VLLM_DBG_QSA_UNFUSED": (QSA_PREPARE_MODULE, _patch_qsa_unfused),
 }
 _ARMED = {n: v for n, v in _SWITCHES.items() if os.environ.get(n, "0") == "1"}
 _TARGETS = {target for _, (target, _) in _ARMED.items()}

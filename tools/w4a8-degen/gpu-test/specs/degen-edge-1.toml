@@ -1,0 +1,114 @@
+# DEGEN diagnosis session — 5 rows or 6? eager, so the padding cannot hide it
+#
+# # With FULL_DECODE_ONLY graphs and capture sizes 1,2,4,8,16 a 5, 6 or 7-sequence
+# step runs an 8-ROW batch, so "5 requests" and "6..8 rows on the wire" are the
+# same experiment. Path N serves 6..8 rows and nothing else in this stack
+# switches between 4 and 8, so eager — no padding — separates "the batch has
+# >= 5 rows" from "the batch has 6..8 rows" in one arm.
+owner = "aviallon"
+gpus = 2
+lock_clocks = false
+image = "y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-42b3d6bea7-justai127@sha256:b82e22547031546555d39397948b29b725f4ab9f17143a3646576384ad4f265c"
+active_deadline_seconds = 10800
+results = true
+cpu = "14"
+memory = "120Gi"
+shm_size = "16Gi"
+ttl_seconds_after_finished = 86400
+
+host_mounts = [
+  { path = "/srv/models", mount_path = "/srv/models", read_only = true },
+]
+
+script = '''
+mkdir -p /work/dbg
+python3 -c "import base64,lzma,sys;sys.stdout.buffer.write(lzma.decompress(base64.b64decode(sys.stdin.read())))" > /work/dbg/sitecustomize.py <<'B64'
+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
+B64
+echo "9a6cb2b1b83c9e61d5aa2da299e12d09e605f881e7e522706603bd9481135f7b  /work/dbg/sitecustomize.py" | sha256sum -c -
+python3 -c "import base64,lzma,sys;sys.stdout.buffer.write(lzma.decompress(base64.b64decode(sys.stdin.read())))" > /work/decprobe.py <<'B64'
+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
+B64
+echo "b7dd719a7c7542e3c9ab74bedd000ba473a0096d7628e0c4241aad5973f01918  /work/decprobe.py" | sha256sum -c -
+
+#!/usr/bin/env bash
+# Is the boundary "5 rows" or "6 rows"? The graph hides the difference.
+#
+# With FULL_DECODE_ONLY graphs and capture sizes 1,2,4,8,16,…, a decode step of
+# 5, 6 or 7 sequences runs an 8-ROW batch, so "n = 5 requests" and "6..8 rows on
+# the wire" are the same experiment. Path N serves 6..8 rows and nothing else in
+# this stack switches between 4 and 8, so the two candidates are
+#   (a) the batch has >= 5 rows            -> n = 5 must already be broken
+#   (b) the batch has 6..8 rows (path N)   -> n = 5 clean, n = 6 broken
+# Eager removes the padding and answers it: a 5-sequence step then really runs 5
+# rows. Established first: at TP=2 with graphs, n = 5..8 degenerate and n = 16
+# does not; capping the engine at 4 sequences (`--max-num-seqs 4`) is clean at 8
+# and 16 requests in flight, so the trigger is the width of one forward pass.
+set -uo pipefail
+export HSA_ENABLE_IPC_MODE_LEGACY=0
+export VLLM_ROCM_DENSE_GEMM_PATH_N=1
+export VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION=1
+MODEL="${MODEL:-/srv/models/Qwen4-35B-A3B-W4A8}"
+NS="${NS-4,5,6,7,8,16}"
+REPS="${REPS-3}"
+PORT=8123
+mkdir -p /results/probe
+echo "=== identity ==="
+date -u +%FT%TZ
+python3 -c 'import importlib.metadata as m; print("vllm", m.version("vllm"))'
+vram_released() {
+  rocm-smi --showmeminfo vram 2>/dev/null | python3 -c '
+import re, sys
+v = [int(m) for m in re.findall(r"VRAM Total Used Memory \(B\): (\d+)", sys.stdin.read())]
+sys.exit(0 if v and max(v) < 2 * 2**30 else 1)'
+}
+set -m
+stop_serve() {
+  kill -TERM -"$SERVE_PID" 2>/dev/null
+  for i in $(seq 1 150); do kill -0 "$SERVE_PID" 2>/dev/null || break; sleep 1; done
+  kill -KILL -"$SERVE_PID" 2>/dev/null
+  wait "$SERVE_PID" 2>/dev/null
+  for i in $(seq 1 120); do
+    if vram_released; then echo "VRAM_RELEASED_AFTER=${i}0s"; return 0; fi
+    sleep 10
+  done
+  echo "FATAL: VRAM not released"; return 1
+}
+wait_health() {
+  local ok=0
+  for i in $(seq 1 1200); do
+    if curl -sf "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then ok=1; break; fi
+    if ! kill -0 "$SERVE_PID" 2>/dev/null; then echo "SERVE_DIED_EARLY"; break; fi
+    sleep 2
+  done
+  echo "SERVE_HEALTH_OK=$ok"
+  [ "$ok" = 1 ] || { echo "FATAL: serve never healthy"; tail -30 "$LOG"; return 1; }
+  return 0
+}
+LOG=/results/serve-eager.log
+echo "=== vllm serve tag=eager cudagraph_mode=NONE ==="
+vllm serve "$MODEL" --tensor-parallel-size 2 --trust-remote-code \
+  --served-model-name qwen4-speed --port $PORT \
+  --max-num-seqs 128 --async-scheduling --enable-prefix-caching \
+  --seed 42 --generation-config=auto \
+  --gpu-memory-utilization 0.95 --max-num-batched-tokens 4096 \
+  --optimization-level 3 -cc.cudagraph_mode=NONE \
+  -cc.pass_config.fuse_norm_quant=True > "$LOG" 2>&1 &
+SERVE_PID=$!
+if wait_health; then
+  grep -c "cudagraph_mode" "$LOG" >/dev/null 2>&1 || true
+  timeout -k 30 3000 python3 /work/decprobe.py --mode stats --tag eager \
+    --ns "$NS" --reps "$REPS" --max-tokens 64 --out /results/probe 2>&1 | tail -110
+else
+  echo "ARM_START_FAILED=eager"
+fi
+stop_serve
+echo "=== SESSION END ==="
+'''
+
+# LAST in the file on purpose: in TOML every key after a table header belongs to
+# that table (a `script` written below [env] becomes env.script).
+[env]
+HSA_ENABLE_IPC_MODE_LEGACY = "0"
+VLLM_WORKER_MULTIPROC_METHOD = "spawn"
+PYTHONDONTWRITEBYTECODE = "1"

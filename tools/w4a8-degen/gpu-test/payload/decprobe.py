@@ -53,6 +53,17 @@ def varied_prompt(tokens: int = 640, seed: int = 11) -> str:
 
 MAIN = varied_prompt()
 
+ARITH = [
+    ("What is 12 * 12? Answer with the number only.", "144"),
+    ("What is 17 * 23? Answer with the number only.", "391"),
+    ("What is 13 * 17? Answer with the number only.", "221"),
+    ("What is 19 * 21? Answer with the number only.", "399"),
+    ("What is 11 * 29? Answer with the number only.", "319"),
+    ("What is 23 * 29? Answer with the number only.", "667"),
+    ("What is 31 * 37? Answer with the number only.", "1147"),
+    ("What is 41 * 43? Answer with the number only.", "1763"),
+]
+
 TEXT_CASES = [
     "What is 17 * 23? Answer with the number only.",
     "Name the capital of France, then of Japan, one per line.",
@@ -157,11 +168,63 @@ def divergences(reqs: list[dict], ref: list) -> dict:
     return {"first_diff_step": first, "steps_identical": same, "steps": len(fp)}
 
 
+def mode_stats(a) -> int:
+    """The battery, repeated: the collapse is not deterministic, so one batch
+    per n is not a measurement. Every request asks a different checkable
+    product, so a row is scored on its own answer."""
+    os.makedirs(a.out, exist_ok=True)
+    out = {}
+    for n in a.ns:
+        reps = []
+        for rep in range(a.reps):
+            got: dict[int, dict] = {}
+            lock = threading.Lock()
+            barrier = threading.Barrier(n)
+
+            def go(i: int) -> None:
+                barrier.wait()
+                q, want = ARITH[i % len(ARITH)]
+                body = {
+                    "model": MODEL,
+                    "prompt": q,
+                    "temperature": 0.0,
+                    "max_tokens": a.max_tokens,
+                    "seed": 42,
+                }
+                try:
+                    txt = one(body)["text"]
+                except Exception as e:  # noqa: BLE001
+                    txt, want = f"ERROR {type(e).__name__}: {e}", None
+                with lock:
+                    got[i] = {"want": want, "text": txt}
+
+            th = [threading.Thread(target=go, args=(i,)) for i in range(n)]
+            for t in th:
+                t.start()
+            for t in th:
+                t.join()
+            rows = [got[i] for i in sorted(got)]
+            ok = sum(1 for r in rows if r["want"] and r["want"] in r["text"][:60])
+            reps.append({"ok": ok, "n": n, "rows": rows})
+            print(f"[{a.tag}] n={n} rep={rep} {ok}/{n}", flush=True)
+            for r in rows:
+                print(f"    want={r['want']} {r['text'][:70]!r}", flush=True)
+        total_ok = sum(r["ok"] for r in reps)
+        total = n * a.reps
+        out[str(n)] = {"n": n, "ok": total_ok, "total": total, "reps": reps}
+        print(f"[{a.tag}] STATS n={n}: {total_ok}/{total}", flush=True)
+    path = os.path.join(a.out, f"stats-{a.tag}.json")
+    json.dump({"mode": "stats", "tag": a.tag, "records": out}, open(path, "w"), indent=1)
+    print(f"WROTE {path}")
+    return 0
+
+
 def mode_load(a) -> int:
     """A plain decode load: n requests in flight, no logprobs, nothing printed
     but the count — the census arms only need the kernels on the wire."""
     n = a.n
-    reqs = batch(n, a.max_tokens, None)
+    prompt = TEXT_CASES[0] if a.short else MAIN
+    reqs = batch(n, a.max_tokens, None, prompt=prompt)
     ok = sum(1 for r in reqs if r.get("text"))
     print(f"LOAD n={n} tokens={a.max_tokens}: {ok}/{n} answered")
     for i, r in enumerate(reqs):
@@ -399,7 +462,13 @@ def mode_text(a) -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--mode", required=True, choices=("sweep", "compare", "text", "ppl", "load"))
+    ap.add_argument(
+        "--mode",
+        required=True,
+        choices=("sweep", "compare", "text", "ppl", "load", "stats"),
+    )
+    ap.add_argument("--reps", type=int, default=1)
+    ap.add_argument("--short", action="store_true")
     ap.add_argument("--tag", default="base")
     ap.add_argument("--ns", default="1,2,4,5,6,7,8")
     ap.add_argument("--n", type=int, default=4)
@@ -417,6 +486,7 @@ def main() -> int:
         "text": mode_text,
         "ppl": mode_ppl,
         "load": mode_load,
+        "stats": mode_stats,
     }[
         a.mode
     ](a)
