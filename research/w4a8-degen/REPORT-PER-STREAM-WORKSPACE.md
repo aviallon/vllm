@@ -112,8 +112,8 @@ region per stream.** The kernel stops owning it:
   (`hipMalloc` inside a captured stream is illegal), and is **never
   reallocated**, so the addresses a captured graph bakes in stay valid. A stream
   that cannot get a region (pool not allocatable, first use inside a capture,
-  slots exhausted) runs **without split-K** and says so once through
-  `TORCH_WARN_ONCE`: slower and still correct, never shared.
+  slots exhausted) runs **without split-K** and says so once for itself
+  (`TORCH_WARN`, one line per slot): slower and still correct, never shared.
 * The slot table and the pool are process state and the op is reachable from
   any host thread, so `workspace_for()` holds one mutex around both: an unheld
   check-then-act could hand one region to two different streams, which is the
