@@ -663,11 +663,16 @@ __global__ void __launch_bounds__(256) dense_gemm_n_kernel(
   // counter is load-bearing: every partial write must be visible before the
   // increment, and __syncthreads() cannot be called by a subset of the block.
   //
-  // INVARIANT: one launch at a time on one stream. `cnt` and `scratch` are
-  // process-global (the same buffers path V uses), and two split-K launches
-  // overlapping on different streams would interleave their atomicAdds — the
-  // "last workgroup" would fire early and read partials nobody has written.
-  // Serialized launches are the contract; it is what vLLM's graph does.
+  // INVARIANT: the counters this launch uses are not shared with any launch it
+  // can overlap. Two split-K launches on the same `cnt` interleave their
+  // atomicAdds — the "last workgroup" fires early and reduces partials nobody
+  // has written — so the caller hands in a workspace per serialization domain
+  // (per stream), and one stream's launches are ordered with each other. The
+  // standalone harness hands in process-globals and is serialized; see the
+  // vLLM wrapper's per-stream pool for the two-stream case.
+  //
+  // The protocol leaves every counter it used at 0, which is what lets a
+  // workspace be reused by the next launch on the same stream without a memset.
   __threadfence();
   __syncthreads();
   __shared__ unsigned s_last;
@@ -794,10 +799,20 @@ static const int kNumShapes = (int)(sizeof(kShapes) / sizeof(kShapes[0]));
     default: DG_ONE_V(LPR, 8); break;                                         \
   }
 
-// split-K / scratch state, allocated once. The follow-up dispatcher patch will
-// have to hand a workspace in instead (vLLM cannot tolerate a static here), and
-// the allocation sits before any capture because hipMalloc inside a captured
-// stream is illegal.
+// The split-K workspace a launch runs on. `scratch_bytes` and `cnt_slots` are
+// the region's capacity, not the plan's need: the caller decides what to hand
+// in, the launch below decides whether it covers the plan.
+struct DgWorkspace {
+  float* scratch;
+  unsigned* cnt;
+  size_t scratch_bytes;
+  size_t cnt_slots;
+};
+
+// split-K / scratch state for the standalone harness, allocated once. The
+// dispatcher hands a workspace in instead (vLLM cannot tolerate a static here),
+// and the allocation sits before any capture because hipMalloc inside a
+// captured stream is illegal.
 static int g_last_ksplit = 1;   // what the last launch chose (reporting only)
 static int g_last_lpr = 0;
 
@@ -1133,7 +1148,7 @@ static NPlan plan_n(int M, int K, int n, int mt_override, int u_override,
 
 static bool launch_n(const bfu16* X, const bfu16* W, bfu16* Y, int n, int M,
                      int K, int mt_override, int u_override, int ks_override,
-                     hipStream_t s) {
+                     hipStream_t s, const DgWorkspace* ws = nullptr) {
   if ((K & 15) != 0 || n < 1 || n > 32) return false;
   NPlan p = plan_n(M, K, n, mt_override, u_override, ks_override);
   const int gm = (M + 16 * p.mt - 1) / (16 * p.mt);
@@ -1141,7 +1156,12 @@ static bool launch_n(const bfu16* X, const bfu16* W, bfu16* Y, int n, int M,
   if (p.nks > 1) {
     const size_t bytes =
         (size_t)gm * p.nks * (size_t)n * rwg * sizeof(float) + 4096;
-    if (g_dbg_no_scratch || !ensure_scratch(bytes, (size_t)gm + 1)) {
+    // A workspace handed in must already cover this plan, and it cannot be
+    // grown here: the region a captured graph holds must keep its address.
+    const bool ready =
+        ws ? (ws->scratch_bytes >= bytes && ws->cnt_slots >= (size_t)gm + 1)
+           : (!g_dbg_no_scratch && ensure_scratch(bytes, (size_t)gm + 1));
+    if (!ready) {
       // Demoting to no split-K is only correct if the k-range goes back to the
       // whole of K. p.kcw was rounded for the original nks; keeping it would
       // run one workgroup over 4·kcw ≈ K/nks of the reduction and write that
@@ -1150,8 +1170,8 @@ static bool launch_n(const bfu16* X, const bfu16* W, bfu16* Y, int n, int M,
       p = make_plan(K, n, p.mt, p.u, 1);
     }
   }
-  float* sc = (p.nks > 1) ? g_scratch : nullptr;
-  unsigned* cp = (p.nks > 1) ? g_cnt : nullptr;
+  float* sc = (p.nks > 1 && ws) ? ws->scratch : (p.nks > 1) ? g_scratch : nullptr;
+  unsigned* cp = (p.nks > 1 && ws) ? ws->cnt : (p.nks > 1) ? g_cnt : nullptr;
   g_last_nmt = p.mt;
   g_last_nks = p.nks;
   g_last_nu = p.u;
