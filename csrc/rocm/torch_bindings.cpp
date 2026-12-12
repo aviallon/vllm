@@ -164,6 +164,18 @@ TORCH_LIBRARY_EXPAND(TORCH_EXTENSION_NAME, rocm_ops) {
   // function pointer IS the catch-all registration (the rdna_*_configs pattern).
   rocm_ops.def("dense_gemm_bf16_gfx90a_stats() -> int[]",
                &dense_gemm_bf16_gfx90a_stats);
+  // Path Q, same TU and same workspace: int8 activations and int8 weights
+  // through the integer MFMA, scales applied once at the store.
+  rocm_ops.def(
+      "dense_gemm_i8a8_gfx90a(Tensor! out, Tensor xq, Tensor xsc, Tensor wq, "
+      "Tensor wsc, int mt, int u, int ks) -> ()");
+  rocm_ops.impl("dense_gemm_i8a8_gfx90a", torch::kCUDA,
+                &dense_gemm_i8a8_gfx90a);
+  rocm_ops.def("dense_gemm_i8a8_gfx90a_prewarm(Tensor wq, int n) -> int[]");
+  rocm_ops.impl("dense_gemm_i8a8_gfx90a_prewarm", torch::kCUDA,
+                &dense_gemm_i8a8_gfx90a_prewarm);
+  rocm_ops.def("dense_gemm_i8a8_gfx90a_stats() -> int[]",
+               &dense_gemm_i8a8_gfx90a_stats);
 #endif
 
   // Custom attention op

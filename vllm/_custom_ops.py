@@ -851,6 +851,37 @@ def dense_gemm_bf16_gfx90a_stats() -> list[int]:
     return torch.ops._rocm_C.dense_gemm_bf16_gfx90a_stats()
 
 
+def dense_gemm_i8a8_gfx90a(
+    xq: torch.Tensor,
+    xsc: torch.Tensor,
+    wq: torch.Tensor,
+    wsc: torch.Tensor,
+    mt: int = 0,
+    u: int = 0,
+    ks: int = 0,
+) -> torch.Tensor:
+    """W8A8 dense GEMM through the integer MFMA (path Q, gfx90a).
+
+    xq [n, K] int8 with xsc [n] fp32 (one scale per token), wq [M, K] int8 with
+    wsc [M] fp32 (one scale per output row); returns [n, M] bf16. The int32
+    product is exact, so the only rounding is the store. mt/u/ks override the
+    kernel's measured plan (0 keeps its choice).
+    """
+    out = xq.new_empty((xq.size(0), wq.size(0)), dtype=torch.bfloat16)
+    torch.ops._rocm_C.dense_gemm_i8a8_gfx90a(out, xq, xsc, wq, wsc, mt, u, ks)
+    return out
+
+
+def dense_gemm_i8a8_gfx90a_prewarm(wq: torch.Tensor, n: int) -> list[int]:
+    """Size the split-K workspace for path Q, before any graph capture."""
+    return torch.ops._rocm_C.dense_gemm_i8a8_gfx90a_prewarm(wq, n)
+
+
+def dense_gemm_i8a8_gfx90a_stats() -> list[int]:
+    """[MT, split-K, burst depth, grid] the last path-Q launch chose."""
+    return torch.ops._rocm_C.dense_gemm_i8a8_gfx90a_stats()
+
+
 # cutlass
 def cutlass_scaled_mm_supports_fp4(cuda_device_capability: int) -> bool:
     return torch.ops._C.cutlass_scaled_mm_supports_fp4(cuda_device_capability)

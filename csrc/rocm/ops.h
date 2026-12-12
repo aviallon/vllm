@@ -116,6 +116,18 @@ std::vector<int64_t> dense_gemm_bf16_gfx90a_prewarm(const at::Tensor& w,
                                                     int64_t n);
 std::vector<int64_t> dense_gemm_bf16_gfx90a_stats();
 
+// gfx90a dense int8 x int8 GEMM (path Q, same TU): x [n, K] int8 with one fp32
+// scale per token, w [M, K] int8 with one fp32 scale per output row, out [n, M]
+// bf16. The integer MFMA is exact, so the only rounding is the store. mt/u/ks
+// override the plan table (0 = the table's choice).
+void dense_gemm_i8a8_gfx90a(at::Tensor& out, const at::Tensor& xq,
+                            const at::Tensor& xsc, const at::Tensor& wq,
+                            const at::Tensor& wsc, int64_t mt, int64_t u,
+                            int64_t ks);
+std::vector<int64_t> dense_gemm_i8a8_gfx90a_prewarm(const at::Tensor& wq,
+                                                    int64_t n);
+std::vector<int64_t> dense_gemm_i8a8_gfx90a_stats();
+
 void paged_attention(
     torch::Tensor& out, torch::Tensor& exp_sums, torch::Tensor& max_logits,
     torch::Tensor& tmp_out, torch::Tensor& query, torch::Tensor& key_cache,

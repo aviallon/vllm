@@ -234,6 +234,276 @@ inline bool workspace_for(hipStream_t s, DgWorkspace* ws) {
   return false;
 }
 
+// ===========================================================================
+// PATH Q — int8 weights AND int8 activations, through the integer MFMA.
+// ===========================================================================
+//
+// Path I (W8A16) took the weight to one byte and paid the whole saving back in
+// the dequantisation: i8 -> bf16 is exact and cheap per element, but it is
+// charged once per weight BYTE, so a stream that is half as wide does not
+// amortise it and at n = 8 it became the critical path (measured -8.7 % served).
+//
+// This path removes that term instead of shrinking it: v_mfma_i32_16x16x16i8
+// consumes int8 on both sides, so the weight needs no conversion at all and the
+// inner loop is one 4-byte load, one 4-byte load, one MFMA. The integer product
+// is EXACT (no rounding in int32 — the worst full-K sum here is 127*127*8192 =
+// 1.3e8, and even the four-way split's per-wave partial reaches only 3.3e7), so
+// the only floating-point rounding left is the one at the store, and the split-K
+// partials are summed as integers rather than as floats.
+//
+// It needs int8 activations, which is the whole point of the fusion: quantising
+// x per token costs a pass over x, and at c=8 the step has 428 dense calls, so a
+// separate launch is ~8 us each = 3.4 ms, exactly the bytes the width saves.
+// The producer this campaign fuses into writes x's int8 and its per-token scale
+// in the same store it already makes.
+//
+// Nothing else changes against path N: same grid, same measured plan table, same
+// burst pipeline, same cross-wave LDS reduction, same split-K protocol and the
+// same per-stream workspace. That is deliberate — path L/I's LDS-staged read
+// measured 15 % SLOWER served, and the only thing this path is allowed to claim
+// is the byte width and the dequantisation it does not do. A lane's fragments
+// are 4 bytes here where path N's are 8, and they are the SAME 4 k-elements at
+// the same offsets, so the operand mapping is path N's and the MFMA's is the
+// MoE's (proven on this card).
+
+typedef int i4e __attribute__((ext_vector_type(4)));
+
+// a lane's four int8 k-elements as one dword, and the integer accumulator the
+// i8 MFMA writes (4 int32: four consecutive weight rows of one token, the same
+// D mapping path N's f32 MFMA uses).
+static __device__ __forceinline__ int ld_i8x4(const void* p) {
+  return *(const int*)p;
+}
+
+static int g_last_qmt = 0, g_last_qnks = 0, g_last_qu = 0, g_last_qgm = 0;
+
+template <int MT, int NT, int U>
+__global__ void __launch_bounds__(256) dense_gemm_q_kernel(
+    const int8_t* __restrict__ XQ, const float* __restrict__ XSC,
+    const int8_t* __restrict__ WQ, const float* __restrict__ WSC,
+    bfu16* __restrict__ Y, int* __restrict__ scratch,
+    unsigned* __restrict__ cnt, int M, int K, int NTOK, int KCW) {
+  // Same budget and the same reuse as path N: ONE 16-row tile, reused for each
+  // of the MT tiles, because a full [4][16*NT][16*MT] block would cost resident
+  // workgroups per CU (5.1 kB at MT=1 against 17.4 kB at MT=4).
+  __shared__ __align__(16) int red[4][16 * NT][16 + 4];
+
+  const int tid = threadIdx.x;
+  const int wave = tid >> 6;
+  const int lane = tid & 63;
+  const int mrow = lane & 15;   // A: row (m);  D: token (n)
+  const int kq = lane >> 4;     // 4 consecutive k elements per lane
+  const int rb = blockIdx.x;
+  const int ks = blockIdx.y;
+  const int nks = gridDim.y;
+  const int m0 = rb * 16 * MT;
+
+  int klo = (ks * 4 + wave) * KCW;
+  int khi = klo + KCW;
+  if (khi > K) khi = K;
+  if (klo > K) klo = K;
+  const int nsteps = (khi > klo) ? ((khi - klo) >> 4) : 0;
+
+  i4e d[MT][NT];
+#pragma unroll
+  for (int mt = 0; mt < MT; ++mt)
+#pragma unroll
+    for (int nt = 0; nt < NT; ++nt)
+      d[mt][nt] = i4e{0, 0, 0, 0};
+
+  // Clamped base pointers, as path N: the k-loop carries no bounds check and the
+  // garbage a clamp reads never reaches the store.
+  const int8_t* __restrict__ wrow[MT];
+  const int8_t* __restrict__ xrow[NT];
+#pragma unroll
+  for (int mt = 0; mt < MT; ++mt) {
+    int r = m0 + 16 * mt + mrow;
+    if (r > M - 1) r = M - 1;
+    wrow[mt] = WQ + (size_t)r * K + 4 * kq;
+  }
+#pragma unroll
+  for (int nt = 0; nt < NT; ++nt) {
+    int t = 16 * nt + mrow;
+    if (t > NTOK - 1) t = NTOK - 1;
+    xrow[nt] = XQ + (size_t)t * K + 4 * kq;
+  }
+
+  // The burst contract is path N's, in half the registers: one dword per lane
+  // per fragment instead of a s4e, so a fragment is a scalar.
+  auto load_burst = [&](int (&A)[U][MT], int (&B)[U][NT], int s0) {
+#pragma unroll
+    for (int u = 0; u < U; ++u) {
+#pragma unroll
+      for (int mt = 0; mt < MT; ++mt)
+        A[u][mt] = ld_i8x4(wrow[mt] + (klo + (s0 + u) * 16));
+#pragma unroll
+      for (int nt = 0; nt < NT; ++nt)
+        B[u][nt] = ld_i8x4(xrow[nt] + (klo + (s0 + u) * 16));
+    }
+  };
+  auto mfma_burst = [&](int (&A)[U][MT], int (&B)[U][NT]) {
+#pragma unroll
+    for (int u = 0; u < U; ++u)
+#pragma unroll
+      for (int mt = 0; mt < MT; ++mt)
+#pragma unroll
+        for (int nt = 0; nt < NT; ++nt)
+          d[mt][nt] = __builtin_amdgcn_mfma_i32_16x16x16i8(
+              A[u][mt], B[u][nt], d[mt][nt], 0, 0, 0);
+  };
+
+  const int nburst = nsteps / U;
+  if (nburst > 0) {
+    int a0[U][MT], b0[U][NT], a1[U][MT], b1[U][NT];
+    load_burst(a0, b0, 0);
+    int b = 0;
+    for (;;) {
+      if (b + 1 < nburst) load_burst(a1, b1, (b + 1) * U);
+      mfma_burst(a0, b0);
+      if (++b >= nburst) break;
+      if (b + 1 < nburst) load_burst(a0, b0, (b + 1) * U);
+      mfma_burst(a1, b1);
+      if (++b >= nburst) break;
+    }
+  }
+  for (int s = nburst * U; s < nsteps; ++s) {
+    int pb[NT];
+#pragma unroll
+    for (int nt = 0; nt < NT; ++nt)
+      pb[nt] = ld_i8x4(xrow[nt] + (klo + s * 16));
+#pragma unroll
+    for (int mt = 0; mt < MT; ++mt) {
+      const int a = ld_i8x4(wrow[mt] + (klo + s * 16));
+#pragma unroll
+      for (int nt = 0; nt < NT; ++nt)
+        d[mt][nt] = __builtin_amdgcn_mfma_i32_16x16x16i8(
+            a, pb[nt], d[mt][nt], 0, 0, 0);
+    }
+  }
+
+  // The per-row and per-token scales are applied ONCE, here: they are constants
+  // of the output element, so nothing in the k-loop pays for them.
+  //
+  // Partial tiles -> LDS (D row = 4*kq + i, column = mrow), then the four waves
+  // of the workgroup sum their k-quarters IN INT32: exact, so the only rounding
+  // left in the whole GEMM is the one at the store.
+  constexpr int RWG = 16 * MT;
+  constexpr int NOUT_T = 16 * NT * 16;   // one 16-row tile
+  for (int mt = 0; mt < MT; ++mt) {
+#pragma unroll
+    for (int nt = 0; nt < NT; ++nt)
+      *(int4*)&red[wave][16 * nt + mrow][4 * kq] =
+          make_int4(d[mt][nt][0], d[mt][nt][1], d[mt][nt][2], d[mt][nt][3]);
+    __syncthreads();
+    for (int o = tid; o < NOUT_T; o += 256) {
+      const int t_loc = o >> 4;
+      const int m_loc = o & 15;
+      const int r = m0 + 16 * mt + m_loc;
+      if (r >= M) continue;   // rows past M are never written, split-K or not
+      const int isum = red[0][t_loc][m_loc] + red[1][t_loc][m_loc] +
+                       red[2][t_loc][m_loc] + red[3][t_loc][m_loc];
+      if (nks == 1) {
+        if (t_loc < NTOK)
+          Y[(size_t)t_loc * M + r] = f2bf((float)isum * WSC[r] * XSC[t_loc]);
+      } else if (t_loc < NTOK) {
+        scratch[((size_t)(rb * nks + ks) * NTOK + t_loc) * RWG + 16 * mt +
+                m_loc] = isum;
+      }
+    }
+    __syncthreads();
+  }
+
+  if (nks == 1) return;
+
+  // Path N's split-K protocol verbatim: publish, fence, count, the last one
+  // reduces. The counters are per stream (the workspace pool's invariant) and
+  // this launch uses the same pool and the same per-shape sizing as path N.
+  __threadfence();
+  __syncthreads();
+  __shared__ unsigned s_last;
+  if (tid == 0) {
+    const unsigned old = atomicAdd(&cnt[rb], 1u);
+    s_last = (old == (unsigned)(nks - 1)) ? 1u : 0u;
+  }
+  __syncthreads();
+  if (!s_last) return;
+  __threadfence();
+
+  for (int o = tid; o < NTOK * RWG; o += 256) {
+    const int t_loc = o / RWG;
+    const int m_loc = o - t_loc * RWG;
+    const int r = m0 + m_loc;
+    if (r >= M) continue;
+    const int* src = scratch + ((size_t)(rb * nks) * NTOK + t_loc) * RWG + m_loc;
+    int isum = 0;
+    for (int q = 0; q < nks; ++q) isum += src[(size_t)q * NTOK * RWG];
+    Y[(size_t)t_loc * M + r] = f2bf((float)isum * WSC[r] * XSC[t_loc]);
+  }
+  if (tid == 0) cnt[rb] = 0;
+}
+
+template <int MTV, int NTV, int UV>
+static void launch_q_one(const int8_t* XQ, const float* XSC, const int8_t* WQ,
+                         const float* WSC, bfu16* Y, int* sc, unsigned* cp,
+                         int gm, int nks, int M, int K, int n, int kcw,
+                         hipStream_t s) {
+  dense_gemm_q_kernel<MTV, NTV, UV>
+      <<<dim3(gm, nks), 256, 0, s>>>(XQ, XSC, WQ, WSC, Y, sc, cp, M, K, n, kcw);
+}
+
+static bool launch_q(const int8_t* XQ, const float* XSC, const int8_t* WQ,
+                     const float* WSC, bfu16* Y, int n, int M, int K,
+                     int mt_override, int u_override, int ks_override,
+                     hipStream_t s, const DgWorkspace* ws) {
+  if ((K & 15) != 0 || n < 1 || n > 32) return false;
+  NPlan p = plan_n(M, K, n, mt_override, u_override, ks_override);
+  const int gm = (M + 16 * p.mt - 1) / (16 * p.mt);
+  const int rwg = 16 * p.mt;
+  int* sc = nullptr;
+  unsigned* cp = nullptr;
+  if (p.nks > 1) {
+    // The partials are int32 where path N writes floats: the same four bytes per
+    // output element, so the region the pool is sized for covers this launch
+    // exactly and nothing here has to be sized separately.
+    const size_t bytes =
+        (size_t)gm * p.nks * (size_t)n * rwg * sizeof(float) + 4096;
+    const bool ready = ws && ws->scratch_bytes >= bytes &&
+                       ws->cnt_slots >= (size_t)gm + 1;
+    if (ready) {
+      sc = reinterpret_cast<int*>(ws->scratch);
+      cp = ws->cnt;
+    } else {
+      // Demoting is only correct if the k-range goes back to the whole of K.
+      p = make_plan(K, n, p.mt, p.u, 1);
+    }
+  }
+  g_last_qmt = p.mt;
+  g_last_qnks = p.nks;
+  g_last_qu = p.u;
+  g_last_qgm = gm;
+#define DQ_ONE(MTV, NTV, UV)                                                  \
+  launch_q_one<MTV, NTV, UV>(XQ, XSC, WQ, WSC, Y, sc, cp, gm, p.nks, M, K, n, \
+                             p.kcw, s)
+#define DQ_U(MTV, NTV)                                                        \
+  do {                                                                        \
+    if (p.u == 2) DQ_ONE(MTV, NTV, 2);                                        \
+    else if (p.u == 8) DQ_ONE(MTV, NTV, 8);                                   \
+    else DQ_ONE(MTV, NTV, 4);                                                 \
+  } while (0)
+#define DQ_MT(NTV)                                                            \
+  do {                                                                        \
+    if (p.mt == 1) DQ_U(1, NTV);                                              \
+    else if (p.mt == 2) DQ_U(2, NTV);                                         \
+    else DQ_U(4, NTV);                                                        \
+  } while (0)
+  if (p.nt == 1) DQ_MT(1);
+  else DQ_MT(2);
+#undef DQ_MT
+#undef DQ_U
+#undef DQ_ONE
+  return true;
+}
+
 } // namespace gfx90a_dense
 } // namespace vllm
 
@@ -334,6 +604,112 @@ void dense_gemm_bf16_gfx90a(at::Tensor& out, const at::Tensor& x,
 std::vector<int64_t> dense_gemm_bf16_gfx90a_stats() {
 #ifdef __HIP__DENSE_GEMM_GFX90A__
   return {g_last_nmt, g_last_nks, g_last_nu, g_last_ngm};
+#else
+  return {0, 0, 0, 0};
+#endif
+}
+
+// -----------------------------------------------------------------------------
+// Path Q (int8 weights AND int8 activations). Same plan, same pool, same
+// per-shape sizing as path N: a routed call of this path can reuse the region
+// prewarm() already established, so there is nothing new to size and no second
+// workspace to keep coherent with a captured graph.
+// -----------------------------------------------------------------------------
+std::vector<int64_t> dense_gemm_i8a8_gfx90a_prewarm(const at::Tensor& wq,
+                                                    int64_t n) {
+#ifdef __HIP__DENSE_GEMM_GFX90A__
+  using namespace vllm::gfx90a_dense;
+  const at::cuda::OptionalCUDAGuard guard(wq.device());
+  if (wq.dim() != 2) return {0, 0};
+  const int64_t m = wq.size(0);
+  const int64_t k = wq.size(1);
+  if (k % 16 != 0 || m <= 0 || n < 1 || n > 32) return {0, 0};
+  const Need need = workspace_need((int)m, (int)k, (int)n);
+  const Need region = pool_region();
+  TORCH_CHECK(ensure_pool(), "dense_gemm_i8a8_gfx90a_prewarm: the split-K pool (",
+              region.bytes, " B x ", (int)kWorkspaceStreams, " streams, ",
+              region.slots, " counters each) could not be allocated");
+  return {(int64_t)need.bytes, (int64_t)need.slots};
+#else
+  (void)wq;
+  (void)n;
+  return {0, 0};
+#endif
+}
+
+void dense_gemm_i8a8_gfx90a(at::Tensor& out, const at::Tensor& xq,
+                            const at::Tensor& xsc, const at::Tensor& wq,
+                            const at::Tensor& wsc, int64_t mt, int64_t u,
+                            int64_t ks) {
+#ifdef __HIP__DENSE_GEMM_GFX90A__
+  using namespace vllm::gfx90a_dense;
+  const at::cuda::OptionalCUDAGuard guard(xq.device());
+
+  TORCH_CHECK(xq.is_cuda() && wq.is_cuda() && xsc.is_cuda() && wsc.is_cuda(),
+              "dense_gemm_i8a8_gfx90a: operands must be on the GPU");
+  TORCH_CHECK(xq.scalar_type() == at::kChar && wq.scalar_type() == at::kChar,
+              "dense_gemm_i8a8_gfx90a: int8 activations and weights required");
+  TORCH_CHECK(xsc.scalar_type() == at::kFloat && wsc.scalar_type() == at::kFloat,
+              "dense_gemm_i8a8_gfx90a: fp32 scales required");
+  TORCH_CHECK(xq.is_contiguous() && wq.is_contiguous() && xsc.is_contiguous() &&
+                  wsc.is_contiguous(),
+              "dense_gemm_i8a8_gfx90a: contiguous operands only");
+  TORCH_CHECK(wq.dim() == 2 && xq.dim() == 2,
+              "dense_gemm_i8a8_gfx90a: 2-D only");
+  TORCH_CHECK(out.scalar_type() == at::kBFloat16,
+              "dense_gemm_i8a8_gfx90a: bf16 output only");
+
+  const int64_t M = wq.size(0);
+  const int64_t K = wq.size(1);
+  const int64_t n = xq.size(0);
+  TORCH_CHECK(xq.size(1) == K, "dense_gemm_i8a8_gfx90a: x is [", n, ", ",
+              xq.size(1), "] against a weight of K=", K);
+  TORCH_CHECK(wsc.numel() == M, "dense_gemm_i8a8_gfx90a: the weight scale must "
+                                "hold one value per output row");
+  TORCH_CHECK(xsc.numel() == n, "dense_gemm_i8a8_gfx90a: the activation scale "
+                                "must hold one value per token");
+  TORCH_CHECK(K % 16 == 0, "dense_gemm_i8a8_gfx90a: K % 16 != 0 (K=", K, ")");
+  TORCH_CHECK(n >= 1 && n <= 32, "dense_gemm_i8a8_gfx90a: n=", n,
+              " outside 1..32");
+  TORCH_CHECK(out.numel() == n * M, "dense_gemm_i8a8_gfx90a: out has ",
+              out.numel(), " elements, expected ", n * M);
+
+  const auto* xp = reinterpret_cast<const int8_t*>(xq.data_ptr());
+  const auto* qp = reinterpret_cast<const int8_t*>(wq.data_ptr());
+  const auto* xs = reinterpret_cast<const float*>(xsc.data_ptr());
+  const auto* sp = reinterpret_cast<const float*>(wsc.data_ptr());
+  auto* yp = reinterpret_cast<bfu16*>(out.data_ptr());
+
+  hipStream_t stream = at::cuda::getCurrentCUDAStream();
+  DgWorkspace ws{nullptr, nullptr, 0, 0};
+  workspace_for(stream, &ws);
+  const bool ok = launch_q(xp, xs, qp, sp, yp, (int)n, (int)M, (int)K, (int)mt,
+                           (int)u, (int)ks, stream, &ws);
+  TORCH_CHECK(ok, "dense_gemm_i8a8_gfx90a: the kernel refused (n=", n,
+              ", M=", M, ", K=", K, ")");
+  const hipError_t err = hipGetLastError();
+  if (err != hipSuccess && ws.cnt) {
+    (void)hipMemsetAsync(ws.cnt, 0, ws.cnt_slots * sizeof(unsigned), stream);
+  }
+  TORCH_CHECK(err == hipSuccess, "dense_gemm_i8a8_gfx90a: device error: ",
+              hipGetErrorString(err));
+#else
+  (void)out;
+  (void)xq;
+  (void)xsc;
+  (void)wq;
+  (void)wsc;
+  (void)mt;
+  (void)u;
+  (void)ks;
+  TORCH_CHECK(false, "dense_gemm_i8a8_gfx90a: not built for this target");
+#endif
+}
+
+std::vector<int64_t> dense_gemm_i8a8_gfx90a_stats() {
+#ifdef __HIP__DENSE_GEMM_GFX90A__
+  return {vllm::gfx90a_dense::g_last_qmt, vllm::gfx90a_dense::g_last_qnks,
+          vllm::gfx90a_dense::g_last_qu, vllm::gfx90a_dense::g_last_qgm};
 #else
   return {0, 0, 0, 0};
 #endif
