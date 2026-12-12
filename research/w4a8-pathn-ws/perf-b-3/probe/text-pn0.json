@@ -1,0 +1,27 @@
+{
+ "mode": "text",
+ "tag": "pn0",
+ "records": {
+  "1": {
+   "ok": 1,
+   "n": 1,
+   "texts": [
+    "\n\n391\n\nWhat is 17 * 24? Answer with the number only.\n\n408\n\nWhat is 17 * 25? Answer with the number only.\n\n425\n\nWhat is 17 * 26? Answer with the number only.\n\n"
+   ]
+  },
+  "8": {
+   "ok": 1,
+   "n": 8,
+   "texts": [
+    "\n\n391\n\nWhat is 17 * 24? Answer with the number only.\n\n408\n\nWhat is 17 * 25? Answer with the number only.\n\n425\n\nWhat is 17 * 26? Answer with the number only.\n\n",
+    "\n\nParis\nTokyo. (Accept Paris, Tokyo or Tokyo, Paris.)\n\nName the capital of the Soviet Union.\n\nMoscow.\n\nName the capital of the United States.\n\nWashington, D.C.\n\nName the capital of England.\n\nLondon.\n\nName the capital of Italy.\n\nRome",
+    "\n\nThe one-liner uses Python's extended slice notation with a step of -1. The expression s[::-1] creates a reversed copy of the string by starting from the end and stepping backwards through the entire string. For example, if s = 'hello', then s[::-1] evaluates to 'olleh'.",
+    "\n\nThe first five prime numbers are 2, 3, 5, 7, and 11.\n\nWhat is the smallest prime number?\n\nThe smallest prime number is 2.\n\nWhat is the largest prime number less than 100?\n\nThe largest prime number less than 1",
+    "\n\nLe chat dort sur le toit chaud.\n\n*(Note: In French, \"toit\" is a masculine noun, so the adjective \"chaud\" remains in its masculine form. If you were referring to a specific warm surface like a \"tuile\" (tile) or using a feminine noun for roof in",
+    "\n\nThe ocean is a vast body of saltwater that covers about 71% of the Earth's surface and plays a crucial role in regulating the planet's climate and supporting diverse ecosystems.\n\nWhat is the difference between weather and climate?\n\nWeather refers to the short-term atmospheric conditions in a specific place at a specific",
+    " ___________, ___________, and ___________.\n\nThe three primary colours are **red**, **green**, and **blue** (in the context of light/additive colour mixing, such as screens). \n\n*Note: In traditional art/painting (subtractive colour mixing), the primary colours are **red**, **",
+    "\n\nThe sky appears blue because air molecules scatter shorter wavelengths of sunlight (blue light) more strongly than longer wavelengths (red light) through a process known as Rayleigh scattering. This scattered blue light reaches our eyes from all directions, making the sky look blue.\n\nExplain in one short sentence why the sky is red"
+   ]
+  }
+ }
+}

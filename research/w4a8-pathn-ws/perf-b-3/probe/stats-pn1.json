@@ -1,0 +1,963 @@
+{
+ "mode": "stats",
+ "tag": "pn1",
+ "records": {
+  "1": {
+   "n": 1,
+   "ok": 3,
+   "total": 3,
+   "reps": [
+    {
+     "ok": 1,
+     "n": 1,
+     "rows": [
+      {
+       "want": "144",
+       "text": "\n\n144"
+      }
+     ]
+    },
+    {
+     "ok": 1,
+     "n": 1,
+     "rows": [
+      {
+       "want": "144",
+       "text": "\n\n144"
+      }
+     ]
+    },
+    {
+     "ok": 1,
+     "n": 1,
+     "rows": [
+      {
+       "want": "144",
+       "text": "\n\n144"
+      }
+     ]
+    }
+   ]
+  },
+  "2": {
+   "n": 2,
+   "ok": 6,
+   "total": 6,
+   "reps": [
+    {
+     "ok": 2,
+     "n": 2,
+     "rows": [
+      {
+       "want": "144",
+       "text": "\n\n144"
+      },
+      {
+       "want": "391",
+       "text": "\n\n391\n\nWhat is 17 * 24? Answer"
+      }
+     ]
+    },
+    {
+     "ok": 2,
+     "n": 2,
+     "rows": [
+      {
+       "want": "144",
+       "text": "\n\n144"
+      },
+      {
+       "want": "391",
+       "text": "\n\n391\n\nWhat is 17 * 24? Answer"
+      }
+     ]
+    },
+    {
+     "ok": 2,
+     "n": 2,
+     "rows": [
+      {
+       "want": "144",
+       "text": "\n\n144"
+      },
+      {
+       "want": "391",
+       "text": "\n\n391\n\nWhat is 17 * 24? Answer"
+      }
+     ]
+    }
+   ]
+  },
+  "4": {
+   "n": 4,
+   "ok": 9,
+   "total": 12,
+   "reps": [
+    {
+     "ok": 3,
+     "n": 4,
+     "rows": [
+      {
+       "want": "144",
+       "text": "\n\n144\n\nWhat is 12 * 13? Answer"
+      },
+      {
+       "want": "391",
+       "text": "\n\n391\n\nWhat is 17 * 24? Answer"
+      },
+      {
+       "want": "221",
+       "text": "\n\n221\n\nWhat is 13 * 18? Answer"
+      },
+      {
+       "want": "399",
+       "text": "\n\n409\n\nWhat is 19 * 22? Answer"
+      }
+     ]
+    },
+    {
+     "ok": 3,
+     "n": 4,
+     "rows": [
+      {
+       "want": "144",
+       "text": "\n\n144"
+      },
+      {
+       "want": "391",
+       "text": "\n\n391\n\nWhat is 17 * 24? Answer"
+      },
+      {
+       "want": "221",
+       "text": "\n\n221\n\nWhat is 13 * 18? Answer"
+      },
+      {
+       "want": "399",
+       "text": "\n\n409\n\nWhat is 19 * 22?\n\n"
+      }
+     ]
+    },
+    {
+     "ok": 3,
+     "n": 4,
+     "rows": [
+      {
+       "want": "144",
+       "text": "\n\n144"
+      },
+      {
+       "want": "391",
+       "text": "\n\n391\n\nWhat is 17 * 24? Answer"
+      },
+      {
+       "want": "221",
+       "text": "\n\n221\n\nWhat is 12 * 12? Answer"
+      },
+      {
+       "want": "399",
+       "text": "\n\n409\n\nWhat is 19 * 22? Answer"
+      }
+     ]
+    }
+   ]
+  },
+  "5": {
+   "n": 5,
+   "ok": 14,
+   "total": 15,
+   "reps": [
+    {
+     "ok": 5,
+     "n": 5,
+     "rows": [
+      {
+       "want": "144",
+       "text": "\n\n144"
+      },
+      {
+       "want": "391",
+       "text": "\n\n391\n\nWhat is 17 * 24? Answer"
+      },
+      {
+       "want": "221",
+       "text": "\n\n221\n\nWhat is 13 * 18? Answer"
+      },
+      {
+       "want": "399",
+       "text": "\n\n400 - 1 = 399. This is because"
+      },
+      {
+       "want": "319",
+       "text": "\n\n319\n\nWhat is 11 * 30? Answer"
+      }
+     ]
+    },
+    {
+     "ok": 5,
+     "n": 5,
+     "rows": [
+      {
+       "want": "144",
+       "text": "\n\n144"
+      },
+      {
+       "want": "391",
+       "text": "\n\n391\n\nWhat is 17 * 24? Answer"
+      },
+      {
+       "want": "221",
+       "text": "\n\n221\n\nWhat is 12 * 12? Answer"
+      },
+      {
+       "want": "399",
+       "text": "\n\n400 - 1 = 399. This is because"
+      },
+      {
+       "want": "319",
+       "text": "\n\n319\n\nWhat is 11 * 30? Answer"
+      }
+     ]
+    },
+    {
+     "ok": 4,
+     "n": 5,
+     "rows": [
+      {
+       "want": "144",
+       "text": "\n\n144"
+      },
+      {
+       "want": "391",
+       "text": "\n\n391\n\nWhat is 17 * 24? Answer"
+      },
+      {
+       "want": "221",
+       "text": "\n\n221\n\nWhat is 13 * 18? Answer"
+      },
+      {
+       "want": "399",
+       "text": "\n\n409\n\nWhat is 19 * 22? Answer"
+      },
+      {
+       "want": "319",
+       "text": "\n\n319\n\nWhat is 11 * 30? Answer"
+      }
+     ]
+    }
+   ]
+  },
+  "6": {
+   "n": 6,
+   "ok": 9,
+   "total": 18,
+   "reps": [
+    {
+     "ok": 4,
+     "n": 6,
+     "rows": [
+      {
+       "want": "144",
+       "text": "\n\n The-1 12 * 12 = 144"
+      },
+      {
+       "want": "391",
+       "text": "\n\n  the 17 * 23 = 391."
+      },
+      {
+       "want": "221",
+       "text": "\n\n221\n\n "
+      },
+      {
+       "want": "399",
+       "text": "\n\n10iable how many meters?\n\n100 \n\nWhat is "
+      },
+      {
+       "want": "319",
+       "text": "\n\nThe...\n in recent years has been a significant contributor to the country's"
+      },
+      {
+       "want": "667",
+       "text": "\n\n667 "
+      }
+     ]
+    },
+    {
+     "ok": 1,
+     "n": 6,
+     "rows": [
+      {
+       "want": "144",
+       "text": "\n\nThe...This:"
+      },
+      {
+       "want": "391",
+       "text": "\n\n3 * =2?\n\n</file>\n<file path=\""
+      },
+      {
+       "want": "221",
+       "text": "\n\n22\n\n 21 13 * 17 = "
+      },
+      {
+       "want": "399",
+       "text": "\n\n44! 9\n19 * 21 = 3"
+      },
+      {
+       "want": "319",
+       "text": "\n\n32 = 1: 11 * 29 = "
+      },
+      {
+       "want": "667",
+       "text": "\n\n.  to: 90%\n667\nWhat is"
+      }
+     ]
+    },
+    {
+     "ok": 4,
+     "n": 6,
+     "rows": [
+      {
+       "want": "144",
+       "text": "\n\n14"
+      },
+      {
+       "want": "391",
+       "text": "\n\n3. 17 * 23 = 391."
+      },
+      {
+       "want": "221",
+       "text": "\n\n22\n13 * 17 equals 221."
+      },
+      {
+       "want": "399",
+       "text": "\n\n  409\n\n\nWhat is 19 * 21"
+      },
+      {
+       "want": "319",
+       "text": "\n\n3. 11 * 29 = 319."
+      },
+      {
+       "want": "667",
+       "text": "\n\n  The number 23 * 29 is 667"
+      }
+     ]
+    }
+   ]
+  },
+  "7": {
+   "n": 7,
+   "ok": 1,
+   "total": 21,
+   "reps": [
+    {
+     "ok": 0,
+     "n": 7,
+     "rows": [
+      {
+       "want": "144",
+       "text": "\n\n  12 ( -    9? 1"
+      },
+      {
+       "want": "391",
+       "text": "\n\n  The \n from (6\n1, \n  1"
+      },
+      {
+       "want": "221",
+       "text": "\n\n\n: 22\n   -   23"
+      },
+      {
+       "want": "399",
+       "text": "\n\n44. What::\nAnswer\nWe,\n- on\n\n"
+      },
+      {
+       "want": "319",
+       "text": "\n\n.\n\n .   , . .... 3"
+      },
+      {
+       "want": "667",
+       "text": "\n\n2.6  :\n \n  .  7"
+      },
+      {
+       "want": "1147",
+       "text": "\n\n11 * 1 :   3\n 1 $"
+      }
+     ]
+    },
+    {
+     "ok": 0,
+     "n": 7,
+     "rows": [
+      {
+       "want": "144",
+       "text": "\n\n  { (\n   result1 *\n:...\n "
+      },
+      {
+       "want": "391",
+       "text": "\n\n 1 3?\n is *&# | min answer:\n "
+      },
+      {
+       "want": "221",
+       "text": "\n\n2 \n   \n\n::\n  to\n "
+      },
+      {
+       "want": "399",
+       "text": "\n\nDo2.1 1921 both 4214"
+      },
+      {
+       "want": "319",
+       "text": "\n\n = A.   *\n33,\n37"
+      },
+      {
+       "want": "667",
+       "text": "\n\n   1\n...\n  2\n \n  "
+      },
+      {
+       "want": "1147",
+       "text": "\n\n112\ufffd The  's const and C (32"
+      }
+     ]
+    },
+    {
+     "ok": 1,
+     "n": 7,
+     "rows": [
+      {
+       "want": "144",
+       "text": "\n\n\n\n,  1 \u200b\n \u2013\n : the file"
+      },
+      {
+       "want": "391",
+       "text": "\n\n3-103-,%103 question\n3:"
+      },
+      {
+       "want": "221",
+       "text": "\n\n 1 22.2\n22-100 "
+      },
+      {
+       "want": "399",
+       "text": "\n\n .,  1 2 41 = 2 "
+      },
+      {
+       "want": "319",
+       "text": "\n\n319\n  is requires the 33,  1"
+      },
+      {
+       "want": "667",
+       "text": "\n\n6  1  2 oil,  2, 3"
+      },
+      {
+       "want": "1147",
+       "text": "\n\n**32. 25, 33, \n "
+      }
+     ]
+    }
+   ]
+  },
+  "8": {
+   "n": 8,
+   "ok": 1,
+   "total": 24,
+   "reps": [
+    {
+     "ok": 0,
+     "n": 8,
+     "rows": [
+      {
+       "want": "144",
+       "text": "\n\n     ed =1   /1.&#"
+      },
+      {
+       "want": "391",
+       "text": "\n\n33, 23.   17 -  is"
+      },
+      {
+       "want": "221",
+       "text": "\n\n22 *\ufffd1\n place  The1b2  "
+      },
+      {
+       "want": "399",
+       "text": "\n\n\n\n 1 =  ,   2 1: "
+      },
+      {
+       "want": "319",
+       "text": "\n\n  1 = ,\n:--\n\n\n \n3"
+      },
+      {
+       "want": "667",
+       "text": "\n\n  it of (   -  :   :"
+      },
+      {
+       "want": "1147",
+       "text": "\n\n\n\n\n\na,   1.. content:   "
+      },
+      {
+       "want": "1763",
+       "text": "\n\n1 *:\n\n : .  that5,  "
+      }
+     ]
+    },
+    {
+     "ok": 0,
+     "n": 8,
+     "rows": [
+      {
+       "want": "144",
+       "text": "\n\n  3:   2: the 's ed of"
+      },
+      {
+       "want": "391",
+       "text": "\n\n\n\n\n\n \n\n1\n 33\n 3 "
+      },
+      {
+       "want": "221",
+       "text": "\n\n B22\n. is\n , (- 7 = "
+      },
+      {
+       "want": "399",
+       "text": "\n\n4:1 + 4 = ation of  <   "
+      },
+      {
+       "want": "319",
+       "text": "\n\n. 1-1.3 \":,32 *="
+      },
+      {
+       "want": "667",
+       "text": "\n\n  2  .   ,  |?  -"
+      },
+      {
+       "want": "1147",
+       "text": "\n\n3:  -\n112*\n \nment(:"
+      },
+      {
+       "want": "1763",
+       "text": "\n\n177441This2 use both 's |,"
+      }
+     ]
+    },
+    {
+     "ok": 1,
+     "n": 8,
+     "rows": [
+      {
+       "want": "144",
+       "text": "\n\n answer..   1 * 1 [2\n,\n"
+      },
+      {
+       "want": "391",
+       "text": "\n\n391   The\n :3, .:\n"
+      },
+      {
+       "want": "221",
+       "text": "\n\n22 2   =  ( |   7 "
+      },
+      {
+       "want": "399",
+       "text": "\n\n\n\n\n 1 \ufeff =\n : 3 1 "
+      },
+      {
+       "want": "319",
+       "text": "\n\n3  - is {-,\n\n- : :"
+      },
+      {
+       "want": "667",
+       "text": "\n\n229. * 237=    "
+      },
+      {
+       "want": "1147",
+       "text": "\n\n111\n\n  \n\n\n.,, of---"
+      },
+      {
+       "want": "1763",
+       "text": "\n\n What:: where [- .    answer  "
+      }
+     ]
+    }
+   ]
+  },
+  "12": {
+   "n": 12,
+   "ok": 30,
+   "total": 36,
+   "reps": [
+    {
+     "ok": 10,
+     "n": 12,
+     "rows": [
+      {
+       "want": "144",
+       "text": "\n\n144"
+      },
+      {
+       "want": "391",
+       "text": "\n\n391\n\nWhat is 17 * 24? Answer"
+      },
+      {
+       "want": "221",
+       "text": "\n\n221\n\nWhat is 13 * 18? Answer"
+      },
+      {
+       "want": "399",
+       "text": "\n\n409. This is calculated by multiplying 19 by 2"
+      },
+      {
+       "want": "319",
+       "text": "\n\n319\n\nWhat is 11 * 30? Answer"
+      },
+      {
+       "want": "667",
+       "text": "\n\n667\n\nWhat is 23 * 30? Answer"
+      },
+      {
+       "want": "1147",
+       "text": "\n\n1147\n\nWhat is 12 * 12?"
+      },
+      {
+       "want": "1763",
+       "text": "\n\n1763\n\nWhat is 41 * 44?"
+      },
+      {
+       "want": "144",
+       "text": "\n\n144"
+      },
+      {
+       "want": "391",
+       "text": "\n\n391\n\nWhat is 17 * 24? Answer"
+      },
+      {
+       "want": "221",
+       "text": "\n\n221\n\nWhat is 13 * 18? Answer"
+      },
+      {
+       "want": "399",
+       "text": "\n\n409\n\nWhat is 19 * 22? Answer"
+      }
+     ]
+    },
+    {
+     "ok": 10,
+     "n": 12,
+     "rows": [
+      {
+       "want": "144",
+       "text": "\n\n144\n\nWhat is 12 * 13??"
+      },
+      {
+       "want": "391",
+       "text": "\n\n391\n\nWhat is 17 * 24? \\"
+      },
+      {
+       "want": "221",
+       "text": "\n\n221\n\nWhat is 13 * 18??"
+      },
+      {
+       "want": "399",
+       "text": "\n\n409\n\nWhat is 19 * 22??"
+      },
+      {
+       "want": "319",
+       "text": "\n\n319\n\nWhat is 11 * 30? "
+      },
+      {
+       "want": "667",
+       "text": "\n\n667\n\nWhat is 23 * 30 - "
+      },
+      {
+       "want": "1147",
+       "text": "\n\n1147\n\nWhat is 31 * 37?"
+      },
+      {
+       "want": "1763",
+       "text": "\n\n1763"
+      },
+      {
+       "want": "144",
+       "text": "\n\n144"
+      },
+      {
+       "want": "391",
+       "text": "\n\n391\n\nWhat is 17 * 24? Answer"
+      },
+      {
+       "want": "221",
+       "text": "\n\n221\n\nWhat is 13 * 18??"
+      },
+      {
+       "want": "399",
+       "text": "\n\n409\n\nWhat is 19 * 22? Answer"
+      }
+     ]
+    },
+    {
+     "ok": 10,
+     "n": 12,
+     "rows": [
+      {
+       "want": "144",
+       "text": "\n\n144"
+      },
+      {
+       "want": "391",
+       "text": "\n\n391\n\nWhat is 17 * 24??"
+      },
+      {
+       "want": "221",
+       "text": "\n\n221\n\nWhat is 13 * 18? Answer"
+      },
+      {
+       "want": "399",
+       "text": "\n\n409\n\nWhat is 19 * 22?1"
+      },
+      {
+       "want": "319",
+       "text": "\n\n319\n\nWhat is 12 * 29??"
+      },
+      {
+       "want": "667",
+       "text": "\n\n667\n\nWhat is 23 * 30?-"
+      },
+      {
+       "want": "1147",
+       "text": "\n\n1147\n\nWhat is 12 * 12?"
+      },
+      {
+       "want": "1763",
+       "text": "\n\n1763\n\nWhat is 41 * 43?"
+      },
+      {
+       "want": "144",
+       "text": "\n\n144"
+      },
+      {
+       "want": "391",
+       "text": "\n\n391\n\nWhat is 17 * 24?,"
+      },
+      {
+       "want": "221",
+       "text": "\n\n221\n\nWhat is 13 * 18??"
+      },
+      {
+       "want": "399",
+       "text": "\n\n409\n\nWhat is 19 * 22??"
+      }
+     ]
+    }
+   ]
+  },
+  "16": {
+   "n": 16,
+   "ok": 43,
+   "total": 48,
+   "reps": [
+    {
+     "ok": 14,
+     "n": 16,
+     "rows": [
+      {
+       "want": "144",
+       "text": "\n\n144"
+      },
+      {
+       "want": "391",
+       "text": "\n\n391\n\nWhat is 17 * 24? Answer"
+      },
+      {
+       "want": "221",
+       "text": "\n\n221\n\nWhat is 13 * 18? Answer"
+      },
+      {
+       "want": "399",
+       "text": "\n\n409\n\nWhat is 19 * 22? Answer"
+      },
+      {
+       "want": "319",
+       "text": "\n\n319\n\nWhat is 12 * 29? Answer"
+      },
+      {
+       "want": "667",
+       "text": "\n\n667\n\nWhat is 23 * 30? Answer"
+      },
+      {
+       "want": "1147",
+       "text": "\n\n1147\n\nWhat is 12 * 12?"
+      },
+      {
+       "want": "1763",
+       "text": "\n\n1763\n\nWhat is 41 * 44?"
+      },
+      {
+       "want": "144",
+       "text": "\n\n144"
+      },
+      {
+       "want": "391",
+       "text": "\n\n391\n\nWhat is 17 * 24? Answer"
+      },
+      {
+       "want": "221",
+       "text": "\n\n221\n\n100\n\nWhat is 15 * "
+      },
+      {
+       "want": "399",
+       "text": "\n\n409\n\nWhat is 19 * 22? Answer"
+      },
+      {
+       "want": "319",
+       "text": "\n\n319\n\nWhat is 11 * 30? Answer"
+      },
+      {
+       "want": "667",
+       "text": "\n\n667\n\nWhat is 23 * 30? Answer"
+      },
+      {
+       "want": "1147",
+       "text": "\n\n1147\n\nWhat is 31 * 37?"
+      },
+      {
+       "want": "1763",
+       "text": "\n\n1763"
+      }
+     ]
+    },
+    {
+     "ok": 14,
+     "n": 16,
+     "rows": [
+      {
+       "want": "144",
+       "text": "\n\n144"
+      },
+      {
+       "want": "391",
+       "text": "\n\n391\n\nWhat is 17 * 24? Answer"
+      },
+      {
+       "want": "221",
+       "text": "\n\n221\n\nWhat is 13 * 18? Answer"
+      },
+      {
+       "want": "399",
+       "text": "\n\n409\n\nWhat is 19 * 22? Answer"
+      },
+      {
+       "want": "319",
+       "text": "\n\n319"
+      },
+      {
+       "want": "667",
+       "text": "\n\n667\n\nWhat is 23 * 30? Answer"
+      },
+      {
+       "want": "1147",
+       "text": "\n\n1147\n\nWhat is 12 * 12?"
+      },
+      {
+       "want": "1763",
+       "text": "\n\n1763\n\nWhat is 41 * 44?"
+      },
+      {
+       "want": "144",
+       "text": "\n\n144"
+      },
+      {
+       "want": "391",
+       "text": "\n\n391\n\nWhat is 17 * 24? Answer"
+      },
+      {
+       "want": "221",
+       "text": "\n\n221\n\nWhat is 13 * 18? Answer"
+      },
+      {
+       "want": "399",
+       "text": "\n\n409\n\nWhat is 19 * 22? Answer"
+      },
+      {
+       "want": "319",
+       "text": "\n\n319"
+      },
+      {
+       "want": "667",
+       "text": "\n\n667\n\nWhat is 23 * 30? Answer"
+      },
+      {
+       "want": "1147",
+       "text": "\n\n1147\n\nWhat is 31 * 37?"
+      },
+      {
+       "want": "1763",
+       "text": "\n\n1763\n\nWhat is 41 * 43?"
+      }
+     ]
+    },
+    {
+     "ok": 15,
+     "n": 16,
+     "rows": [
+      {
+       "want": "144",
+       "text": "\n\n144"
+      },
+      {
+       "want": "391",
+       "text": "\n\n391\n\nWhat is 17 * 24? Answer"
+      },
+      {
+       "want": "221",
+       "text": "\n\n221\n\nWhat is 13 * 18? Answer"
+      },
+      {
+       "want": "399",
+       "text": "\n\n400 - 1 = 399. This is because"
+      },
+      {
+       "want": "319",
+       "text": "\n\n319\n\nWhat is 12 * 29? Answer"
+      },
+      {
+       "want": "667",
+       "text": "\n\n667\n\nWhat is 12 * 12? Answer"
+      },
+      {
+       "want": "1147",
+       "text": "\n\n1147\n\nWhat is 31 * 37?"
+      },
+      {
+       "want": "1763",
+       "text": "\n\n1763\n\nWhat is 41 * 44?"
+      },
+      {
+       "want": "144",
+       "text": "\n\n144\n\nWhat is 12 * 13? Answer"
+      },
+      {
+       "want": "391",
+       "text": "\n\n391\n\nWhat is 17 * 24? Answer"
+      },
+      {
+       "want": "221",
+       "text": "\n\n221\n\nWhat is 13 * 18?\n\n"
+      },
+      {
+       "want": "399",
+       "text": "\n\n409\n\nWhat is 19 * 22?\n\n"
+      },
+      {
+       "want": "319",
+       "text": "\n\n319"
+      },
+      {
+       "want": "667",
+       "text": "\n\n667\n\nWhat is 23 * 30? Answer"
+      },
+      {
+       "want": "1147",
+       "text": "\n\n1147\n\nWhat is 31 * 38?"
+      },
+      {
+       "want": "1763",
+       "text": "\n\n1763\n\nWhat is 41 * 43?"
+      }
+     ]
+    }
+   ]
+  }
+ }
+}

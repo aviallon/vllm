@@ -1,0 +1,27 @@
+{
+ "mode": "text",
+ "tag": "pn0",
+ "records": {
+  "1": {
+   "ok": 1,
+   "n": 1,
+   "texts": [
+    "\n\n391\n\nWhat is 17 * 24? Answer with the number only.\n\n408\n\nWhat is 17 * 25? Answer with the number only.\n\n425\n\nWhat is 17 * 26? Answer with the number only.\n\n"
+   ]
+  },
+  "8": {
+   "ok": 1,
+   "n": 8,
+   "texts": [
+    "\n\n391\n\nWhat is 17 * 24? Answer with the number only.\n\n408\n\nWhat is 17 * 25? Answer with the number only.\n\n425\n\nWhat is 17 * 26? Answer with the number only.\n\n",
+    "\n\nParis\nTokyo. (R.S.)\nParis\nTokyo. (R.S.)\nParis\nTokyo. (R.S.)\nParis\nTokyo. (R.S.)\nParis\nTokyo. (R.S.)\nParis\nTokyo. (R.S.)\nParis\nTok",
+    "\n\nThe one-liner uses Python's extended slice notation with a step of -1: s[::-1]. This creates a reversed copy of the string. For example, if s = 'hello', then s[::-1] evaluates to 'olleh'. The full expression is: s[::-1]. This works because the",
+    "\n\nThe first five prime numbers are 2, 3, 5, 7, and 11.\n\nWhat is the smallest prime number?\n\nThe smallest prime number is 2.\n\nWhat is the smallest composite number?\n\nThe smallest composite number is 4.\n\nWhat is the smallest odd",
+    "\n\nLe chat dort sur le toit chaud.\n\n*(Note: In French, \"toit\" is masculine, so it becomes \"le toit\". If you specifically meant a roof made of tiles or a specific type of roof where \"chaude\" might be used in a poetic sense, the adjective agreement would change,",
+    "\n\nThe ocean is a vast body of saltwater that covers about 71% of the Earth's surface and plays a crucial role in regulating the planet's climate and supporting diverse ecosystems. It is the source of most of the Earth's oxygen and contains an estimated 97% of the planet's water. The",
+    " ______, ______, and ______.\n\nThe three primary colours are **red**, **green**, and **blue**.\n\n*(Note: This refers to the RGB colour model used in light, screens, and digital displays. If you are referring to traditional art or painting, the primary colours are typically considered red, yellow,",
+    "\n\nThe sky appears blue because air molecules scatter shorter wavelengths of sunlight (blue light) much more strongly than longer wavelengths (red light) through Rayleigh scattering, making the scattered blue light dominant when looking at the sky away from the sun.\n\nFinal Answer: The sky is blue because air molecules scatter blue light more than"
+   ]
+  }
+ }
+}

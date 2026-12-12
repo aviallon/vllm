@@ -119,16 +119,20 @@ def main() -> int:
                 )
 
     # ---- 2. two streams ---------------------------------------------------
-    # A GPU-side sleep on stream 1, then a barrier event that stream 2 waits on,
-    # releases both queues at the same instant: the two calls of a pair are then
-    # in flight together by construction, not by a scheduler coincidence. (The
-    # sleep is only there to give the host time to fill both queues; it is
-    # outside every timing bracket.) Per-pair events measure the overlap, so a
-    # pair that did not overlap is reported as a test that could not have
-    # discriminated rather than as a pass.
+    # A GPU-side sleep on stream 1 followed by a barrier event stream 2 waits on
+    # releases both queues at the same instant, so a pair is in flight together
+    # by construction rather than by a scheduler coincidence. (The sleep only
+    # gives the host time to fill both queues; it sits outside every bracket.)
+    #
+    # The outputs are allocated BEFORE anything is enqueued, and the raw op is
+    # called on them. That is not a detail: `x.new_empty` per call hands both
+    # streams blocks from the same allocator pool, and a block freed on one
+    # stream is not reusable on the other until an event retires, so the
+    # allocator silently serializes the calls — measured on the router +
+    # shared-gate_up pair, which then "never overlap" and proves nothing.
     print("== two streams: released together vs serialized ==")
     print(f"{'left':>16} {'right':>16} {'overlap':>9} {'max_us':>8} "
-          f"{'left_diff':>9} {'right_diff':>10} {'worst_abs':>10} {'gpu_ratio':>9}")
+          f"{'left_diff':>9} {'right_diff':>10} {'worst_abs':>10}")
     s1 = torch.cuda.Stream()
     s2 = torch.cuda.Stream()
     s3 = torch.cuda.Stream()
@@ -137,26 +141,45 @@ def main() -> int:
     x_r = {k: torch.randn(8, k, dtype=torch.bfloat16, device="cuda").contiguous()
            for _, k in shapes}
     depth = a.iterations
-    for i, left in enumerate(shapes):
-        right = shapes[(i + 1) % len(shapes)]
 
-        # serialized reference: 2*depth calls on one stream, timed on the GPU
-        ser_a: list[torch.Tensor] = []
-        ser_b: list[torch.Tensor] = []
+    def raw(out: torch.Tensor, x: torch.Tensor, w: torch.Tensor) -> None:
+        torch.ops._rocm_C.dense_gemm_bf16_gfx90a(out, x, w)
+
+    pairs = [
+        ((256, 2048), (512, 2048)),    # router + shared gate_up: the TP=2 pair
+        ((256, 2048), (256, 2048)),    # two routers
+        ((512, 2048), (272, 8192)),
+        ((272, 8192), (640, 2048)),
+        ((640, 2048), (2048, 2048)),
+        ((2048, 2048), (4608, 2048)),
+        ((4608, 2048), (32, 2048)),
+        ((32, 2048), (512, 2048)),
+        ((2048, 256), (2048, 2048)),
+        ((6144, 2048), (272, 8192)),
+        ((8192, 256), (256, 2048)),
+    ]
+    for left, right in pairs:
+        # serialized reference: 2*depth calls, one stream, nothing else queued
+        ser_a = [torch.empty(8, left[0], dtype=torch.bfloat16, device="cuda")
+                 for _ in range(depth)]
+        ser_b = [torch.empty(8, right[0], dtype=torch.bfloat16, device="cuda")
+                 for _ in range(depth)]
         t0 = torch.cuda.Event(enable_timing=True)
         t1 = torch.cuda.Event(enable_timing=True)
         with torch.cuda.stream(s1):
             t0.record()
-            for _ in range(depth):
-                ser_a.append(
-                    ops.dense_gemm_bf16_gfx90a(x_l[left[1]], weights[left]))
-                ser_b.append(
-                    ops.dense_gemm_bf16_gfx90a(x_r[right[1]], weights[right]))
+            for k in range(depth):
+                raw(ser_a[k], x_l[left[1]], weights[left])
+                raw(ser_b[k], x_r[right[1]], weights[right])
             t1.record()
         torch.accelerator.synchronize()
         serial_ms = t0.elapsed_time(t1)
         l_ser, r_ser = ser_a[0], ser_b[0]
 
+        outs_a = [torch.empty(8, left[0], dtype=torch.bfloat16, device="cuda")
+                  for _ in range(depth)]
+        outs_b = [torch.empty(8, right[0], dtype=torch.bfloat16, device="cuda")
+                  for _ in range(depth)]
         a_start = [torch.cuda.Event(enable_timing=True) for _ in range(depth)]
         a_end = [torch.cuda.Event(enable_timing=True) for _ in range(depth)]
         b_start = [torch.cuda.Event(enable_timing=True) for _ in range(depth)]
@@ -166,24 +189,20 @@ def main() -> int:
         b_done = torch.cuda.Event()
         g0 = torch.cuda.Event(enable_timing=True)
         g1 = torch.cuda.Event(enable_timing=True)
-        outs_a: list[torch.Tensor] = []
-        outs_b: list[torch.Tensor] = []
         with torch.cuda.stream(s1):
             torch.cuda._sleep(10_000_000)
             gate.record()
             g0.record()
             for k in range(depth):
                 a_start[k].record()
-                outs_a.append(
-                    ops.dense_gemm_bf16_gfx90a(x_l[left[1]], weights[left]))
+                raw(outs_a[k], x_l[left[1]], weights[left])
                 a_end[k].record()
             a_done.record()
         with torch.cuda.stream(s2):
             gate.wait(s2)
             for k in range(depth):
                 b_start[k].record()
-                outs_b.append(
-                    ops.dense_gemm_bf16_gfx90a(x_r[right[1]], weights[right]))
+                raw(outs_b[k], x_r[right[1]], weights[right])
                 b_end[k].record()
             b_done.record()
         with torch.cuda.stream(s3):
@@ -220,12 +239,11 @@ def main() -> int:
             "worst_abs_vs_serialized": worst,
             "serialized_ms": serial_ms,
             "concurrent_ms": concurrent_ms,
-            "gpu_time_ratio": concurrent_ms / serial_ms if serial_ms else None,
         }
         report["two_stream"].append(rec)
         print(f"{str(left):>16} {str(right):>16} {overlaps:>4}/{depth:<4} "
               f"{worst_us:>8.1f} {left_diff:>9} {right_diff:>10} "
-              f"{worst:>10.6f} {concurrent_ms / serial_ms:>9.2f}")
+              f"{worst:>10.6f}")
         if overlaps == 0:
             failures.append(
                 f"two-stream {left} vs {right}: 0/{depth} pairs overlapped, so the "

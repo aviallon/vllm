@@ -1,0 +1,646 @@
+{
+ "exactness": [
+  {
+   "shape": [
+    1,
+    2048
+   ],
+   "n": 1,
+   "routed_returns_op": null,
+   "different": 0,
+   "elements": 1,
+   "max_ulp_same_sign": 0,
+   "max_abs": 0.0,
+   "differing_over_0p01": 0
+  },
+  {
+   "shape": [
+    1,
+    2048
+   ],
+   "n": 4,
+   "routed_returns_op": null,
+   "different": 0,
+   "elements": 4,
+   "max_ulp_same_sign": 0,
+   "max_abs": 0.0,
+   "differing_over_0p01": 0
+  },
+  {
+   "shape": [
+    1,
+    2048
+   ],
+   "n": 8,
+   "routed_returns_op": true,
+   "different": 0,
+   "elements": 8,
+   "max_ulp_same_sign": 0,
+   "max_abs": 0.0,
+   "differing_over_0p01": 0
+  },
+  {
+   "shape": [
+    32,
+    2048
+   ],
+   "n": 1,
+   "routed_returns_op": null,
+   "different": 0,
+   "elements": 32,
+   "max_ulp_same_sign": 0,
+   "max_abs": 0.0,
+   "differing_over_0p01": 0
+  },
+  {
+   "shape": [
+    32,
+    2048
+   ],
+   "n": 4,
+   "routed_returns_op": null,
+   "different": 0,
+   "elements": 128,
+   "max_ulp_same_sign": 0,
+   "max_abs": 0.0,
+   "differing_over_0p01": 0
+  },
+  {
+   "shape": [
+    32,
+    2048
+   ],
+   "n": 8,
+   "routed_returns_op": true,
+   "different": 0,
+   "elements": 256,
+   "max_ulp_same_sign": 0,
+   "max_abs": 0.0,
+   "differing_over_0p01": 0
+  },
+  {
+   "shape": [
+    256,
+    2048
+   ],
+   "n": 1,
+   "routed_returns_op": null,
+   "different": 0,
+   "elements": 256,
+   "max_ulp_same_sign": 0,
+   "max_abs": 0.0,
+   "differing_over_0p01": 0
+  },
+  {
+   "shape": [
+    256,
+    2048
+   ],
+   "n": 4,
+   "routed_returns_op": null,
+   "different": 0,
+   "elements": 1024,
+   "max_ulp_same_sign": 0,
+   "max_abs": 0.0,
+   "differing_over_0p01": 0
+  },
+  {
+   "shape": [
+    256,
+    2048
+   ],
+   "n": 8,
+   "routed_returns_op": true,
+   "different": 0,
+   "elements": 2048,
+   "max_ulp_same_sign": 0,
+   "max_abs": 0.0,
+   "differing_over_0p01": 0
+  },
+  {
+   "shape": [
+    272,
+    8192
+   ],
+   "n": 1,
+   "routed_returns_op": null,
+   "different": 0,
+   "elements": 272,
+   "max_ulp_same_sign": 0,
+   "max_abs": 0.0,
+   "differing_over_0p01": 0
+  },
+  {
+   "shape": [
+    272,
+    8192
+   ],
+   "n": 4,
+   "routed_returns_op": null,
+   "different": 0,
+   "elements": 1088,
+   "max_ulp_same_sign": 0,
+   "max_abs": 0.0,
+   "differing_over_0p01": 0
+  },
+  {
+   "shape": [
+    272,
+    8192
+   ],
+   "n": 8,
+   "routed_returns_op": true,
+   "different": 1,
+   "elements": 2176,
+   "max_ulp_same_sign": 1,
+   "max_abs": 0.00048828125,
+   "differing_over_0p01": 0
+  },
+  {
+   "shape": [
+    512,
+    2048
+   ],
+   "n": 1,
+   "routed_returns_op": null,
+   "different": 0,
+   "elements": 512,
+   "max_ulp_same_sign": 0,
+   "max_abs": 0.0,
+   "differing_over_0p01": 0
+  },
+  {
+   "shape": [
+    512,
+    2048
+   ],
+   "n": 4,
+   "routed_returns_op": null,
+   "different": 0,
+   "elements": 2048,
+   "max_ulp_same_sign": 0,
+   "max_abs": 0.0,
+   "differing_over_0p01": 0
+  },
+  {
+   "shape": [
+    512,
+    2048
+   ],
+   "n": 8,
+   "routed_returns_op": true,
+   "different": 2,
+   "elements": 4096,
+   "max_ulp_same_sign": 1,
+   "max_abs": 0.0001220703125,
+   "differing_over_0p01": 0
+  },
+  {
+   "shape": [
+    640,
+    2048
+   ],
+   "n": 1,
+   "routed_returns_op": null,
+   "different": 1,
+   "elements": 640,
+   "max_ulp_same_sign": 1,
+   "max_abs": 7.62939453125e-06,
+   "differing_over_0p01": 0
+  },
+  {
+   "shape": [
+    640,
+    2048
+   ],
+   "n": 4,
+   "routed_returns_op": null,
+   "different": 0,
+   "elements": 2560,
+   "max_ulp_same_sign": 0,
+   "max_abs": 0.0,
+   "differing_over_0p01": 0
+  },
+  {
+   "shape": [
+    640,
+    2048
+   ],
+   "n": 8,
+   "routed_returns_op": true,
+   "different": 1,
+   "elements": 5120,
+   "max_ulp_same_sign": 1,
+   "max_abs": 1.1920928955078125e-07,
+   "differing_over_0p01": 0
+  },
+  {
+   "shape": [
+    2048,
+    256
+   ],
+   "n": 1,
+   "routed_returns_op": null,
+   "different": 0,
+   "elements": 2048,
+   "max_ulp_same_sign": 0,
+   "max_abs": 0.0,
+   "differing_over_0p01": 0
+  },
+  {
+   "shape": [
+    2048,
+    256
+   ],
+   "n": 4,
+   "routed_returns_op": null,
+   "different": 0,
+   "elements": 8192,
+   "max_ulp_same_sign": 0,
+   "max_abs": 0.0,
+   "differing_over_0p01": 0
+  },
+  {
+   "shape": [
+    2048,
+    256
+   ],
+   "n": 8,
+   "routed_returns_op": true,
+   "different": 3,
+   "elements": 16384,
+   "max_ulp_same_sign": 1,
+   "max_abs": 9.5367431640625e-07,
+   "differing_over_0p01": 0
+  },
+  {
+   "shape": [
+    2048,
+    2048
+   ],
+   "n": 1,
+   "routed_returns_op": null,
+   "different": 0,
+   "elements": 2048,
+   "max_ulp_same_sign": 0,
+   "max_abs": 0.0,
+   "differing_over_0p01": 0
+  },
+  {
+   "shape": [
+    2048,
+    2048
+   ],
+   "n": 4,
+   "routed_returns_op": null,
+   "different": 1,
+   "elements": 8192,
+   "max_ulp_same_sign": 1,
+   "max_abs": 0.0009765625,
+   "differing_over_0p01": 0
+  },
+  {
+   "shape": [
+    2048,
+    2048
+   ],
+   "n": 8,
+   "routed_returns_op": true,
+   "different": 3,
+   "elements": 16384,
+   "max_ulp_same_sign": 1,
+   "max_abs": 3.814697265625e-06,
+   "differing_over_0p01": 0
+  },
+  {
+   "shape": [
+    4608,
+    2048
+   ],
+   "n": 1,
+   "routed_returns_op": null,
+   "different": 0,
+   "elements": 4608,
+   "max_ulp_same_sign": 0,
+   "max_abs": 0.0,
+   "differing_over_0p01": 0
+  },
+  {
+   "shape": [
+    4608,
+    2048
+   ],
+   "n": 4,
+   "routed_returns_op": null,
+   "different": 1,
+   "elements": 18432,
+   "max_ulp_same_sign": 1,
+   "max_abs": 0.0001220703125,
+   "differing_over_0p01": 0
+  },
+  {
+   "shape": [
+    4608,
+    2048
+   ],
+   "n": 8,
+   "routed_returns_op": true,
+   "different": 8,
+   "elements": 36864,
+   "max_ulp_same_sign": 1,
+   "max_abs": 0.001953125,
+   "differing_over_0p01": 0
+  },
+  {
+   "shape": [
+    6144,
+    2048
+   ],
+   "n": 1,
+   "routed_returns_op": null,
+   "different": 0,
+   "elements": 6144,
+   "max_ulp_same_sign": 0,
+   "max_abs": 0.0,
+   "differing_over_0p01": 0
+  },
+  {
+   "shape": [
+    6144,
+    2048
+   ],
+   "n": 4,
+   "routed_returns_op": null,
+   "different": 1,
+   "elements": 24576,
+   "max_ulp_same_sign": 1,
+   "max_abs": 6.103515625e-05,
+   "differing_over_0p01": 0
+  },
+  {
+   "shape": [
+    6144,
+    2048
+   ],
+   "n": 8,
+   "routed_returns_op": true,
+   "different": 14,
+   "elements": 49152,
+   "max_ulp_same_sign": 4,
+   "max_abs": 0.0078125,
+   "differing_over_0p01": 0
+  },
+  {
+   "shape": [
+    8192,
+    256
+   ],
+   "n": 1,
+   "routed_returns_op": null,
+   "different": 1,
+   "elements": 8192,
+   "max_ulp_same_sign": 1,
+   "max_abs": 1.52587890625e-05,
+   "differing_over_0p01": 0
+  },
+  {
+   "shape": [
+    8192,
+    256
+   ],
+   "n": 4,
+   "routed_returns_op": null,
+   "different": 2,
+   "elements": 32768,
+   "max_ulp_same_sign": 1,
+   "max_abs": 0.001953125,
+   "differing_over_0p01": 0
+  },
+  {
+   "shape": [
+    8192,
+    256
+   ],
+   "n": 8,
+   "routed_returns_op": true,
+   "different": 12,
+   "elements": 65536,
+   "max_ulp_same_sign": 1,
+   "max_abs": 0.0009765625,
+   "differing_over_0p01": 0
+  }
+ ],
+ "two_stream": [
+  {
+   "left": [
+    256,
+    2048
+   ],
+   "right": [
+    512,
+    2048
+   ],
+   "pairs": 24,
+   "pairs_overlapped": 0,
+   "overlap_us_max": 0.0,
+   "left_differs_vs_serialized": 0,
+   "right_differs_vs_serialized": 0,
+   "worst_abs_vs_serialized": 0.0,
+   "serialized_ms": 1.0355199575424194,
+   "concurrent_ms": 19.32927131652832
+  },
+  {
+   "left": [
+    256,
+    2048
+   ],
+   "right": [
+    256,
+    2048
+   ],
+   "pairs": 24,
+   "pairs_overlapped": 24,
+   "overlap_us_max": 19.039999053347856,
+   "left_differs_vs_serialized": 2048,
+   "right_differs_vs_serialized": 2047,
+   "worst_abs_vs_serialized": 5.453125,
+   "serialized_ms": 0.716159999370575,
+   "concurrent_ms": 0.6142380237579346
+  },
+  {
+   "left": [
+    512,
+    2048
+   ],
+   "right": [
+    272,
+    8192
+   ],
+   "pairs": 24,
+   "pairs_overlapped": 24,
+   "overlap_us_max": 22.5600004196167,
+   "left_differs_vs_serialized": 2559,
+   "right_differs_vs_serialized": 1660,
+   "worst_abs_vs_serialized": 6.40625,
+   "serialized_ms": 0.6780800223350525,
+   "concurrent_ms": 0.7524790167808533
+  },
+  {
+   "left": [
+    272,
+    8192
+   ],
+   "right": [
+    640,
+    2048
+   ],
+   "pairs": 24,
+   "pairs_overlapped": 5,
+   "overlap_us_max": 17.44000008329749,
+   "left_differs_vs_serialized": 2175,
+   "right_differs_vs_serialized": 4284,
+   "worst_abs_vs_serialized": 10.046875,
+   "serialized_ms": 0.7124800086021423,
+   "concurrent_ms": 0.8327980041503906
+  },
+  {
+   "left": [
+    640,
+    2048
+   ],
+   "right": [
+    2048,
+    2048
+   ],
+   "pairs": 24,
+   "pairs_overlapped": 7,
+   "overlap_us_max": 27.35999971628189,
+   "left_differs_vs_serialized": 5120,
+   "right_differs_vs_serialized": 10240,
+   "worst_abs_vs_serialized": 8.96875,
+   "serialized_ms": 0.681439995765686,
+   "concurrent_ms": 0.8915200233459473
+  },
+  {
+   "left": [
+    2048,
+    2048
+   ],
+   "right": [
+    4608,
+    2048
+   ],
+   "pairs": 24,
+   "pairs_overlapped": 13,
+   "overlap_us_max": 50.08000135421753,
+   "left_differs_vs_serialized": 16384,
+   "right_differs_vs_serialized": 30376,
+   "worst_abs_vs_serialized": 9.46875,
+   "serialized_ms": 1.1308799982070923,
+   "concurrent_ms": 1.3084789514541626
+  },
+  {
+   "left": [
+    4608,
+    2048
+   ],
+   "right": [
+    32,
+    2048
+   ],
+   "pairs": 24,
+   "pairs_overlapped": 1,
+   "overlap_us_max": 10.56000031530857,
+   "left_differs_vs_serialized": 16384,
+   "right_differs_vs_serialized": 256,
+   "worst_abs_vs_serialized": 6.15625,
+   "serialized_ms": 0.8257589936256409,
+   "concurrent_ms": 1.109118938446045
+  },
+  {
+   "left": [
+    32,
+    2048
+   ],
+   "right": [
+    512,
+    2048
+   ],
+   "pairs": 24,
+   "pairs_overlapped": 16,
+   "overlap_us_max": 18.719999119639397,
+   "left_differs_vs_serialized": 256,
+   "right_differs_vs_serialized": 4096,
+   "worst_abs_vs_serialized": 6.6171875,
+   "serialized_ms": 0.7209600210189819,
+   "concurrent_ms": 0.6220800280570984
+  },
+  {
+   "left": [
+    2048,
+    256
+   ],
+   "right": [
+    2048,
+    2048
+   ],
+   "pairs": 24,
+   "pairs_overlapped": 3,
+   "overlap_us_max": 24.639999959617853,
+   "left_differs_vs_serialized": 0,
+   "right_differs_vs_serialized": 16376,
+   "worst_abs_vs_serialized": 7.015625,
+   "serialized_ms": 0.6817600131034851,
+   "concurrent_ms": 0.8467199802398682
+  },
+  {
+   "left": [
+    6144,
+    2048
+   ],
+   "right": [
+    272,
+    8192
+   ],
+   "pairs": 24,
+   "pairs_overlapped": 24,
+   "overlap_us_max": 39.35999982059002,
+   "left_differs_vs_serialized": 0,
+   "right_differs_vs_serialized": 2176,
+   "worst_abs_vs_serialized": 6.7265625,
+   "serialized_ms": 1.1134400367736816,
+   "concurrent_ms": 1.2846399545669556
+  },
+  {
+   "left": [
+    8192,
+    256
+   ],
+   "right": [
+    256,
+    2048
+   ],
+   "pairs": 24,
+   "pairs_overlapped": 7,
+   "overlap_us_max": 14.080000575631857,
+   "left_differs_vs_serialized": 0,
+   "right_differs_vs_serialized": 2048,
+   "worst_abs_vs_serialized": 7.671875,
+   "serialized_ms": 0.7300789952278137,
+   "concurrent_ms": 0.6977599859237671
+  }
+ ],
+ "failures": [
+  "two-stream (256, 2048) vs (512, 2048): 0/24 pairs overlapped, so the test could not have discriminated",
+  "two-stream (256, 2048) vs (256, 2048): 2048/2047 elements differ from serialized, worst 5.4531",
+  "two-stream (512, 2048) vs (272, 8192): 2559/1660 elements differ from serialized, worst 6.4062",
+  "two-stream (272, 8192) vs (640, 2048): 2175/4284 elements differ from serialized, worst 10.0469",
+  "two-stream (640, 2048) vs (2048, 2048): 5120/10240 elements differ from serialized, worst 8.9688",
+  "two-stream (2048, 2048) vs (4608, 2048): 16384/30376 elements differ from serialized, worst 9.4688",
+  "two-stream (4608, 2048) vs (32, 2048): 16384/256 elements differ from serialized, worst 6.1562",
+  "two-stream (32, 2048) vs (512, 2048): 256/4096 elements differ from serialized, worst 6.6172",
+  "two-stream (2048, 256) vs (2048, 2048): 0/16376 elements differ from serialized, worst 7.0156",
+  "two-stream (6144, 2048) vs (272, 8192): 0/2176 elements differ from serialized, worst 6.7266",
+  "two-stream (8192, 256) vs (256, 2048): 0/2048 elements differ from serialized, worst 7.6719"
+ ]
+}

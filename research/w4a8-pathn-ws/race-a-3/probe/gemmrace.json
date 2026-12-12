@@ -1,0 +1,299 @@
+[
+ {
+  "left": [
+   256,
+   2048
+  ],
+  "right": [
+   512,
+   2048
+  ],
+  "mode": "serialized",
+  "iterations": 30,
+  "iterations_with_any_difference": 30,
+  "overlap_iterations": 0,
+  "overlap_ms_max": 0.0,
+  "anomalies": [],
+  "worst_left": {
+   "different": 0,
+   "elements": 2048,
+   "max_ulp": 0,
+   "max_abs": 0.0
+  },
+  "worst_right": {
+   "different": 1,
+   "elements": 4096,
+   "max_ulp": 1,
+   "max_abs": 0.000244140625
+  }
+ },
+ {
+  "left": [
+   256,
+   2048
+  ],
+  "right": [
+   512,
+   2048
+  ],
+  "mode": "concurrent",
+  "iterations": 200,
+  "iterations_with_any_difference": 200,
+  "overlap_iterations": 0,
+  "overlap_ms_max": 0.0,
+  "anomalies": [],
+  "worst_left": {
+   "different": 0,
+   "elements": 2048,
+   "max_ulp": 0,
+   "max_abs": 0.0
+  },
+  "worst_right": {
+   "different": 1,
+   "elements": 4096,
+   "max_ulp": 1,
+   "max_abs": 0.000244140625
+  }
+ },
+ {
+  "left": [
+   256,
+   2048
+  ],
+  "right": [
+   2048,
+   256
+  ],
+  "mode": "serialized",
+  "iterations": 30,
+  "iterations_with_any_difference": 0,
+  "overlap_iterations": 0,
+  "overlap_ms_max": 0.0,
+  "anomalies": [],
+  "worst_left": {
+   "different": 0,
+   "elements": 2048,
+   "max_ulp": 0,
+   "max_abs": 0.0
+  },
+  "worst_right": {
+   "different": 0,
+   "elements": 16384,
+   "max_ulp": 0,
+   "max_abs": 0.0
+  }
+ },
+ {
+  "left": [
+   256,
+   2048
+  ],
+  "right": [
+   2048,
+   256
+  ],
+  "mode": "concurrent",
+  "iterations": 200,
+  "iterations_with_any_difference": 0,
+  "overlap_iterations": 0,
+  "overlap_ms_max": 0.0,
+  "anomalies": [],
+  "worst_left": {
+   "different": 0,
+   "elements": 2048,
+   "max_ulp": 0,
+   "max_abs": 0.0
+  },
+  "worst_right": {
+   "different": 0,
+   "elements": 16384,
+   "max_ulp": 0,
+   "max_abs": 0.0
+  }
+ },
+ {
+  "left": [
+   512,
+   2048
+  ],
+  "right": [
+   2048,
+   2048
+  ],
+  "mode": "serialized",
+  "iterations": 30,
+  "iterations_with_any_difference": 30,
+  "overlap_iterations": 0,
+  "overlap_ms_max": 0.0,
+  "anomalies": [],
+  "worst_left": {
+   "different": 0,
+   "elements": 4096,
+   "max_ulp": 0,
+   "max_abs": 0.0
+  },
+  "worst_right": {
+   "different": 6,
+   "elements": 16384,
+   "max_ulp": 1,
+   "max_abs": 0.00390625
+  }
+ },
+ {
+  "left": [
+   512,
+   2048
+  ],
+  "right": [
+   2048,
+   2048
+  ],
+  "mode": "concurrent",
+  "iterations": 200,
+  "iterations_with_any_difference": 200,
+  "overlap_iterations": 1,
+  "overlap_ms_max": 0.025760002434253693,
+  "anomalies": [
+   {
+    "iteration": 179,
+    "overlap_ms": 0.025760002434253693,
+    "left": {
+     "different": 0,
+     "elements": 4096,
+     "max_ulp": 0,
+     "max_abs": 0.0
+    },
+    "right": {
+     "different": 6,
+     "elements": 16384,
+     "max_ulp": 1,
+     "max_abs": 0.00390625
+    }
+   }
+  ],
+  "worst_left": {
+   "different": 0,
+   "elements": 4096,
+   "max_ulp": 0,
+   "max_abs": 0.0
+  },
+  "worst_right": {
+   "different": 6,
+   "elements": 16384,
+   "max_ulp": 1,
+   "max_abs": 0.00390625
+  }
+ },
+ {
+  "left": [
+   256,
+   2048
+  ],
+  "right": [
+   256,
+   2048
+  ],
+  "mode": "serialized",
+  "iterations": 30,
+  "iterations_with_any_difference": 0,
+  "overlap_iterations": 0,
+  "overlap_ms_max": 0.0,
+  "anomalies": [],
+  "worst_left": {
+   "different": 0,
+   "elements": 2048,
+   "max_ulp": 0,
+   "max_abs": 0.0
+  },
+  "worst_right": {
+   "different": 0,
+   "elements": 2048,
+   "max_ulp": 0,
+   "max_abs": 0.0
+  }
+ },
+ {
+  "left": [
+   256,
+   2048
+  ],
+  "right": [
+   256,
+   2048
+  ],
+  "mode": "concurrent",
+  "iterations": 200,
+  "iterations_with_any_difference": 0,
+  "overlap_iterations": 0,
+  "overlap_ms_max": 0.0,
+  "anomalies": [],
+  "worst_left": {
+   "different": 0,
+   "elements": 2048,
+   "max_ulp": 0,
+   "max_abs": 0.0
+  },
+  "worst_right": {
+   "different": 0,
+   "elements": 2048,
+   "max_ulp": 0,
+   "max_abs": 0.0
+  }
+ },
+ {
+  "left": [
+   2048,
+   2048
+  ],
+  "right": [
+   2048,
+   2048
+  ],
+  "mode": "serialized",
+  "iterations": 30,
+  "iterations_with_any_difference": 30,
+  "overlap_iterations": 0,
+  "overlap_ms_max": 0.0,
+  "anomalies": [],
+  "worst_left": {
+   "different": 3,
+   "elements": 16384,
+   "max_ulp": 1,
+   "max_abs": 3.814697265625e-06
+  },
+  "worst_right": {
+   "different": 6,
+   "elements": 16384,
+   "max_ulp": 1,
+   "max_abs": 0.00390625
+  }
+ },
+ {
+  "left": [
+   2048,
+   2048
+  ],
+  "right": [
+   2048,
+   2048
+  ],
+  "mode": "concurrent",
+  "iterations": 200,
+  "iterations_with_any_difference": 200,
+  "overlap_iterations": 0,
+  "overlap_ms_max": 0.0,
+  "anomalies": [],
+  "worst_left": {
+   "different": 3,
+   "elements": 16384,
+   "max_ulp": 1,
+   "max_abs": 3.814697265625e-06
+  },
+  "worst_right": {
+   "different": 6,
+   "elements": 16384,
+   "max_ulp": 1,
+   "max_abs": 0.00390625
+  }
+ }
+]

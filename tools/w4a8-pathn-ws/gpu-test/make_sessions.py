@@ -63,10 +63,42 @@ python3 -c 'import torch; print("devices", torch.cuda.device_count(), [torch.cud
 echo "gemmrace sha256: $(sha256sum /work/gemmrace.py | cut -d' ' -f1)"
 echo "expected:        @GEMMRACE_SHA@"
 
-echo "=== gemmrace: router [256,2048] + shared gate_up [512,2048] on two streams ==="
-timeout -k 30 2400 python3 /work/gemmrace.py 2>&1 | tee /results/gemmrace.log
-echo "GEMMRACE_RC=${PIPESTATUS[0]}"
-[ -f /results/probe/gemmrace.json ] && echo "WROTE /results/probe/gemmrace.json"
+echo "=== gemmrace: router [256,2048] + shared gate_up [512,2048] on two streams, @REPS@ runs ==="
+# One run gives 200 concurrent draws per pair and overlap is a scheduling
+# coincidence (measured: 1 in 200 for the router + shared-gate_up pair), so the
+# verbatim harness is run @REPS@ times and the pairs are tabulated across runs.
+rm -f /results/gemmrace-runs.jsonl
+for r in $(seq 1 @REPS@); do
+  echo "--- run $r"
+  timeout -k 30 2400 python3 /work/gemmrace.py 2>&1 | grep '^{' | tee -a /results/gemmrace-runs.jsonl
+  echo "GEMMRACE_RC_${r}=${PIPESTATUS[0]}"
+done
+python3 - <<'GEOF' | tee /results/gemmrace-pairs.txt
+import json
+rows = [json.loads(line) for line in open("/results/gemmrace-runs.jsonl") if line.strip()]
+pairs = {}
+for r in rows:
+    key = (tuple(r["left"]), tuple(r["right"]))
+    p = pairs.setdefault(key, {"runs": 0, "overlap_it": 0, "runs_corrupt": 0,
+                               "max_us": 0.0, "worst_abs": 0.0,
+                               "worst_diff": 0})
+    p["runs"] += 1
+    p["overlap_it"] += r["overlap_iterations"]
+    p["max_us"] = max(p["max_us"], r["overlap_ms_max"] * 1e3)
+    worst = max(r["worst_left"]["max_abs"], r["worst_right"]["max_abs"])
+    diff = max(r["worst_left"]["different"], r["worst_right"]["different"])
+    if r["overlap_iterations"] and worst > 0.01 and r["mode"] == "concurrent":
+        p["runs_corrupt"] += 1
+    p["worst_abs"] = max(p["worst_abs"], worst)
+    p["worst_diff"] = max(p["worst_diff"], diff)
+print(f"{'left':>16} {'right':>16} {'runs':>5} {'overlap_it':>11} "
+      f"{'runs_corrupt':>13} {'max_us':>8} {'worst_abs':>10} {'worst_diff':>10}")
+for (l, rr), p in pairs.items():
+    print(f"{str(l):>16} {str(rr):>16} {p['runs']:>5} {p['overlap_it']:>11} "
+          f"{p['runs_corrupt']:>13} {p['max_us']:>8.1f} {p['worst_abs']:>10.4f} "
+          f"{p['worst_diff']:>10}")
+GEOF
+echo "PAIRS_TABLE_DONE"
 @EXTRA@
 echo "=== race session end ==="
 '''
@@ -122,7 +154,10 @@ v = [int(m) for m in re.findall(r"VRAM Total Used Memory \(B\): (\d+)", sys.stdi
 sys.exit(0 if v and max(v) < 2 * 2**30 else 1)'
 }
 
-set -m
+# No `set -o monitor`: under it the background job is a process-group leader,
+# `setsid` forks to detach and the parent exits at once, so $! names a process
+# that is already gone ("SERVE_PID_DEAD_IMMEDIATELY", measured). Without it the
+# jobs stay in the shell's group, setsid execs in place, and $! is the engine.
 stop_serve() {
   kill -TERM -"$SERVE_PID" 2>/dev/null
   for i in $(seq 1 180); do kill -0 "$SERVE_PID" 2>/dev/null || break; sleep 1; done
@@ -206,11 +241,15 @@ echo "=== ARM pn1 (PATH_N=1, shared expert stream ACTIVE) ==="
 export VLLM_ROCM_DENSE_GEMM_PATH_N=1
 unset VLLM_DISABLE_SHARED_EXPERTS_STREAM
 if start_serve pn1; then
-  battery pn1
+  # aiperf FIRST, on the engine's own steady state: the probe battery leaves a
+  # long-lived workload on the server (measured: c=8 ITL 19.5 ms when the battery
+  # ran first, against 18.2 ms on the campaign's protocol), so the throughput
+  # number is taken before it and the battery afterwards.
   f2a pn1 1
   f2a pn1 2
   f1 pn1 1
   f1 pn1 2
+  battery pn1
   stop_serve
 else
   echo "FATAL: arm pn1 failed to serve"
@@ -219,6 +258,11 @@ fi
 echo "=== ARM pn0 (PATH_N=0, the shipped fall-through: the in-pod reference) ==="
 export VLLM_ROCM_DENSE_GEMM_PATH_N=0
 if start_serve pn0; then
+  # The same throughput protocol as pn1, in the same pod: that is what makes the
+  # path-N gain comparable at all, since the absolute c=8 number moves with what
+  # else the node is doing.
+  f2a pn0 1
+  f2a pn0 2
   battery pn0
   stop_serve
 else
@@ -276,6 +320,8 @@ def main() -> int:
     ap.add_argument("--image", required=True, help="TAG, TAG@sha256:..., or a full ref")
     ap.add_argument("--file", required=True)
     ap.add_argument("--session", default=None)
+    ap.add_argument("--reps", type=int, default=1,
+                    help="race: how many times the verbatim gemmrace runs")
     ap.add_argument("--identity", action="store_true",
                     help="race only: also run wsnumeric.py (the fix's own proof)")
     a = ap.parse_args()
@@ -297,6 +343,7 @@ def main() -> int:
         body = (
             body.replace("@IMAGE@", image)
             .replace("@GEMMRACE_SHA@", GEMMRACE_SHA)
+            .replace("@REPS@", str(a.reps))
         )
         extra_heredocs = (
             "cat > /work/gemmrace.py <<'GEOF'\n"
