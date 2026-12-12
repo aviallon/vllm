@@ -1,8 +1,8 @@
-"""In-pod overrides for the small-M diagnosis (LABELED instrument, not a fix).
+"""In-pod overrides for the small-M diagnosis (LABELED instruments, not fixes).
 
 Imported automatically by every Python process in the pod through PYTHONPATH —
 the only way to reach the SPAWNED worker processes, which is where the model
-runs. Nothing is imported here; a meta-path hook patches the module *when vLLM
+runs. Nothing is imported here; a meta-path hook patches a module *when vLLM
 itself imports it*, so no cycle can form and a pod with the file on its
 PYTHONPATH and no switch set behaves exactly like the stock image.
 
@@ -12,8 +12,14 @@ VLLM_DBG_MOE_CHUNK4=1
     the routed-expert call into <= 4-row chunks — exact, because the rows of
     this op are independent (each token routes on its own and accumulates into
     its own output row) — so the seam computes the same arithmetic in the band
-    that is known good, at the cost of more launches. If the text heals, the
-    band is the cause; if it does not, the seam is exonerated.
+    that is known good, at the cost of more launches.
+
+VLLM_DBG_QSA_ROWLOOP=1
+    The Qwen4 sparse attention picks its split-K degree from
+    `base_programs = rows * kv_heads`: 64 splits while that stays <= 8 (i.e.
+    rows <= 4), 32 above. This calls it one row at a time past 4 rows, which
+    pins the split count at 64 for every row count. Rows are independent
+    sequences, so the slicing is exact.
 """
 
 from __future__ import annotations
@@ -23,7 +29,8 @@ import importlib.util
 import os
 import sys
 
-TARGET = "vllm.model_executor.layers.fused_moe.experts.w4a8_hip_gfx90a_moe"
+MOE_MODULE = "vllm.model_executor.layers.fused_moe.experts.w4a8_hip_gfx90a_moe"
+QSA_MODULE = "vllm.models.qwen4_exp.amd.ops.qsa"
 
 
 def _patch_moe_chunk4(module) -> None:
@@ -65,15 +72,56 @@ def _patch_moe_chunk4(module) -> None:
     print("[degen-dbg] moe chunk4 armed", flush=True)
 
 
-_SWITCHES = {"VLLM_DBG_MOE_CHUNK4": _patch_moe_chunk4}
-_ARMED = {name: fn for name, fn in _SWITCHES.items() if os.environ.get(name, "0") == "1"}
+def _patch_qsa_rowloop(module) -> None:
+    orig = getattr(module, "qsa_sparse_paged_attention", None)
+    if orig is None:
+        print("[degen-dbg] qsa rowloop: function not found", flush=True)
+        return
+    if getattr(orig, "_degen_rowloop", False):
+        return
+    state = {"calls": 0}
+
+    def patched(q, k_cache, v_cache, logical_indices, block_table, token_to_req, out=None):
+        rows = q.shape[0]
+        if rows <= 4:
+            return orig(q, k_cache, v_cache, logical_indices, block_table, token_to_req, out)
+        import torch
+
+        if out is None:
+            out = torch.empty_like(q)
+        state["calls"] += 1
+        if state["calls"] == 1:
+            print(f"[degen-dbg] qsa rowloop ACTIVE: first looped call at rows={rows}", flush=True)
+        for i in range(rows):
+            orig(
+                q[i : i + 1],
+                k_cache,
+                v_cache,
+                logical_indices[i : i + 1],
+                block_table,
+                token_to_req[i : i + 1],
+                out[i : i + 1],
+            )
+        return out
+
+    patched._degen_rowloop = True  # type: ignore[attr-defined]
+    module.qsa_sparse_paged_attention = patched
+    print("[degen-dbg] qsa rowloop armed", flush=True)
+
+
+_SWITCHES = {
+    "VLLM_DBG_MOE_CHUNK4": (MOE_MODULE, _patch_moe_chunk4),
+    "VLLM_DBG_QSA_ROWLOOP": (QSA_MODULE, _patch_qsa_rowloop),
+}
+_ARMED = {n: v for n, v in _SWITCHES.items() if os.environ.get(n, "0") == "1"}
+_TARGETS = {target for _, (target, _) in _ARMED.items()}
 
 
 class _PatchOnImport(importlib.abc.MetaPathFinder):
-    """Patch one module right after vLLM imports it, without importing it here."""
+    """Patch a module right after vLLM imports it, without importing it here."""
 
     def find_spec(self, name, path=None, target=None):
-        if name != TARGET or not _ARMED:
+        if name not in _TARGETS:
             return None
         sys.meta_path.remove(self)  # no recursion while resolving the real spec
         try:
@@ -81,13 +129,15 @@ class _PatchOnImport(importlib.abc.MetaPathFinder):
         finally:
             sys.meta_path.insert(0, self)
         if spec is None or spec.loader is None:
-            print(f"[degen-dbg] {TARGET} not resolvable", flush=True)
+            print(f"[degen-dbg] {name} not resolvable", flush=True)
             return None
         real_exec = spec.loader.exec_module
 
         def exec_module(mod):
             real_exec(mod)
-            for var, fn in _ARMED.items():
+            for var, (target_name, fn) in _ARMED.items():
+                if target_name != name:
+                    continue
                 try:
                     fn(mod)
                 except Exception as e:  # noqa: BLE001 -- a silent instrument is worse

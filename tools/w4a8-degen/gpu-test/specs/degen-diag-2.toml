@@ -1,0 +1,185 @@
+# DEGEN diagnosis session — four serving arms, one variable each
+#
+# # The defect under diagnosis: n <= 4 requests in flight answer correctly, n >= 5
+# are ruined from the FIRST token, on this (production) image and on the fixed
+# chain. Everything that changes between 4 and 5 is a switch, so one arm per
+# switch, one pod, one client, and the same greedy prompt in every request of a
+# batch: base / pathn0 / gnone / pathn0gnone. `decprobe.py` records the top-k
+# (token, logprob) stream per request, so a corrupted forward pass is a
+# DIFFERENCE in the numbers rather than an opinion about the text.
+owner = "aviallon"
+gpus = 2
+lock_clocks = true
+image = "y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-42b3d6bea7-justai127@sha256:b82e22547031546555d39397948b29b725f4ab9f17143a3646576384ad4f265c"
+active_deadline_seconds = 10800
+results = true
+cpu = "14"
+memory = "120Gi"
+shm_size = "16Gi"
+ttl_seconds_after_finished = 86400
+
+host_mounts = [
+  { path = "/srv/models", mount_path = "/srv/models", read_only = true },
+]
+
+script = '''
+python3 -c "import base64,lzma,sys;sys.stdout.buffer.write(lzma.decompress(base64.b64decode(sys.stdin.read())))" > /work/decprobe.py <<'B64'
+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
+B64
+echo "98d47ab252400009403544a0ec9b9c391a9baf655cd2d42834de3d426905335e  /work/decprobe.py" | sha256sum -c -
+
+#!/usr/bin/env bash
+# The small-M decode diagnosis: ONE image, ONE pod, one VARIABLE PER ARM.
+#
+# The observed defect (sub-406): 1..4 requests in flight answer correctly, 5 and
+# more are ruined FROM THE FIRST TOKEN — on the production anchor image and on
+# the repaired chain, so it is neither the fuse chain nor the wrapper repair.
+# Several things switch between 4 and 5, so the arms separate them instead of
+# confirming a guess:
+#
+#   base         the production switch set (VLLM_ROCM_DENSE_GEMM_PATH_N=1) and
+#                the deployment's cudagraph mode — must reproduce the defect
+#   pathn0       base with VLLM_ROCM_DENSE_GEMM_PATH_N=0: removes the vendored
+#                n = 6..8 dense bf16 kernel. A 5-sequence decode step is padded
+#                to the 8-row capture graph, so it is inside that band.
+#   gnone        base with cudagraph_mode=NONE: decode runs at its REAL token
+#                count, so a 5-sequence step is n = 5 (outside 6..8) while
+#                n = 8 stays inside — one arm that separates "n >= 5" from
+#                "n in 6..8" without touching a kernel.
+#   pathn0gnone  both switches: the control that says the two are independent
+#   bi           VLLM_BATCH_INVARIANT=1: every reduction made batch-shape
+#                independent. If this alone fixes the text, no kernel is broken
+#                and the defect is a batch-composition reduction somewhere.
+#   noar         --disable-custom-all-reduce: the TP=2 reduction off the custom
+#                kernel (its message size grows with M: 4 KB per token).
+#
+# Every arm is probed greedy with the SAME prompt in every request of a batch,
+# so all requests of a batch must return the SAME top-k (token, logprob) stream:
+# the numbers, not the text, are the verdict.
+set -uo pipefail
+export HSA_ENABLE_IPC_MODE_LEGACY=0
+MODEL="${MODEL:-/srv/models/Qwen4-35B-A3B-W4A8}"
+ARMS="${ARMS-base pathn0 gnone pathn0gnone bi noar}"
+NS="${NS-1,2,4,5,6,7,8}"
+MAXTOK="${MAXTOK-12}"
+PORT=8123
+mkdir -p /results/probe
+
+echo "=== identity ==="
+date -u +%FT%TZ
+python3 -c 'import importlib.metadata as m; print("vllm", m.version("vllm"))'
+python3 -c 'import torch;print("torch",torch.__version__,"devices",torch.cuda.device_count())'
+echo "arms: $ARMS   ns: $NS   maxtok: $MAXTOK"
+
+vram_released() {
+  rocm-smi --showmeminfo vram 2>/dev/null | python3 -c '
+import re, sys
+v = [int(m) for m in re.findall(r"VRAM Total Used Memory \(B\): (\d+)", sys.stdin.read())]
+sys.exit(0 if v and max(v) < 2 * 2**30 else 1)'
+}
+
+set -m
+
+stop_serve() {
+  kill -TERM -"$SERVE_PID" 2>/dev/null
+  for i in $(seq 1 150); do kill -0 "$SERVE_PID" 2>/dev/null || break; sleep 1; done
+  kill -KILL -"$SERVE_PID" 2>/dev/null
+  wait "$SERVE_PID" 2>/dev/null
+  for i in $(seq 1 120); do
+    if vram_released; then echo "VRAM_RELEASED_AFTER=${i}0s"; return 0; fi
+    sleep 10
+  done
+  echo "FATAL: VRAM not released after 20 min"
+  return 1
+}
+
+wait_health() {
+  local ok=0
+  for i in $(seq 1 900); do
+    if curl -sf "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then ok=1; break; fi
+    if ! kill -0 "$SERVE_PID" 2>/dev/null; then echo "SERVE_DIED_EARLY"; break; fi
+    sleep 2
+  done
+  echo "SERVE_HEALTH_OK=$ok"
+  [ "$ok" = 1 ] || { echo "FATAL: serve never healthy"; tail -60 "$LOG"; return 1; }
+  grep -nE "GPU KV cache size|Maximum concurrency" "$LOG" | cut -c1-200
+  echo "--- serve.log lines: $(wc -l < "$LOG") ---"
+}
+
+start_serve() {  # start_serve <tag> <pathn> <graphmode> <batch-invariant> [flags...]
+  local tag="$1" pathn="$2" gm="$3" bi="$4"
+  shift 4
+  LOG="/results/serve-$tag.log"
+  export VLLM_ROCM_DENSE_GEMM_PATH_N="$pathn"
+  export VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION=1
+  # Set explicitly per arm: a `VAR=x func` prefix LEAKS into the caller's
+  # environment in bash, so an arm would silently inherit the previous one's.
+  if [ "$bi" = 1 ]; then export VLLM_BATCH_INVARIANT=1; else unset VLLM_BATCH_INVARIANT; fi
+  local BASE=(vllm serve "$MODEL" --tensor-parallel-size 2 --trust-remote-code
+    --served-model-name qwen4-speed --port $PORT
+    --max-num-seqs 128 --async-scheduling --enable-prefix-caching
+    --seed 42 --generation-config=auto
+    --gpu-memory-utilization 0.95 --max-num-batched-tokens 4096
+    --optimization-level 3
+    "-cc.cudagraph_mode=$gm"
+    --max-cudagraph-capture-size 256
+    -cc.pass_config.fuse_norm_quant=True
+    "$@")
+  echo "=== vllm serve tag=$tag PATH_N=$pathn cudagraph_mode=$gm BATCH_INVARIANT=${bi} extra='$*' (log $LOG) ==="
+  "${BASE[@]}" > "$LOG" 2>&1 &
+  SERVE_PID=$!
+  echo "SERVE_PID=$SERVE_PID"
+  sleep 2
+  tr '\0' '\n' < "/proc/$SERVE_PID/environ" 2>/dev/null \
+    | grep -E '^VLLM_(ROCM_(DENSE_GEMM_PATH_N|UNIT_OUTPUT_GEMM_REDUCTION)|BATCH_INVARIANT)=' \
+    | sed 's/^/ENV_OF_PID: /'
+  wait_health || return 1
+  echo "--- the switches the engine reported ---"
+  grep -nE "path N ACTIVE|unit-output reduction ACTIVE|attention backend|Capturing CUDA graphs|captured|triton_attn 3d segments|batch.invariant" \
+    "$LOG" | cut -c1-190 | head -25
+  rocm-smi --showclocks --showtemp --showuse --showmeminfo vram > "/results/clocks-$tag-loaded.txt" 2>&1
+}
+
+run_arm() {  # run_arm <tag> <pathn> <graphmode> <batch-invariant> [extra flags...]
+  local tag="$1"
+  start_serve "$@" || { echo "ARM_START_FAILED=$tag"; return 1; }
+  echo "=== sweep ($tag) ==="
+  timeout -k 30 900 python3 /work/decprobe.py --mode sweep --tag "$tag" \
+    --ns "$NS" --max-tokens "$MAXTOK" --topk 5 --out /results/probe 2>&1 | tail -60
+  echo "=== text battery ($tag) ==="
+  timeout -k 30 900 python3 /work/decprobe.py --mode text --tag "$tag" \
+    --ns 1,8 --max-tokens 48 --out /results/probe 2>&1 | tail -30
+  stop_serve
+  echo "=== ARM_END=$tag ==="
+}
+
+for arm in $ARMS; do
+  case "$arm" in
+    base)        run_arm base         1 FULL_DECODE_ONLY 0 ;;
+    pathn0)      run_arm pathn0       0 FULL_DECODE_ONLY 0 ;;
+    gnone)       run_arm gnone        1 NONE             0 ;;
+    pathn0gnone) run_arm pathn0gnone  0 NONE             0 ;;
+    bi)          run_arm bi           1 FULL_DECODE_ONLY 1 ;;
+    noar)        run_arm noar         1 FULL_DECODE_ONLY 0 --disable-custom-all-reduce ;;
+    *) echo "unknown arm $arm" ;;
+  esac
+done
+
+echo "=== CROSS-ARM COMPARE ==="
+set -f
+python3 /work/decprobe.py --mode compare --ref base --arms $ARMS \
+  --out /results/probe 2>&1 | tee /results/compare.log
+echo "COMPARE_RC=$?"
+set +f
+
+echo "=== CLOCKS AFTER ==="
+rocm-smi --showclocks --showtemp --showuse 2>&1 | head -6
+echo "=== SESSION END ==="
+'''
+
+# LAST in the file on purpose: in TOML every key after a table header belongs to
+# that table (a `script` written below [env] becomes env.script).
+[env]
+HSA_ENABLE_IPC_MODE_LEGACY = "0"
+VLLM_WORKER_MULTIPROC_METHOD = "spawn"
+PYTHONDONTWRITEBYTECODE = "1"

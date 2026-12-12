@@ -97,9 +97,74 @@ So "the first token is already wrong" is approximate: the first *one or two*
 tokens are right and the decode then loses the thread. That reorders the
 suspects (see §5) but does not yet name one.
 
-### 4.2 My session (`degen-diag-4`)
+### 4.2 The arm matrix: nothing that keys on four explains it
 
-(to be filled: one table per arm, from `analyze.py`)
+Session `degen-diag-4` (image `justai127`, TP=2 on the same two cards, one pod,
+one client, one variable per arm; `decprobe.py` sweep at n = 1,2,4,5,6,7,8 plus
+the eight-question text battery at n = 1 and 8). `--generation-config=auto` is in
+force, so the engine samples; the battery's oracle is `391` in the first 60
+characters, exactly as in §1's bracket.
+
+| arm | what it removes | text n=1 | text n=8 |
+|---|---|---|---|
+| `base` | — (production switch set) | 1/1 | **1/8** |
+| `pathn0` | the vendored path-N dense band at n = 6..8 | 1/1 | **1/8** |
+| `gnone` | CUDA graphs entirely (`cudagraph_mode=NONE`) | 1/1 | **0/8** |
+| `pathn0gnone` | both | 1/1 | **1/8** |
+| `noar` | the custom all-reduce (PYNCCL only, verified in the log) | 1/1 | **0/8** |
+| `chunk4` | the W4A8 seam's M > 4 GEMM band (called in <= 4-row slices) | 1/1 | **1/8** |
+| `bi` | every batch-dependent reduction (`VLLM_BATCH_INVARIANT=1`) | — | ARM REFUSED: *"VLLM batch_invariant mode is not supported for GDN_ATTN"* |
+
+**Four dispatches exonerated in one pod**, each verified to have taken effect
+(`PYNCCL` alone in the serve log; `cudagraph_mode=NONE`; `VLLM_DBG_MOE_CHUNK4`
+armed and chunking; path N off). The defect survives all of them, so the 4 -> 5
+boundary is not the MoE band, not the dense band, not the graph regime and not
+the custom all-reduce. `VLLM_BATCH_INVARIANT` cannot be used on this model at all
+— a finding about the batch-invariance story, not about the defect.
+
+### 4.3 The row-invariance probe was confounded, and the offline bisect shows why
+
+With `--enable-prefix-caching` (production) the rows of a batch are a MIX of
+cached and recomputed sequences, so "the rows disagree" cannot be attributed to
+the batch mathematics: at n = 2 the row that MATCHES the n = 1 stream exactly is
+the cached one. Every arm shows the same pattern, and it is not the defect.
+
+Session `degen-bisect-6` (`layerbisect.py`: offline LLM API, in-process engine,
+TP=1, prefix caching off, 120-word prompt, eager) answers the row question
+properly. Hooking all 1029 leaf modules and comparing row blocks:
+
+* n = 2 and n = 5, eager: the **first** module whose rows disagree is
+  `language_model.model.layers.0.linear_attn.in_proj_qkvz`, by **6.25e-2 — one
+  bf16 ULP** at that magnitude, and 503/504 of 1029 modules are above 1e-2
+  downstream (the MoE routing amplifies a ULP into O(1) within two layers);
+* the **decode** rows are bit-identical (0.0) at that first module;
+* and all five identical requests still return **one distinct completion**
+  (`'\nStep 1'`): the ULP-level non-determinism does not corrupt the text.
+
+So the dense GEMM is non-deterministic at the ULP level (a split-K reduction that
+is not row-stable), the model is chaotically sensitive to it because top-8-of-256
+routing is a step function, and that is *not* the reported defect — it does not
+reproduce the collapse. The defect therefore needs one of the four things that
+differ between that offline run and the served one: TP=2, the HTTP +
+`--async-scheduling` path, prefix caching, or a decode longer than three tokens.
+Session `degen-arms2-2` varies exactly those four (`nopc`, `noasync`, `qsa`, and
+`tp1` = no all-reduce at all).
+
+## 5. What a root cause would have to explain
+
+The criteria any candidate must satisfy, all measured here:
+
+1. n <= 4 clean and n >= 5 ruined, with **eight different prompts** as well as
+   eight copies of one (so it is not a shared-prompt or copy-on-write effect);
+2. **independent of** path N, the cudagraph regime, the custom all-reduce and the
+   W4A8 GEMV band (§4.2);
+3. the first one or two tokens are plausible and the collapse follows (§4.1);
+4. **not** reproduced by the offline `LLM()` path at TP=1, eager, no prefix
+   caching, three decode tokens (§4.3).
+
+## 6. Verdict and fix
+
+(to be filled from `degen-arms2-2`)
 
 ## 5. Verdict and fix
 

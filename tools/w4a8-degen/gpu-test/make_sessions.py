@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
-"""Render the small-M decode diagnosis session.
-
-  degen-diag-1   2 GPUs, the production anchor image (justai127 — the image the
-                 defect was first seen on), four serving arms in one pod, one
-                 variable each: base / pathn0 / gnone / pathn0gnone.
+"""Render one gpu-test session spec for the small-M decode diagnosis.
 
 Payloads travel base64+xz as heredocs (the renderer's cap is 128 KiB per argv
 element; the embedded script is a single heredoc line).
 
-Usage: make_sessions.py --image TAG@sha256:DIGEST [--name degen-diag-1]
+  make_sessions.py --name degen-diag-4 --script serve-degen.sh \\
+      --image TAG@sha256:DIGEST
+  make_sessions.py --name degen-bisect-1 --script serve-bisect.sh \\
+      --gpus 1 --cpu 4 --memory 40Gi --image TAG@sha256:DIGEST
 """
 
 from __future__ import annotations
@@ -32,13 +31,13 @@ HEAD = """# DEGEN diagnosis session — @WHAT@
 #
 # @WHY@
 owner = "aviallon"
-gpus = 2
-lock_clocks = true
+gpus = @GPUS@
+lock_clocks = false
 image = "@IMAGE@"
 active_deadline_seconds = 10800
 results = true
-cpu = "14"
-memory = "120Gi"
+cpu = "@CPU@"
+memory = "@MEMORY@"
 shm_size = "16Gi"
 ttl_seconds_after_finished = 86400
 
@@ -59,14 +58,38 @@ VLLM_WORKER_MULTIPROC_METHOD = "spawn"
 PYTHONDONTWRITEBYTECODE = "1"
 """
 
-WHAT = "four serving arms, one variable each"
-WHY = """# The defect under diagnosis: n <= 4 requests in flight answer correctly, n >= 5
-# are ruined from the FIRST token, on this (production) image and on the fixed
-# chain. Everything that changes between 4 and 5 is a switch, so one arm per
-# switch, one pod, one client, and the same greedy prompt in every request of a
-# batch: base / pathn0 / gnone / pathn0gnone. `decprobe.py` records the top-k
-# (token, logprob) stream per request, so a corrupted forward pass is a
-# DIFFERENCE in the numbers rather than an opinion about the text."""
+WHAT = {
+    "serve-degen.sh": "four serving arms, one variable each",
+    "serve-census.sh": "the kernel census, 4 sequences vs 5",
+    "serve-bisect.sh": "the module bisect, offline, one GPU",
+    "serve-clean.sh": "the cache-free arms: nopc / nopc-c4",
+    "serve-arms2.sh": "the QSA split-K arm and the two-instrument arm",
+}
+WHY = {
+    "serve-degen.sh": """# The defect under diagnosis: n <= 4 requests in flight answer correctly, n >= 5
+# are ruined — on this (production) image and on the fixed chain. Everything that
+# changes between 4 and 5 is a switch, so one arm per switch, one pod, one client,
+# and the same greedy prompt in every request of a batch: base / pathn0 / gnone /
+# pathn0gnone / bi / noar / chunk4. `decprobe.py` records the top-k (token,
+# logprob) stream per request, so a corrupted forward pass is a DIFFERENCE in the
+# numbers rather than an opinion about the text.""",
+    "serve-census.sh": """# What changes between a 4-sequence and a 5-sequence decode step, asked as a
+# census rather than as a hypothesis: the same pod, image and flags twice under
+# rocprofv3 with only the number of requests in flight differing, then a diff of
+# kernel names, counts and grids.""",
+    "serve-clean.sh": """# The cache-free repeat: with prefix caching on, a batch mixes cached and
+# recomputed rows, so "the rows disagree" cannot be attributed to the batch
+# mathematics. No caching, same switch set, same sweep, plus the W4A8 seam
+# called in <= 4-row slices.""",
+    "serve-arms2.sh": """# The two remaining dispatches that key on four: the Qwen4 sparse attention's
+# split-K degree (64 splits at rows <= 4, 32 above) and both instruments at once.
+# The QSA instrument calls the sparse attention one row at a time, which is exact
+# and pins the split count at 64 for every row count.""",
+    "serve-bisect.sh": """# The module bisect: every row of a batch carrying the same prompt must produce
+# the same numbers, so the first leaf module whose rows disagree is where the
+# batch stops being a stack of independent sequences. Offline LLM API, one GPU,
+# eager and under FULL_DECODE_ONLY graphs.""",
+}
 
 
 def embed(dest: str, path: Path) -> str:
@@ -81,29 +104,39 @@ def embed(dest: str, path: Path) -> str:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--image", required=True)
-    ap.add_argument("--name", default="degen-diag-1")
+    ap.add_argument("--name", required=True)
     ap.add_argument("--script", default="serve-degen.sh")
+    ap.add_argument("--gpus", type=int, default=2)
+    ap.add_argument("--cpu", default="14")
+    ap.add_argument("--memory", default="120Gi")
     a = ap.parse_args()
 
     OUT.mkdir(exist_ok=True)
-    body = (HERE / "scripts" / a.script).read_text()
-    script = (
-        HEAD.replace("@WHAT@", WHAT).replace("@WHY@", WHY)
-        + "mkdir -p /work/dbg\n"
+    embeds = (
+        "mkdir -p /work/dbg\n"
         + embed("/work/dbg/sitecustomize.py", PAYLOAD / "sitecustomize.py")
         + embed("/work/decprobe.py", PAYLOAD / "decprobe.py")
-        + (
-            embed("/work/kcensus.py", PAYLOAD / "kcensus.py")
-            if a.script == "serve-census.sh"
-            else ""
-        )
+    )
+    if a.script == "serve-census.sh":
+        embeds += embed("/work/kcensus.py", PAYLOAD / "kcensus.py")
+    if a.script == "serve-bisect.sh":
+        embeds += embed("/work/layerbisect.py", PAYLOAD / "layerbisect.py")
+
+    script = (
+        HEAD.replace("@WHAT@", WHAT[a.script])
+        .replace("@WHY@", WHY[a.script])
+        .replace("@GPUS@", str(a.gpus))
+        .replace("@CPU@", a.cpu)
+        .replace("@MEMORY@", a.memory)
+        .replace("@IMAGE@", a.image)
+        + embeds
         + "\n"
-        + body
+        + (HERE / "scripts" / a.script).read_text()
         + TAIL
-    ).replace("@IMAGE@", a.image)
+    )
     path = OUT / f"{a.name}.toml"
     path.write_text(script)
-    print(f"wrote {path}")
+    print(f"wrote {path} ({len(script)} bytes)")
     return 0
 
 
