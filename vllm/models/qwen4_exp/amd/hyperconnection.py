@@ -67,6 +67,10 @@ logger = init_logger(__name__)
 # one arm switch, so one image can measure both.
 _FUSED_INJECT = os.getenv("VLLM_QWEN4_HC_FUSED_INJECT", "1") != "0"
 
+# What the fused projection's predicate has already reported, so a served decode
+# pays one set lookup per call instead of building a probe string it will drop.
+_HC_LOGGED: set[str] = set()
+
 
 def _hc_probe(module: "GatedResidual", xn: torch.Tensor) -> str:
     """Everything the fused-projection predicate reads, for the once-only log."""
@@ -313,21 +317,26 @@ class GatedResidual(nn.Module):
         """
         if not self.use_combine:
             return hc_silu(self.input_mix_weight_down(xn), self.hc_count), None
-        decline = self._fused_inject_decline(xn)
-        if decline is None:
+        reason, in_band = self._fused_inject_decline(xn)
+        if reason is None:
+            if "accept" not in _HC_LOGGED:
+                _HC_LOGGED.add("accept")
+                logger.info("HC fused inject ACCEPTED %s", _hc_probe(self, xn))
             weight = self.input_mix_weight_down_block_inject.weight
             assert isinstance(weight, torch.Tensor)
-            logger.info_once("HC fused inject ACCEPTED %s", _hc_probe(self, xn))
             out, lowrank = ops.dense_gemm_bf16_gfx90a_hc_silu(
                 xn, weight, self.hc_lowrank, self.hc_count
             )
             return lowrank, out[:, self.hc_lowrank : self.hc_lowrank + self.hc_count]
-        logger.info_once("HC fused inject declined: %s | %s", decline[0], decline[1])
-        if decline[2]:
-            logger.info_once(
+        if "decline" not in _HC_LOGGED:
+            _HC_LOGGED.add("decline")
+            logger.info("HC fused inject declined: %s | %s", reason, _hc_probe(self, xn))
+        elif in_band and "in-band" not in _HC_LOGGED:
+            _HC_LOGGED.add("in-band")
+            logger.info(
                 "HC fused inject declined ON AN IN-BAND CALL: %s | %s",
-                decline[0],
-                decline[1],
+                reason,
+                _hc_probe(self, xn),
             )
         split_sizes = [self.hc_lowrank, self.hc_count, self.pad_size]
         down_and_injection = self.input_mix_weight_down_block_inject(xn)
@@ -336,10 +345,10 @@ class GatedResidual(nn.Module):
 
     def _fused_inject_decline(
         self, xn: torch.Tensor
-    ) -> tuple[str, str, bool] | None:
+    ) -> tuple[str | None, bool]:
         """Why this call is not one the fused path-N projection serves.
 
-        Returns `(reason, inputs, in_band)` or None when it serves. The
+        Returns `(reason, in_band)`, reason None when it serves. The
         projection it replaces is the merged down+inject weight, so the fused
         store has to write exactly the rows path N would, at exactly the token
         counts path N serves; a LoRA wrapper or a quantised weight owns the
@@ -350,31 +359,29 @@ class GatedResidual(nn.Module):
         """
         weight = self.input_mix_weight_down_block_inject.weight
         in_band = _PATH_N_MIN_TOKENS <= xn.shape[0] <= _PATH_N_MAX_TOKENS
-        probe = _hc_probe(self, xn)
         if not _FUSED_INJECT:
-            return "switch off", probe, in_band
+            return "switch off", in_band
         if not self.use_combine:
-            return "use_combine false", probe, in_band
+            return "use_combine false", in_band
         if not (
             isinstance(self.input_mix_weight_down_block_inject, MergedColumnParallelLinear)
             and isinstance(self.input_mix_weight_up, ReplicatedLinear)
         ):
             return (
                 "not the plain merged/replicated pair (LoRA or a quantised linear)",
-                probe,
                 in_band,
             )
         if not isinstance(weight, torch.Tensor):
-            return "weight is not a Tensor", probe, in_band
+            return "weight is not a Tensor", in_band
         if weight.dtype != torch.bfloat16 or not weight.is_contiguous():
-            return "weight dtype/contiguity", probe, in_band
+            return "weight dtype/contiguity", in_band
         if xn.dtype != torch.bfloat16 or not xn.is_contiguous():
-            return "token dtype/contiguity", probe, in_band
+            return "token dtype/contiguity", in_band
         if not in_band:
-            return "tokens outside the path-N band", probe, in_band
+            return "tokens outside the path-N band", in_band
         if (weight.shape[0], weight.shape[1]) not in _PATH_N_SHAPES:
-            return "weight shape not in the path-N table", probe, in_band
-        return None
+            return "weight shape not in the path-N table", in_band
+        return None, in_band
 
     def mix(
         self, hidden_states: torch.Tensor
