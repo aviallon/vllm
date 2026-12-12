@@ -1,0 +1,80 @@
+steps: 35 cuts, 34 complete (signature 441 dense calls/step); ragged steps at the window edges are dropped
+complete steps: 34
+bucket / kernel: sum, union and target-exclusive ms per step; calls per step
+attention        sum=   3.380 union=   3.380 exclusive=   3.380 n=  133.0
+copy-cast        sum=   0.973 union=   0.973 exclusive=   0.798 n=  227.0
+linear           sum=   6.529 union=   6.182 exclusive=   5.560 n=  525.0
+moe-w4a8         sum=   5.281 union=   5.064 exclusive=   4.177 n=  320.0
+fillBuffer                                                 sum=  0.338 union=  0.338 exclusive=  0.169 n=  80.0
+copyBuffer                                                 sum=  0.204 union=  0.204 exclusive=  0.198 n=  57.0
+bfloat16_copy                                              sum=  0.169 union=  0.169 exclusive=  0.169 n=  40.0
+_to_copy                                                   sum=  0.266 union=  0.266 exclusive=  0.266 n=  60.0
+  bucket=copy-cast    sum=  0.138 n=  30.0
+  bucket=linear       sum=  0.128 n=  30.0
+_qsa_sparse_paged_gqa_splitk_kernel                        sum=  1.752 union=  1.752 exclusive=  1.752 n=  10.0
+_qsa_mqa_paged_kernel                                      sum=  0.460 union=  0.460 exclusive=  0.460 n=  10.0
+_qsa_merge_splitk_kernel                                   sum=  0.124 union=  0.124 exclusive=  0.124 n=  10.0
+_qsa_prepare_kernel                                        sum=  0.140 union=  0.140 exclusive=  0.140 n=  10.0
+topKPerRowDecode                                           sum=  0.093 union=  0.093 exclusive=  0.093 n=  20.0
+fused_recurrent_gated_delta_rule_packed_decode_kernel      sum=  0.606 union=  0.606 exclusive=  0.606 n=  30.0
+_causal_conv1d_update_kernel                               sum=  0.138 union=  0.138 exclusive=  0.138 n=  30.0
+moe_act_quant_kernel                                       sum=  0.667 union=  0.667 exclusive=  0.666 n=  40.0
+
+contexts for fillBuffer (previous -> following), counts over 34 steps
+  40.00/step  moe_gemm_w4a8_kernel<16, 1, 4, 64, 0, 1, 64, 0>  ->  moe_gemm_w4a8_kernel<16, 2, 4, 64, 0, 1, 64, 0>
+  29.88/step  dense_gemm_n_kernel<1, 1, 4>  ->  moe_hist_kernel
+  10.12/step  dense_gemm_n_kernel<1, 1, 4>  ->  vectorized_elementwise_kernel<8, sigmoid_kernel_cuda
+
+contexts for copyBuffer (previous -> following), counts over 34 steps
+  29.00/step  vectorized_elementwise_kernel<4, bfloat16_copy_kernel_cuda  ->  triton_poi_fused_add_all_reduce_2
+  10.00/step  vectorized_elementwise_kernel<4, bfloat16_copy_kernel_cuda  ->  triton_poi_fused_add_all_reduce_1
+   2.00/step  __amd_rocclr_copyBuffer  ->  __amd_rocclr_copyBuffer
+   1.00/step  _post_update_kernel  ->  __amd_rocclr_copyBuffer
+   1.00/step  __amd_rocclr_copyBuffer  ->  _scatter_num_accepted_kernel
+   1.00/step  _scatter_num_accepted_kernel  ->  postprocess_mamba_fused_kernel
+   1.00/step  vectorized_elementwise_kernel<16, FillFunctor<bool>, std::array<char*,  ->  
+   1.00/step  vectorized_elementwise_kernel<4, FillFunctor<int>, std::array<char*, 1  ->  _prepare_pos_seq_lens_kernel
+   1.00/step  get_aligned_state_indices_multi_group_kernel  ->  __amd_rocclr_copyBuffer
+   1.00/step  __amd_rocclr_copyBuffer  ->  _mamba_align_block_table_kernel
+   1.00/step  _mamba_align_block_table_kernel  ->  unrolled_elementwise_kernel<CUDAFunctor_add<int>, std::array<char*, 3u
+   1.00/step  vectorized_elementwise_kernel<4, compare_scalar_kernel<int>  ->  _build_qsa_metadata_kernel
+
+contexts for bfloat16_copy (previous -> following), counts over 34 steps
+  40.00/step  moe_gemm_w4a8_kernel<16, 2, 4, 64, 0, 1, 64, 0>  ->  __amd_rocclr_copyBuffer
+
+weighted two-term fits: descriptive, not a measured launch floor
+all families: a=6.827 us, marginal=877.2 GB/s, r2=0.9179
+omit gdn.in_proj_b_a            a=   6.978 us marginal=    886.0 GB/s r2=0.9151
+omit gdn.in_proj_qkvz           a=   5.927 us marginal=    690.0 GB/s r2=0.8739
+omit gdn.out_proj               a=   6.517 us marginal=    913.3 GB/s r2=0.9597
+omit hc.inject                  a=   6.481 us marginal=    874.3 GB/s r2=0.9260
+omit hc.up                      a=   7.069 us marginal=    880.3 GB/s r2=0.9206
+omit mlp.gate                   a=   6.728 us marginal=    872.3 GB/s r2=0.9166
+omit mlp.shared_expert.down     a=   7.377 us marginal=    905.5 GB/s r2=0.9339
+omit mlp.shared_expert.gate_up  a=   6.786 us marginal=    875.6 GB/s r2=0.9168
+omit mlp.shared_expert_gate     a=   6.906 us marginal=    881.8 GB/s r2=0.9127
+omit qsa.index_qk_proj          a=   6.857 us marginal=    878.2 GB/s r2=0.9178
+omit qsa.qkv_proj               a=   6.821 us marginal=    874.8 GB/s r2=0.9091
+
+gate0 n=8 reweighted to the 441 calls in the served trace
+hc.inject                  n= 80 N= 12.690 us Q= 15.700 us Q-N= +0.2408 ms/step exclusive=  1.071 ms/step
+hc.up                      n= 81 N=  9.575 us Q=  8.145 us Q-N= -0.1158 ms/step exclusive=  0.860 ms/step
+mlp.gate                   n= 40 N=  4.580 us Q=  6.290 us Q-N= +0.0684 ms/step exclusive=  0.000 ms/step
+shared_expert_gate         n= 40 N=  4.075 us Q=  3.910 us Q-N= -0.0066 ms/step exclusive=  0.000 ms/step
+shared_expert.gate_up      n= 40 N= 10.150 us Q= 10.790 us Q-N= +0.0256 ms/step exclusive=  0.000 ms/step
+shared_expert.down         n= 40 N=  4.425 us Q=  4.120 us Q-N= -0.0122 ms/step exclusive=  0.000 ms/step
+gdn.in_proj_qkvz           n= 30 N= 35.751 us Q= 30.770 us Q-N= -0.1494 ms/step exclusive=  0.997 ms/step
+gdn.in_proj_ba             n= 30 N=  4.000 us Q=  4.120 us Q-N= +0.0036 ms/step exclusive=  0.172 ms/step
+out_proj                   n= 40 N= 18.735 us Q= 16.745 us Q-N= -0.0796 ms/step exclusive=  0.863 ms/step
+qsa.qkv_proj               n= 10 N= 31.550 us Q= 29.380 us Q-N= -0.0217 ms/step exclusive=  0.280 ms/step
+qsa.index_qk_proj          n= 10 N=  9.645 us Q= 10.220 us Q-N= +0.0058 ms/step exclusive=  0.088 ms/step
+totals ms/step: N=5.0739, I=5.3048, Q=5.0326
+Q-N=-0.0412 ms/step
+
+selected four families, first vs second sweep (Q-N, ms/step)
+gdn.in_proj_qkvz           first=-0.1062 second=-0.1494
+hc.up                      first=-0.1089 second=-0.1158
+out_proj                   first=-0.0504 second=-0.0796
+qsa.qkv_proj               first=-0.0318 second=-0.0217
+first sweep total: -0.2973 ms/step
+second sweep total: -0.3666 ms/step
