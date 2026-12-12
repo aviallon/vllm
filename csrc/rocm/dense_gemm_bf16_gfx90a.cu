@@ -10,9 +10,12 @@
 // n <= 8; path M, MFMA, n > 8), its third one — path N, the MFMA path that
 // fills the machine (§1.2-§1.4 of DENSE-MFMA-NOPAD-REPORT.md) — its measured
 // plan table (kPlanN), its self-test and its CPU reference are what the
-// numerics and perf gates ran against. NOTHING in it is modified here; this TU
-// supplies only the host orchestration the standalone harness carries inside
-// main(), plus the two integrations the seam requires:
+// numerics and perf gates ran against. Its device kernels are unmodified; ONE
+// host signature changed — `launch_n()` now takes the split-K workspace from its
+// caller instead of handing out process-global statics (see below) — and the
+// image build's sha256 gate pins the whole file, so the change is visible there.
+// Apart from that the TU supplies the host orchestration the standalone harness
+// carries inside main(), plus the two integrations the seam requires:
 //
 //   * the workspace. Path N's split-K writes partials to scratch and reduces
 //     them through a per-row-block counter, and that protocol is only valid for
@@ -21,8 +24,8 @@
 //     takes the workspace from its caller for exactly that reason; the pool here
 //     is one region per stream, because a stream is the serialization domain.
 //     It is allocated by prewarm(), at weight-load time and before any capture
-//     (hipMalloc inside a captured stream is illegal), sized to the widest
-//     routed shape so no address ever moves afterwards. Counters are zeroed once
+//     (hipMalloc inside a captured stream is illegal) and sized from the plan
+//     table so no address ever moves afterwards. Counters are zeroed once
 //     for the whole pool: the kernel's own protocol leaves every counter it used
 //     at 0, so a region stays zeroed between launches on its stream.
 //
@@ -45,6 +48,7 @@
 #include <hip/hip_runtime.h>
 
 #include <cstdint>
+#include <mutex>
 #include <vector>
 
 // Feature gate for the HOST functions. NOT __gfx90a__: that macro exists only
@@ -108,6 +112,17 @@ struct Slot {
 static Slot g_slots[kWorkspaceStreams];
 static int g_streams = 0;
 
+// The table and the pool are process state and this op is reachable from any
+// host thread. One uncontended lock costs a few tens of nanoseconds against a
+// launch that costs microseconds, and it is what stops two threads from handing
+// the *same* region to two streams — the very corruption this pool exists to
+// prevent, re-created silently behind a race.
+static std::mutex g_pool_mutex;
+// Bit per slot, so a demotion is reported once per stream rather than once per
+// process: the demotion is permanent for that stream, and a single process-wide
+// warning would hide every later one.
+static unsigned g_warned = 0;
+
 // One allocation per region rather than one per (stream, shape): the region
 // covers the widest routed shape, so no launch can outgrow it and no address
 // ever moves after a graph has captured it. The counters are zeroed once, for
@@ -119,9 +134,12 @@ static unsigned* g_cnt = nullptr;
 static size_t g_scratch_bytes = 0;
 static size_t g_cnt_slots = 0;
 
-// What one region must cover: the widest need over the kernel's measured table
-// at the band's widest token count, rounded up so every region after the first
-// starts 16-byte aligned.
+// What one region must cover: the widest need over the kernel's whole measured
+// table at the band's widest token count, rounded up so every region after the
+// first starts 16-byte aligned. The table also holds the three families the
+// dispatcher does not route (`lm_head`, `ple.kv_proj`, `mixer.down`, of which
+// `ple.kv_proj` is the widest at 659 456 B); over-allocating by that factor is
+// cheaper than coupling this file to the routing table in `layers/utils.py`.
 inline Need pool_region() {
   Need widest{0, 0};
   for (int i = 0; i < kPlanNN; ++i) {
@@ -133,12 +151,13 @@ inline Need pool_region() {
   return widest;
 }
 
-// Allocated by the caller's host side, before any capture (hipMalloc inside a
-// captured stream is illegal) and never re-allocated afterwards, so every
-// pointer handed to a launch keeps its address for the life of the graph that
-// captured it. A failure leaves the pool empty and correct: the launch below
-// then demotes to no split-K rather than run on a shared region.
-static bool ensure_pool() {
+// Allocated before any capture (hipMalloc inside a captured stream is illegal)
+// and never re-allocated afterwards, so every pointer handed to a launch keeps
+// its address for the life of the graph that captured it. A failure leaves the
+// pool empty and self-consistent: `prewarm()` reports it, and every launch then
+// demotes to no split-K rather than run on a shared region. Caller holds
+// g_pool_mutex.
+static bool ensure_pool_locked() {
   if (g_scratch) return true;
   const Need region = pool_region();
   if (region.bytes == 0 || region.slots == 0) return false;
@@ -164,9 +183,14 @@ static bool ensure_pool() {
   return true;
 }
 
+static bool ensure_pool() {
+  const std::lock_guard<std::mutex> lock(g_pool_mutex);
+  return ensure_pool_locked();
+}
+
 // The slot a stream owns, claimed on first sight. -1 when every slot is taken:
 // the caller demotes, because a demotion is a slower correct answer and a shared
-// region is a wrong one.
+// region is a wrong one. Caller holds g_pool_mutex.
 static int slot_of(hipStream_t s) {
   for (int i = 0; i < g_streams; ++i)
     if (g_slots[i].stream == s) return i;
@@ -193,11 +217,21 @@ inline bool capturing(hipStream_t s) {
 // split-K (no slot left, pool not allocatable, or a first use inside a capture,
 // where an allocation would invalidate the graph being recorded).
 inline bool workspace_for(hipStream_t s, DgWorkspace* ws) {
+  const std::lock_guard<std::mutex> lock(g_pool_mutex);
   const int slot = slot_of(s);
-  if (slot < 0) return false;
-  if (!g_scratch && (capturing(s) || !ensure_pool())) return false;
-  *ws = region_of(slot);
-  return true;
+  const bool ok = slot >= 0 && (g_scratch || (!capturing(s) && ensure_pool_locked()));
+  if (ok) {
+    *ws = region_of(slot);
+    return true;
+  }
+  const unsigned bit = slot < 0 ? 0x80000000u : (1u << slot);
+  if (!(g_warned & bit)) {
+    g_warned |= bit;
+    TORCH_WARN("dense_gemm_bf16_gfx90a: no split-K region for stream slot ", slot,
+               " of ", (int)kWorkspaceStreams,
+               "; path N runs without split-K — correct, and slower");
+  }
+  return false;
 }
 
 } // namespace gfx90a_dense
@@ -268,13 +302,7 @@ void dense_gemm_bf16_gfx90a(at::Tensor& out, const at::Tensor& x,
   // handed over (pool not allocatable, already capturing, out of slots) the
   // launch demotes to no split-K: slower, and still correct.
   DgWorkspace ws{nullptr, nullptr, 0, 0};
-  if (!workspace_for(stream, &ws)) {
-    TORCH_WARN_ONCE("dense_gemm_bf16_gfx90a: no split-K region for this stream "
-                    "(at most ",
-                    (int)kWorkspaceStreams,
-                    " streams); path N runs without split-K — correct, and "
-                    "slower");
-  }
+  workspace_for(stream, &ws);
   // The kernel's own launcher, verbatim: it resolves the plan from its measured
   // table (kPlanN) and returns false only for a K % 16 or an n the mapping
   // cannot cover — both refused above, so a false here is a bug, not a shape.
@@ -283,6 +311,14 @@ void dense_gemm_bf16_gfx90a(at::Tensor& out, const at::Tensor& x,
   TORCH_CHECK(ok, "dense_gemm_bf16_gfx90a: the kernel refused (n=", n,
               ", M=", M, ", K=", K, ")");
   const hipError_t err = hipGetLastError();
+  if (err != hipSuccess) {
+    // A split-K launch that did not complete leaves its counters non-zero, and
+    // the protocol has no other reset: every later launch on this region would
+    // take a non-zero count for arrivals and reduce partials nobody wrote.
+    if (ws.cnt) {
+      (void)hipMemsetAsync(ws.cnt, 0, ws.cnt_slots * sizeof(unsigned), stream);
+    }
+  }
   TORCH_CHECK(err == hipSuccess, "dense_gemm_bf16_gfx90a: device error: ",
               hipGetErrorString(err));
 #else

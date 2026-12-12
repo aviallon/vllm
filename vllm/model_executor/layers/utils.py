@@ -49,13 +49,13 @@ _PATH_N_SHAPES = frozenset(
 # untouched: c=1 keeps LLMM1 for lm_head and wvSplitK for the rest.
 _PATH_N_MIN_TOKENS = 6
 _PATH_N_MAX_TOKENS = 8
-# The token count the split-K workspace is sized for: the widest routed band,
-# so every routed call finds the buffer already grown.
+# The token count the split-K pool is sized for: the widest routed band.
 _PATH_N_WARM_N = _PATH_N_MAX_TOKENS
-# (M, K) pairs whose workspace is already sized. The kernel's split-K scratch
-# is process-global and grown with hipMalloc, which is illegal inside a graph
-# capture, so it is sized on the first call for a routed shape that is NOT in
-# the path-N band — i.e. during the profile run's prefill, before any capture.
+# (M, K) pairs that have already triggered the pool allocation. hipMalloc is
+# illegal inside a graph capture, so a shape that is NOT in the path-N band sizes
+# the pool on its first call — during the profile run's prefill, before any
+# capture. The pool itself is one region per stream (see
+# csrc/rocm/dense_gemm_bf16_gfx90a.cu); a stream cannot share one.
 _PATH_N_WARMED: set[tuple[int, int]] = set()
 
 
