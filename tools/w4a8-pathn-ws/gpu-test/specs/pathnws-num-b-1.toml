@@ -1,0 +1,429 @@
+owner = "aviallon"
+gpus = 2
+lock_clocks = false
+image = "y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-c372553ea5-justai131@sha256:c2396d6eb9fb2441621abc7e7a0d0fa7ce855003d7fbf7c1966d026a703279d8"
+active_deadline_seconds = 3600
+results = true
+cpu = "14"
+memory = "94Gi"
+shm_size = "16Gi"
+ttl_seconds_after_finished = 86400
+
+host_mounts = [
+  { path = "/srv/models", mount_path = "/srv/models", read_only = true },
+]
+
+env = { VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS = "0" }
+
+script = '''
+set -uo pipefail
+mkdir -p /work /results/probe
+cat > /work/gemmrace.py <<'GEOF'
+#!/usr/bin/env python3
+"""Two-stream test of path N's process-global split-K workspace.
+
+The served MoE launches its shared expert on an auxiliary stream and the router
+on the main stream. The kernel explicitly requires serialized launches. Compare
+serialized and concurrent calls on the real TP=2 shapes, bitwise against the
+exact dispatcher fall-through.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+
+import torch
+
+
+def bits_diff(a: torch.Tensor, b: torch.Tensor) -> dict:
+    ai = a.view(torch.int16).to(torch.int32)
+    bi = b.view(torch.int16).to(torch.int32)
+    d = (ai - bi).abs()
+    return {
+        "different": int((d != 0).sum().item()),
+        "elements": a.numel(),
+        "max_ulp": int(d.max().item()),
+        "max_abs": float((a.float() - b.float()).abs().max().item()),
+    }
+
+
+def main() -> int:
+    from vllm import _custom_ops as ops
+    from vllm import envs
+    from vllm.model_executor.layers.utils import rocm_unquantized_gemm_impl
+
+    torch.manual_seed(991)
+    n = 8
+    shapes = [(256, 2048), (512, 2048), (2048, 256), (2048, 2048)]
+    x = {
+        k: torch.randn(n, k, dtype=torch.bfloat16, device="cuda").contiguous()
+        for k in {k for _, k in shapes}
+    }
+    x2 = {
+        k: torch.randn(n, k, dtype=torch.bfloat16, device="cuda").contiguous()
+        for k in {k for _, k in shapes}
+    }
+    w = {
+        shape: (
+            torch.randn(*shape, dtype=torch.bfloat16, device="cuda") * 0.02
+        ).contiguous()
+        for shape in shapes
+    }
+    for weight in w.values():
+        ops.dense_gemm_bf16_gfx90a_prewarm(weight, 8)
+    old = envs.VLLM_ROCM_DENSE_GEMM_PATH_N
+    envs.VLLM_ROCM_DENSE_GEMM_PATH_N = False
+    try:
+        ref = {
+            shape: rocm_unquantized_gemm_impl(x[shape[1]], weight, None)
+            for shape, weight in w.items()
+        }
+        ref2 = {
+            shape: rocm_unquantized_gemm_impl(x2[shape[1]], weight, None)
+            for shape, weight in w.items()
+        }
+    finally:
+        envs.VLLM_ROCM_DENSE_GEMM_PATH_N = old
+    torch.accelerator.synchronize()
+
+    s1 = torch.cuda.Stream()
+    s2 = torch.cuda.Stream()
+    pairs = [
+        ((256, 2048), (512, 2048)),
+        ((256, 2048), (2048, 256)),
+        ((512, 2048), (2048, 2048)),
+        ((256, 2048), (256, 2048)),
+        ((2048, 2048), (2048, 2048)),
+    ]
+    records = []
+    for left, right in pairs:
+        for mode in ("serialized", "concurrent"):
+            worst_left = worst_right = None
+            unstable = 0
+            overlap_iterations = 0
+            overlap_ms_max = 0.0
+            anomalies = []
+            a_start, a_end = (torch.cuda.Event(enable_timing=True) for _ in range(2))
+            b_start, b_end = (torch.cuda.Event(enable_timing=True) for _ in range(2))
+            iterations = 30 if mode == "serialized" else 200
+            for iteration in range(iterations):
+                overlap = 0.0
+                if mode == "serialized":
+                    with torch.cuda.stream(s1):
+                        a = ops.dense_gemm_bf16_gfx90a(x[left[1]], w[left])
+                    s2.wait_stream(s1)
+                    with torch.cuda.stream(s2):
+                        b = ops.dense_gemm_bf16_gfx90a(x2[right[1]], w[right])
+                else:
+                    # Queue both calls behind GPU-side delays. Without this,
+                    # Python's second launch happens after the first 5-10 us
+                    # GEMM has already finished and the test is secretly serial.
+                    with torch.cuda.stream(s1):
+                        torch.cuda._sleep(2_000_000)
+                        a_start.record()
+                        a = ops.dense_gemm_bf16_gfx90a(x[left[1]], w[left])
+                        a_end.record()
+                    with torch.cuda.stream(s2):
+                        torch.cuda._sleep(2_000_000)
+                        b_start.record()
+                        b = ops.dense_gemm_bf16_gfx90a(x2[right[1]], w[right])
+                        b_end.record()
+                torch.accelerator.synchronize()
+                if mode == "concurrent":
+                    a_end_rel = a_start.elapsed_time(a_end)
+                    b_start_rel = a_start.elapsed_time(b_start)
+                    b_end_rel = a_start.elapsed_time(b_end)
+                    overlap = min(a_end_rel, b_end_rel) - max(0.0, b_start_rel)
+                    overlap_iterations += overlap > 0
+                    overlap_ms_max = max(overlap_ms_max, overlap)
+                da = bits_diff(a, ref[left])
+                db = bits_diff(b, ref2[right])
+                unstable += da["different"] > 0 or db["different"] > 0
+                if overlap > 0 or max(da["max_abs"], db["max_abs"]) > 0.1:
+                    anomalies.append(
+                        {
+                            "iteration": iteration,
+                            "overlap_ms": overlap,
+                            "left": da,
+                            "right": db,
+                        }
+                    )
+                if worst_left is None or da["max_abs"] > worst_left["max_abs"]:
+                    worst_left = da
+                if worst_right is None or db["max_abs"] > worst_right["max_abs"]:
+                    worst_right = db
+            rec = {
+                "left": left,
+                "right": right,
+                "mode": mode,
+                "iterations": iterations,
+                "iterations_with_any_difference": unstable,
+                "overlap_iterations": overlap_iterations,
+                "overlap_ms_max": overlap_ms_max,
+                "anomalies": anomalies,
+                "worst_left": worst_left,
+                "worst_right": worst_right,
+            }
+            records.append(rec)
+            print(json.dumps(rec), flush=True)
+    os.makedirs("/results/probe", exist_ok=True)
+    with open("/results/probe/gemmrace.json", "w") as f:
+        json.dump(records, f, indent=1)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+GEOF
+cat > /work/wsnumeric.py <<'WEOF'
+#!/usr/bin/env python3
+"""Path N after the per-stream workspace: exactness and two-stream identity.
+
+Two claims, both against the shipped dispatcher rather than a fp64 oracle,
+because the question is "is the split-K workspace per stream, and did the
+arithmetic change on the way":
+
+  1. EXACTNESS. For every routed family and n in 1/4/8, the raw op's output
+     against the dispatcher's fall-through on the same inputs: how many
+     elements differ, how far in bits, how far in magnitude. Path N was
+     vendored as a summation-order change, so the answer must stay at the
+     1-ULP scale; a workspace bug shows up as O(1) error here.
+     At n=8 the dispatcher must also hand back exactly what the raw op
+     returned, i.e. the routing still lands on path N.
+
+  2. TWO STREAMS. The two streams' queues are filled alternately with the same
+     call, so the GPU holds work from both at once — the production shape, and
+     unlike one pair of launches it does not hinge on a scheduler coincidence.
+     Every output must be bit-identical to its serialized reference. Per-call
+     events measure the overlap instead of assuming it, and the serialized
+     run's wall time is the independent check that the kernels did run
+     together. A pair that never overlapped is reported as a test that could
+     not have discriminated, not as a pass.
+
+Run: python3 wsnumeric.py [--out /results/probe] [--iterations 24]
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+
+import torch
+
+
+def bits_diff(a: torch.Tensor, b: torch.Tensor) -> dict:
+    """Bit-level difference, with the ULP count restricted to same-sign pairs:
+    an int16 difference across the sign boundary is not a ULP distance."""
+    ai = a.view(torch.int16).to(torch.int64)
+    bi = b.view(torch.int16).to(torch.int64)
+    d = (ai - bi).abs()
+    same_sign = (ai >= 0) == (bi >= 0)
+    return {
+        "different": int((d != 0).sum().item()),
+        "elements": a.numel(),
+        "max_ulp_same_sign": int(d[same_sign].max().item()) if same_sign.any() else 0,
+        "max_abs": float((a.float() - b.float()).abs().max().item()),
+        "differing_over_0p01": int(
+            ((a.float() - b.float()).abs() > 0.01).sum().item()
+        ),
+    }
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", default="/results/probe")
+    ap.add_argument("--iterations", type=int, default=24)
+    a = ap.parse_args()
+
+    from vllm import _custom_ops as ops
+    from vllm import envs
+    from vllm.model_executor.layers.utils import (
+        _PATH_N_SHAPES,
+        rocm_unquantized_gemm_impl,
+    )
+
+    shapes = sorted(_PATH_N_SHAPES)
+    torch.manual_seed(20261212)
+    report: dict = {"exactness": [], "two_stream": []}
+    failures: list[str] = []
+
+    def fall_through(x: torch.Tensor, w: torch.Tensor) -> torch.Tensor:
+        old = envs.VLLM_ROCM_DENSE_GEMM_PATH_N
+        envs.VLLM_ROCM_DENSE_GEMM_PATH_N = False
+        try:
+            return rocm_unquantized_gemm_impl(x, w, None)
+        finally:
+            envs.VLLM_ROCM_DENSE_GEMM_PATH_N = old
+
+    # ---- 1. exactness -----------------------------------------------------
+    print("== exactness: raw op vs the dispatcher's fall-through ==")
+    print(f"{'shape':>16} {'n':>2} {'differs':>9} {'/elem':>7} {'ulp':>4} "
+          f"{'max_abs':>10} {'>1e-2':>7} {'routed==op':>10}")
+    weights = {
+        shape: (torch.randn(*shape, dtype=torch.bfloat16, device="cuda") * 0.02
+                ).contiguous()
+        for shape in shapes
+    }
+    for shape in shapes:
+        m, k = shape
+        w = weights[shape]
+        for n in (1, 4, 8):
+            x = torch.randn(n, k, dtype=torch.bfloat16, device="cuda").contiguous()
+            ref = fall_through(x, w)
+            got = ops.dense_gemm_bf16_gfx90a(x, w)
+            d = bits_diff(got, ref)
+            routed_same = None
+            if n == 8:
+                old = envs.VLLM_ROCM_DENSE_GEMM_PATH_N
+                envs.VLLM_ROCM_DENSE_GEMM_PATH_N = True
+                try:
+                    routed = rocm_unquantized_gemm_impl(x, w, None)
+                finally:
+                    envs.VLLM_ROCM_DENSE_GEMM_PATH_N = old
+                routed_same = bool(torch.equal(routed, got))
+                if not routed_same:
+                    failures.append(f"routing at {shape} n={n} did not reach the op")
+            print(f"{str(shape):>16} {n:>2} {d['different']:>9} {d['elements']:>7} "
+                  f"{d['max_ulp_same_sign']:>4} {d['max_abs']:>10.6f} "
+                  f"{d['differing_over_0p01']:>7} {str(routed_same):>10}")
+            report["exactness"].append(
+                {"shape": list(shape), "n": n, "routed_returns_op": routed_same, **d}
+            )
+            if d["max_abs"] > 0.05 or d["differing_over_0p01"]:
+                failures.append(
+                    f"exactness at {shape} n={n}: max_abs {d['max_abs']:.4f}, "
+                    f"{d['different']} differ"
+                )
+
+    # ---- 2. two streams ---------------------------------------------------
+    print("== two streams: interleaved queues vs serialized ==")
+    print(f"{'left':>16} {'right':>16} {'overlap':>9} {'max_us':>8} "
+          f"{'left_diff':>9} {'right_diff':>10} {'worst_abs':>10} {'wall':>6}")
+    s1 = torch.cuda.Stream()
+    s2 = torch.cuda.Stream()
+    x_l = {k: torch.randn(8, k, dtype=torch.bfloat16, device="cuda").contiguous()
+           for _, k in shapes}
+    x_r = {k: torch.randn(8, k, dtype=torch.bfloat16, device="cuda").contiguous()
+           for _, k in shapes}
+    depth = a.iterations
+    for i, left in enumerate(shapes):
+        right = shapes[(i + 1) % len(shapes)]
+
+        # serialized reference: two calls, nothing else in flight
+        ser_a: list[torch.Tensor] = []
+        ser_b: list[torch.Tensor] = []
+        t0 = torch.cuda.Event(enable_timing=True)
+        t1 = torch.cuda.Event(enable_timing=True)
+        with torch.cuda.stream(s1):
+            t0.record()
+            ser_a.append(ops.dense_gemm_bf16_gfx90a(x_l[left[1]], weights[left]))
+            ser_b.append(ops.dense_gemm_bf16_gfx90a(x_r[right[1]], weights[right]))
+            t1.record()
+        torch.accelerator.synchronize()
+        serial_ms = t0.elapsed_time(t1)
+        l_ser, r_ser = ser_a[0], ser_b[0]
+
+        a_start = [torch.cuda.Event(enable_timing=True) for _ in range(depth)]
+        a_end = [torch.cuda.Event(enable_timing=True) for _ in range(depth)]
+        b_start = [torch.cuda.Event(enable_timing=True) for _ in range(depth)]
+        b_end = [torch.cuda.Event(enable_timing=True) for _ in range(depth)]
+        w0 = torch.cuda.Event(enable_timing=True)
+        w1 = torch.cuda.Event(enable_timing=True)
+        outs_a: list[torch.Tensor] = []
+        outs_b: list[torch.Tensor] = []
+        with torch.cuda.stream(s1):
+            w0.record()
+        for k in range(depth):
+            with torch.cuda.stream(s1):
+                a_start[k].record()
+                outs_a.append(ops.dense_gemm_bf16_gfx90a(x_l[left[1]], weights[left]))
+                a_end[k].record()
+            with torch.cuda.stream(s2):
+                b_start[k].record()
+                outs_b.append(ops.dense_gemm_bf16_gfx90a(x_r[right[1]], weights[right]))
+                b_end[k].record()
+        with torch.cuda.stream(s1):
+            w1.record()
+        torch.accelerator.synchronize()
+        concurrent_ms = w0.elapsed_time(w1)
+
+        overlaps = 0
+        worst_us = 0.0
+        for k in range(depth):
+            len_a = a_start[k].elapsed_time(a_end[k])
+            len_b = b_start[k].elapsed_time(b_end[k])
+            off_b = a_start[k].elapsed_time(b_start[k])
+            both = min(len_a, off_b + len_b) - max(0.0, off_b)
+            if both > 0:
+                overlaps += 1
+                worst_us = max(worst_us, both * 1e3)
+
+        d_a = [bits_diff(o, l_ser) for o in outs_a]
+        d_b = [bits_diff(o, r_ser) for o in outs_b]
+        left_diff = max(d["different"] for d in d_a)
+        right_diff = max(d["different"] for d in d_b)
+        worst = max(max(d["max_abs"] for d in d_a), max(d["max_abs"] for d in d_b))
+        rec = {
+            "left": list(left),
+            "right": list(right),
+            "iterations": depth,
+            "pairs_overlapped": overlaps,
+            "overlap_us_max": worst_us,
+            "left_differs_vs_serialized": left_diff,
+            "right_differs_vs_serialized": right_diff,
+            "worst_abs_vs_serialized": worst,
+            "serialized_ms": serial_ms,
+            "concurrent_ms": concurrent_ms,
+        }
+        report["two_stream"].append(rec)
+        print(f"{str(left):>16} {str(right):>16} {overlaps:>4}/{depth:<4} "
+              f"{worst_us:>8.1f} {left_diff:>9} {right_diff:>10} "
+              f"{worst:>10.6f} {concurrent_ms / serial_ms:>6.2f}")
+        if overlaps == 0:
+            failures.append(
+                f"two-stream {left} vs {right}: 0/{depth} pairs overlapped, so the "
+                f"test could not have discriminated"
+            )
+        if left_diff or right_diff:
+            failures.append(
+                f"two-stream {left} vs {right}: {left_diff}/{right_diff} elements "
+                f"differ from serialized, worst {worst:.4f}"
+            )
+
+    os.makedirs(a.out, exist_ok=True)
+    report["failures"] = failures
+    with open(os.path.join(a.out, "wsnumeric.json"), "w") as f:
+        json.dump(report, f, indent=1)
+    print(f"FAILURES: {len(failures)}")
+    for msg in failures:
+        print("  -", msg)
+    print("WROTE", os.path.join(a.out, "wsnumeric.json"))
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+WEOF
+
+export HSA_ENABLE_IPC_MODE_LEGACY=0
+echo "=== race session: image=y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-c372553ea5-justai131@sha256:c2396d6eb9fb2441621abc7e7a0d0fa7ce855003d7fbf7c1966d026a703279d8 ==="
+echo "=== identity ==="
+date -u +%FT%TZ
+python3 -c 'import importlib.metadata as m; import torch; print("vllm", m.version("vllm"), "| torch", torch.__version__)'
+python3 -c 'import torch; print("devices", torch.cuda.device_count(), [torch.cuda.get_device_properties(i).name for i in range(torch.cuda.device_count())])'
+echo "gemmrace sha256: $(sha256sum /work/gemmrace.py | cut -d' ' -f1)"
+echo "expected:        b274bcf9627f3a683a723212cc8c8648fad8f2cf4f22703315e0986738bb13b9"
+
+echo "=== gemmrace: router [256,2048] + shared gate_up [512,2048] on two streams ==="
+timeout -k 30 2400 python3 /work/gemmrace.py 2>&1 | tee /results/gemmrace.log
+echo "GEMMRACE_RC=${PIPESTATUS[0]}"
+[ -f /results/probe/gemmrace.json ] && echo "WROTE /results/probe/gemmrace.json"
+
+echo "=== wsnumeric: 11 families x n=1/4/8 vs fall-through, concurrent vs serialized ==="
+timeout -k 30 2400 python3 /work/wsnumeric.py 2>&1 | tee /results/wsnumeric.log
+echo "WSNUMERIC_RC=${PIPESTATUS[0]}"
+
+echo "=== race session end ==="
+'''
