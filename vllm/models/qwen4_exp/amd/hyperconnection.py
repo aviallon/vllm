@@ -296,6 +296,11 @@ class GatedResidual(nn.Module):
             if isinstance(w_down_inject, torch.Tensor):
                 ops.dense_gemm_bf16_gfx90a_prewarm(w_down_inject, _PATH_N_MAX_TOKENS)
 
+    # Not traced: the choice below is made from the LIVE token count, and a
+    # predicate the compiler evaluates with the dummy profile batch bakes the
+    # "declined" branch into the graph — measured, the fused projection then
+    # never runs at decode and the c=8 census sees `_hc_silu_kernel` unchanged.
+    @torch.compiler.disable
     def _down_and_activate(
         self, xn: torch.Tensor
     ) -> tuple[torch.Tensor, torch.Tensor | None]:
