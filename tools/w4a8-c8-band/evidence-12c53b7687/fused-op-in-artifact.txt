@@ -1,0 +1,7 @@
+# the fused-projection op is in the SHIPPED object, not only in the source
+image: localhost/vllm-gfx90a:c8prep-12c53b7687
+cmd:   podman run --rm --entrypoint bash <image> -c 'SO=$(ls /usr/local/lib/python3.12/dist-packages/vllm/_rocm_C*.so); grep -ac dense_gemm_bf16_gfx90a_hc_silu $SO'
+so: /usr/local/lib/python3.12/dist-packages/vllm/_rocm_C.abi3.so
+occurrences of the bound op name: 11
+control, the pre-existing op: 6
+control, an absent name: 0
