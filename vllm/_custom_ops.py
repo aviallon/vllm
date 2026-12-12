@@ -835,6 +835,27 @@ def dense_gemm_bf16_gfx90a(x: torch.Tensor, weight: torch.Tensor) -> torch.Tenso
     return out
 
 
+def dense_gemm_bf16_gfx90a_hc_silu(
+    x: torch.Tensor, weight: torch.Tensor, silu_cols: int, silu_div: int
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Path N's projection with the HyperConnection activation in its store.
+
+    Returns `(out, lowrank)`: `out` [n, M] bf16 is the projection for the
+    weight rows at or above `silu_cols`, `lowrank` [n, silu_cols] bf16 is
+    silu(out / silu_div) for the rows below it -- the same value the standalone
+    silu produces from `out[:, :silu_cols]`, in one launch instead of two.
+    Path N only: a shape it cannot serve raises instead of returning a row the
+    activation never touched.
+    """
+    m = weight.size(0)
+    out = x.new_empty((x.size(0), m))
+    lowrank = x.new_empty((x.size(0), silu_cols))
+    torch.ops._rocm_C.dense_gemm_bf16_gfx90a_hc_silu(
+        out, lowrank, x, weight, silu_cols, silu_div
+    )
+    return out, lowrank
+
+
 def dense_gemm_bf16_gfx90a_prewarm(weight: torch.Tensor, n: int) -> list[int]:
     """Size the path-N split-K workspace for `weight` at `n` tokens.
 

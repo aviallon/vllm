@@ -112,6 +112,12 @@ void moe_w4a8_moe_gfx90a(
 // graph capture, stats reports what the last launch chose.
 void dense_gemm_bf16_gfx90a(at::Tensor& out, const at::Tensor& x,
                             const at::Tensor& w);
+// The same projection with the HyperConnection seam's activation folded into
+// path N's store: `lowrank_out` [n, silu_cols] receives silu(out / silu_div)
+// for the weight rows below `silu_cols`, `out` receives the rest.
+void dense_gemm_bf16_gfx90a_hc_silu(at::Tensor& out, at::Tensor& lowrank_out,
+                                   const at::Tensor& x, const at::Tensor& w,
+                                   int64_t silu_cols, int64_t silu_div);
 std::vector<int64_t> dense_gemm_bf16_gfx90a_prewarm(const at::Tensor& w,
                                                     int64_t n);
 std::vector<int64_t> dense_gemm_bf16_gfx90a_stats();

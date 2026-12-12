@@ -157,6 +157,11 @@ TORCH_LIBRARY_EXPAND(TORCH_EXTENSION_NAME, rocm_ops) {
   rocm_ops.def("dense_gemm_bf16_gfx90a(Tensor! out, Tensor x, Tensor w) -> ()");
   rocm_ops.impl("dense_gemm_bf16_gfx90a", torch::kCUDA,
                 &dense_gemm_bf16_gfx90a);
+  rocm_ops.def(
+      "dense_gemm_bf16_gfx90a_hc_silu(Tensor! out, Tensor! lowrank_out, "
+      "Tensor x, Tensor w, int silu_cols, int silu_div) -> ()");
+  rocm_ops.impl("dense_gemm_bf16_gfx90a_hc_silu", torch::kCUDA,
+                &dense_gemm_bf16_gfx90a_hc_silu);
   rocm_ops.def("dense_gemm_bf16_gfx90a_prewarm(Tensor w, int n) -> int[]");
   rocm_ops.impl("dense_gemm_bf16_gfx90a_prewarm", torch::kCUDA,
                 &dense_gemm_bf16_gfx90a_prewarm);

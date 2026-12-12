@@ -98,6 +98,32 @@ __device__ __forceinline__ bfu16 f2bf(float f) {
   return (bfu16)r;
 }
 
+// Path N's store, extended with the HyperConnection seam's fused activation.
+//
+// `lo` is the fork's own epilogue: when it is non-null, an output row r below
+// `silu_cols` is written as silu(v / silu_inv) into `lo` ([n, silu_cols] bf16,
+// contiguous) instead of into Y, which is what the Qwen4 decoder's
+// `input_mix_weight_down_block_inject` projection feeds to `hc_silu` today.
+// The projection output is rounded to bf16 BEFORE the activation, exactly as
+// the two-step chain rounds it, so the fused value is the same arithmetic.
+// A null `lo` reproduces the pre-existing store byte for byte.
+struct DgEpi {
+  bfu16* lo;
+  int silu_cols;
+  float silu_inv;
+};
+
+__device__ __forceinline__ void dg_store(const DgEpi* e, bfu16* Y, int M, int tok,
+                                         int r, float v) {
+  if (e != nullptr && r < e->silu_cols) {
+    const float x = bf2f(f2bf(v)) * e->silu_inv;
+    e->lo[(size_t)tok * e->silu_cols + r] =
+        f2bf(x * (1.f / (1.f + expf(-x))));
+    return;
+  }
+  Y[(size_t)tok * M + r] = f2bf(v);
+}
+
 // unpack the two bf16 of a dword into two fp32 (low half = element 0)
 __device__ __forceinline__ void unpack2(uint32_t d, float& lo, float& hi) {
   lo = __uint_as_float(d << 16);
@@ -510,7 +536,8 @@ template <int MT, int NT, int U>
 __global__ void __launch_bounds__(256) dense_gemm_n_kernel(
     const bfu16* __restrict__ X, const bfu16* __restrict__ W,
     bfu16* __restrict__ Y, float* __restrict__ scratch,
-    unsigned* __restrict__ cnt, int M, int K, int NTOK, int KCW) {
+    unsigned* __restrict__ cnt, int M, int K, int NTOK, int KCW,
+    const DgEpi* __restrict__ epi = nullptr) {
   // The reduce buffer is ONE 16-row tile, reused for each of the MT tiles. That
   // is a static-budget decision, not tidiness: a full [4][16·NT][16·MT] block
   // is 5.1 kB at MT = 1 but 17.4 kB at MT = 4, and 17.4 kB is 3 workgroups per
@@ -643,7 +670,7 @@ __global__ void __launch_bounds__(256) dense_gemm_n_kernel(
       const float v = red[0][t_loc][m_loc] + red[1][t_loc][m_loc] +
                       red[2][t_loc][m_loc] + red[3][t_loc][m_loc];
       if (nks == 1) {
-        if (t_loc < NTOK) Y[(size_t)t_loc * M + r] = f2bf(v);
+        if (t_loc < NTOK) dg_store(epi, Y, M, t_loc, r, v);
       } else if (t_loc < NTOK) {
         // The token dimension of the scratch is NTOK, not the 16-wide tile: at
         // n = 6 a 16-slot stride publishes 2.67x the partials that exist, and
@@ -692,7 +719,7 @@ __global__ void __launch_bounds__(256) dense_gemm_n_kernel(
     const float* src = scratch + ((size_t)(rb * nks) * NTOK + t_loc) * RWG + m_loc;
     float sum = 0.f;
     for (int q = 0; q < nks; ++q) sum += src[(size_t)q * NTOK * RWG];
-    Y[(size_t)t_loc * M + r] = f2bf(sum);
+    dg_store(epi, Y, M, t_loc, r, sum);
   }
   if (tid == 0) cnt[rb] = 0;
 }
@@ -1148,7 +1175,8 @@ static NPlan plan_n(int M, int K, int n, int mt_override, int u_override,
 
 static bool launch_n(const bfu16* X, const bfu16* W, bfu16* Y, int n, int M,
                      int K, int mt_override, int u_override, int ks_override,
-                     hipStream_t s, const DgWorkspace* ws = nullptr) {
+                     hipStream_t s, const DgWorkspace* ws = nullptr,
+                     const DgEpi* epi = nullptr) {
   if ((K & 15) != 0 || n < 1 || n > 32) return false;
   NPlan p = plan_n(M, K, n, mt_override, u_override, ks_override);
   const int gm = (M + 16 * p.mt - 1) / (16 * p.mt);
@@ -1179,7 +1207,7 @@ static bool launch_n(const bfu16* X, const bfu16* W, bfu16* Y, int n, int M,
   const dim3 g(gm, p.nks);
 #define DG_ONE_N(MTV, NTV, UV)                                                \
   dense_gemm_n_kernel<MTV, NTV, UV>                                           \
-      <<<g, 256, 0, s>>>(X, W, Y, sc, cp, M, K, n, p.kcw)
+      <<<g, 256, 0, s>>>(X, W, Y, sc, cp, M, K, n, p.kcw, epi)
 #define DG_N_U(MTV, NTV)                                                      \
   do {                                                                        \
     if (p.u == 2) DG_ONE_N(MTV, NTV, 2);                                      \
@@ -1223,6 +1251,16 @@ void dense_gemm_bf16_launch(bfu16* Y, const bfu16* X, const bfu16* W, int n,
   }
   int mt = mt_override > 0 ? mt_override : pick_mt(M, (n + 15) / 16);
   launch_m(X, W, Y, n, M, K, mt, s);
+}
+
+// The fused-epilogue entry: path N only, and it REFUSES rather than falling
+// through to a path that would ignore `epi` and write an unactivated row.
+bool dense_gemm_bf16_launch_n_epi(bfu16* Y, bfu16* Ylow, const bfu16* X,
+                                  const bfu16* W, int n, int M, int K,
+                                  int silu_cols, float silu_inv, hipStream_t s,
+                                  const DgWorkspace* ws) {
+  DgEpi epi{Ylow, silu_cols, silu_inv};
+  return launch_n(X, W, Y, n, M, K, 0, 0, 0, s, ws, &epi);
 }
 
 // =============================================================================

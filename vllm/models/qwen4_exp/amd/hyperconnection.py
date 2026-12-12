@@ -22,10 +22,13 @@ Typical usage inside a transformer decoder layer::
     )
 """
 
+import os
+
 import torch
 from torch import nn
 
 import vllm.envs as envs
+from vllm import _custom_ops as ops
 from vllm._aiter_ops import rocm_aiter_ops
 from vllm.config import get_current_vllm_config
 from vllm.logger import init_logger
@@ -33,7 +36,12 @@ from vllm.model_executor.layers.linear import (
     MergedColumnParallelLinear,
     ReplicatedLinear,
 )
-from vllm.model_executor.layers.utils import rocm_unquantized_gemm_impl
+from vllm.model_executor.layers.utils import (
+    _PATH_N_MAX_TOKENS,
+    _PATH_N_MIN_TOKENS,
+    _PATH_N_SHAPES,
+    rocm_unquantized_gemm_impl,
+)
 from vllm.model_executor.models.utils import maybe_prefix
 from vllm.utils.torch_utils import direct_register_custom_op
 
@@ -53,6 +61,11 @@ from .ops.hc import (
 )
 
 logger = init_logger(__name__)
+
+# The down+inject projection writes silu() into path N's store instead of
+# leaving it to a second launch over the projection's output. One call site,
+# one arm switch, so one image can measure both.
+_FUSED_INJECT = os.getenv("VLLM_QWEN4_HC_FUSED_INJECT", "1") != "0"
 
 
 def _hc_two_stage_combine_and_mix(
@@ -258,6 +271,68 @@ class GatedResidual(nn.Module):
                     w_down_inject, self.hc_norm.weight, self.hc_count
                 )
             )
+        elif self.use_combine and _FUSED_INJECT:
+            # The fused projection runs outside the dispatcher that sizes path
+            # N's split-K pool on first use, and hipMalloc is illegal inside a
+            # graph capture: size it here, with every other path-N shape, so a
+            # decode launch never demotes to no-split-K.
+            w_down_inject = self.input_mix_weight_down_block_inject.weight
+            if isinstance(w_down_inject, torch.Tensor):
+                ops.dense_gemm_bf16_gfx90a_prewarm(w_down_inject, _PATH_N_MAX_TOKENS)
+
+    def _down_and_activate(
+        self, xn: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor | None]:
+        """The low-rank projection, activated, plus the injection logits.
+
+        `use_combine` merges the two into one projection, and path N can emit
+        the activation in its own store: one launch instead of the projection
+        plus a pass over its output. Everything else (LoRA, a quantised
+        projection, a shape path N does not serve) keeps the two-launch chain.
+        """
+        if not self.use_combine:
+            return hc_silu(self.input_mix_weight_down(xn), self.hc_count), None
+        if self._fused_inject(xn):
+            weight = self.input_mix_weight_down_block_inject.weight
+            assert isinstance(weight, torch.Tensor)
+            out, lowrank = ops.dense_gemm_bf16_gfx90a_hc_silu(
+                xn, weight, self.hc_lowrank, self.hc_count
+            )
+            return lowrank, out[:, self.hc_lowrank : self.hc_lowrank + self.hc_count]
+        split_sizes = [self.hc_lowrank, self.hc_count, self.pad_size]
+        down_and_injection = self.input_mix_weight_down_block_inject(xn)
+        lowrank, injection, _ = down_and_injection.split(split_sizes, dim=-1)
+        return hc_silu(lowrank, self.hc_count), injection
+
+    def _fused_inject(self, xn: torch.Tensor) -> bool:
+        """Whether this call is one the fused path-N projection serves.
+
+        The projection it replaces is the merged down+inject weight, so the
+        fused store has to write exactly the rows path N would, at exactly the
+        token counts path N serves. A LoRA wrapper or a quantised weight owns
+        the projection and reads its own parameters, which the fused call would
+        bypass.
+        """
+        if not _FUSED_INJECT or not self.use_combine:
+            return False
+        if not (
+            isinstance(self.input_mix_weight_down_block_inject, MergedColumnParallelLinear)
+            and isinstance(self.input_mix_weight_up, ReplicatedLinear)
+        ):
+            return False
+        weight = self.input_mix_weight_down_block_inject.weight
+        if (
+            not isinstance(weight, torch.Tensor)
+            or weight.dtype != torch.bfloat16
+            or not weight.is_contiguous()
+            or xn.dtype != torch.bfloat16
+            or not xn.is_contiguous()
+        ):
+            return False
+        return (
+            _PATH_N_MIN_TOKENS <= xn.shape[0] <= _PATH_N_MAX_TOKENS
+            and (weight.shape[0], weight.shape[1]) in _PATH_N_SHAPES
+        )
 
     def mix(
         self, hidden_states: torch.Tensor
@@ -269,16 +344,7 @@ class GatedResidual(nn.Module):
             self.hc_count,
         )
 
-        if self.use_combine:
-            # produce injection logits for combine
-            split_sizes = [self.hc_lowrank, self.hc_count, self.pad_size]
-            down_and_injection = self.input_mix_weight_down_block_inject(xn)
-            lowrank, injection, _ = down_and_injection.split(split_sizes, dim=-1)
-        else:
-            lowrank = self.input_mix_weight_down(xn)
-            injection = None
-
-        lowrank = hc_silu(lowrank, self.hc_count)
+        lowrank, injection = self._down_and_activate(xn)
         gate = self.input_mix_weight_up(lowrank)  # [M, D]
         block_input = hc_gate_mix(xn, gate, self.hc_count)
 
@@ -328,16 +394,7 @@ class GatedResidual(nn.Module):
             self.hc_count,
         )
 
-        if self.use_combine:
-            # produce injection logits for combine
-            split_sizes = [self.hc_lowrank, self.hc_count, self.pad_size]
-            down_and_injection = self.input_mix_weight_down_block_inject(xn)
-            lowrank, injection, _ = down_and_injection.split(split_sizes, dim=-1)
-        else:
-            lowrank = self.input_mix_weight_down(xn)
-            injection = None
-
-        lowrank = hc_silu(lowrank, self.hc_count)
+        lowrank, injection = self._down_and_activate(xn)
         gate = self.input_mix_weight_up(lowrank)  # [M, D]
         block_input = hc_gate_mix(xn, gate, self.hc_count)
 

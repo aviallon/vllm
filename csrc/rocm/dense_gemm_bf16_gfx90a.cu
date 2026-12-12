@@ -329,6 +329,75 @@ void dense_gemm_bf16_gfx90a(at::Tensor& out, const at::Tensor& x,
 #endif
 }
 
+// The HyperConnection seam's fused projection: `out` = x @ w^T for the columns
+// at or above `silu_cols`, and `lowrank_out` = silu(out / silu_div) for the
+// columns below it -- one launch instead of the projection plus a standalone
+// silu over its output. Path N only: the activation lives in that kernel's
+// store, so a shape it cannot serve is a loud refusal, never an unactivated
+// row written by a fall-through.
+void dense_gemm_bf16_gfx90a_hc_silu(at::Tensor& out, at::Tensor& lowrank_out,
+                                   const at::Tensor& x, const at::Tensor& w,
+                                   int64_t silu_cols, int64_t silu_div) {
+#ifdef __HIP__DENSE_GEMM_GFX90A__
+  using namespace vllm::gfx90a_dense;
+  const at::cuda::OptionalCUDAGuard guard(x.device());
+  TORCH_CHECK(x.is_cuda() && w.is_cuda(),
+              "dense_gemm_bf16_gfx90a_hc_silu: operands must be on the GPU");
+  TORCH_CHECK(x.scalar_type() == at::kBFloat16 &&
+              w.scalar_type() == at::kBFloat16 &&
+              out.scalar_type() == at::kBFloat16 &&
+              lowrank_out.scalar_type() == at::kBFloat16,
+              "dense_gemm_bf16_gfx90a_hc_silu: bf16 only");
+  TORCH_CHECK(x.is_contiguous() && w.is_contiguous() &&
+              out.is_contiguous() && lowrank_out.is_contiguous(),
+              "dense_gemm_bf16_gfx90a_hc_silu: contiguous only");
+  TORCH_CHECK(w.dim() == 2 && x.dim() == 2, "2-D only");
+  const int64_t M = w.size(0);
+  const int64_t K = w.size(1);
+  const int64_t n = x.size(0);
+  TORCH_CHECK(x.size(1) == K, "x is [", n, ", ", x.size(1),
+              "] against a weight of K=", K);
+  TORCH_CHECK(silu_cols >= 1 && silu_cols <= M, "silu_cols out of range");
+  TORCH_CHECK(silu_div >= 1, "silu_div must be positive");
+  TORCH_CHECK(out.numel() == n * M, "out has ", out.numel(), " elements");
+  TORCH_CHECK(lowrank_out.numel() == n * silu_cols,
+              "lowrank_out has ", lowrank_out.numel(), " elements, expected ",
+              n * silu_cols);
+  TORCH_CHECK(n >= 1 && n <= 32, "n=", n, " outside 1..32");
+  auto* yp = reinterpret_cast<bfu16*>(out.data_ptr());
+  auto* lp = reinterpret_cast<bfu16*>(lowrank_out.data_ptr());
+  const auto* xp = reinterpret_cast<const bfu16*>(x.data_ptr());
+  const auto* wp = reinterpret_cast<const bfu16*>(w.data_ptr());
+  TORCH_CHECK((reinterpret_cast<uintptr_t>(xp) | reinterpret_cast<uintptr_t>(wp) |
+               reinterpret_cast<uintptr_t>(yp) |
+               reinterpret_cast<uintptr_t>(lp)) % 16 == 0,
+              "dense_gemm_bf16_gfx90a_hc_silu: a 16-byte-aligned operand is required");
+
+  hipStream_t stream = at::cuda::getCurrentCUDAStream();
+  DgWorkspace ws{nullptr, nullptr, 0, 0};
+  workspace_for(stream, &ws);
+  const bool ok = dense_gemm_bf16_launch_n_epi(
+      yp, lp, xp, wp, (int)n, (int)M, (int)K, (int)silu_cols,
+      1.0f / (float)silu_div, stream, &ws);
+  TORCH_CHECK(ok, "dense_gemm_bf16_gfx90a_hc_silu: path N refused (n=", n,
+              ", M=", M, ", K=", K, ")");
+  const hipError_t err = hipGetLastError();
+  if (err != hipSuccess && ws.cnt)
+    (void)hipMemsetAsync(ws.cnt, 0, ws.cnt_slots * sizeof(unsigned), stream);
+  TORCH_CHECK(err == hipSuccess,
+              "dense_gemm_bf16_gfx90a_hc_silu: device error: ",
+              hipGetErrorString(err));
+#else
+  (void)out;
+  (void)lowrank_out;
+  (void)x;
+  (void)w;
+  (void)silu_cols;
+  (void)silu_div;
+  TORCH_CHECK(false, "dense_gemm_bf16_gfx90a_hc_silu: not built for this target");
+#endif
+}
+
 // What the LAST launch chose, straight from the vendored file's own reporting
 // variables: {MT, split-K, burst depth, grid}. Zeroes before the first launch.
 std::vector<int64_t> dense_gemm_bf16_gfx90a_stats() {
