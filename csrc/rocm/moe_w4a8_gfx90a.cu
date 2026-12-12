@@ -120,7 +120,7 @@ namespace gfx90a_w4a8 {
 //          no bf16->fp32 widening copy, no fp32 accumulator copy-down.
 //   2  W2  one prep launch (align + input quantize + accumulator zeroing)
 //          replaces memset + histogram + schedule + scatter + act_quant +
-//          memset. Decode band only (E <= 256, total <= 32).
+//          memset. Bounded by (E <= 256, total <= 64), i.e. M <= 8.
 //   4  W3  the router (see csrc/moe/topk_softmax_kernels.cu).
 // The DEFAULT is the whole chain: a path that is proved to run and is neutral
 // still becomes the default, or it dies unexercised. 0 restores the pre-chain
@@ -485,7 +485,14 @@ void moe_w4a8_moe_gfx90a(
   // run as sibling blocks, and the atomic target is zeroed on the way. That
   // replaces memset + hist + schedule + scatter + act_quant + memset, i.e. six
   // dependent launches for a few KiB of data each.
-  const bool prep_fused = (chain & 2) && (E <= 256) && (total <= 32) &&
+  //
+  // The band covers the whole decode range, M <= 8 (total <= 64 slots): the
+  // lean align keys on the slot count, not the token count — with
+  // E <= blockDim every slot's position is `offsets[expert]` plus its rank
+  // among the earlier slots of that expert, at most `total - 1` compares in
+  // ONE workgroup. Above it the multi-block form stays, because one
+  // workgroup would serialise a prefill.
+  const bool prep_fused = (chain & 2) && (E <= 256) && (total <= 64) &&
                           !separate;
   if (prep_fused) {
     // shared: 4*E + 64 ints of tables/scan scratch + the prefetched ids.
