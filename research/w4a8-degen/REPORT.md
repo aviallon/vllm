@@ -32,9 +32,14 @@ re-established here:
 ## 2. Why the numbers, not the text
 
 The checkpoint's `generation_config.json` is `do_sample: true, temperature 1.0,
-top_k 20, top_p 0.95`, and `--generation-config=auto` puts it in force, so two
-identical requests sample different text even on a healthy arm. Text equality is
-therefore not an oracle here.
+top_k 20, top_p 0.95`, and `--generation-config=auto` puts it in force, so the
+*default* is sampling. A request that sets `temperature: 0` IS honoured, measured
+here rather than assumed: in every arm and at every n, the token the engine
+emitted is the top-1 of its own returned top-5 (greedy rate 1.0, from
+`analyze.py`). What is NOT deterministic is the *distribution*: two sequential
+identical `n = 1` requests agree bit-for-bit at step 0 and disagree from step 1
+on (§4.3), so equality of *text* between two runs is still not an oracle, while
+equality of the raw top-k stream *within one batch* is.
 
 What IS an oracle: every request of a batch carries the same prompt and greedy
 sampling, and the rows of a batch are independent sequences. So, within one
