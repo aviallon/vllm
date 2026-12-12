@@ -119,6 +119,18 @@ RUN grep -q 'static constexpr int ROW_SELECT_LANES = MIN(WARP_SIZE_PARAM, 32);' 
  && grep -q 'VLLM_TOPK_HAS_ROW_SELECT' /src/vllm/csrc/moe/topk_softmax_kernels.cu \
  && echo "router gate OK (row-select lane group wired)"
 
+# Gate 1L -- the LDS-staged dense arm (path L) is both present and reachable: the
+# kernel, its launcher, its op registration and the dispatcher's env switch. A
+# tree that carries the kernel without wiring it builds and serves path N while
+# claiming path L; fail before the compile.
+RUN grep -q 'dense_gemm_l_kernel' /src/vllm/csrc/rocm/dense_gemm_bf16_gfx90a.cu \
+ && grep -q 'launch_l(xp, wp, yp' /src/vllm/csrc/rocm/dense_gemm_bf16_gfx90a.cu \
+ && grep -q 'dense_gemm_bf16_gfx90a_l(Tensor! out' /src/vllm/csrc/rocm/torch_bindings.cpp \
+ && grep -q 'VLLM_ROCM_DENSE_GEMM_PATH_L' /src/vllm/vllm/envs.py \
+ && grep -q 'ops.dense_gemm_bf16_gfx90a_l' /src/vllm/vllm/model_executor/layers/utils.py \
+ && grep -q 'LSP = LS + 8' /src/vllm/csrc/rocm/dense_gemm_bf16_gfx90a.cu \
+ && echo "path-L gate OK (LDS-staged arm present, registered and dispatched)"
+
 # Gate 3 -- merge lineage (the campaign work this branch descends from is IN
 # the tree the wheel is compiled from). Fail BEFORE the compile.
 RUN test -f /src/vllm/vllm/compilation/passes/fusion/ar_norm_quant_fusion.py \

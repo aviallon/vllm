@@ -598,10 +598,21 @@ def rocm_unquantized_gemm_impl(
             # the only way to be misaligned here, and refusing it on the host
             # costs nothing (no sync) while the kernel would have to throw.
             if x_view.data_ptr() % 16 == 0:
-                out = ops.dense_gemm_bf16_gfx90a(x_view, weight)
+                # Path L is the same route with the weight read coalesced
+                # through a padded LDS stage; the value of the variable is the
+                # k-steps buffered per stage, 0 keeping path N.
+                if envs.VLLM_ROCM_DENSE_GEMM_PATH_L:
+                    out = ops.dense_gemm_bf16_gfx90a_l(
+                        x_view, weight, envs.VLLM_ROCM_DENSE_GEMM_PATH_L
+                    )
+                else:
+                    out = ops.dense_gemm_bf16_gfx90a(x_view, weight)
                 return out.view(*x.shape[:-1], m)
         if (m, k) not in _PATH_N_WARMED:
-            need = ops.dense_gemm_bf16_gfx90a_prewarm(weight, _PATH_N_WARM_N)
+            if envs.VLLM_ROCM_DENSE_GEMM_PATH_L:
+                need = ops.dense_gemm_bf16_gfx90a_l_prewarm(weight, _PATH_N_WARM_N)
+            else:
+                need = ops.dense_gemm_bf16_gfx90a_prewarm(weight, _PATH_N_WARM_N)
             _PATH_N_WARMED.add((m, k))
             logger.info(
                 "dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): "

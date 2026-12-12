@@ -851,6 +851,36 @@ def dense_gemm_bf16_gfx90a_stats() -> list[int]:
     return torch.ops._rocm_C.dense_gemm_bf16_gfx90a_stats()
 
 
+def dense_gemm_bf16_gfx90a_l(
+    x: torch.Tensor, weight: torch.Tensor, stage: int = 4
+) -> torch.Tensor:
+    """Dense bf16 GEMM through the LDS-staged gfx90a kernel (path L).
+
+    Same contract and same result as the path-N entry point above; the weight is
+    read 32 contiguous bytes per lane and staged in LDS so the MFMA operand is
+    built from a fully coalesced load instead of a 16-line-wide one. `stage` is
+    the k-steps buffered per LDS stage (4 or 8).
+    """
+    out = x.new_empty((x.size(0), weight.size(0)))
+    torch.ops._rocm_C.dense_gemm_bf16_gfx90a_l(out, x, weight, stage)
+    return out
+
+
+def dense_gemm_bf16_gfx90a_l_prewarm(weight: torch.Tensor, n: int) -> list[int]:
+    """Size the path-L split-K workspace for `weight` at `n` tokens.
+
+    Path L splits K differently (the four waves own four 16-row tiles, so only
+    the grid splits K), which makes its scratch a different size from path N's;
+    it must be sized before any graph capture for the same reason.
+    """
+    return torch.ops._rocm_C.dense_gemm_bf16_gfx90a_l_prewarm(weight, n)
+
+
+def dense_gemm_bf16_gfx90a_l_stats() -> list[int]:
+    """[stage, split-K, grid, k-chunk] the last path-L launch chose."""
+    return torch.ops._rocm_C.dense_gemm_bf16_gfx90a_l_stats()
+
+
 # cutlass
 def cutlass_scaled_mm_supports_fp4(cuda_device_capability: int) -> bool:
     return torch.ops._C.cutlass_scaled_mm_supports_fp4(cuda_device_capability)

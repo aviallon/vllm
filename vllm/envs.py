@@ -112,6 +112,7 @@ if TYPE_CHECKING:
     VLLM_ROCM_INT8_SKINNY_N_TILES: bool = False
     VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION: bool = False
     VLLM_ROCM_DENSE_GEMM_PATH_N: bool = False
+    VLLM_ROCM_DENSE_GEMM_PATH_L: int = 0
     VLLM_ROCM_FLA_PACKED_DECODE_NUM_WARPS: int = 1
     VLLM_GPU_SYNC_CHECK: Literal["warn", "error"] | None = None
     MAX_JOBS: str | None = None
@@ -799,6 +800,14 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # mixer.down); see layers/utils.py and DENSE-MFMA-NOPAD-REPORT.md §6.
     "VLLM_ROCM_DENSE_GEMM_PATH_N": lambda: bool(
         int(os.getenv("VLLM_ROCM_DENSE_GEMM_PATH_N", "0") or 0)
+    ),
+    # The LDS-staged arm of the same route: same measured shape table and the
+    # same band, but the weight reaches the MFMA through a padded LDS stage, so
+    # the read is 32 contiguous bytes per lane instead of 16 lines x 32 bytes.
+    # 0 = off (path N or the fall-through), 4 / 8 = the k-steps buffered per
+    # stage. An int so the two stage depths are an A/B on one image.
+    "VLLM_ROCM_DENSE_GEMM_PATH_L": lambda: int(
+        os.getenv("VLLM_ROCM_DENSE_GEMM_PATH_L", "0") or 0
     ),
     # num_warps of the FLA packed-decode GDN kernel (fused_recurrent.py:443).
     # Default 1 = shipped value; 2 doubles the in-flight loads (register

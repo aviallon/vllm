@@ -66,6 +66,271 @@
 #include "dense_gemm_bf16_gfx90a_kernel.hip"
 #undef main
 
+// ===========================================================================
+// PATH L — path N's grid, plan and split-K protocol, with the weight read
+// fully coalesced through a padded LDS stage.
+// ===========================================================================
+//
+// Path N reads a 16x16 weight tile with lane l holding row l%16 and k-group
+// l/16: eight bytes per lane, so one instruction touches 16 distinct 128-byte
+// lines and uses 32 bytes of each. The campaign measured that pattern at
+// 926-1100 GB/s in a pure-load probe against 1426 for a fully coalesced one, and
+// the kernel at 703 GB/s of the 1100 — the loss is the load width and the
+// pipeline, not the MFMA (DENSE-MFMA-NOPAD-REPORT.md §5.2-5.3).
+//
+// This path keeps everything the campaign proved — the grid, the split-K scratch
+// and its last-workgroup reduction, the MFMA and its operand mapping — and
+// changes only how the weight reaches the MFMA:
+//
+//   * the load is 32 contiguous bytes per lane, so four lanes cover one whole
+//     128-byte line and 256 lanes cover 64 rows x 4 k-steps in two instructions;
+//   * the panel is staged in LDS with a +8-element row pad, which puts row r at
+//     bank 4r mod 32: 16 distinct banks for the 16 rows one MFMA reads, i.e. the
+//     4-cycle floor of a 512-byte wavefront read, and the same pad makes a
+//     16-byte store land on 8 lanes per bank group — balanced on both sides;
+//   * the MFMA reads its 8 bytes per lane from LDS instead of from global.
+//
+// The workgroup is 64 rows wide (four 16-row tiles) and each wave owns one
+// tile, so unlike path N no four-way LDS reduction is needed at the end: a
+// wave's accumulators are its own rows. K is split across workgroups only.
+//
+// Two stage buffers, S k-steps each, one __syncthreads per stage: stage i+1 is
+// written to the other buffer while stage i is consumed.
+namespace vllm {
+namespace gfx90a_dense_l {
+
+constexpr int RW = 16;   // one MFMA weight tile
+constexpr int MT = 4;    // tiles per workgroup = waves per workgroup
+constexpr int RWG = RW * MT;
+
+inline int l_ceil16(int v) { return ((v + 15) / 16) * 16; }
+
+// The k-split for path L: workgroups of 64 rows leave the M axis short for every
+// family but lm_head, so K is split until the grid can fill the machine, bounded
+// by "each workgroup still gets two stages": KC = ceil16(K/nks) >= 2*LS.
+constexpr int kLTargetGrid = 208;
+template <int S>
+inline int l_split(int M, int K) {
+  const int gm = (M + RWG - 1) / RWG;
+  int nks = 1;
+  while (nks < 64 && gm * nks < kLTargetGrid && (K / nks) >= 32 * S) nks <<= 1;
+  return nks;
+}
+
+template <int S>
+inline int l_kc(int K, int nks) {
+  return l_ceil16((K + nks - 1) / nks);
+}
+
+struct LNeed {
+  size_t bytes;
+  size_t slots;
+};
+
+template <int S>
+inline LNeed l_need(int M, int K, int n) {
+  const int nks = l_split<S>(M, K);
+  const int gm = (M + RWG - 1) / RWG;
+  if (nks <= 1) return LNeed{0, 0};
+  return LNeed{(size_t)gm * nks * (size_t)n * RWG * sizeof(float) + 4096,
+               (size_t)gm + 1};
+}
+
+// S k-steps staged per buffer. LSP is the LDS row stride in bf16: 16*S elements
+// plus an 8-element pad, which is 4 mod 32 banks for S = 4 and S = 8 — the pad
+// that makes both the 16-byte store and the 8-byte MFMA read conflict-free at
+// the wavefront floor.
+template <int NT, int S>
+__global__ void __launch_bounds__(256) dense_gemm_l_kernel(
+    const bfu16* __restrict__ X, const bfu16* __restrict__ W,
+    bfu16* __restrict__ Y, float* __restrict__ scratch,
+    unsigned* __restrict__ cnt, int M, int K, int NTOK, int KC) {
+  constexpr int LS = 16 * S;      // k-elements staged per row
+  constexpr int LSP = LS + 8;     // padded row stride, in bf16
+  __shared__ __align__(16) bfu16 sx[2][RWG][LSP];
+
+  const int tid = threadIdx.x;
+  const int wave = tid >> 6;
+  const int lane = tid & 63;
+  const int mrow = lane & 15;   // A: row (m);  D: token (n)
+  const int kq = lane >> 4;     // 4 consecutive k elements per lane
+  const int rb = blockIdx.x;
+  const int ks = blockIdx.y;
+  const int nks = gridDim.y;
+  const int m0 = rb * RWG;
+
+  int klo = ks * KC;
+  int khi = klo + KC;
+  if (khi > K) khi = K;
+  if (klo > K) klo = K;
+  const int nst = (khi > klo) ? ((khi - klo + LS - 1) / LS) : 0;
+
+  f4e d[NT];
+#pragma unroll
+  for (int nt = 0; nt < NT; ++nt) {
+    d[nt][0] = 0.f; d[nt][1] = 0.f; d[nt][2] = 0.f; d[nt][3] = 0.f;
+  }
+
+  // Clamped activation pointers: tokens past NTOK read the last real one, so the
+  // k-loop carries no bounds check and the garbage never reaches the store.
+  const bfu16* __restrict__ xrow[NT];
+#pragma unroll
+  for (int nt = 0; nt < NT; ++nt) {
+    int t = 16 * nt + mrow;
+    if (t > NTOK - 1) t = NTOK - 1;
+    xrow[nt] = X + (size_t)t * K + 4 * kq;
+  }
+
+  // One stage: 256 lanes x 32 bytes = 64 rows x 4 k-steps. Lane tid covers row
+  // tid>>2 and k-step tid&3, so four consecutive lanes are one 128-byte line.
+  // Stages are always S = 4 k-steps wide here; a template S > 4 issues more
+  // than one pass over the row.
+  const int lrow = tid >> 2;
+  const int lsub = tid & 3;
+  int lrw = m0 + lrow;
+  if (lrw > M - 1) lrw = M - 1;
+  const bfu16* __restrict__ lsrc = W + (size_t)lrw * K;
+
+  auto stage_load = [&](int buf, int k0, int nsteps) {
+    for (int pas = 0; pas < S / 4; ++pas) {
+      const int sub = lsub + 4 * pas;
+      if (sub >= nsteps) continue;
+      const uint4* src = (const uint4*)(lsrc + (k0 + 16 * sub));
+      uint4* dst = (uint4*)(&sx[buf][lrow][16 * sub]);
+      dst[0] = src[0];
+      dst[1] = src[1];
+    }
+  };
+
+  // The activation operand is 8 bytes per lane per k-step and is not staged: it
+  // is 8 tokens against 64 rows of weight, so it is an L1 hit at worst. It is
+  // NOT double-buffered: the weight is where the bytes are, and its stage is the
+  // one that has to be in flight while the other is consumed. The compiler issues
+  // these loads ahead of the first MFMA that needs them because they depend on
+  // nothing but k0.
+  s4e b[NT][S];
+  auto b_load = [&](int k0, int nsteps) {
+#pragma unroll
+    for (int s = 0; s < S; ++s) {
+      if (s >= nsteps) break;
+#pragma unroll
+      for (int nt = 0; nt < NT; ++nt)
+        b[nt][s] = *(const s4e*)(xrow[nt] + (k0 + s * 16));
+    }
+  };
+
+  if (nst > 0) stage_load(0, klo, (nst == 1) ? ((khi - klo) >> 4) : S);
+  __syncthreads();
+
+  for (int st = 0; st < nst; ++st) {
+    const int buf = st & 1;
+    const int k0 = klo + st * LS;
+    int ns = (khi - k0) >> 4;
+    if (ns > S) ns = S;
+    if (st + 1 < nst) {
+      const int k1 = klo + (st + 1) * LS;
+      int ns1 = (khi - k1) >> 4;
+      if (ns1 > S) ns1 = S;
+      stage_load(buf ^ 1, k1, ns1);
+    }
+    b_load(k0, ns);
+    const bfu16* __restrict__ arow = &sx[buf][wave * RW + mrow][4 * kq];
+#pragma unroll
+    for (int s = 0; s < S; ++s) {
+      if (s >= ns) break;
+      const s4e a = *(const s4e*)(arow + 16 * s);
+#pragma unroll
+      for (int nt = 0; nt < NT; ++nt)
+        d[nt] = __builtin_amdgcn_mfma_f32_16x16x16bf16_1k(
+            a, b[nt][s], d[nt], 0, 0, 0);
+    }
+    if (st + 1 < nst) __syncthreads();
+  }
+
+  // D: lane holds four consecutive rows of one token (path N's mapping). A wave
+  // owns its 16 rows, so there is no cross-wave sum — only the split-K one.
+  const int rbase = m0 + wave * RW + 4 * kq;
+  for (int nt = 0; nt < NT; ++nt) {
+    const int t = 16 * nt + mrow;
+    if (t >= NTOK) continue;
+    for (int i = 0; i < 4; ++i) {
+      const int r = rbase + i;
+      if (r >= M) continue;
+      if (nks == 1) Y[(size_t)t * M + r] = f2bf(d[nt][i]);
+      else
+        scratch[((size_t)(rb * nks + ks) * NTOK + t) * RWG + (r - m0)] =
+            d[nt][i];
+    }
+  }
+
+  if (nks == 1) return;
+
+  // Same protocol as path N, same invariant: one launch at a time on one
+  // stream. The fence before the counter is load-bearing.
+  __threadfence();
+  __syncthreads();
+  __shared__ unsigned s_last;
+  if (tid == 0) {
+    const unsigned old = atomicAdd(&cnt[rb], 1u);
+    s_last = (old == (unsigned)(nks - 1)) ? 1u : 0u;
+  }
+  __syncthreads();
+  if (!s_last) return;
+  __threadfence();
+
+  for (int o = tid; o < NTOK * RWG; o += 256) {
+    const int t = o / RWG;
+    const int m_loc = o - t * RWG;
+    const int r = m0 + m_loc;
+    if (r >= M) continue;
+    const float* src = scratch + ((size_t)(rb * nks) * NTOK + t) * RWG + m_loc;
+    float sum = 0.f;
+    for (int q = 0; q < nks; ++q) sum += src[(size_t)q * NTOK * RWG];
+    Y[(size_t)t * M + r] = f2bf(sum);
+  }
+  if (tid == 0) cnt[rb] = 0;
+}
+
+static int g_last_l_s = 4, g_last_l_nks = 0, g_last_l_gm = 0, g_last_l_kc = 0;
+
+template <int NT, int S>
+static bool launch_l_t(const bfu16* X, const bfu16* W, bfu16* Y, int n, int M,
+                       int K, hipStream_t s) {
+  int nks = l_split<S>(M, K);
+  const int gm = (M + RWG - 1) / RWG;
+  int kc = l_kc<S>(K, nks);
+  if (nks > 1) {
+    const size_t bytes =
+        (size_t)gm * nks * (size_t)n * RWG * sizeof(float) + 4096;
+    if (!ensure_scratch(bytes, (size_t)gm + 1)) {
+      nks = 1;
+      kc = l_ceil16(K);
+    }
+  }
+  g_last_l_s = S;
+  g_last_l_nks = nks;
+  g_last_l_gm = gm;
+  g_last_l_kc = kc;
+  dense_gemm_l_kernel<NT, S><<<dim3(gm, nks), 256, 0, s>>>(
+      X, W, Y, (nks > 1) ? g_scratch : nullptr, (nks > 1) ? g_cnt : nullptr, M,
+      K, n, kc);
+  return true;
+}
+
+static bool launch_l(const bfu16* X, const bfu16* W, bfu16* Y, int n, int M,
+                     int K, int s_override, hipStream_t s) {
+  if ((K & 15) != 0 || n < 1 || n > 32) return false;
+  const int nt = (n <= 16) ? 1 : 2;
+  const int S = (s_override == 8) ? 8 : 4;
+  if (nt == 1 && S == 4) return launch_l_t<1, 4>(X, W, Y, n, M, K, s);
+  if (nt == 1) return launch_l_t<1, 8>(X, W, Y, n, M, K, s);
+  if (S == 4) return launch_l_t<2, 4>(X, W, Y, n, M, K, s);
+  return launch_l_t<2, 8>(X, W, Y, n, M, K, s);
+}
+
+} // namespace gfx90a_dense_l
+} // namespace vllm
+
 namespace vllm {
 namespace gfx90a_dense {
 
@@ -183,6 +448,101 @@ void dense_gemm_bf16_gfx90a(at::Tensor& out, const at::Tensor& x,
 std::vector<int64_t> dense_gemm_bf16_gfx90a_stats() {
 #ifdef __HIP__DENSE_GEMM_GFX90A__
   return {g_last_nmt, g_last_nks, g_last_nu, g_last_ngm};
+#else
+  return {0, 0, 0, 0};
+#endif
+}
+
+// -----------------------------------------------------------------------------
+// Path L (LDS-staged weight read). Same contract as the path-N entry point, same
+// `stage` = 4 or 8 k-steps per LDS buffer; exposed as its own op so an A/B is
+// one env var in the dispatcher and one argument in a bench, never a rebuild.
+// -----------------------------------------------------------------------------
+std::vector<int64_t> dense_gemm_bf16_gfx90a_l_prewarm(const at::Tensor& w,
+                                                      int64_t n) {
+#ifdef __HIP__DENSE_GEMM_GFX90A__
+  using namespace vllm::gfx90a_dense_l;
+  const at::cuda::OptionalCUDAGuard guard(w.device());
+  if (w.dim() != 2) return {0, 0};
+  const int64_t m = w.size(0);
+  const int64_t k = w.size(1);
+  if (k % 16 != 0 || m <= 0 || n < 1 || n > 32) return {0, 0};
+  // Sized for the deepest stage the kernel is instantiated with, so one sizing
+  // serves either arm of the sweep.
+  const LNeed need = l_need<4>((int)m, (int)k, (int)n);
+  const size_t bytes =
+      need.bytes > vllm::gfx90a_dense::kPrewarmScratchBytes
+          ? need.bytes
+          : vllm::gfx90a_dense::kPrewarmScratchBytes;
+  const size_t slots = need.slots > 4096 ? need.slots : 4096;
+  TORCH_CHECK(ensure_scratch(bytes, slots),
+              "dense_gemm_bf16_gfx90a_l_prewarm: the split-K workspace (",
+              bytes, " B, ", slots, " counters) could not be allocated");
+  return {(int64_t)need.bytes, (int64_t)need.slots};
+#else
+  (void)w;
+  (void)n;
+  return {0, 0};
+#endif
+}
+
+void dense_gemm_bf16_gfx90a_l(at::Tensor& out, const at::Tensor& x,
+                              const at::Tensor& w, int64_t stage) {
+#ifdef __HIP__DENSE_GEMM_GFX90A__
+  using namespace vllm::gfx90a_dense_l;
+  const at::cuda::OptionalCUDAGuard guard(x.device());
+
+  TORCH_CHECK(x.is_cuda() && w.is_cuda(),
+              "dense_gemm_bf16_gfx90a_l: operands must be on the GPU");
+  TORCH_CHECK(
+      x.scalar_type() == at::kBFloat16 && w.scalar_type() == at::kBFloat16,
+      "dense_gemm_bf16_gfx90a_l: bf16 operands only");
+  TORCH_CHECK(x.is_contiguous() && w.is_contiguous(),
+              "dense_gemm_bf16_gfx90a_l: contiguous operands only");
+  TORCH_CHECK(w.dim() == 2 && x.dim() == 2,
+              "dense_gemm_bf16_gfx90a_l: 2-D only");
+
+  const int64_t M = w.size(0);
+  const int64_t K = w.size(1);
+  const int64_t n = x.size(0);
+  TORCH_CHECK(x.size(1) == K, "dense_gemm_bf16_gfx90a_l: x is [", n, ", ",
+              x.size(1), "] against a weight of K=", K);
+  TORCH_CHECK(K % 16 == 0, "dense_gemm_bf16_gfx90a_l: K % 16 != 0 (K=", K, ")");
+  TORCH_CHECK(n >= 1 && n <= 32, "dense_gemm_bf16_gfx90a_l: n=", n,
+              " outside 1..32");
+  TORCH_CHECK(out.numel() == n * M, "dense_gemm_bf16_gfx90a_l: out has ",
+              out.numel(), " elements, expected ", n * M);
+
+  const auto* xp = reinterpret_cast<const bfu16*>(x.data_ptr());
+  const auto* wp = reinterpret_cast<const bfu16*>(w.data_ptr());
+  auto* yp = reinterpret_cast<bfu16*>(out.data_ptr());
+  TORCH_CHECK((reinterpret_cast<uintptr_t>(xp) | reinterpret_cast<uintptr_t>(wp) |
+               reinterpret_cast<uintptr_t>(yp)) % 16 == 0,
+              "dense_gemm_bf16_gfx90a_l: a 16-byte-aligned operand is required");
+
+  hipStream_t stream = at::cuda::getCurrentCUDAStream();
+  const bool ok = launch_l(xp, wp, yp, (int)n, (int)M, (int)K, (int)stage,
+                           stream);
+  TORCH_CHECK(ok, "dense_gemm_bf16_gfx90a_l: the kernel refused (n=", n,
+              ", M=", M, ", K=", K, ")");
+  const hipError_t err = hipGetLastError();
+  TORCH_CHECK(err == hipSuccess, "dense_gemm_bf16_gfx90a_l: device error: ",
+              hipGetErrorString(err));
+#else
+  (void)out;
+  (void)x;
+  (void)w;
+  (void)stage;
+  TORCH_CHECK(false, "dense_gemm_bf16_gfx90a_l: not built for this target");
+#endif
+}
+
+std::vector<int64_t> dense_gemm_bf16_gfx90a_l_stats() {
+#ifdef __HIP__DENSE_GEMM_GFX90A__
+  return {vllm::gfx90a_dense_l::g_last_l_s,
+          vllm::gfx90a_dense_l::g_last_l_nks,
+          vllm::gfx90a_dense_l::g_last_l_gm,
+          vllm::gfx90a_dense_l::g_last_l_kc};
 #else
   return {0, 0, 0, 0};
 #endif

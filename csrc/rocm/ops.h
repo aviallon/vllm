@@ -116,6 +116,15 @@ std::vector<int64_t> dense_gemm_bf16_gfx90a_prewarm(const at::Tensor& w,
                                                     int64_t n);
 std::vector<int64_t> dense_gemm_bf16_gfx90a_stats();
 
+// The LDS-staged arm (dense_gemm_bf16_gfx90a.cu, path L): same contract, plus
+// `stage` = the k-steps buffered per LDS stage (4 or 8). Its own op so an A/B is
+// one env var in the dispatcher and one argument in a bench, never a rebuild.
+void dense_gemm_bf16_gfx90a_l(at::Tensor& out, const at::Tensor& x,
+                              const at::Tensor& w, int64_t stage);
+std::vector<int64_t> dense_gemm_bf16_gfx90a_l_prewarm(const at::Tensor& w,
+                                                      int64_t n);
+std::vector<int64_t> dense_gemm_bf16_gfx90a_l_stats();
+
 void paged_attention(
     torch::Tensor& out, torch::Tensor& exp_sums, torch::Tensor& max_logits,
     torch::Tensor& tmp_out, torch::Tensor& query, torch::Tensor& key_cache,
