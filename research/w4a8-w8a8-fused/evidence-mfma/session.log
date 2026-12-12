@@ -1,0 +1,54 @@
+=== gpu-test-session/gpu-test-gate0-5 start 2026-12-12T20:13:31Z ===
+session=gpu-test-gate0-5 gpus=1 host=gpu-test-gate0-5-mlvkt
+granted BDFs (DRA claim, exclusive to this pod):
+  0000:25:00.0
+granted BDFs for clock lock: 0000:25:00.0 
+clock lock acked: 1
+HIP version: 7.15.26333-0000000
+AMD clang version 23.0.0git (https://github.com/ROCm/llvm-project.git 8f497e0992fb7513f7f78a6f6b6f1056c375e961)
+=== sources ===
+ 85058 dense_gemm_bf16_gfx90a_kernel.hip
+ 39056 gate0.hip
+124114 total
+07050040918a5d6416dc3cbe87dcbd6d70771aa7915d7cc81f1ce10d47539c89  dense_gemm_bf16_gfx90a_kernel.hip
+779a31e00fad432bacf1d34eeda039e4bcc0fef760a4a063edca697cd7ffe4a7  gate0.hip
+=== build ===
+      |       ^~~~~~~~~~~~
+gate0.hip:966:21: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+  966 |       hipFree(dxb); hipFree(dwbi); hipFree(dy);
+      |                     ^~~~~~~~~~~~~
+gate0.hip:966:36: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+  966 |       hipFree(dxb); hipFree(dwbi); hipFree(dy);
+      |                                    ^~~~~~~~~~~
+gate0.hip:967:7: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+  967 |       hipFree(dxq); hipFree(dwq); hipFree(dws); hipFree(dxs);
+      |       ^~~~~~~~~~~~
+gate0.hip:967:21: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+  967 |       hipFree(dxq); hipFree(dwq); hipFree(dws); hipFree(dxs);
+      |                     ^~~~~~~~~~~~
+gate0.hip:967:35: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+  967 |       hipFree(dxq); hipFree(dwq); hipFree(dws); hipFree(dxs);
+      |                                   ^~~~~~~~~~~~
+gate0.hip:967:49: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+  967 |       hipFree(dxq); hipFree(dwq); hipFree(dws); hipFree(dxs);
+      |                                                 ^~~~~~~~~~~~
+34 warnings generated when compiling for host.
+build ok: 830880 bytes
+=== MFMA issue rate: int8 vs bf16, no memory at all ===
+# device: AMD Instinct MI210 (104 CUs, 1700 MHz)
+CSV,dtype,macs_per_instr,nacc,iters,grid,us,tmacs,flops_T_s
+CSV,bf16,4096,8,2048,64,325.909,52.7,105.4
+CSV,int8,4096,8,2048,64,323.949,53.0,106.1
+CSV,bf16,4096,8,2048,416,1338.317,83.4,166.9
+CSV,int8,4096,8,2048,416,1316.526,84.8,169.6
+=== step width ===
+# device: AMD Instinct MI210 (104 CUs, 1700 MHz)
+CSV,name,M,K,nks,gm,grid,steps_per_wave,width_B,us,gbs
+CSV,hc.inject,272,8192,1,17,17,128,8,33.734,132.1
+CSV,hc.inject,272,8192,1,17,17,128,4,33.893,65.7
+CSV,hc.inject,272,8192,4,17,68,32,8,10.273,433.8
+CSV,hc.inject,272,8192,4,17,68,32,4,11.013,202.3
+CSV,qsa.qkv_proj,4608,2048,1,288,288,32,8,21.420,881.2
+CSV,qsa.qkv_proj,4608,2048,1,288,288,32,4,22.680,416.1
+CSV,qsa.qkv_proj,4608,2048,4,288,1152,8,8,20.987,899.4
+CSV,qsa.qkv_proj,4608,2048,4,288,1152,8,4,20.467,461.1

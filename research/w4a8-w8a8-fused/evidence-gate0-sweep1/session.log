@@ -1,0 +1,257 @@
+=== gpu-test-session/gpu-test-gate0-3 start 2026-12-12T19:52:58Z ===
+session=gpu-test-gate0-3 gpus=1 host=gpu-test-gate0-3-qs57j
+granted BDFs (DRA claim, exclusive to this pod):
+  0000:25:00.0
+granted BDFs for clock lock: 0000:25:00.0 
+clock lock acked: 1
+HIP version: 7.15.26333-0000000
+AMD clang version 23.0.0git (https://github.com/ROCm/llvm-project.git 8f497e0992fb7513f7f78a6f6b6f1056c375e961)
+=== sources ===
+ 85058 dense_gemm_bf16_gfx90a_kernel.hip
+ 32048 gate0.hip
+117106 total
+07050040918a5d6416dc3cbe87dcbd6d70771aa7915d7cc81f1ce10d47539c89  dense_gemm_bf16_gfx90a_kernel.hip
+20abec990c0ae2e8daeb70599970adc952069537094a0e0ffa453db5b0549916  gate0.hip
+=== build ===
+gate0.hip:710:21: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+  710 |       hipFree(dxb); hipFree(dwbi); hipFree(dy);
+      |                     ^~~~~~~~~~~~~
+gate0.hip:710:36: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+  710 |       hipFree(dxb); hipFree(dwbi); hipFree(dy);
+      |                                    ^~~~~~~~~~~
+gate0.hip:711:7: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+  711 |       hipFree(dxq); hipFree(dwq); hipFree(dws); hipFree(dxs);
+      |       ^~~~~~~~~~~~
+gate0.hip:711:21: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+  711 |       hipFree(dxq); hipFree(dwq); hipFree(dws); hipFree(dxs);
+      |                     ^~~~~~~~~~~~
+gate0.hip:711:35: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+  711 |       hipFree(dxq); hipFree(dwq); hipFree(dws); hipFree(dxs);
+      |                                   ^~~~~~~~~~~~
+gate0.hip:711:49: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+  711 |       hipFree(dxq); hipFree(dwq); hipFree(dws); hipFree(dxs);
+      |                                                 ^~~~~~~~~~~~
+gate0.hip:797:7: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+  797 |       hipFree(dxb); hipFree(dwbi); hipFree(dy);
+      |       ^~~~~~~~~~~~
+gate0.hip:797:21: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+  797 |       hipFree(dxb); hipFree(dwbi); hipFree(dy);
+      |                     ^~~~~~~~~~~~~
+gate0.hip:797:36: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+  797 |       hipFree(dxb); hipFree(dwbi); hipFree(dy);
+      |                                    ^~~~~~~~~~~
+gate0.hip:798:7: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+  798 |       hipFree(dxq); hipFree(dwq); hipFree(dws); hipFree(dxs);
+      |       ^~~~~~~~~~~~
+gate0.hip:798:21: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+  798 |       hipFree(dxq); hipFree(dwq); hipFree(dws); hipFree(dxs);
+      |                     ^~~~~~~~~~~~
+gate0.hip:798:35: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+  798 |       hipFree(dxq); hipFree(dwq); hipFree(dws); hipFree(dxs);
+      |                                   ^~~~~~~~~~~~
+gate0.hip:798:49: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+  798 |       hipFree(dxq); hipFree(dwq); hipFree(dws); hipFree(dxs);
+      |                                                 ^~~~~~~~~~~~
+33 warnings generated when compiling for host.
+build ok: 813776 bytes
+=== static budget of the new instantiations (VGPR/LDS decide occupancy) ===
+# device: AMD Instinct MI210 (104 CUs, 1700 MHz)
+CSV,kernel,mt,nt,u,regs,lds_bytes,groups_per_cu
+CSV,I,1,1,4,80,5124,12
+CSV,I,2,1,4,127,5124,12
+CSV,I,4,1,4,226,5124,12
+CSV,Q,1,1,4,40,5124,12
+CSV,Q,2,1,4,58,5124,12
+CSV,Q,4,1,4,94,5124,12
+CSV,Q,1,1,8,56,5124,12
+CSV,Q,4,1,8,138,5124,12
+unknown option --kernels
+usage: ./gate0 --gate0|--qcheck [options]
+  --gate0   plan sweep of the three arms, CSV + per-(shape,n) best
+  --qcheck  exact int64 reference check of arms N, I and Q
+  --kernels0  VGPR/LDS of every new instantiation, side by side
+options:
+  --n LIST        tokens (default 1..8)
+  --shapes LIST   shape indices or 'all' (default all)
+  --nks LIST      split-K values to sweep (default 1,2,4,8)
+=== qcheck: is every arm the exact int64 product? ===
+CSV,qsa.qkv_proj,4608,2048,8,I,2,4,1,792,1.274e+02,0.685182,FAIL
+CSV,qsa.qkv_proj,4608,2048,8,Q,2,4,1,792,3.706e-03,0.999998,PASS
+CSV,qsa.qkv_proj,4608,2048,8,N,2,4,4,792,1.274e+02,0.685182,FAIL
+CSV,qsa.qkv_proj,4608,2048,8,I,2,4,4,792,1.274e+02,0.685182,FAIL
+CSV,qsa.qkv_proj,4608,2048,8,Q,2,4,4,792,3.706e-03,0.999998,PASS
+CSV,qsa.index_qk_proj,640,2048,1,N,2,4,1,107,1.274e+02,0.999999,FAIL
+CSV,qsa.index_qk_proj,640,2048,1,I,2,4,1,107,1.274e+02,0.999999,FAIL
+CSV,qsa.index_qk_proj,640,2048,1,Q,2,4,1,107,3.393e-03,0.999999,PASS
+CSV,qsa.index_qk_proj,640,2048,1,N,2,4,4,107,1.274e+02,0.999999,FAIL
+CSV,qsa.index_qk_proj,640,2048,1,I,2,4,4,107,1.274e+02,0.999999,FAIL
+CSV,qsa.index_qk_proj,640,2048,1,Q,2,4,4,107,3.393e-03,0.999999,PASS
+CSV,qsa.index_qk_proj,640,2048,3,N,2,4,1,321,1.274e+02,0.818222,FAIL
+CSV,qsa.index_qk_proj,640,2048,3,I,2,4,1,321,1.274e+02,0.818222,FAIL
+CSV,qsa.index_qk_proj,640,2048,3,Q,2,4,1,321,3.473e-03,0.999998,PASS
+CSV,qsa.index_qk_proj,640,2048,3,N,2,4,4,321,1.274e+02,0.818222,FAIL
+CSV,qsa.index_qk_proj,640,2048,3,I,2,4,4,321,1.274e+02,0.818222,FAIL
+CSV,qsa.index_qk_proj,640,2048,3,Q,2,4,4,321,3.473e-03,0.999998,PASS
+CSV,qsa.index_qk_proj,640,2048,8,N,2,4,1,856,1.274e+02,0.567374,FAIL
+CSV,qsa.index_qk_proj,640,2048,8,I,2,4,1,856,1.274e+02,0.567374,FAIL
+CSV,qsa.index_qk_proj,640,2048,8,Q,2,4,1,856,3.681e-03,0.999999,PASS
+CSV,qsa.index_qk_proj,640,2048,8,N,2,4,4,856,1.274e+02,0.567374,FAIL
+CSV,qsa.index_qk_proj,640,2048,8,I,2,4,4,856,1.274e+02,0.567374,FAIL
+CSV,qsa.index_qk_proj,640,2048,8,Q,2,4,4,856,3.681e-03,0.999999,PASS
+CSV,ple.kv_proj,10240,2048,1,N,2,4,1,98,7.026e+00,0.999999,FAIL
+CSV,ple.kv_proj,10240,2048,1,I,2,4,1,98,7.026e+00,0.999999,FAIL
+CSV,ple.kv_proj,10240,2048,1,Q,2,4,1,98,3.213e-03,0.999999,PASS
+CSV,ple.kv_proj,10240,2048,1,N,2,4,4,98,7.026e+00,0.999999,FAIL
+CSV,ple.kv_proj,10240,2048,1,I,2,4,4,98,7.026e+00,0.999999,FAIL
+CSV,ple.kv_proj,10240,2048,1,Q,2,4,4,98,3.213e-03,0.999999,PASS
+CSV,ple.kv_proj,10240,2048,3,N,2,4,1,294,3.112e+01,0.908575,FAIL
+CSV,ple.kv_proj,10240,2048,3,I,2,4,1,294,3.112e+01,0.908575,FAIL
+CSV,ple.kv_proj,10240,2048,3,Q,2,4,1,294,3.651e-03,0.999999,PASS
+CSV,ple.kv_proj,10240,2048,3,N,2,4,4,294,3.112e+01,0.908575,FAIL
+CSV,ple.kv_proj,10240,2048,3,I,2,4,4,294,3.112e+01,0.908575,FAIL
+CSV,ple.kv_proj,10240,2048,3,Q,2,4,4,294,3.651e-03,0.999999,PASS
+CSV,ple.kv_proj,10240,2048,8,N,2,4,1,784,1.274e+02,0.471209,FAIL
+CSV,ple.kv_proj,10240,2048,8,I,2,4,1,784,1.274e+02,0.471209,FAIL
+CSV,ple.kv_proj,10240,2048,8,Q,2,4,1,784,3.712e-03,0.999999,PASS
+CSV,ple.kv_proj,10240,2048,8,N,2,4,4,784,1.274e+02,0.471209,FAIL
+CSV,ple.kv_proj,10240,2048,8,I,2,4,4,784,1.274e+02,0.471209,FAIL
+CSV,ple.kv_proj,10240,2048,8,Q,2,4,4,784,3.712e-03,0.999999,PASS
+CSV,lm_head,124160,2048,1,N,2,4,1,97,7.027e+00,0.999999,FAIL
+CSV,lm_head,124160,2048,1,I,2,4,1,97,7.027e+00,0.999999,FAIL
+CSV,lm_head,124160,2048,1,Q,2,4,1,97,3.344e-03,0.999999,PASS
+CSV,lm_head,124160,2048,1,N,2,4,4,97,7.027e+00,0.999999,FAIL
+CSV,lm_head,124160,2048,1,I,2,4,4,97,7.027e+00,0.999999,FAIL
+CSV,lm_head,124160,2048,1,Q,2,4,4,97,3.344e-03,0.999999,PASS
+CSV,lm_head,124160,2048,3,N,2,4,1,291,6.321e+01,0.827010,FAIL
+CSV,lm_head,124160,2048,3,I,2,4,1,291,6.321e+01,0.827010,FAIL
+CSV,lm_head,124160,2048,3,Q,2,4,1,291,3.537e-03,0.999999,PASS
+CSV,lm_head,124160,2048,3,N,2,4,4,291,6.321e+01,0.827010,FAIL
+CSV,lm_head,124160,2048,3,I,2,4,4,291,6.321e+01,0.827010,FAIL
+CSV,lm_head,124160,2048,3,Q,2,4,4,291,3.537e-03,0.999999,PASS
+CSV,lm_head,124160,2048,8,N,2,4,1,776,1.274e+02,0.599168,FAIL
+CSV,lm_head,124160,2048,8,I,2,4,1,776,1.274e+02,0.599168,FAIL
+CSV,lm_head,124160,2048,8,Q,2,4,1,776,3.744e-03,0.999999,PASS
+CSV,lm_head,124160,2048,8,N,2,4,4,776,1.274e+02,0.599168,FAIL
+CSV,lm_head,124160,2048,8,I,2,4,4,776,1.274e+02,0.599168,FAIL
+CSV,lm_head,124160,2048,8,Q,2,4,4,776,3.744e-03,0.999999,PASS
+# qcheck fails=156
+qcheck fails: 156
+=== gate0: plan sweep, three arms, n = 1..8 ===
+gate0 rc=0 rows=9794
+# device: AMD Instinct MI210 (104 CUs, 1700 MHz)
+=== per-(shape,n) best, ms/step over the step's dispatches ===
+shape,n,N_us,I_us,Q_us,I_vs_N,Q_vs_N,Q_ms_per_step
+gdn.in_proj_ba,1,4.105,3.975,4.070,1.033,1.009,0.12
+gdn.in_proj_qkvz,1,28.360,30.781,26.390,0.921,1.075,0.79
+hc.inject,1,12.090,10.270,11.725,1.177,1.031,0.94
+hc.up,1,8.465,7.595,6.615,1.115,1.280,0.54
+lm_head,1,544.170,487.389,420.507,1.117,1.294,0.42
+mixer.down,1,11.445,12.715,11.870,0.900,0.964,0.01
+mlp.gate,1,4.035,4.300,4.110,0.938,0.982,0.16
+out_proj,1,16.610,13.960,11.450,1.190,1.451,0.46
+ple.kv_proj,1,54.741,48.301,43.881,1.133,1.247,0.04
+qsa.index_qk_proj,1,6.395,7.320,8.580,0.874,0.745,0.09
+qsa.qkv_proj,1,22.780,24.000,20.340,0.949,1.120,0.20
+shared_expert.down,1,3.665,4.070,4.050,0.900,0.905,0.16
+shared_expert.gate_up,1,5.875,5.825,7.985,1.009,0.736,0.32
+shared_expert_gate,1,4.175,3.665,3.795,1.139,1.100,0.15
+gdn.in_proj_ba,2,4.195,4.395,3.955,0.954,1.061,0.12
+gdn.in_proj_qkvz,2,29.060,32.351,28.671,0.898,1.014,0.86
+hc.inject,2,12.560,13.660,13.740,0.919,0.914,1.10
+hc.up,2,8.310,7.680,7.700,1.082,1.079,0.62
+lm_head,2,542.790,494.889,443.508,1.097,1.224,0.44
+mixer.down,2,12.345,13.510,14.000,0.914,0.882,0.01
+mlp.gate,2,4.120,4.265,4.045,0.966,1.019,0.16
+out_proj,2,16.170,14.285,15.740,1.132,1.027,0.63
+ple.kv_proj,2,55.911,52.281,48.701,1.069,1.148,0.05
+qsa.index_qk_proj,2,7.165,8.185,9.150,0.875,0.783,0.09
+qsa.qkv_proj,2,24.260,24.920,23.120,0.974,1.049,0.23
+shared_expert.down,2,4.105,4.135,3.910,0.993,1.050,0.16
+shared_expert.gate_up,2,6.020,6.430,9.930,0.936,0.606,0.40
+shared_expert_gate,2,4.235,4.095,3.845,1.034,1.101,0.15
+gdn.in_proj_ba,3,4.100,4.180,4.245,0.981,0.966,0.13
+gdn.in_proj_qkvz,3,29.800,32.691,29.170,0.912,1.022,0.88
+hc.inject,3,11.405,13.940,14.410,0.818,0.791,1.15
+hc.up,3,8.685,8.225,7.765,1.056,1.118,0.63
+lm_head,3,543.530,499.269,449.288,1.089,1.210,0.45
+mixer.down,3,11.965,13.375,14.270,0.895,0.838,0.01
+mlp.gate,3,4.030,4.445,4.570,0.907,0.882,0.18
+out_proj,3,16.265,14.870,15.345,1.094,1.060,0.61
+ple.kv_proj,3,56.771,54.221,50.161,1.047,1.132,0.05
+qsa.index_qk_proj,3,7.740,8.595,9.285,0.901,0.834,0.09
+qsa.qkv_proj,3,24.800,26.531,23.660,0.935,1.048,0.24
+shared_expert.down,3,4.215,4.205,3.690,1.002,1.142,0.15
+shared_expert.gate_up,3,5.475,9.450,9.405,0.579,0.582,0.38
+shared_expert_gate,3,3.905,4.045,4.355,0.965,0.897,0.17
+gdn.in_proj_ba,4,4.470,3.815,4.380,1.172,1.021,0.13
+gdn.in_proj_qkvz,4,33.051,33.831,29.171,0.977,1.133,0.88
+hc.inject,4,12.675,14.220,14.165,0.891,0.895,1.13
+hc.up,4,9.850,9.275,8.260,1.062,1.192,0.67
+lm_head,4,543.610,506.529,456.528,1.073,1.191,0.46
+mixer.down,4,12.445,13.140,14.230,0.947,0.875,0.01
+mlp.gate,4,4.530,4.085,4.740,1.109,0.956,0.19
+out_proj,4,17.105,15.775,15.625,1.084,1.095,0.62
+ple.kv_proj,4,58.721,55.151,52.341,1.065,1.122,0.05
+qsa.index_qk_proj,4,8.540,8.235,10.025,1.037,0.852,0.10
+qsa.qkv_proj,4,25.880,27.891,24.470,0.928,1.058,0.24
+shared_expert.down,4,4.395,3.585,4.085,1.226,1.076,0.16
+shared_expert.gate_up,4,6.595,9.790,9.080,0.674,0.726,0.36
+shared_expert_gate,4,4.300,4.130,4.020,1.041,1.070,0.16
+gdn.in_proj_ba,5,4.130,4.430,4.210,0.932,0.981,0.13
+gdn.in_proj_qkvz,5,33.911,33.961,29.071,0.999,1.166,0.87
+hc.inject,5,11.270,13.740,14.600,0.820,0.772,1.17
+hc.up,5,9.505,9.155,9.090,1.038,1.046,0.74
+lm_head,5,571.830,507.049,450.808,1.128,1.268,0.45
+mixer.down,5,10.835,14.125,14.855,0.767,0.729,0.01
+mlp.gate,5,4.365,4.580,5.035,0.953,0.867,0.20
+out_proj,5,17.000,15.345,16.200,1.108,1.049,0.65
+ple.kv_proj,5,58.671,54.931,53.231,1.068,1.102,0.05
+qsa.index_qk_proj,5,8.625,10.155,10.180,0.849,0.847,0.10
+qsa.qkv_proj,5,26.520,28.421,25.410,0.933,1.044,0.25
+shared_expert.down,5,3.840,3.810,4.220,1.008,0.910,0.17
+shared_expert.gate_up,5,8.750,9.550,9.655,0.916,0.906,0.39
+shared_expert_gate,5,4.075,4.115,3.925,0.990,1.038,0.16
+gdn.in_proj_ba,6,3.910,4.665,4.260,0.838,0.918,0.13
+gdn.in_proj_qkvz,6,33.931,34.291,30.371,0.990,1.117,0.91
+hc.inject,6,13.305,14.705,15.255,0.905,0.872,1.22
+hc.up,6,9.195,9.575,9.925,0.960,0.926,0.80
+lm_head,6,575.410,511.569,456.308,1.125,1.261,0.46
+mixer.down,6,11.360,14.895,15.370,0.763,0.739,0.02
+mlp.gate,6,4.535,4.780,5.290,0.949,0.857,0.21
+out_proj,6,17.495,17.105,16.920,1.023,1.034,0.68
+ple.kv_proj,6,59.071,55.751,53.731,1.060,1.099,0.05
+qsa.index_qk_proj,6,8.495,9.835,9.340,0.864,0.910,0.09
+qsa.qkv_proj,6,26.760,29.291,25.811,0.914,1.037,0.26
+shared_expert.down,6,3.955,4.025,3.855,0.983,1.026,0.15
+shared_expert.gate_up,6,8.670,9.925,9.665,0.874,0.897,0.39
+shared_expert_gate,6,3.540,4.035,4.140,0.877,0.855,0.17
+gdn.in_proj_ba,7,4.320,4.010,4.450,1.077,0.971,0.13
+gdn.in_proj_qkvz,7,35.641,34.921,31.221,1.021,1.142,0.94
+hc.inject,7,13.235,15.475,14.735,0.855,0.898,1.18
+hc.up,7,9.510,9.135,9.550,1.041,0.996,0.77
+lm_head,7,580.230,517.829,462.208,1.121,1.255,0.46
+mixer.down,7,10.870,15.375,15.615,0.707,0.696,0.02
+mlp.gate,7,4.605,4.710,6.215,0.978,0.741,0.25
+out_proj,7,17.915,17.270,17.435,1.037,1.028,0.70
+ple.kv_proj,7,59.501,57.581,54.941,1.033,1.083,0.05
+qsa.index_qk_proj,7,9.490,8.950,10.110,1.060,0.939,0.10
+qsa.qkv_proj,7,27.411,30.061,27.961,0.912,0.980,0.28
+shared_expert.down,7,3.870,3.630,4.255,1.066,0.910,0.17
+shared_expert.gate_up,7,9.415,10.380,9.745,0.907,0.966,0.39
+shared_expert_gate,7,4.250,4.540,4.230,0.936,1.005,0.17
+gdn.in_proj_ba,8,4.435,4.475,4.000,0.991,1.109,0.12
+gdn.in_proj_qkvz,8,35.261,34.871,31.721,1.011,1.112,0.95
+hc.inject,8,13.690,16.245,15.940,0.843,0.859,1.28
+hc.up,8,9.935,9.700,8.590,1.024,1.157,0.70
+lm_head,8,586.551,523.949,467.008,1.119,1.256,0.47
+mixer.down,8,14.160,15.850,16.205,0.893,0.874,0.02
+mlp.gate,8,4.500,4.450,6.025,1.011,0.747,0.24
+out_proj,8,18.525,16.725,17.265,1.108,1.073,0.69
+ple.kv_proj,8,60.781,57.831,55.551,1.051,1.094,0.06
+qsa.index_qk_proj,8,9.795,10.475,10.265,0.935,0.954,0.10
+qsa.qkv_proj,8,31.741,31.171,28.561,1.018,1.111,0.29
+shared_expert.down,8,3.935,4.180,3.845,0.941,1.023,0.15
+shared_expert.gate_up,8,9.365,10.080,11.075,0.929,0.846,0.44
+shared_expert_gate,8,4.215,4.400,4.210,0.958,1.001,0.17
+n=8 ms/step over the 14 families: N=5.79 I=5.87 Q=5.67
+=== gpu-test-session/gpu-test-gate0-3 end 2026-12-12T19:59:04Z rc=0 ===

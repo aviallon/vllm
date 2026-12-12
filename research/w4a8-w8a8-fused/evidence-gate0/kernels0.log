@@ -1,0 +1,10 @@
+# device: AMD Instinct MI210 (104 CUs, 1700 MHz)
+CSV,kernel,mt,nt,u,regs,lds_bytes,groups_per_cu
+CSV,I,1,1,4,80,5124,12
+CSV,I,2,1,4,127,5124,12
+CSV,I,4,1,4,226,5124,12
+CSV,Q,1,1,4,40,5124,12
+CSV,Q,2,1,4,58,5124,12
+CSV,Q,4,1,4,94,5124,12
+CSV,Q,1,1,8,56,5124,12
+CSV,Q,4,1,8,138,5124,12

@@ -1,0 +1,10 @@
+# device: AMD Instinct MI210 (104 CUs, 1700 MHz)
+CSV,name,M,K,nks,gm,grid,steps_per_wave,width_B,us,gbs
+CSV,hc.inject,272,8192,1,17,17,128,8,33.734,132.1
+CSV,hc.inject,272,8192,1,17,17,128,4,33.893,65.7
+CSV,hc.inject,272,8192,4,17,68,32,8,10.273,433.8
+CSV,hc.inject,272,8192,4,17,68,32,4,11.013,202.3
+CSV,qsa.qkv_proj,4608,2048,1,288,288,32,8,21.420,881.2
+CSV,qsa.qkv_proj,4608,2048,1,288,288,32,4,22.680,416.1
+CSV,qsa.qkv_proj,4608,2048,4,288,1152,8,8,20.987,899.4
+CSV,qsa.qkv_proj,4608,2048,4,288,1152,8,4,20.467,461.1

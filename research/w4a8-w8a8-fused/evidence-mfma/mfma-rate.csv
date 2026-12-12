@@ -1,0 +1,6 @@
+# device: AMD Instinct MI210 (104 CUs, 1700 MHz)
+CSV,dtype,macs_per_instr,nacc,iters,grid,us,tmacs,flops_T_s
+CSV,bf16,4096,8,2048,64,325.909,52.7,105.4
+CSV,int8,4096,8,2048,64,323.949,53.0,106.1
+CSV,bf16,4096,8,2048,416,1338.317,83.4,166.9
+CSV,int8,4096,8,2048,416,1316.526,84.8,169.6
