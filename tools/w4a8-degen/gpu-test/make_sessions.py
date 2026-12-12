@@ -75,6 +75,8 @@ WHAT = {
     "serve-band2.sh": "where exactly the TP=2 cliff ends, n = 8..16",
     "serve-qsa2.sh": "the fused QSA prepare, which only runs at TP>1",
     "serve-edge.sh": "5 rows or 6? eager, so the padding cannot hide it",
+    "serve-1ulp.sh": "real router flip census and exact-error relocation controls",
+    "serve-gemmrace.sh": "path N's global split-K workspace, two streams",
 }
 WHY = {
     "serve-degen.sh": """# The defect under diagnosis: n <= 4 requests in flight answer correctly, n >= 5
@@ -166,6 +168,16 @@ WHY = {
 # fall-through it replaces), row invariance with identical activation rows, and
 # launch-to-launch stability bare, interleaved with another shape, and under a
 # CUDA-graph capture replayed 40 times. No model, no server: seconds per shape.""",
+    "serve-1ulp.sh": """# Does a 1-ULP alternative flip the model's top-8
+# routing, and is that enough to explain the degenerate text? First measure path N against the
+# exact dispatcher reference on the real served tensors. Then return the
+# reference plus the SAME bf16 bit deltas, moved or negated, and isolate the
+# router family. Equivalent noise that stays coherent refutes the amplification
+# story; equivalent noise that degenerates supports it quantitatively.""",
+    "serve-gemmrace.sh": """# The shared expert runs on aux while the router
+# runs on main stream, but path N documents a one-launch-at-a-time contract for its global
+# split-K scratch and counters. Run the exact TP=2 shapes serialized versus
+# concurrent on two streams and compare both against the dispatcher reference.""",
 }
 
 
@@ -202,6 +214,8 @@ def main() -> int:
         embeds += embed("/work/gemmcheck.py", PAYLOAD / "gemmcheck.py")
     if a.script == "serve-gemm3.sh":
         embeds += embed("/work/gemmcheck3.py", PAYLOAD / "gemmcheck3.py")
+    if a.script == "serve-gemmrace.sh":
+        embeds += embed("/work/gemmrace.py", PAYLOAD / "gemmrace.py")
     if a.script == "serve-ag.sh":
         embeds += embed("/work/allgather_check.py", PAYLOAD / "allgather_check.py")
     if a.script == "serve-gemm2.sh":
