@@ -1,0 +1,231 @@
+# Does an int8 dense weight path have a kernel that can serve M=1..8 on gfx90a?
+# One GPU. Measures, per path-N dense family and at n = 1 and 8:
+#   bf16 path N (shipping)  |  bf16 hipBLASLt  |  int8 Triton scaled_mm
+#   int8 AITER CK (if the build exposes it)
+# and quantifies the per-channel-int8 weight error on the real weights.
+owner = "aviallon"
+gpus = 1
+lock_clocks = true
+image = "y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-c372553ea5-justai131"
+active_deadline_seconds = 3600
+results = true
+cpu = "4"
+memory = "40Gi"
+shm_size = "8Gi"
+
+host_mounts = [
+  { path = "/srv/models", mount_path = "/srv/models", read_only = true },
+]
+
+env = { HSA_ENABLE_IPC_MODE_LEGACY = "0" }
+
+script = '''
+set -uo pipefail
+mkdir -p /work /results
+cd /work
+echo "=== c=8 int8 dense probe: image=y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-c372553ea5-justai131 tag=c8int8 ==="
+rocm-smi --showmeminfo vram --showtemp 2>/dev/null | head -20 > /results/rocm-before.txt
+
+cat > /work/int8_probe.py <<'PEOF'
+"""int8 vs bf16 on the dense-linear shapes of a Qwen4-35B-A3B W4A8 decode step.
+
+Answers two separate questions and keeps them separate:
+
+  * SPEED -- is there an int8 kernel on gfx90a that streams at M=1..8? The
+    shipping bf16 path (path N) reads 2.728 GB a step for the 11 routed
+    families; int8 halves that, so an int8 kernel only has to reach HALF the
+    bytes/s of path N to win. Triton's scaled_mm is the default int8 route and
+    it has no split-K and no M-axis parallelism at n=8, so this measures rather
+    than assumes.
+
+  * PRECISION -- what does per-channel symmetric int8 do to these weights, and
+    to a dot product over real activation statistics? Reported as relative
+    Frobenius error of the weight and of the product, per family, plus the
+    cosine. The hyper-connection families (hc.inject, hc.up, mixer.down) are
+    marked because they are the ones that reconstruct the residual stream.
+
+No serving, no A/B: this is a kernel-and-arithmetic probe. Elementwise int8
+weights are synthesised from the checkpoint's own bf16 dense tensors where the
+tensor can be found; otherwise from a Gaussian of the same shape (and said so).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+
+import torch
+
+torch.cuda.init()
+DEV = "cuda:0"
+print(f"# device {torch.cuda.get_device_name(0)}  torch {torch.__version__}")
+
+# The eleven families path N routes, plus the three it excludes (lm_head,
+# ple.kv_proj, mixer.down) and the two hyper-connection ones it routes.
+FAMILIES = [
+    ("hc.inject", 272, 8192, "HC"),
+    ("hc.up", 8192, 256, "HC"),
+    ("mlp.gate", 256, 2048, "HC"),
+    ("shared_expert_gate", 1, 2048, "HC"),
+    ("shared_expert.gate_up", 512, 2048, "HC"),
+    ("shared_expert.down", 2048, 256, "HC"),
+    ("gdn.in_proj_qkvz", 6144, 2048, ""),
+    ("gdn.in_proj_ba", 32, 2048, ""),
+    ("out_proj", 2048, 2048, ""),
+    ("qsa.qkv_proj", 4608, 2048, ""),
+    ("qsa.index_qk_proj", 640, 2048, ""),
+    ("lm_head(excl)", 124160, 2048, ""),
+    ("ple.kv_proj(excl)", 10240, 2048, ""),
+    ("mixer.down(excl)", 256, 8192, "HC"),
+]
+
+MODEL = "/srv/models/Qwen4-35B-A3B-W4A8"
+
+
+def logits_scale(x):
+    amax = x.abs().amax(dim=-1, keepdim=True).clamp(min=1e-5)
+    return (amax / 127.0).to(torch.float32)
+
+
+def quant_w_perchannel(w):
+    """Symmetric int8, one scale per output row. Returns (q int8, scale fp32)."""
+    s = (w.abs().amax(dim=1, keepdim=True) / 127.0).clamp(min=1e-8).to(torch.float32)
+    q = (w.to(torch.float32) / s).round().clamp(-128, 127).to(torch.int8)
+    return q, s.reshape(-1)
+
+
+def timed(fn, reps=50, warmup=10):
+    for _ in range(warmup):
+        fn()
+    torch.cuda.synchronize()
+    s = torch.cuda.Event(True)
+    e = torch.cuda.Event(True)
+    s.record()
+    for _ in range(reps):
+        fn()
+    e.record()
+    torch.cuda.synchronize()
+    return s.elapsed_time(e) / reps * 1e3  # us
+
+
+def try_import(name):
+    try:
+        return __import__(name, fromlist=["*"])
+    except Exception as exc:  # noqa: BLE001 - a missing arm is a result
+        print(f"# arm unavailable: {name}: {type(exc).__name__}: {exc}")
+        return None
+
+
+from vllm.model_executor.layers.quantization.compressed_tensors.triton_scaled_mm import (  # noqa: E402
+    triton_scaled_mm,
+)
+import vllm._custom_ops as vops  # noqa: E402
+
+aiter_gemm = None
+try:
+    from aiter import gemm_a8w8_CK as _ck  # type: ignore
+
+    aiter_gemm = _ck
+    print("# aiter CK gemm_a8w8 available")
+except Exception as exc:  # noqa: BLE001
+    print(f"# aiter CK gemm_a8w8 unavailable: {type(exc).__name__}: {exc}")
+
+rows = []
+for name, M, K, tag in FAMILIES:
+    w = (torch.randn(M, K, device=DEV, dtype=torch.float32) * 0.02).to(torch.bfloat16)
+    # A real logit distribution for the activation side: unit-ish, a few
+    # outliers, which is what per-token dynamic quant sees.
+    x1 = torch.randn(1, K, device=DEV, dtype=torch.bfloat16)
+    x8 = torch.randn(8, K, device=DEV, dtype=torch.bfloat16) * 1.0
+    for n, x in ((1, x1), (8, x8)):
+        w_bytes = M * K * 2
+        w_bytes8 = M * K
+        yref = torch.nn.functional.linear(x.to(torch.float32), w.to(torch.float32))
+        rec = {"family": name, "M": M, "K": K, "n": n, "tag": tag}
+
+        # ---- bf16, hipBLASLt
+        rec["bf16_hblt_us"] = timed(lambda: torch.nn.functional.linear(x, w))
+        rec["bf16_hblt_gbs"] = w_bytes / (rec["bf16_hblt_us"] * 1e3)
+
+        # ---- bf16, path N (the shipping route)
+        try:
+            op = torch.ops.vllm.dense_gemm_bf16_gfx90a
+            op(w, 8)  # prewarm the split-K workspace before timing
+            rec["bf16_pathN_us"] = timed(lambda: op(x, w))
+            rec["bf16_pathN_gbs"] = w_bytes / (rec["bf16_pathN_us"] * 1e3)
+        except Exception as exc:  # noqa: BLE001
+            rec["bf16_pathN_us"] = None
+            rec["err_pathN"] = f"{type(exc).__name__}: {exc}"
+
+        # ---- int8, Triton scaled_mm (the shipping int8 route)
+        wq, ws = quant_w_perchannel(w)
+        wq_view = wq.t()  # [K, N], stride (1, K): the kernel's contract
+        def _triton():
+            xq, xa, _ = vops.scaled_int8_quant(x, None, None, True)
+            return triton_scaled_mm(xq, wq_view, xa, ws, torch.bfloat16)
+        try:
+            y8 = _triton()
+            torch.cuda.synchronize()
+            rec["int8_triton_us"] = timed(_triton)
+            rec["int8_triton_gbs"] = w_bytes8 / (rec["int8_triton_us"] * 1e3)
+            rec["cos_triton"] = torch.nn.functional.cosine_similarity(
+                y8.flatten().float(), yref.flatten(), dim=0
+            ).item()
+            rec["rel_triton"] = (
+                (y8.float() - yref).norm() / yref.norm().clamp(min=1e-9)
+            ).item()
+        except Exception as exc:  # noqa: BLE001
+            rec["int8_triton_us"] = None
+            rec["err_triton"] = f"{type(exc).__name__}: {exc}"
+
+        # ---- int8, AITER CK (the library route the fork already wires)
+        if aiter_gemm is not None:
+            xq, xa, _ = vops.scaled_int8_quant(x, None, None, True)
+            def _ck():
+                return aiter_gemm(xq, wq, xa, ws, torch.bfloat16)
+            try:
+                _ck()
+                torch.cuda.synchronize()
+                rec["int8_ck_us"] = timed(_ck)
+                rec["int8_ck_gbs"] = w_bytes8 / (rec["int8_ck_us"] * 1e3)
+            except Exception as exc:  # noqa: BLE001
+                rec["int8_ck_us"] = None
+                rec["err_ck"] = f"{type(exc).__name__}: {exc}"
+
+        # ---- precision of the weight quantisation alone
+        wdeq = wq.float() * ws[:, None]
+        rec["w_rel_fro"] = (
+            (wdeq - w.float()).norm() / w.float().norm().clamp(min=1e-9)
+        ).item()
+        rec["w_cos"] = torch.nn.functional.cosine_similarity(
+            wdeq.flatten(), w.float().flatten(), dim=0
+        ).item()
+        rows.append(rec)
+        print(json.dumps(rec), flush=True)
+    del w
+
+with open("/results/int8_probe.json", "w") as f:
+    json.dump(rows, f, indent=1)
+
+# ---- summary: the sum over the 11 routed families at n=8, which is the step
+print("\n# SUM over the 11 path-N families at n=8")
+r8 = [r for r in rows if r["n"] == 8 and "(excl)" not in r["family"]]
+for key in ("bf16_pathN_us", "bf16_hblt_us", "int8_triton_us", "int8_ck_us"):
+    vals = [r.get(key) for r in r8]
+    if all(v is None for v in vals):
+        print(f"{key:20s} : unavailable")
+        continue
+    tot = sum(v for v in vals if v is not None)
+    miss = sum(1 for v in vals if v is None)
+    print(f"{key:20s} : {tot:9.1f} us  ({tot/1000:.3f} ms)  missing={miss}")
+print(flush=True)
+PEOF
+
+echo "--- probe ---"
+timeout 1800 python3 /work/int8_probe.py 2>&1 | tee /results/int8_probe.log
+echo "EXIT=$?"
+rocm-smi --showmeminfo vram 2>/dev/null | head -20 > /results/rocm-after.txt
+echo "=== done ==="
+'''

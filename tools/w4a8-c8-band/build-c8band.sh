@@ -78,7 +78,7 @@ fi
   echo "kernel:       csrc/rocm/moe_w4a8_gfx90a_kernel.hip sha256 6fe54103... (fuse-chain, 6ba26ce16 + W1/W2)"
   echo "layouts:      VLLM_W4A8_WEIGHT_LAYOUT=v5 default (id 4, pad 512)"
   echo "kernel:       csrc/rocm/dense_gemm_bf16_gfx90a_kernel.hip sha256 e7b39c00... (path N, dense-mfma-nopad-v1)"
-  echo "change:       W2 fused-prep band 32 -> 64 slots (M <= 8); chain=1 is the pre-wave arm"
+  echo "change:       dense path L (LDS stage) + path I (int8 weights, W8A16); arms N/L/I8"
   echo "base image:   $NIGHTLY"
   echo "VLLM_VERSION $VLLM_VERSION   MAX_JOBS $MAX_JOBS   PYTORCH_ROCM_ARCH=gfx90a"
   echo "built-at:     $(date -Is)"

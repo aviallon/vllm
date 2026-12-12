@@ -131,6 +131,21 @@ RUN grep -q 'dense_gemm_l_kernel' /src/vllm/csrc/rocm/dense_gemm_bf16_gfx90a.cu 
  && grep -q 'LSP = LS + 8' /src/vllm/csrc/rocm/dense_gemm_bf16_gfx90a.cu \
  && echo "path-L gate OK (LDS-staged arm present, registered and dispatched)"
 
+# Gate 1I -- the int8 dense arm (path I) is present, registered, dispatched, and
+# its int8 copy is actually BUILT at load time. The last clause is the one that
+# matters: a tree can carry the kernel and the flag and never populate the side
+# table, in which case every call falls through to path N and the arm measures
+# the bf16 kernel while claiming int8.
+RUN grep -q 'dense_gemm_i_kernel' /src/vllm/csrc/rocm/dense_gemm_bf16_gfx90a.cu \
+ && grep -q 'i8x4_to_bf16' /src/vllm/csrc/rocm/dense_gemm_bf16_gfx90a.cu \
+ && grep -q 'launch_i(xp, qp, sp, yp' /src/vllm/csrc/rocm/dense_gemm_bf16_gfx90a.cu \
+ && grep -q 'dense_gemm_bf16_gfx90a_i8(Tensor! out' /src/vllm/csrc/rocm/torch_bindings.cpp \
+ && grep -q 'VLLM_ROCM_DENSE_GEMM_I8' /src/vllm/vllm/envs.py \
+ && grep -q 'ops.dense_gemm_bf16_gfx90a_i8' /src/vllm/vllm/model_executor/layers/utils.py \
+ && grep -q '_DENSE_I8\[w.data_ptr()\] = (wq, scale)' /src/vllm/vllm/model_executor/layers/utils.py \
+ && grep -q 'dense_i8_quantise(layer.weight)' /src/vllm/vllm/model_executor/layers/linear.py \
+ && echo "path-I gate OK (int8 weights built at load, kernel registered and dispatched)"
+
 # Gate 3 -- merge lineage (the campaign work this branch descends from is IN
 # the tree the wheel is compiled from). Fail BEFORE the compile.
 RUN test -f /src/vllm/vllm/compilation/passes/fusion/ar_norm_quant_fusion.py \

@@ -176,6 +176,17 @@ TORCH_LIBRARY_EXPAND(TORCH_EXTENSION_NAME, rocm_ops) {
                 &dense_gemm_bf16_gfx90a_l_prewarm);
   rocm_ops.def("dense_gemm_bf16_gfx90a_l_stats() -> int[]",
                &dense_gemm_bf16_gfx90a_l_stats);
+  // Path I: int8 weights, bf16 activations, the dequantisation in registers.
+  rocm_ops.def(
+      "dense_gemm_bf16_gfx90a_i8(Tensor! out, Tensor x, Tensor wq, Tensor wsc, "
+      "int stage) -> ()");
+  rocm_ops.impl("dense_gemm_bf16_gfx90a_i8", torch::kCUDA,
+                &dense_gemm_bf16_gfx90a_i8);
+  rocm_ops.def("dense_gemm_bf16_gfx90a_i8_prewarm(Tensor w, int n) -> int[]");
+  rocm_ops.impl("dense_gemm_bf16_gfx90a_i8_prewarm", torch::kCUDA,
+                &dense_gemm_bf16_gfx90a_i8_prewarm);
+  rocm_ops.def("dense_gemm_bf16_gfx90a_i8_stats() -> int[]",
+               &dense_gemm_bf16_gfx90a_i8_stats);
 #endif
 
   // Custom attention op

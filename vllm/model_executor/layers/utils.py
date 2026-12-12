@@ -54,6 +54,41 @@ _PATH_N_MAX_TOKENS = 8
 # The token count the split-K workspace is sized for: the widest routed band,
 # so every routed call finds the buffer already grown.
 _PATH_N_WARM_N = _PATH_N_MAX_TOKENS
+
+# Path I: the dense weights held in int8. The kernel reads one byte per weight and
+# converts to bf16 in registers, so the byte saving is real and no activation
+# quantisation (and therefore no extra launch per Linear) is needed. The bf16
+# weight has to stay — prefill runs the same module at n > 8 through the
+# fall-through — so the int8 copy is an addition, 1.36 GB over the whole model.
+#
+# Keyed by the bf16 weight's data_ptr because the dispatcher is handed the tensor
+# and nothing else. A miss is not an error: it falls through to path N.
+_DENSE_I8: dict[int, tuple[torch.Tensor, torch.Tensor]] = {}
+
+
+def dense_i8_quantise(weight: torch.Tensor) -> None:
+    """Build the int8 copy of a routed dense weight, per output channel.
+
+    Symmetric, one scale per output row, rounded to nearest and clamped to +-127;
+    the scale is stored as-is (fp32) so the kernel multiplies the accumulator
+    rather than every element of the inner loop.
+    """
+    if weight.dtype != torch.bfloat16 or weight.dim() != 2:
+        return
+    m, k = weight.shape
+    if (m, k) not in _PATH_N_SHAPES or k % 16:
+        return
+    w = weight.detach()
+    amax = w.abs().amax(dim=1, keepdim=True).float().clamp_(min=1e-8)
+    scale = (amax / 127.0).squeeze(1).contiguous()
+    wq = (
+        (w.float() / scale[:, None])
+        .round()
+        .clamp_(-127, 127)
+        .to(torch.int8)
+        .contiguous()
+    )
+    _DENSE_I8[w.data_ptr()] = (wq, scale)
 # (M, K) pairs whose workspace is already sized. The kernel's split-K scratch
 # is process-global and grown with hipMalloc, which is illegal inside a graph
 # capture, so it is sized on the first call for a routed shape that is NOT in
@@ -598,10 +633,21 @@ def rocm_unquantized_gemm_impl(
             # the only way to be misaligned here, and refusing it on the host
             # costs nothing (no sync) while the kernel would have to throw.
             if x_view.data_ptr() % 16 == 0:
-                # Path L is the same route with the weight read coalesced
-                # through a padded LDS stage; the value of the variable is the
-                # k-steps buffered per stage, 0 keeping path N.
-                if envs.VLLM_ROCM_DENSE_GEMM_PATH_L:
+                # Three arms of one route, one variable each: path I (int8
+                # weights, the same LDS stage), path L (bf16 through the padded
+                # LDS stage), path N (the shipped bf16 read). The value of
+                # PATH_L / I8 is the k-steps buffered per stage, 0 keeping the
+                # arm to its right.
+                i8 = (
+                    _DENSE_I8.get(weight.data_ptr())
+                    if envs.VLLM_ROCM_DENSE_GEMM_I8
+                    else None
+                )
+                if i8 is not None:
+                    out = ops.dense_gemm_bf16_gfx90a_i8(
+                        x_view, i8[0], i8[1], envs.VLLM_ROCM_DENSE_GEMM_I8
+                    )
+                elif envs.VLLM_ROCM_DENSE_GEMM_PATH_L:
                     out = ops.dense_gemm_bf16_gfx90a_l(
                         x_view, weight, envs.VLLM_ROCM_DENSE_GEMM_PATH_L
                     )
@@ -609,7 +655,9 @@ def rocm_unquantized_gemm_impl(
                     out = ops.dense_gemm_bf16_gfx90a(x_view, weight)
                 return out.view(*x.shape[:-1], m)
         if (m, k) not in _PATH_N_WARMED:
-            if envs.VLLM_ROCM_DENSE_GEMM_PATH_L:
+            if envs.VLLM_ROCM_DENSE_GEMM_I8 and weight.data_ptr() in _DENSE_I8:
+                need = ops.dense_gemm_bf16_gfx90a_i8_prewarm(weight, _PATH_N_WARM_N)
+            elif envs.VLLM_ROCM_DENSE_GEMM_PATH_L:
                 need = ops.dense_gemm_bf16_gfx90a_l_prewarm(weight, _PATH_N_WARM_N)
             else:
                 need = ops.dense_gemm_bf16_gfx90a_prewarm(weight, _PATH_N_WARM_N)

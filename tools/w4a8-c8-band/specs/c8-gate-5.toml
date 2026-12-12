@@ -1,0 +1,207 @@
+# Path L (LDS-staged dense bf16) gate: numerics against an fp32 oracle, per-family
+# timing against path N and hipBLASLt, the plan each launch chose, and a rocprofv3
+# census proving the new kernel is the one on the wire. One GPU.
+owner = "aviallon"
+gpus = 1
+lock_clocks = true
+image = "y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-975fd6e63b-justai133"
+active_deadline_seconds = 3600
+results = true
+cpu = "4"
+memory = "40Gi"
+shm_size = "8Gi"
+
+env = { HSA_ENABLE_IPC_MODE_LEGACY = "0" }
+
+script = '''
+set -uo pipefail
+mkdir -p /work /results
+cd /work
+echo "=== path-L gate: image=y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-975fd6e63b-justai133 tag=c8gate5 ==="
+rocm-smi --showmeminfo vram 2>/dev/null | head -20 > /results/rocm-before.txt
+
+cat > /work/gate_l.py <<'PEOF'
+"""Path L, gated: numbers, shapes and the wire.
+
+Three claims, three checks, and they are deliberately separate because each can
+be true while another is false:
+
+  * CORRECT. Every (family, n) cell is compared against an fp32 oracle, and path
+    L's error is compared against path N's on the same inputs. The gate is not
+    "close to fp32" (bf16 storage bounds that) but "as close as the shipped arm".
+  * FASTER, per family, not just in a step. A serving A/B can move for reasons
+    that have nothing to do with the kernel; the per-family table is what says
+    the kernel is the reason.
+  * ON THE WIRE. The plan each launch chose, printed from the kernel's own
+    reporting variables, plus the kernel name in a rocprofv3 trace.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+
+import torch
+
+torch.cuda.init()
+print(f"# device {torch.cuda.get_device_name(0)}  torch {torch.__version__}")
+
+import vllm._custom_ops as ops  # noqa: E402
+
+FAMILIES = [
+    ("hc.inject", 272, 8192),
+    ("hc.up", 8192, 256),
+    ("mlp.gate", 256, 2048),
+    ("shared_expert_gate", 1, 2048),
+    ("shared_expert.gate_up", 512, 2048),
+    ("shared_expert.down", 2048, 256),
+    ("gdn.in_proj_qkvz", 6144, 2048),
+    ("gdn.in_proj_ba", 32, 2048),
+    ("out_proj", 2048, 2048),
+    ("qsa.qkv_proj", 4608, 2048),
+    ("qsa.index_qk_proj", 640, 2048),
+]
+
+
+def timed(fn, reps=50, warmup=10):
+    for _ in range(warmup):
+        fn()
+    torch.cuda.synchronize()
+    s, e = torch.cuda.Event(True), torch.cuda.Event(True)
+    s.record()
+    for _ in range(reps):
+        fn()
+    e.record()
+    torch.cuda.synchronize()
+    return s.elapsed_time(e) / reps * 1e3
+
+
+rows = []
+worst = {"N": 0.0, "L4": 0.0, "L8": 0.0}
+for name, M, K in FAMILIES:
+    w = (torch.randn(M, K, dtype=torch.float32) * 0.02).to(torch.bfloat16).cuda()
+    # Prewarm both workspaces outside any capture, exactly as the dispatcher does.
+    ops.dense_gemm_bf16_gfx90a_prewarm(w, 8)
+    ops.dense_gemm_bf16_gfx90a_l_prewarm(w, 8)
+    for n in (1, 4, 8):
+        x = torch.randn(n, K, dtype=torch.bfloat16).cuda()
+        ref = x.float() @ w.float().t()
+        rec = {"family": name, "M": M, "K": K, "n": n}
+        outs = {}
+        for arm, fn in (
+            ("N", lambda: ops.dense_gemm_bf16_gfx90a(x, w)),
+            ("L4", lambda: ops.dense_gemm_bf16_gfx90a_l(x, w, 4)),
+            ("L8", lambda: ops.dense_gemm_bf16_gfx90a_l(x, w, 8)),
+        ):
+            try:
+                y = fn()
+                torch.cuda.synchronize()
+            except Exception as exc:  # noqa: BLE001
+                rec[f"err_{arm}"] = f"{type(exc).__name__}: {exc}"
+                continue
+            outs[arm] = y
+            yf = y.float()
+            rec[f"rel_{arm}"] = ((yf - ref).norm() / ref.norm().clamp(min=1e-9)).item()
+            rec[f"cos_{arm}"] = torch.nn.functional.cosine_similarity(
+                yf.flatten(), ref.flatten(), dim=0
+            ).item()
+            rec[f"us_{arm}"] = timed(fn)
+            rec[f"gbs_{arm}"] = M * K * 2 / (rec[f"us_{arm}"] * 1e3)
+            worst[arm] = max(worst[arm], rec[f"rel_{arm}"])
+        # Arm-to-arm: the two must agree to the same class the shipped arm agrees
+        # with fp32: same MFMA, same operand mapping, only the reduction order of
+        # the split-K partials differs.
+        for a in ("L4", "L8"):
+            if "N" in outs and a in outs:
+                d = outs[a].float() - outs["N"].float()
+                rec[f"rel_{a}_vs_N"] = (
+                    d.norm() / outs["N"].float().norm().clamp(min=1e-9)
+                ).item()
+                rec[f"maxabs_{a}_vs_N"] = d.abs().max().item()
+        rec["us_hblt"] = timed(lambda: torch.nn.functional.linear(x, w))
+        rec["stats_L"] = ops.dense_gemm_bf16_gfx90a_l_stats()
+        rec["stats_N"] = ops.dense_gemm_bf16_gfx90a_stats()
+        rows.append(rec)
+        print(json.dumps(rec), flush=True)
+    del w
+
+with open("/results/gate_l.json", "w") as f:
+    json.dump(rows, f, indent=1)
+
+# ---- the summary the gate is read from
+print("\n# per-family, n=8 (us): path N | path L stage 4 | path L stage 8 | hipBLASLt")
+print(f"{'family':24s} {'M':>7s} {'K':>6s} {'N':>8s} {'L4':>8s} {'L8':>8s} {'hblt':>8s}  L4/N")
+tot = {"N": 0.0, "L4": 0.0, "L8": 0.0, "hblt": 0.0}
+for r in rows:
+    if r["n"] != 8:
+        continue
+    def g(k):
+        return r.get(k, float("nan"))
+    ratio = g("us_L4") / g("us_N") if g("us_N") == g("us_N") else float("nan")
+    print(f"{r['family']:24s} {r['M']:7d} {r['K']:6d} {g('us_N'):8.2f} "
+          f"{g('us_L4'):8.2f} {g('us_L8'):8.2f} {g('us_hblt'):8.2f}  {ratio:5.2f}")
+    for k in tot:
+        v = g(f"us_{k}")
+        if v == v:
+            tot[k] += v
+print(f"{'TOTAL':24s} {'':7s} {'':6s} {tot['N']:8.1f} {tot['L4']:8.1f} "
+      f"{tot['L8']:8.1f} {tot['hblt']:8.1f}  {tot['L4']/tot['N']:5.2f}")
+
+print("\n# numerics: worst relative Frobenius error against the fp32 oracle")
+for arm in ("N", "L4", "L8"):
+    print(f"  {arm:3s} : {worst[arm]:.3e}")
+worst_x = max(
+    (r.get("rel_L4_vs_N", 0.0) for r in rows), default=0.0
+)
+worst_x8 = max(
+    (r.get("rel_L8_vs_N", 0.0) for r in rows), default=0.0
+)
+print(f"  L4 vs N : {worst_x:.3e}   L8 vs N : {worst_x8:.3e}")
+
+# Gate: path L must be no worse than 2x path N against fp32, and must agree with
+# path N to bf16 store precision on the same inputs.
+fail = []
+for arm in ("L4", "L8"):
+    if worst[arm] > 2.0 * worst["N"]:
+        fail.append(f"{arm} is {worst[arm]:.2e} against fp32 where N is {worst['N']:.2e}")
+if worst_x > 3e-3:
+    fail.append(f"L4 disagrees with path N by {worst_x:.2e} (> 3e-3)")
+if worst_x8 > 3e-3:
+    fail.append(f"L8 disagrees with path N by {worst_x8:.2e} (> 3e-3)")
+print("\nGATE_NUMERICS: " + ("FAIL " + "; ".join(fail) if fail else "PASS"))
+sys.exit(1 if fail else 0)
+PEOF
+
+echo "--- gate ---"
+timeout 1200 python3 /work/gate_l.py > /results/gate_l.log 2>&1
+RC=$?
+tail -40 /results/gate_l.log
+echo "GATE_RC=$RC"
+
+echo "--- census (rocprofv3, the kernel on the wire) ---"
+cat > /work/census_l.py <<'CEOF'
+import torch
+import vllm._custom_ops as ops
+w = (torch.randn(6144, 2048, dtype=torch.float32) * 0.02).to(torch.bfloat16).cuda()
+x = torch.randn(8, 2048, dtype=torch.bfloat16).cuda()
+ops.dense_gemm_bf16_gfx90a_prewarm(w, 8)
+ops.dense_gemm_bf16_gfx90a_l_prewarm(w, 8)
+for _ in range(20):
+    ops.dense_gemm_bf16_gfx90a(x, w)
+for _ in range(20):
+    ops.dense_gemm_bf16_gfx90a_l(x, w, 4)
+for _ in range(20):
+    ops.dense_gemm_bf16_gfx90a_l(x, w, 8)
+torch.cuda.synchronize()
+print("census done")
+CEOF
+timeout 900 rocprofv3 --kernel-trace --output-format csv -d /results/census \
+  --log-level error python3 /work/census_l.py > /results/census.log 2>&1
+ls -la /results/census 2>/dev/null | head
+echo "--- kernel names in the trace ---"
+rg -o 'dense_gemm_[nl]_kernel[^,"]*' /results/census/*.csv 2>/dev/null \
+  | sed 's/.*://' | sort | uniq -c | sort -rn | head -20
+
+rocm-smi --showmeminfo vram 2>/dev/null | head -20 > /results/rocm-after.txt
+echo "=== done ==="
+'''

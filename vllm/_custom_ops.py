@@ -881,6 +881,40 @@ def dense_gemm_bf16_gfx90a_l_stats() -> list[int]:
     return torch.ops._rocm_C.dense_gemm_bf16_gfx90a_l_stats()
 
 
+def dense_gemm_bf16_gfx90a_i8(
+    x: torch.Tensor,
+    weight_q: torch.Tensor,
+    weight_scale: torch.Tensor,
+    stage: int = 4,
+) -> torch.Tensor:
+    """Dense GEMM with an int8 weight and bf16 activations (path I).
+
+    x [n, K] bf16, weight_q [M, K] int8, weight_scale [M] fp32; returns [n, M]
+    bf16. The weight is read at one byte per element and converted to bf16 in
+    registers — exact, since every int8 is an integer below 256 and bf16 carries
+    8 mantissa bits — and the per-output-channel scale is applied to the
+    accumulator. That is why this path adds no activation quantisation and
+    therefore no launch per Linear.
+    """
+    out = x.new_empty((x.size(0), weight_q.size(0)))
+    torch.ops._rocm_C.dense_gemm_bf16_gfx90a_i8(out, x, weight_q, weight_scale, stage)
+    return out
+
+
+def dense_gemm_bf16_gfx90a_i8_prewarm(weight: torch.Tensor, n: int) -> list[int]:
+    """Size the path-I split-K workspace for `weight` at `n` tokens.
+
+    Path I shares path L's plan and workspace, so one sizing serves both; it is
+    done before any graph capture for the same reason.
+    """
+    return torch.ops._rocm_C.dense_gemm_bf16_gfx90a_i8_prewarm(weight, n)
+
+
+def dense_gemm_bf16_gfx90a_i8_stats() -> list[int]:
+    """[stage, split-K, grid, -] the last path-I launch chose."""
+    return torch.ops._rocm_C.dense_gemm_bf16_gfx90a_i8_stats()
+
+
 # cutlass
 def cutlass_scaled_mm_supports_fp4(cuda_device_capability: int) -> bool:
     return torch.ops._C.cutlass_scaled_mm_supports_fp4(cuda_device_capability)

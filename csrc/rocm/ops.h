@@ -125,6 +125,17 @@ std::vector<int64_t> dense_gemm_bf16_gfx90a_l_prewarm(const at::Tensor& w,
                                                       int64_t n);
 std::vector<int64_t> dense_gemm_bf16_gfx90a_l_stats();
 
+// Path I: the same staged read with the weight held in int8 and the
+// dequantisation done in registers, so the activation stays bf16 and there is no
+// quantisation launch per Linear. `wsc` is one fp32 scale per output row,
+// applied to the accumulator.
+void dense_gemm_bf16_gfx90a_i8(at::Tensor& out, const at::Tensor& x,
+                               const at::Tensor& wq, const at::Tensor& wsc,
+                               int64_t stage);
+std::vector<int64_t> dense_gemm_bf16_gfx90a_i8_prewarm(const at::Tensor& w,
+                                                       int64_t n);
+std::vector<int64_t> dense_gemm_bf16_gfx90a_i8_stats();
+
 void paged_attention(
     torch::Tensor& out, torch::Tensor& exp_sums, torch::Tensor& max_logits,
     torch::Tensor& tmp_out, torch::Tensor& query, torch::Tensor& key_cache,

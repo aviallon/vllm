@@ -293,6 +293,235 @@ __global__ void __launch_bounds__(256) dense_gemm_l_kernel(
 
 static int g_last_l_s = 4, g_last_l_nks = 0, g_last_l_gm = 0, g_last_l_kc = 0;
 
+// ===========================================================================
+// PATH I — the same staged read, with the weight held in int8.
+// ===========================================================================
+//
+// The dense linears are 34.6 % of a c=8 step and 2.728 GB of its bytes, all of
+// them bf16. Halving that is worth ~3.3 ms; the campaign's price sheet assumed an
+// int8 kernel that streams as well as path N, and on gfx90a none exists
+// (triton_scaled_mm is 3.4x slower than hipBLASLt at these shapes, and aiter has
+// no gfx90a int8 asm). This path is that kernel.
+//
+// It is NOT W8A8, and it does not use v_mfma_i32_16x16x16i8 — deliberately:
+//
+//   * the integer MFMA takes int8 on BOTH sides, so W8A8 needs the activations
+//     quantised, i.e. one more kernel launch per Linear. At c=8 the step has 428
+//     of them and a launch in this graph costs ~8 us (measured: removing six
+//     from the MoE prep bought 2.0 ms over 40 layers), so 428 x 8 us = 3.4 ms
+//     would exactly cancel the 3.3 ms the bytes are worth.
+//   * quantising the activations inside this kernel cannot work either: split-K
+//     gives each workgroup one quarter of K, so every workgroup would re-read
+//     and re-quantise all of x (42 MB per Linear against 2.2 MB of weight).
+//
+// So the weights are int8 and the activations stay bf16. int8 -> bf16 is EXACT
+// (every int8 is an integer of magnitude <= 127, and bf16 carries 8 mantissa
+// bits, so 2^k * m with m < 256 is exact), the MFMA is the bf16 one path L
+// already runs, and the per-output-channel scale is applied to the ACCUMULATOR
+// on the store rather than inside the k loop — four multiplies per lane per
+// tile, and nothing in the inner loop but a load and a convert.
+//
+// The convert is the whole added cost and it is cheap: four bytes to four bf16
+// is ~10 VALU ops per MFMA for 256 bytes of weight the wave consumes, i.e. 2.5
+// lane-ops per byte. At the rate this path aims for (824 GB/s of int8 bytes) that
+// is 11.7 lane-ops per cycle per CU against 256 available.
+
+__device__ __forceinline__ s4e i8x4_to_bf16(uint32_t q) {
+  const float f0 = (float)(int)(int8_t)(q & 0xFFu);
+  const float f1 = (float)(int)(int8_t)((q >> 8) & 0xFFu);
+  const float f2 = (float)(int)(int8_t)((q >> 16) & 0xFFu);
+  const float f3 = (float)(int)(int8_t)((q >> 24) & 0xFFu);
+  s4e a;
+  a[0] = f2bf(f0);
+  a[1] = f2bf(f1);
+  a[2] = f2bf(f2);
+  a[3] = f2bf(f3);
+  return a;
+}
+
+template <int NT, int S>
+__global__ void __launch_bounds__(256) dense_gemm_i_kernel(
+    const bfu16* __restrict__ X, const int8_t* __restrict__ WQ,
+    const float* __restrict__ WSC, bfu16* __restrict__ Y,
+    float* __restrict__ scratch, unsigned* __restrict__ cnt, int M, int K,
+    int NTOK, int KC) {
+  constexpr int LS = 16 * S;    // k-elements staged per row
+  constexpr int ISP = LS + 8;   // padded row stride, in BYTES (int8)
+  __shared__ __align__(16) int8_t sq[2][RWG][ISP];
+
+  const int tid = threadIdx.x;
+  const int wave = tid >> 6;
+  const int lane = tid & 63;
+  const int mrow = lane & 15;
+  const int kq = lane >> 4;
+  const int rb = blockIdx.x;
+  const int ks = blockIdx.y;
+  const int nks = gridDim.y;
+  const int m0 = rb * RWG;
+
+  int klo = ks * KC;
+  int khi = klo + KC;
+  if (khi > K) khi = K;
+  if (klo > K) klo = K;
+  const int nst = (khi > klo) ? ((khi - klo + LS - 1) / LS) : 0;
+
+  f4e d[NT];
+#pragma unroll
+  for (int nt = 0; nt < NT; ++nt) {
+    d[nt][0] = 0.f; d[nt][1] = 0.f; d[nt][2] = 0.f; d[nt][3] = 0.f;
+  }
+
+  const bfu16* __restrict__ xrow[NT];
+#pragma unroll
+  for (int nt = 0; nt < NT; ++nt) {
+    int t = 16 * nt + mrow;
+    if (t > NTOK - 1) t = NTOK - 1;
+    xrow[nt] = X + (size_t)t * K + 4 * kq;
+  }
+
+  // Half of path L's: the same 64 rows x S k-steps in one byte per element.
+  const int lrow = tid >> 2;
+  const int lsub = tid & 3;
+  int lrw = m0 + lrow;
+  if (lrw > M - 1) lrw = M - 1;
+  const int8_t* __restrict__ lsrc = WQ + (size_t)lrw * K;
+
+  auto stage_load = [&](int buf, int k0, int nsteps) {
+    for (int pas = 0; pas < S / 4; ++pas) {
+      const int sub = lsub + 4 * pas;
+      if (sub >= nsteps) continue;
+      const uint4 src = *(const uint4*)(lsrc + (k0 + 16 * sub));
+      // The row pad is 8 bytes and not 16, so the store is two 8-byte halves.
+      uint2* dst = (uint2*)(&sq[buf][lrow][16 * sub]);
+      dst[0] = make_uint2(src.x, src.y);
+      dst[1] = make_uint2(src.z, src.w);
+    }
+  };
+
+  s4e b[NT][S];
+  auto b_load = [&](int k0, int nsteps) {
+#pragma unroll
+    for (int s = 0; s < S; ++s) {
+      if (s >= nsteps) break;
+#pragma unroll
+      for (int nt = 0; nt < NT; ++nt)
+        b[nt][s] = *(const s4e*)(xrow[nt] + (k0 + s * 16));
+    }
+  };
+
+  if (nst > 0) stage_load(0, klo, (nst == 1) ? ((khi - klo) >> 4) : S);
+  __syncthreads();
+
+  for (int st = 0; st < nst; ++st) {
+    const int buf = st & 1;
+    const int k0 = klo + st * LS;
+    int ns = (khi - k0) >> 4;
+    if (ns > S) ns = S;
+    if (st + 1 < nst) {
+      const int k1 = klo + (st + 1) * LS;
+      int ns1 = (khi - k1) >> 4;
+      if (ns1 > S) ns1 = S;
+      stage_load(buf ^ 1, k1, ns1);
+    }
+    b_load(k0, ns);
+    const int8_t* __restrict__ arow = &sq[buf][wave * RW + mrow][4 * kq];
+#pragma unroll
+    for (int s = 0; s < S; ++s) {
+      if (s >= ns) break;
+      const s4e a = i8x4_to_bf16(*(const uint32_t*)(arow + 16 * s));
+#pragma unroll
+      for (int nt = 0; nt < NT; ++nt)
+        d[nt] = __builtin_amdgcn_mfma_f32_16x16x16bf16_1k(
+            a, b[nt][s], d[nt], 0, 0, 0);
+    }
+    if (st + 1 < nst) __syncthreads();
+  }
+
+  // The per-output-channel scale, on the accumulator: a lane's four values are
+  // four consecutive rows of one token, so this is four multiplies and four
+  // scalar loads whatever the k depth was.
+  const int rbase = m0 + wave * RW + 4 * kq;
+  float sc[4];
+#pragma unroll
+  for (int i = 0; i < 4; ++i) {
+    const int r = rbase + i;
+    sc[i] = (r < M) ? WSC[r] : 0.f;
+  }
+  for (int nt = 0; nt < NT; ++nt) {
+    const int t = 16 * nt + mrow;
+    if (t >= NTOK) continue;
+    for (int i = 0; i < 4; ++i) {
+      const int r = rbase + i;
+      if (r >= M) continue;
+      const float v = d[nt][i] * sc[i];
+      if (nks == 1) Y[(size_t)t * M + r] = f2bf(v);
+      else scratch[((size_t)(rb * nks + ks) * NTOK + t) * RWG + (r - m0)] = v;
+    }
+  }
+
+  if (nks == 1) return;
+
+  __threadfence();
+  __syncthreads();
+  __shared__ unsigned s_last;
+  if (tid == 0) {
+    const unsigned old = atomicAdd(&cnt[rb], 1u);
+    s_last = (old == (unsigned)(nks - 1)) ? 1u : 0u;
+  }
+  __syncthreads();
+  if (!s_last) return;
+  __threadfence();
+
+  for (int o = tid; o < NTOK * RWG; o += 256) {
+    const int t = o / RWG;
+    const int m_loc = o - t * RWG;
+    const int r = m0 + m_loc;
+    if (r >= M) continue;
+    const float* src = scratch + ((size_t)(rb * nks) * NTOK + t) * RWG + m_loc;
+    float sum = 0.f;
+    for (int q = 0; q < nks; ++q) sum += src[(size_t)q * NTOK * RWG];
+    Y[(size_t)t * M + r] = f2bf(sum);
+  }
+  if (tid == 0) cnt[rb] = 0;
+}
+
+static int g_last_i_s = 4, g_last_i_nks = 0, g_last_i_gm = 0;
+
+template <int NT, int S>
+static bool launch_i_t(const bfu16* X, const int8_t* WQ, const float* WSC,
+                       bfu16* Y, int n, int M, int K, hipStream_t s) {
+  int nks = l_split<S>(M, K);
+  const int gm = (M + RWG - 1) / RWG;
+  int kc = l_kc<S>(K, nks);
+  if (nks > 1) {
+    const size_t bytes =
+        (size_t)gm * nks * (size_t)n * RWG * sizeof(float) + 4096;
+    if (!ensure_scratch(bytes, (size_t)gm + 1)) {
+      nks = 1;
+      kc = l_ceil16(K);
+    }
+  }
+  g_last_i_s = S;
+  g_last_i_nks = nks;
+  g_last_i_gm = gm;
+  dense_gemm_i_kernel<NT, S><<<dim3(gm, nks), 256, 0, s>>>(
+      X, WQ, WSC, Y, (nks > 1) ? g_scratch : nullptr,
+      (nks > 1) ? g_cnt : nullptr, M, K, n, kc);
+  return true;
+}
+
+static bool launch_i(const bfu16* X, const int8_t* WQ, const float* WSC,
+                     bfu16* Y, int n, int M, int K, int s_override,
+                     hipStream_t s) {
+  if ((K & 15) != 0 || n < 1 || n > 32) return false;
+  const int nt = (n <= 16) ? 1 : 2;
+  const int S = (s_override == 8) ? 8 : 4;
+  if (nt == 1 && S == 4) return launch_i_t<1, 4>(X, WQ, WSC, Y, n, M, K, s);
+  if (nt == 1) return launch_i_t<1, 8>(X, WQ, WSC, Y, n, M, K, s);
+  if (S == 4) return launch_i_t<2, 4>(X, WQ, WSC, Y, n, M, K, s);
+  return launch_i_t<2, 8>(X, WQ, WSC, Y, n, M, K, s);
+}
+
 template <int NT, int S>
 static bool launch_l_t(const bfu16* X, const bfu16* W, bfu16* Y, int n, int M,
                        int K, hipStream_t s) {
@@ -543,6 +772,106 @@ std::vector<int64_t> dense_gemm_bf16_gfx90a_l_stats() {
           vllm::gfx90a_dense_l::g_last_l_nks,
           vllm::gfx90a_dense_l::g_last_l_gm,
           vllm::gfx90a_dense_l::g_last_l_kc};
+#else
+  return {0, 0, 0, 0};
+#endif
+}
+
+// -----------------------------------------------------------------------------
+// Path I (int8 weights, bf16 activations). Same plan and same workspace as path
+// L, so one sizing serves both; exposed as its own op for the same reason.
+// -----------------------------------------------------------------------------
+std::vector<int64_t> dense_gemm_bf16_gfx90a_i8_prewarm(const at::Tensor& w,
+                                                       int64_t n) {
+#ifdef __HIP__DENSE_GEMM_GFX90A__
+  using namespace vllm::gfx90a_dense_l;
+  const at::cuda::OptionalCUDAGuard guard(w.device());
+  if (w.dim() != 2) return {0, 0};
+  const int64_t m = w.size(0);
+  const int64_t k = w.size(1);
+  if (k % 16 != 0 || m <= 0 || n < 1 || n > 32) return {0, 0};
+  const LNeed need = l_need<4>((int)m, (int)k, (int)n);
+  const size_t bytes =
+      need.bytes > vllm::gfx90a_dense::kPrewarmScratchBytes
+          ? need.bytes
+          : vllm::gfx90a_dense::kPrewarmScratchBytes;
+  const size_t slots = need.slots > 4096 ? need.slots : 4096;
+  TORCH_CHECK(ensure_scratch(bytes, slots),
+              "dense_gemm_bf16_gfx90a_i8_prewarm: the split-K workspace (",
+              bytes, " B, ", slots, " counters) could not be allocated");
+  return {(int64_t)need.bytes, (int64_t)need.slots};
+#else
+  (void)w;
+  (void)n;
+  return {0, 0};
+#endif
+}
+
+void dense_gemm_bf16_gfx90a_i8(at::Tensor& out, const at::Tensor& x,
+                               const at::Tensor& wq, const at::Tensor& wsc,
+                               int64_t stage) {
+#ifdef __HIP__DENSE_GEMM_GFX90A__
+  using namespace vllm::gfx90a_dense_l;
+  const at::cuda::OptionalCUDAGuard guard(x.device());
+
+  TORCH_CHECK(x.is_cuda() && wq.is_cuda() && wsc.is_cuda(),
+              "dense_gemm_bf16_gfx90a_i8: operands must be on the GPU");
+  TORCH_CHECK(x.scalar_type() == at::kBFloat16,
+              "dense_gemm_bf16_gfx90a_i8: bf16 activations only");
+  TORCH_CHECK(wq.scalar_type() == at::kChar,
+              "dense_gemm_bf16_gfx90a_i8: an int8 weight is required");
+  TORCH_CHECK(wsc.scalar_type() == at::kFloat,
+              "dense_gemm_bf16_gfx90a_i8: an fp32 weight scale is required");
+  TORCH_CHECK(x.is_contiguous() && wq.is_contiguous() && wsc.is_contiguous(),
+              "dense_gemm_bf16_gfx90a_i8: contiguous operands only");
+  TORCH_CHECK(wq.dim() == 2 && x.dim() == 2,
+              "dense_gemm_bf16_gfx90a_i8: 2-D only");
+
+  const int64_t M = wq.size(0);
+  const int64_t K = wq.size(1);
+  const int64_t n = x.size(0);
+  TORCH_CHECK(x.size(1) == K, "dense_gemm_bf16_gfx90a_i8: x is [", n, ", ",
+              x.size(1), "] against a weight of K=", K);
+  TORCH_CHECK(wsc.numel() == M, "dense_gemm_bf16_gfx90a_i8: the weight scale "
+                                "must hold one value per output row");
+  TORCH_CHECK(K % 16 == 0,
+              "dense_gemm_bf16_gfx90a_i8: K % 16 != 0 (K=", K, ")");
+  TORCH_CHECK(n >= 1 && n <= 32, "dense_gemm_bf16_gfx90a_i8: n=", n,
+              " outside 1..32");
+  TORCH_CHECK(out.numel() == n * M, "dense_gemm_bf16_gfx90a_i8: out has ",
+              out.numel(), " elements, expected ", n * M);
+
+  const auto* xp = reinterpret_cast<const bfu16*>(x.data_ptr());
+  const auto* qp = reinterpret_cast<const int8_t*>(wq.data_ptr());
+  const auto* sp = reinterpret_cast<const float*>(wsc.data_ptr());
+  auto* yp = reinterpret_cast<bfu16*>(out.data_ptr());
+  TORCH_CHECK((reinterpret_cast<uintptr_t>(xp) | reinterpret_cast<uintptr_t>(qp) |
+               reinterpret_cast<uintptr_t>(yp)) % 16 == 0,
+              "dense_gemm_bf16_gfx90a_i8: a 16-byte-aligned operand is required");
+
+  hipStream_t stream = at::cuda::getCurrentCUDAStream();
+  const bool ok =
+      launch_i(xp, qp, sp, yp, (int)n, (int)M, (int)K, (int)stage, stream);
+  TORCH_CHECK(ok, "dense_gemm_bf16_gfx90a_i8: the kernel refused (n=", n,
+              ", M=", M, ", K=", K, ")");
+  const hipError_t err = hipGetLastError();
+  TORCH_CHECK(err == hipSuccess, "dense_gemm_bf16_gfx90a_i8: device error: ",
+              hipGetErrorString(err));
+#else
+  (void)out;
+  (void)x;
+  (void)wq;
+  (void)wsc;
+  (void)stage;
+  TORCH_CHECK(false, "dense_gemm_bf16_gfx90a_i8: not built for this target");
+#endif
+}
+
+std::vector<int64_t> dense_gemm_bf16_gfx90a_i8_stats() {
+#ifdef __HIP__DENSE_GEMM_GFX90A__
+  return {vllm::gfx90a_dense_l::g_last_i_s,
+          vllm::gfx90a_dense_l::g_last_i_nks,
+          vllm::gfx90a_dense_l::g_last_i_gm, 0};
 #else
   return {0, 0, 0, 0};
 #endif
