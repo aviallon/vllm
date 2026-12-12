@@ -4,7 +4,7 @@
 owner = "aviallon"
 gpus = 1
 lock_clocks = true
-image = "y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-975fd6e63b-justai133"
+image = "y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-a248acf334-justai133"
 active_deadline_seconds = 3600
 results = true
 cpu = "4"
@@ -17,7 +17,7 @@ script = '''
 set -uo pipefail
 mkdir -p /work /results
 cd /work
-echo "=== path-L gate: image=y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-975fd6e63b-justai133 tag=c8gate5 ==="
+echo "=== path-L gate: image=y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-a248acf334-justai133 tag=c8gate5 ==="
 rocm-smi --showmeminfo vram 2>/dev/null | head -20 > /results/rocm-before.txt
 
 cat > /work/gate_l.py <<'PEOF'
@@ -26,9 +26,11 @@ cat > /work/gate_l.py <<'PEOF'
 Three claims, three checks, and they are deliberately separate because each can
 be true while another is false:
 
-  * CORRECT. Every (family, n) cell is compared against an fp32 oracle, and path
-    L's error is compared against path N's on the same inputs. The gate is not
-    "close to fp32" (bf16 storage bounds that) but "as close as the shipped arm".
+  * CORRECT. Every (family, n) cell is compared against an fp32 oracle, and each
+    arm's error is compared against path N's on the same inputs. The gate is not
+    "close to fp32" (bf16 storage bounds that) but "as close as the shipped arm";
+    path I is additionally gated against the int8 dequantisation it claims, which
+    is the only error it should have.
   * FASTER, per family, not just in a step. A serving A/B can move for reasons
     that have nothing to do with the kernel; the per-family table is what says
     the kernel is the reason.
@@ -77,7 +79,8 @@ def timed(fn, reps=50, warmup=10):
 
 
 rows = []
-worst = {"N": 0.0, "L4": 0.0, "L8": 0.0}
+worst = {"N": 0.0, "L4": 0.0, "L8": 0.0, "I4": 0.0, "I8": 0.0}
+worst_fp32 = {"I4": 0.0, "I8": 0.0}
 for name, M, K in FAMILIES:
     w = (torch.randn(M, K, dtype=torch.float32) * 0.02).to(torch.bfloat16).cuda()
     # Prewarm both workspaces outside any capture, exactly as the dispatcher does.
@@ -87,11 +90,30 @@ for name, M, K in FAMILIES:
         x = torch.randn(n, K, dtype=torch.bfloat16).cuda()
         ref = x.float() @ w.float().t()
         rec = {"family": name, "M": M, "K": K, "n": n}
+        # The int8 copy exactly as the loader builds it (per output channel,
+        # symmetric, RNE, clamped) so path I is gated on the same bytes the
+        # engine will hand it.
+        amax = w.abs().amax(dim=1, keepdim=True).float().clamp_(min=1e-8)
+        wsc = (amax / 127.0).squeeze(1).contiguous()
+        wq = (
+            (w.float() / wsc[:, None])
+            .round()
+            .clamp_(-127, 127)
+            .to(torch.int8)
+            .contiguous()
+        )
+        ref_i = (x.float() @ (wq.float() * wsc[:, None]).t())
+        rec["w_i8_rel"] = (
+            ((wq.float() * wsc[:, None]) - w.float()).norm()
+            / w.float().norm().clamp(min=1e-9)
+        ).item()
         outs = {}
         for arm, fn in (
             ("N", lambda: ops.dense_gemm_bf16_gfx90a(x, w)),
             ("L4", lambda: ops.dense_gemm_bf16_gfx90a_l(x, w, 4)),
             ("L8", lambda: ops.dense_gemm_bf16_gfx90a_l(x, w, 8)),
+            ("I4", lambda: ops.dense_gemm_bf16_gfx90a_i8(x, wq, wsc, 4)),
+            ("I8", lambda: ops.dense_gemm_bf16_gfx90a_i8(x, wq, wsc, 8)),
         ):
             try:
                 y = fn()
@@ -101,17 +123,23 @@ for name, M, K in FAMILIES:
                 continue
             outs[arm] = y
             yf = y.float()
-            rec[f"rel_{arm}"] = ((yf - ref).norm() / ref.norm().clamp(min=1e-9)).item()
+            r = ref_i if arm.startswith("I") else ref
+            rec[f"rel_{arm}"] = ((yf - r).norm() / r.norm().clamp(min=1e-9)).item()
+            rec[f"rel_{arm}_vs_fp32"] = (
+                (yf - ref).norm() / ref.norm().clamp(min=1e-9)
+            ).item()
             rec[f"cos_{arm}"] = torch.nn.functional.cosine_similarity(
                 yf.flatten(), ref.flatten(), dim=0
             ).item()
             rec[f"us_{arm}"] = timed(fn)
             rec[f"gbs_{arm}"] = M * K * 2 / (rec[f"us_{arm}"] * 1e3)
             worst[arm] = max(worst[arm], rec[f"rel_{arm}"])
+            if arm.startswith("I"):
+                worst_fp32[arm] = max(worst_fp32[arm], rec[f"rel_{arm}_vs_fp32"])
         # Arm-to-arm: the two must agree to the same class the shipped arm agrees
         # with fp32: same MFMA, same operand mapping, only the reduction order of
         # the split-K partials differs.
-        for a in ("L4", "L8"):
+        for a in ("L4", "L8", "I4", "I8"):
             if "N" in outs and a in outs:
                 d = outs[a].float() - outs["N"].float()
                 rec[f"rel_{a}_vs_N"] = (
@@ -129,9 +157,10 @@ with open("/results/gate_l.json", "w") as f:
     json.dump(rows, f, indent=1)
 
 # ---- the summary the gate is read from
-print("\n# per-family, n=8 (us): path N | path L stage 4 | path L stage 8 | hipBLASLt")
-print(f"{'family':24s} {'M':>7s} {'K':>6s} {'N':>8s} {'L4':>8s} {'L8':>8s} {'hblt':>8s}  L4/N")
-tot = {"N": 0.0, "L4": 0.0, "L8": 0.0, "hblt": 0.0}
+print("\n# per-family, n=8 (us): N | L4 | L8 | I4 | I8 | hipBLASLt")
+print(f"{'family':24s} {'M':>7s} {'K':>6s} {'N':>8s} {'L4':>8s} {'L8':>8s} "
+      f"{'I4':>8s} {'I8':>8s} {'hblt':>8s}   I4/N")
+tot = {"N": 0.0, "L4": 0.0, "L8": 0.0, "I4": 0.0, "I8": 0.0, "hblt": 0.0}
 for r in rows:
     if r["n"] != 8:
         continue
@@ -139,17 +168,23 @@ for r in rows:
         return r.get(k, float("nan"))
     ratio = g("us_L4") / g("us_N") if g("us_N") == g("us_N") else float("nan")
     print(f"{r['family']:24s} {r['M']:7d} {r['K']:6d} {g('us_N'):8.2f} "
-          f"{g('us_L4'):8.2f} {g('us_L8'):8.2f} {g('us_hblt'):8.2f}  {ratio:5.2f}")
+          f"{g('us_L4'):8.2f} {g('us_L8'):8.2f} {g('us_I4'):8.2f} {g('us_I8'):8.2f} "
+          f"{g('us_hblt'):8.2f}  {g('us_I4') / g('us_N'):5.2f}")
     for k in tot:
         v = g(f"us_{k}")
         if v == v:
             tot[k] += v
 print(f"{'TOTAL':24s} {'':7s} {'':6s} {tot['N']:8.1f} {tot['L4']:8.1f} "
-      f"{tot['L8']:8.1f} {tot['hblt']:8.1f}  {tot['L4']/tot['N']:5.2f}")
+      f"{tot['L8']:8.1f} {tot['I4']:8.1f} {tot['I8']:8.1f} {tot['hblt']:8.1f}  "
+      f"{tot['I4']/tot['N']:5.2f}")
 
 print("\n# numerics: worst relative Frobenius error against the fp32 oracle")
-for arm in ("N", "L4", "L8"):
-    print(f"  {arm:3s} : {worst[arm]:.3e}")
+for arm in ("N", "L4", "L8", "I4", "I8"):
+    extra = ""
+    if arm.startswith("I"):
+        extra = f"   (against its own int8 dequant: {worst[arm]:.3e}," \
+                f" against bf16 fp32: {worst_fp32[arm]:.3e})"
+    print(f"  {arm:3s} : {worst[arm]:.3e}{extra}")
 worst_x = max(
     (r.get("rel_L4_vs_N", 0.0) for r in rows), default=0.0
 )
@@ -168,6 +203,15 @@ if worst_x > 3e-3:
     fail.append(f"L4 disagrees with path N by {worst_x:.2e} (> 3e-3)")
 if worst_x8 > 3e-3:
     fail.append(f"L8 disagrees with path N by {worst_x8:.2e} (> 3e-3)")
+# The int8 arms must reproduce THEIR OWN dequantised product, not path N's: the
+# only error allowed is the one the quantisation applied, and that is what makes
+# this a gate on the kernel rather than on the format.
+for arm in ("I4", "I8"):
+    if worst[arm] > 1e-3:
+        fail.append(f"{arm} does not reproduce its own int8 product ({worst[arm]:.2e})")
+    if worst_fp32[arm] > 2.0e-2:
+        fail.append(f"{arm} is {worst_fp32[arm]:.2e} from fp32, above the 2e-2 "
+                    "per-channel int8 bound")
 print("\nGATE_NUMERICS: " + ("FAIL " + "; ".join(fail) if fail else "PASS"))
 sys.exit(1 if fail else 0)
 PEOF
@@ -192,6 +236,14 @@ for _ in range(20):
     ops.dense_gemm_bf16_gfx90a_l(x, w, 4)
 for _ in range(20):
     ops.dense_gemm_bf16_gfx90a_l(x, w, 8)
+amax = w.abs().amax(dim=1, keepdim=True).float().clamp_(min=1e-8)
+wsc = (amax / 127.0).squeeze(1).contiguous()
+wq = (w.float() / wsc[:, None]).round().clamp_(-127, 127).to(torch.int8).contiguous()
+ops.dense_gemm_bf16_gfx90a_i8_prewarm(w, 8)
+for _ in range(20):
+    ops.dense_gemm_bf16_gfx90a_i8(x, wq, wsc, 4)
+for _ in range(20):
+    ops.dense_gemm_bf16_gfx90a_i8(x, wq, wsc, 8)
 torch.cuda.synchronize()
 print("census done")
 CEOF
@@ -199,7 +251,7 @@ timeout 900 rocprofv3 --kernel-trace --output-format csv -d /results/census \
   --log-level error python3 /work/census_l.py > /results/census.log 2>&1
 ls -la /results/census 2>/dev/null | head
 echo "--- kernel names in the trace ---"
-rg -o 'dense_gemm_[nl]_kernel[^,"]*' /results/census/*.csv 2>/dev/null \
+rg -o 'dense_gemm_[nli]_kernel[^,"]*' /results/census/*.csv 2>/dev/null \
   | sed 's/.*://' | sort | uniq -c | sort -rn | head -20
 
 rocm-smi --showmeminfo vram 2>/dev/null | head -20 > /results/rocm-after.txt

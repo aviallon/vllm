@@ -1,12 +1,16 @@
 # The c=8 dense path-L A/B, both arms in one pod, one image, one env var. Measures.
-# Arm a1 = the shipped path N (VLLM_ROCM_DENSE_GEMM_PATH_L unset), arm adef =
-# path L at stage 4 (VLLM_ROCM_DENSE_GEMM_PATH_L=4). Everything else — the fused
-# prep band, path N, the flags, the model — is identical by construction.
+# Three arms of one route, one variable each, all in one pod:
+#   a1   path N   (no dense env var)
+#   adef path L   (VLLM_ROCM_DENSE_GEMM_PATH_L=4, bf16 through the LDS stage)
+#   ai8  path I   (VLLM_ROCM_DENSE_GEMM_I8=4, int8 weights, W8A16)
+# Everything else — the fused prep band, the flags, the model — is identical by
+# construction; the only difference between the three arms is which dense kernel
+# reads the weight.
 owner = "aviallon"
 gpus = 2
 lock_clocks = true
-image = "y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-975fd6e63b-justai133"
-active_deadline_seconds = 7200
+image = "y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-a248acf334-justai133"
+active_deadline_seconds = 9600
 results = true
 cpu = "14"
 memory = "94Gi"
@@ -23,7 +27,7 @@ set -uo pipefail
 mkdir -p /work /results/probe
 MODEL=/srv/models/Qwen4-35B-A3B-W4A8
 PORT=8123
-echo "=== c=8 dense path-L A/B: image=y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-975fd6e63b-justai133 tag=c8ab3 ==="
+echo "=== c=8 dense path-L A/B: image=y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-a248acf334-justai133 tag=c8ab3 ==="
 [ -f "$MODEL/config.json" ] || { echo "FATAL: $MODEL/config.json absent"; exit 1; }
 
 cat > /work/client.py <<'CEOF'
@@ -550,7 +554,7 @@ wait_health() {
   grep -nE "GPU KV cache size|Maximum concurrency" "$LOG" | cut -c1-200
   for p in $(pgrep -f 'VLLM::Worker_TP'); do
     echo "WORKER_ENV pid=$p $(tr '\0' '\n' < /proc/$p/environ 2>/dev/null \
-      | grep -E '^(VLLM_ROCM_DENSE_GEMM_PATH_N|VLLM_ROCM_DENSE_GEMM_PATH_L|VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION)=' \
+      | grep -E '^(VLLM_ROCM_DENSE_GEMM_PATH_N|VLLM_ROCM_DENSE_GEMM_PATH_L|VLLM_ROCM_DENSE_GEMM_I8|VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION)=' \
       | tr '\n' ' ')"
     break
   done
@@ -559,7 +563,7 @@ wait_health() {
 start_serve() {  # start_serve <tag> <profile 0|1>
   local tag="$1" prof="$2"
   LOG="/results/serve-$tag.log"
-  echo "=== vllm serve tag=$tag profile=$prof path_l=${VLLM_ROCM_DENSE_GEMM_PATH_L-unset} ==="
+  echo "=== vllm serve tag=$tag profile=$prof L=${VLLM_ROCM_DENSE_GEMM_PATH_L-unset} I8=${VLLM_ROCM_DENSE_GEMM_I8-unset} ==="
   if [ "$prof" = 1 ]; then
     rm -rf "/results/trace-$tag"; mkdir -p "/results/trace-$tag"
     setsid "$RPROF" --kernel-trace -f csv -d "/results/trace-$tag" --log-level fatal -- \
@@ -642,15 +646,20 @@ print("   --- the prep kernels, by name:")
 for k in sorted(tot):
     if any(s in k for s in ("moe_prep", "moe_hist", "moe_schedule", "moe_scatter",
                             "moe_act_quant", "moe_gemm_w4a8", "moe_gemv",
-                            "dense_gemm_l", "dense_gemm_n")):
+                            "dense_gemm_l", "dense_gemm_n", "dense_gemm_i")):
         print(f"   {cnt[k]:7d} {tot[k]/1e3:11.1f}  {k[:86]}")
 PYEOF
   done
 }
 
-read_arm() {  # read_arm <arm> <tag> <profile>
+read_arm() {  # read_arm <arm> <tag> <profile>   arm = N | L<stage> | I<stage>
   local arm="$1" tag="$2" prof="$3"
-  if [ "$arm" = "unset" ]; then unset VLLM_ROCM_DENSE_GEMM_PATH_L; else export VLLM_ROCM_DENSE_GEMM_PATH_L="$arm"; fi
+  unset VLLM_ROCM_DENSE_GEMM_PATH_L VLLM_ROCM_DENSE_GEMM_I8
+  case "$arm" in
+    N) : ;;
+    L*) export VLLM_ROCM_DENSE_GEMM_PATH_L="${arm#L}" ;;
+    I*) export VLLM_ROCM_DENSE_GEMM_I8="${arm#I}" ;;
+  esac
   start_serve "$tag" "$prof" || return 1
   if [ "$prof" = 1 ]; then
     echo "=== the traced c=8 load ($tag) ==="
@@ -673,30 +682,32 @@ read_arm() {  # read_arm <arm> <tag> <profile>
   fi
 }
 
-echo "=== ARM path N (VLLM_ROCM_DENSE_GEMM_PATH_L unset) ==="
-read_arm unset a1 0 || { echo "FATAL: arm a1 failed"; ARM_FAILED=1; }
-echo "=== ARM path L stage 4 (VLLM_ROCM_DENSE_GEMM_PATH_L=4) ==="
-read_arm 4 adef 0 || { echo "FATAL: arm adef failed"; ARM_FAILED=1; }
+echo "=== ARM path N (no dense env var) ==="
+read_arm N a1 0 || { echo "FATAL: arm a1 failed"; ARM_FAILED=1; }
+echo "=== ARM path L stage 4 (bf16 through the LDS stage) ==="
+read_arm L4 adef 0 || { echo "FATAL: arm adef failed"; ARM_FAILED=1; }
+echo "=== ARM path I stage 4 (int8 weights, W8A16) ==="
+read_arm I4 ai8 0 || { echo "FATAL: arm ai8 failed"; ARM_FAILED=1; }
 
-echo "=== GREEDY COMPARE (adef against a1) ==="
+echo "=== GREEDY COMPARE (adef, ai8 against a1) ==="
 set -f
-timeout -k 30 600 python3 /work/probe.py --mode compare --ref a1 --arms a1 adef \
+timeout -k 30 600 python3 /work/probe.py --mode compare --ref a1 --arms a1 adef ai8 \
   --out /results/probe 2>&1 | tee /results/probe-compare.log
 echo "PROBE_COMPARE_RC=$?"
 set +f
 
 if [ -n "$RPROF" ]; then
   echo "=== TRACED ARM path N ==="
-  read_arm unset pa1 1 || echo ARM_FAILED=pa1
-  echo "=== TRACED ARM path L ==="
-  read_arm 4 padef 1 || echo ARM_FAILED=padef
+  read_arm N pa1 1 || echo ARM_FAILED=pa1
+  echo "=== TRACED ARM path I ==="
+  read_arm I4 pai8 1 || echo ARM_FAILED=pai8
 else
   echo "no rocprofv3: census skipped"
 fi
 
 kill "$SAMPLER" 2>/dev/null
 echo "=== SUMMARY ==="
-for t in a1 adef; do
+for t in a1 adef ai8; do
   for p in 1 2; do
     echo "--- $t f2a c=8 pass $p ---"
     grep -E "out_tok/s|tok/s/user|ITL_ms" "/results/f1-$t-f2a-c8-p$p.json" 2>/dev/null | head -4 || echo "   (no export)"
