@@ -21,9 +21,9 @@ import argparse
 import pathlib
 
 HERE = pathlib.Path(__file__).resolve().parent
-PROFILE = HERE.parent.parent / "w4a8-c8-profile"
-BAND = HERE.parent.parent / "w4a8-c8-band"
-FUSECHAIN = HERE.parent.parent / "w4a8-fuse-chain/gpu-test"
+PROFILE = HERE.parent / "w4a8-c8-profile"
+BAND = HERE.parent / "w4a8-c8-band"
+FUSECHAIN = HERE.parent / "w4a8-fuse-chain/gpu-test"
 
 SERVE = (
     "vllm serve $MODEL --tensor-parallel-size 2 --trust-remote-code "
