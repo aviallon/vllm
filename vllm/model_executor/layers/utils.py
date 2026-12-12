@@ -61,19 +61,23 @@ _PATH_N_WARM_N = _PATH_N_MAX_TOKENS
 # weight has to stay — prefill runs the same module at n > 8 through the
 # fall-through — so the int8 copy is an addition, 1.36 GB over the whole model.
 #
-# Keyed by the bf16 weight's data_ptr because the dispatcher is handed the tensor
-# and nothing else. A miss is not an error: it falls through to path N.
-_DENSE_I8: dict[int, tuple[torch.Tensor, torch.Tensor]] = {}
+# The pair travels ON THE MODULE, not in a side table keyed by the weight's
+# address: a pointer key silently stops matching the moment anything reassigns
+# `layer.weight.data`, and the arm then measures path N while claiming int8 (which
+# is exactly what happened to the first version of this path). The module is the
+# identity the dispatcher already has.
+_DENSE_I8_ROUTED: set[tuple[int, int]] = set()
 
 
-def dense_i8_quantise(weight: torch.Tensor) -> None:
-    """Build the int8 copy of a routed dense weight, per output channel.
+def dense_i8_quantise(layer: torch.nn.Module) -> None:
+    """Build the int8 copy of a routed dense weight and hang it on the module.
 
     Symmetric, one scale per output row, rounded to nearest and clamped to +-127;
     the scale is stored as-is (fp32) so the kernel multiplies the accumulator
     rather than every element of the inner loop.
     """
-    if weight.dtype != torch.bfloat16 or weight.dim() != 2:
+    weight = getattr(layer, "weight", None)
+    if weight is None or weight.dtype != torch.bfloat16 or weight.dim() != 2:
         return
     m, k = weight.shape
     if (m, k) not in _PATH_N_SHAPES or k % 16:
@@ -88,7 +92,19 @@ def dense_i8_quantise(weight: torch.Tensor) -> None:
         .to(torch.int8)
         .contiguous()
     )
-    _DENSE_I8[w.data_ptr()] = (wq, scale)
+    layer._dense_i8 = (wq, scale)
+    # One line per shape, at load: the count of modules that actually carry an
+    # int8 pair is the number the census is checked against, and a zero here means
+    # the arm would have measured path N.
+    if (m, k) not in _DENSE_I8_ROUTED:
+        _DENSE_I8_ROUTED.add((m, k))
+        logger.info(
+            "dense GEMM path I ARMED (VLLM_ROCM_DENSE_GEMM_I8=%d): weight [%d,%d] "
+            "quantised to int8 per output channel",
+            envs.VLLM_ROCM_DENSE_GEMM_I8,
+            m,
+            k,
+        )
 # (M, K) pairs whose workspace is already sized. The kernel's split-K scratch
 # is process-global and grown with hipMalloc, which is illegal inside a graph
 # capture, so it is sized on the first call for a routed shape that is NOT in
@@ -550,7 +566,10 @@ def lmhead_skinny_guard_permits(weight: torch.Tensor, n: int) -> bool:
 
 
 def rocm_unquantized_gemm_impl(
-    x: torch.Tensor, weight: torch.Tensor, bias: torch.Tensor | None = None
+    x: torch.Tensor,
+    weight: torch.Tensor,
+    bias: torch.Tensor | None = None,
+    dense_i8: tuple[torch.Tensor, torch.Tensor] | None = None,
 ) -> torch.Tensor:
     if envs.VLLM_BATCH_INVARIANT:
         from vllm.model_executor.determinism.batch_invariant import (
@@ -638,11 +657,7 @@ def rocm_unquantized_gemm_impl(
                 # LDS stage), path N (the shipped bf16 read). The value of
                 # PATH_L / I8 is the k-steps buffered per stage, 0 keeping the
                 # arm to its right.
-                i8 = (
-                    _DENSE_I8.get(weight.data_ptr())
-                    if envs.VLLM_ROCM_DENSE_GEMM_I8
-                    else None
-                )
+                i8 = dense_i8 if envs.VLLM_ROCM_DENSE_GEMM_I8 else None
                 if i8 is not None:
                     out = ops.dense_gemm_bf16_gfx90a_i8(
                         x_view, i8[0], i8[1], envs.VLLM_ROCM_DENSE_GEMM_I8
@@ -655,7 +670,7 @@ def rocm_unquantized_gemm_impl(
                     out = ops.dense_gemm_bf16_gfx90a(x_view, weight)
                 return out.view(*x.shape[:-1], m)
         if (m, k) not in _PATH_N_WARMED:
-            if envs.VLLM_ROCM_DENSE_GEMM_I8 and weight.data_ptr() in _DENSE_I8:
+            if envs.VLLM_ROCM_DENSE_GEMM_I8 and dense_i8 is not None:
                 need = ops.dense_gemm_bf16_gfx90a_i8_prewarm(weight, _PATH_N_WARM_N)
             elif envs.VLLM_ROCM_DENSE_GEMM_PATH_L:
                 need = ops.dense_gemm_bf16_gfx90a_l_prewarm(weight, _PATH_N_WARM_N)
@@ -824,6 +839,28 @@ def rocm_unquantized_gemm_fake(
     return x.new_empty((*x.shape[:-1], weight.shape[0]))
 
 
+def rocm_unquantized_gemm_i8_impl(
+    x: torch.Tensor,
+    weight: torch.Tensor,
+    weight_q: torch.Tensor,
+    weight_scale: torch.Tensor,
+    bias: torch.Tensor | None = None,
+) -> torch.Tensor:
+    return rocm_unquantized_gemm_impl(
+        x, weight, bias, dense_i8=(weight_q, weight_scale)
+    )
+
+
+def rocm_unquantized_gemm_i8_fake(
+    x: torch.Tensor,
+    weight: torch.Tensor,
+    weight_q: torch.Tensor,
+    weight_scale: torch.Tensor,
+    bias: torch.Tensor | None = None,
+) -> torch.Tensor:
+    return x.new_empty((*x.shape[:-1], weight.shape[0]))
+
+
 def rocm_unquantized_gemm(
     layer: torch.nn.Module,
     x: torch.Tensor,
@@ -837,6 +874,16 @@ def rocm_unquantized_gemm(
     # through the device-agnostic fallback instead of hard-crashing.
     if not x.is_cuda:
         return default_unquantized_gemm(layer, x, weight, bias)
+    # The int8 pair is an attribute of the module (see dense_i8_quantise), so it
+    # is resolved here, where the module is still in hand, instead of by looking a
+    # tensor address up in a side table. Which of the two ops runs is decided once
+    # per module — at trace time under torch.compile — and both are opaque, so the
+    # shape gates inside them stay off the graph.
+    dense_i8 = getattr(layer, "_dense_i8", None)
+    if dense_i8 is not None:
+        return torch.ops.vllm.rocm_unquantized_gemm_i8(
+            x, weight, dense_i8[0], dense_i8[1], bias
+        )
     return torch.ops.vllm.rocm_unquantized_gemm(x, weight, bias)
 
 
@@ -844,6 +891,15 @@ direct_register_custom_op(
     op_name="rocm_unquantized_gemm",
     op_func=rocm_unquantized_gemm_impl,
     fake_impl=rocm_unquantized_gemm_fake,
+)
+
+# Path I: the same GEMM with the weight handed in as int8 + one scale per output
+# row. A separate op so the pair travels as ordinary tensor arguments — a custom
+# op cannot take a Python tuple, and the module attribute cannot reach inside one.
+direct_register_custom_op(
+    op_name="rocm_unquantized_gemm_i8",
+    op_func=rocm_unquantized_gemm_i8_impl,
+    fake_impl=rocm_unquantized_gemm_i8_fake,
 )
 
 

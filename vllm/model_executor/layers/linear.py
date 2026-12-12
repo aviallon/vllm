@@ -221,13 +221,12 @@ class UnquantizedLinearMethod(LinearMethodBase):
         elif current_platform.is_rocm():
             layer.weight.data = maybe_pad_weight_avoid_cache_aliasing(layer.weight.data)
             if envs.VLLM_ROCM_DENSE_GEMM_I8:
-                # Built here, on the padded weight, so the dispatcher's
-                # data_ptr key is the one the GEMM will be handed. Gated and
-                # shape-keyed inside, so a module outside the routed table keeps
-                # its bf16 weight and path N.
+                # The pair is hung on the module, which is the identity the
+                # dispatcher has; gated and shape-keyed inside, so a module
+                # outside the routed table keeps its bf16 weight and path N.
                 from vllm.model_executor.layers.utils import dense_i8_quantise
 
-                dense_i8_quantise(layer.weight)
+                dense_i8_quantise(layer)
         elif self._gemm_impl is cuda_unquantized_gemm:
             maybe_use_skinny_gemm(layer)
 
