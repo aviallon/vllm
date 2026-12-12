@@ -179,9 +179,12 @@ ValueError: To serve at least one request with the model's max seq len (1048576)
 20.91 GiB KV cache is needed, larger than the available KV cache memory (20.61 GiB)
 ```
 
-A retry with `--max-model-len 4096` is queued as `degen-tp1-1`; it had not been
-admitted when this report was written (the queue is shared and two other agents'
-sessions hold it). The TP=1 question matters because of §4.3's asymmetry: the
+A retry with `--max-model-len 4096` (session `degen-tp1-1`) came up healthy
+(`SERVE_HEALTH_OK=1`) and then **lost the arm to a harness bug**: `wait_health`
+ends in a `grep` for the instrument lines, `set -o pipefail` turns "no such line"
+into a non-zero pipeline status, and the arm was skipped as `ARM_START_FAILED`
+while the engine was serving. That is a harness finding, not a result: the TP=1
+arm has *not* been measured. The TP=1 question matters because of §4.3's asymmetry: the
 offline TP=1 run shows a **1-ULP** row difference while the served TP=2 run shows
 **0.185 to 0.48 nats** — three orders of magnitude — so whatever multiplies the
 row difference that much lives on the TP=2 path or on the served path.
@@ -245,7 +248,17 @@ What survives, and where the cause must therefore be:
    and harmless — so the amplification lives on the **TP=2 / served decode path**,
    not in the model's op-level arithmetic;
 4. the collapse follows two or three *decode* steps: the first tokens come from
-   the prefill (correct, §4.1) and the derailment starts in the served decode.
+   the prefill (correct, §4.1) and the derailment starts in the served decode;
+5. **but per-row divergence alone is not the defect.** Session `degen-bisect-7`
+   (TP=1, eager, same 5 identical requests, 24 decode tokens instead of 3) does
+   diverge — five distinct completions — and the first module whose rows differ
+   is `language_model.model.embed_tokens` with **prefill 0.0 and decode 8.97e-2**,
+   i.e. the rows took different *tokens* at a step. The five completions are
+   still **coherent alternatives** (`'Step 1: Identify the question…'`,
+   `'Step 1: Extract the relevant information…'`, …), not the degenerate
+   repetition the served engine produces. So the offline model diverges
+   *benignly*: something on the served TP=2 path turns the same divergence into
+   degenerate text.
 
 The surviving candidates are therefore the ones my arms could not touch inside
 one pod: the **served decode step itself** at >= 5 rows — the per-rank
@@ -270,7 +283,12 @@ the sampler's per-request state.
    workers, generate, then collect the per-module aggregates. That is the
    measurement that names the module, and it is one session once the RPC
    plumbing exists.
-4. **The seam op in isolation at M = 5..8** (the kernel harness, `--selftest`
+4. **`degen-tp1-1` re-run** with the `wait_health` bug fixed (end the function
+   with an `if …; then … ; fi` instead of letting a `grep` be the last command,
+   or drop `pipefail` there). One GPU, `--max-model-len 4096`, the same two
+   questions. This is the cheapest remaining discriminator and it is already
+   built.
+5. **The seam op in isolation at M = 5..8** (the kernel harness, `--selftest`
    style, with the served weight layout) to separate "the wrapper's host
    orchestration at small M" from "the kernel": the M=8 gate in the campaign ran
    the harness's `main()`, never the wrapper's resolve.
