@@ -58,7 +58,11 @@ wait_health() {
   done
   echo "SERVE_HEALTH_OK=$ok"
   [ "$ok" = 1 ] || { echo "FATAL: serve never healthy"; tail -40 "$LOG"; return 1; }
-  grep -nE "degen-dbg|all-reduce backends" "$LOG" | cut -c1-170 | head -4
+  # NOT the last command: under `set -o pipefail` a grep that finds nothing
+  # returns 1, and this function's status is the arm's start status. (Measured:
+  # a healthy TP=1 engine was reported as ARM_START_FAILED that way.)
+  grep -nE "degen-dbg|all-reduce backends" "$LOG" | cut -c1-170 | head -4 || true
+  return 0
 }
 
 start_serve() {  # start_serve <tag> <qsa:0|1> <tp> <flags...>
