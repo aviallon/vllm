@@ -211,23 +211,25 @@ VIRTUAL_ENV=/work/av uv pip install aiperf==0.14.0 >> /results/aiperf-install.lo
 echo "AIPERF_INSTALL_RC=$?"
 /work/av/bin/aiperf --version || echo "AIPERF_UNAVAILABLE"
 
+if [ "@BATTERIES@" = 1 ]; then
 echo "=== OP-LEVEL NUMERIC GATE (one GPU, no server) ==="
 python3 /work/opgate.py --out /results/opgate.json 2>&1 | tee /results/opgate.log
 echo "OPGATE_RC=$?"
+fi
 
 echo "=== ARM control (VLLM_QWEN4_HC_FUSED_INJECT=0) ==="
 export VLLM_QWEN4_HC_FUSED_INJECT=0
 start_serve ctl 0 || echo "ARM_FAILED=ctl"
-f2a ctl 1; f2a ctl 2; f1 ctl 1; greedy ctl; degen ctl
+f2a ctl 1; f2a ctl 2; f2a ctl 3; f1 ctl 1; greedy ctl; if [ "@BATTERIES@" = 1 ]; then degen ctl; fi
 stop_serve
 
 echo "=== ARM fused (VLLM_QWEN4_HC_FUSED_INJECT unset) ==="
 unset VLLM_QWEN4_HC_FUSED_INJECT
 start_serve fus 0 || echo "ARM_FAILED=fus"
-f2a fus 1; f2a fus 2; f1 fus 1; greedy fus; degen fus
+f2a fus 1; f2a fus 2; f2a fus 3; f1 fus 1; greedy fus; if [ "@BATTERIES@" = 1 ]; then degen fus; fi
 stop_serve
 
-if [ -n "$RPROF" ]; then
+if [ "@TRACED@" = 1 ] && [ -n "$RPROF" ]; then
   echo "=== TRACED ARM control ==="
   export VLLM_QWEN4_HC_FUSED_INJECT=0
   start_serve pctl 1 && {
@@ -305,6 +307,11 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--image", required=True)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--passes", type=int, default=3)
+    ap.add_argument("--no-trace", action="store_true",
+                    help="skip the two traced serves (saves ~20 min)")
+    ap.add_argument("--no-batteries", action="store_true",
+                    help="skip the op gate and the degeneracy battery")
     a = ap.parse_args()
     repo = "y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a"
     image = a.image if "/" in a.image else f"{repo}:{a.image}"
@@ -318,6 +325,8 @@ def main() -> int:
             "/home/aviallon/Programing/Pro/vllm-meta/vllm-degen-1ulp/tools/"
             "w4a8-degen/gpu-test/payload/decprobe.py")))
         .replace("@OPGATE@", read(HERE / "payload" / "opgate.py"))
+        .replace("@TRACED@", "0" if a.no_trace else "1")
+        .replace("@BATTERIES@", "0" if a.no_batteries else "1")
     )
     if "'''" in body:
         raise SystemExit("session body would break the TOML literal string")

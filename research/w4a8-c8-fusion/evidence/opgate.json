@@ -1,0 +1,52 @@
+{
+ "rows": [
+  {
+   "n": 6,
+   "shape": [
+    6,
+    272,
+    8192
+   ],
+   "tail_bit_identical": true,
+   "tail_max_ulp": 0,
+   "tail_max_abs": 0.0,
+   "lowrank_max_ulp": 0,
+   "lowrank_max_abs": 0.0,
+   "lowrank_differing": 0,
+   "lowrank_numel": 1536
+  },
+  {
+   "n": 7,
+   "shape": [
+    7,
+    272,
+    8192
+   ],
+   "tail_bit_identical": true,
+   "tail_max_ulp": 0,
+   "tail_max_abs": 0.0,
+   "lowrank_max_ulp": 0,
+   "lowrank_max_abs": 0.0,
+   "lowrank_differing": 0,
+   "lowrank_numel": 1792
+  },
+  {
+   "n": 8,
+   "shape": [
+    8,
+    272,
+    8192
+   ],
+   "tail_bit_identical": true,
+   "tail_max_ulp": 0,
+   "tail_max_abs": 0.0,
+   "lowrank_max_ulp": 0,
+   "lowrank_max_abs": 0.0,
+   "lowrank_differing": 0,
+   "lowrank_numel": 2048
+  }
+ ],
+ "verdict": "PASS",
+ "gate": "lowrank_max_ulp <= 1 and tail bit-identical at n = 6, 7, 8",
+ "refusal_on_k16": "raised: dense_gemm_bf16_gfx90a_hc_silu: path N refused (n=6, M=272, K=8184)"
+}

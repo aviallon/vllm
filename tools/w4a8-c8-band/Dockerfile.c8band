@@ -57,6 +57,15 @@ RUN test -f /src/vllm/csrc/rocm/moe_w4a8_gfx90a_kernel.hip \
  && grep -q 'wlayout_i, wpad_i' /src/vllm/csrc/rocm/moe_w4a8_gfx90a.cu \
  && echo "kernel gates OK (sha256 + V5 address path + wlayout/wpad args)"
 
+# Gate 1a -- path N's kernel, byte for byte. It had no gate at all: the
+# "verbatim" of the dense kernel was a comment in the build script while the MoE
+# kernel was checked, so an edit here shipped silently.
+RUN test -f /src/vllm/csrc/rocm/dense_gemm_bf16_gfx90a_kernel.hip \
+ && echo "77e9acacaa43dcf0c98d6436c962756bf8b073dc41916fa7bdba3efbc007f8c5  /src/vllm/csrc/rocm/dense_gemm_bf16_gfx90a_kernel.hip" \
+      | sha256sum -c - \
+ && grep -q 'dense_gemm_bf16_gfx90a_hc_silu' /src/vllm/csrc/rocm/dense_gemm_bf16_gfx90a.cu \
+ && echo "path N kernel gate OK (sha256 + the fused store is dispatched)"
+
 # Gate 1b -- the GEMV is vendored AND dispatched. A tree that carries the two
 # kernels without wiring them (or wires kernels the artifact does not define)
 # builds and serves, and silently never runs the BM=1 path: fail here, before
