@@ -9,7 +9,7 @@
 owner = "aviallon"
 gpus = 2
 lock_clocks = true
-image = "y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-a248acf334-justai133"
+image = "y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-d7bf7a58db-justai133"
 active_deadline_seconds = 9600
 results = true
 cpu = "14"
@@ -27,7 +27,7 @@ set -uo pipefail
 mkdir -p /work /results/probe
 MODEL=/srv/models/Qwen4-35B-A3B-W4A8
 PORT=8123
-echo "=== c=8 dense path-L A/B: image=y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-a248acf334-justai133 tag=c8ab3 ==="
+echo "=== c=8 dense path-L A/B: image=y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-d7bf7a58db-justai133 tag=c8ab3 ==="
 [ -f "$MODEL/config.json" ] || { echo "FATAL: $MODEL/config.json absent"; exit 1; }
 
 cat > /work/client.py <<'CEOF'

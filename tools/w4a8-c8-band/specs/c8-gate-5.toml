@@ -4,7 +4,7 @@
 owner = "aviallon"
 gpus = 1
 lock_clocks = true
-image = "y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-a248acf334-justai133"
+image = "y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-d7bf7a58db-justai133"
 active_deadline_seconds = 3600
 results = true
 cpu = "4"
@@ -17,7 +17,7 @@ script = '''
 set -uo pipefail
 mkdir -p /work /results
 cd /work
-echo "=== path-L gate: image=y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-a248acf334-justai133 tag=c8gate5 ==="
+echo "=== path-L gate: image=y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-d7bf7a58db-justai133 tag=c8gate5 ==="
 rocm-smi --showmeminfo vram 2>/dev/null | head -20 > /results/rocm-before.txt
 
 cat > /work/gate_l.py <<'PEOF'
