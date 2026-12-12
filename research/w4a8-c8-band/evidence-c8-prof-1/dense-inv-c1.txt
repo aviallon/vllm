@@ -1,0 +1,31 @@
+window 30 x 10.53 ms = 315.9 ms, 41293 dispatches
+prefill-only kernels inside the window: none
+
+  ms/step  n/step  us/call   %busy  kernel
+    2.375   246.9     9.62  21.22%  void wvSplitK_hf_sml_<__hip_bfloat16, 64, 2, 16, 8, 2, 1>(int, int, int, int, int, int, 
+    1.051   187.2     5.62   9.39%  void wvSplitK_hf_sml_<__hip_bfloat16, 64, 1, 16, 8, 4, 1>(int, int, int, int, int, int, 
+    0.977    39.2    24.93   8.73%  moe_gemv_down_out_kernel(signed char const*, float const*, int, unsigned char const*, fl
+    0.808    80.3    10.05   7.22%  void vllm::cross_device_reduce_1stage<__hip_bfloat16, 2>(vllm::RankData*, vllm::RankSign
+    0.607    39.2    15.48   5.42%  void moe_gemv_up_kernel<8>(signed char const*, float const*, unsigned char const*, float
+    0.453    39.2    11.56   4.05%  void moe_prep_decode_kernel<__hip_bfloat16>(__hip_bfloat16 const*, signed char*, float*,
+    0.446    39.2    11.38   3.99%  void vllm::moe::topkGating<8, 256, 4, 16, 64, int, __hip_bfloat16, (vllm::moe::ScoringFu
+    0.437     9.8    44.54   3.90%  _qsa_sparse_paged_gqa_splitk_kernel
+    0.392     1.0   392.17   3.50%  void LLGemm1_kernel<c10::BFloat16, 4>(c10::BFloat16 const*, c10::BFloat16 const*, c10::B
+    0.374    29.4    12.73   3.34%  fused_recurrent_gated_delta_rule_packed_decode_kernel
+    0.347    39.2     8.86   3.10%  void at::native::elementwise_kernel_manual_unroll<128, 8, at::native::gpu_kernel_impl_no
+    0.334    79.4     4.20   2.98%  _hc_silu_kernel
+    0.332    77.4     4.28   2.96%  _hc_combine_norm_kernel
+    0.311    79.4     3.91   2.77%  _hc_gate_mix_kernel
+    0.217    55.8     3.89   1.94%  __amd_rocclr_copyBuffer
+    0.202    39.2     5.16   1.81%  void at::native::vectorized_elementwise_kernel<8, at::native::sigmoid_kernel_cuda(at::Te
+    0.166     9.8    16.91   1.48%  _qsa_mqa_paged_kernel
+    0.161    39.2     4.10   1.44%  triton_poi_fused_mul_silu_slice_0
+    0.138    29.4     4.68   1.23%  _causal_conv1d_update_kernel
+    0.136    29.4     4.64   1.22%  triton_per_fused__to_copy_mean_pow_0
+    0.122    29.4     4.15   1.09%  triton_poi_fused__to_copy_add_mean_mul_pow_rocm_unquantized_gemm_rsqrt_sigmoid_view_1
+    0.103     9.8    10.52   0.92%  _qsa_prepare_kernel
+    0.093     9.8     9.51   0.83%  _qsa_merge_splitk_kernel
+    0.057    29.4     1.94   0.51%  triton_poi_fused_add_all_reduce_2
+    0.046     9.8     4.67   0.41%  void vllm::topKPerRowDecode<1024, true, false, true>(float const*, int const*, int*, int
+
+GEMM-named dispatches 434.10/step  3.426 ms/step  30.6% of GPU time

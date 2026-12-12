@@ -1,0 +1,31 @@
+window 30 x 17.77 ms = 569.8 ms, 51653 dispatches
+prefill-only kernels inside the window: none
+
+  ms/step  n/step  us/call   %busy  kernel
+    2.243    41.7    53.82  11.20%  void moe_gemm_w4a8_kernel<16, 1, 4, 64, 0, 1, 64, 0>(signed char const*, float const*, i
+    1.812    10.4   173.69   9.05%  _qsa_sparse_paged_gqa_splitk_kernel
+    1.434   151.1     9.49   7.16%  void dense_gemm_n_kernel<1, 1, 2>(unsigned short const*, unsigned short const*, unsigned
+    1.284    40.3    31.86   6.42%  void dense_gemm_n_kernel<2, 1, 8>(unsigned short const*, unsigned short const*, unsigned
+    1.250    80.6    15.51   6.25%  void dense_gemm_n_kernel<2, 1, 4>(unsigned short const*, unsigned short const*, unsigned
+    1.183    85.4    13.86   5.91%  void vllm::cross_device_reduce_1stage<__hip_bfloat16, 2>(vllm::RankData*, vllm::RankSign
+    1.038    41.7    24.90   5.18%  void moe_gemm_w4a8_kernel<16, 2, 4, 64, 0, 1, 64, 0>(signed char const*, float const*, i
+    0.837    81.6    10.26   4.18%  void dense_gemm_n_kernel<2, 1, 2>(unsigned short const*, unsigned short const*, unsigned
+    0.676    31.2    21.65   3.38%  fused_recurrent_gated_delta_rule_packed_decode_kernel
+    0.614    80.6     7.62   3.07%  void dense_gemm_n_kernel<1, 1, 4>(unsigned short const*, unsigned short const*, unsigned
+    0.597    41.6    14.35   2.98%  void moe_act_quant_kernel<__hip_bfloat16>(__hip_bfloat16 const*, signed char*, float*, i
+    0.588     1.1   551.34   2.94%  Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT96x32x64_MI16x16x1_SN_LDSB1_AFC1_AG0_AGGS
+    0.484    41.6    11.61   2.42%  void vllm::moe::topkGating<8, 256, 4, 16, 64, int, __hip_bfloat16, (vllm::moe::ScoringFu
+    0.475    10.4    45.51   2.37%  _qsa_mqa_paged_kernel
+    0.425    41.6    10.21   2.12%  moe_schedule_kernel(int const*, int*, int*, int*, int*, int*, int*, int, int)
+    0.383    41.6     9.20   1.91%  void at::native::elementwise_kernel_manual_unroll<128, 8, at::native::gpu_kernel_impl_no
+    0.374    82.3     4.54   1.87%  _hc_combine_norm_kernel
+    0.363    41.6     8.72   1.81%  triton_poi_fused_mul_silu_slice_0
+    0.358    84.3     4.24   1.79%  _hc_silu_kernel
+    0.351    83.3     4.21   1.75%  __amd_rocclr_fillBufferUnAligned
+    0.341    84.3     4.04   1.70%  _hc_gate_mix_kernel
+    0.221    41.6     5.32   1.11%  void at::native::vectorized_elementwise_kernel<8, at::native::sigmoid_kernel_cuda(at::Te
+    0.215    59.4     3.63   1.08%  __amd_rocclr_copyBuffer
+    0.183    43.0     4.26   0.92%  void at::native::vectorized_elementwise_kernel<4, at::native::bfloat16_copy_kernel_cuda(
+    0.177    41.6     4.25   0.88%  moe_scatter_kernel(int const*, int*, int*, int*, int)
+
+GEMM-named dispatches 103.60/step  4.247 ms/step  21.2% of GPU time
