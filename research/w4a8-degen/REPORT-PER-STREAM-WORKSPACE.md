@@ -21,7 +21,7 @@ this fix alone (fix commit `c439f2398b`, harness commit `d82c3eb3b2`).
 
 1. **The defect is a race and it is dead.** Two split-K launches that overlap
    corrupt each other on 10 of the 11 shape pairs tested on the anchor, at
-   overlaps of 14.1-51.8 us, worst absolute errors up to 9.88 and some outputs
+   overlaps of 14.1-48.6 us, worst absolute errors up to 9.88 and some outputs
    not a number (garbage scratch read as partials). The same experiment on the
    fixed image — same shapes, same instrument, overlaps up to 51.8 us — returns
    **zero differing elements on every pair**.
