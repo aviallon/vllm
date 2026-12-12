@@ -100,8 +100,8 @@ weights, int8 dynamic per-token activations.
 
 ## 3. Verdict on the research leg
 
-**`convrot_int8` is the right answer to "int8 dense weights" and it is *not* what
-blocks it.** The blocking piece is the GEMM, measured in §5. `convrot_int8` is
+**`convrot_int8` is the right answer to "int8 dense weights" and it was *not* what
+blocked it — the GEMM was, and §5.1 is the GEMM.** `convrot_int8` is
 also the *stronger* of the two int8 recipes available (rotation + per-channel
 int8 weights + per-token int8 activations), and it is the one the operator should
 decide on if the int8 leg is ever picked up — because it is the only one that
@@ -165,10 +165,32 @@ leaves the machine idle at M ≤ 8 (`research/int8-vs-bf16-gemm-gfx90a-2026-10-1
 match the fork's call), and there is **no int8 asm for gfx90a** in aiter
 (`hsa/<arch>/i8gemm/` covers gfx942/gfx950 only, per the 2026-10-17 write-up).
 
-**So "int8 halves the bytes" is true and unreachable: on gfx90a the only int8
-dense kernels that exist are 3.4-11x slower than what path N already does.** The
-dense bucket would have to be re-implemented — a *second* MFMA kernel, in int8,
-with split-K and an M = 1..8 tile — before a single byte is saved.
+**So "int8 halves the bytes" was true and unreachable through anything the tree
+already had: on gfx90a the int8 dense kernels that existed were 3.4-11x slower
+than what path N already does.** The dense bucket had to be re-implemented — a
+*second* MFMA kernel, with split-K and an M = 1..8 tile — before a single byte
+was saved.
+
+### 5.1 That kernel now exists, and it is not W8A8
+
+`path I` (`csrc/rocm/dense_gemm_bf16_gfx90a.cu`, commit `a060728ea8`) is the
+re-implementation, and it deliberately does **not** use
+`v_mfma_i32_16x16x16i8`: that intrinsic takes int8 on both sides, so W8A8 needs
+the activations quantised, i.e. 428 more launches a step, i.e. 3.4 ms to save 3.3.
+Path I keeps the activations in bf16, holds the weight in int8, converts
+int8 → bf16 in registers (**exact**: every int8 is an integer ≤ 127 and bf16
+carries 8 mantissa bits), runs the bf16 MFMA path L already uses, and applies the
+per-channel scale to the accumulator. No extra launches, and better precision than
+W8A8 because nothing quantises the activations.
+
+Measured (`REPORT-PATHL.md` §2, `REPORT-PATHL-SERVING.md` §3): the kernel
+reproduces its own int8 product to 1.8e-3 (pure bf16 accumulation noise) and is
+0.84-0.96 % from fp32 — the weight quantisation and nothing else. At n = 1 it
+streams **967-1008 GB/s of int8 bytes** against path N's 512-680 GB/s of bf16,
+i.e. it does halve the bytes. It does **not** yet have a served number: in the
+`c8-ab-5` run its dispatch never fired (`dense_gemm_i_kernel` absent from the
+census), which is a defect in the pointer-keyed side table, not in the kernel —
+`REPORT-PATHL-SERVING.md` §4.
 
 ## 6. Precision, measured on the same probe (and why ConvRot, not plain int8)
 
