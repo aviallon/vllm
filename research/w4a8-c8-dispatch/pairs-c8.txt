@@ -1,0 +1,25 @@
+window [640.9 ms]; client ITL p50 17.772 / mean 19.357 ms, concurrency 8
+steps: 35 cuts, 34 complete (signature 441 dense calls/step); ragged steps at the window edges are dropped
+
+consecutive dense pairs: 440.0/step
+
+  back-to-back:   80.0/step (18% of pairs), the second call's duration  0.514 ms/step
+      mlp.shared_expert.down -> mlp.shared_expert_gate         40.0/step   0.255 ms/step
+      gdn.in_proj_qkvz -> gdn.in_proj_b_a                      30.0/step   0.172 ms/step
+      qsa.qkv_proj -> qsa.index_qk_proj                        10.0/step   0.088 ms/step
+
+  already parallel:   40.0/step (9% of pairs), the second call's duration  0.347 ms/step
+      mlp.shared_expert.gate_up -> mlp.gate                    40.0/step   0.347 ms/step
+
+  dependency:  320.0/step (73% of pairs), the second call's duration  4.613 ms/step
+      hc.inject -> hc.up                                       80.0/step   0.849 ms/step
+      gdn.out_proj -> hc.inject                                40.0/step   0.545 ms/step
+      hc.up -> mlp.shared_expert.gate_up                       40.0/step   0.381 ms/step
+      mlp.gate -> mlp.shared_expert.down                       40.0/step   0.176 ms/step
+      mlp.shared_expert_gate -> hc.inject                      39.0/step   0.512 ms/step
+      hc.up -> gdn.in_proj_qkvz                                30.0/step   0.997 ms/step
+      gdn.in_proj_b_a -> gdn.out_proj                          30.0/step   0.672 ms/step
+      hc.up -> qsa.qkv_proj                                    10.0/step   0.280 ms/step
+
+  ONLY the back-to-back pairs are poolable, and 80 launches/step is all the dependency graph allows. Their second calls total 0.514 ms/step, which bounds what a grouped dispatch of them can remove -- not the bucket's 5.489 ms.
+  40 pairs/step are already running concurrently: pooling those would make it slower.

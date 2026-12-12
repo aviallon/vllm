@@ -1,0 +1,25 @@
+window [640.9 ms]; client ITL p50 17.772 / mean 19.357 ms, concurrency 8
+steps: 35 cuts, 34 complete (signature 441 dense calls/step); ragged steps at the window edges are dropped
+
+11 launch geometries, 441 dense calls/step
+resident capacity 416 waves = 104 CU x 4; a 256-thread workgroup is 4 waves, so 104 workgroups fill it
+
+family                     mt    wg  waves  fill n/step      us  ms/step      MB   GB/s  GB/s@G    %  exp
+---------------------------------------------------------------------------------------------------------
+hc.inject                   1    68    272   65%   80.0   13.38    1.071    4.46    333     684  49%   80
+gdn.in_proj_qkvz            2   192    768  185%   30.0   33.22    0.997   25.17    757    1366  55%   30
+gdn.out_proj                2   256   1024  246%   40.0   21.57    0.863    8.39    389    1439  27%   40
+hc.up                       2   256   1024  246%   81.0   10.62    0.860    4.19    395    1439  27%   80
+mlp.shared_expert.gate_up   2    64    256   62%   40.0    9.52    0.381    2.10    220     645  34%   40
+mlp.gate                    1    64    256   62%   40.0    8.68    0.347    1.05    121     645  19%   40
+qsa.qkv_proj                2   288   1152  277%   10.0   27.99    0.280   18.87    674    1446  47%   10
+mlp.shared_expert_gate      1     1      4    1%   40.0    6.37    0.255    0.00      1      10   6%   40
+mlp.shared_expert.down      1   128    512  123%   40.0    4.40    0.176    1.05    238    1125  21%   40
+gdn.in_proj_b_a             1    16     64   15%   30.0    5.72    0.172    0.13     23     158  14%   30
+qsa.index_qk_proj           1    80    320   77%   10.0    8.81    0.088    2.62    297     801  37%   10
+---------------------------------------------------------------------------------------------------------
+TOTAL                                             441.0            5.489 2173.60    396
+
+2.174 GB/step over 5.489 ms = 396 GB/s  (25% of the part's 1.6 TB/s)
+launches too small to put a workgroup on every CU (<104 wg): 240 calls/step, 2.313 ms/step (42% of the bucket)
+and below half the machine's 416 waves (<52 wg of 256): 70 calls/step, 0.426 ms/step (8%)

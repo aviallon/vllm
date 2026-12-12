@@ -1,0 +1,34 @@
+window [640.9 ms]; client ITL p50 17.772 / mean 19.357 ms, concurrency 8
+steps: 35 cuts, 34 complete (signature 441 dense calls/step); ragged steps at the window edges are dropped
+
+ ms/step  %step  n/step  us/call     wg   fill  kernel
+   2.218  11.7%    40.0    55.44   2080 2000%  void moe_gemm_w4a8_kernel<16, 1, 4, 64, 0, 1, 64, 0>
+   1.752   9.2%    10.0   175.25    512  492%  _qsa_sparse_paged_gqa_splitk_kernel
+   1.418   7.5%   150.0     9.46     68   65%  void dense_gemm_n_kernel<1, 1, 2>
+   1.277   6.7%    40.0    31.91    192  185%  void dense_gemm_n_kernel<2, 1, 8>
+   1.243   6.5%    80.0    15.54    256  246%  void dense_gemm_n_kernel<2, 1, 4>
+   1.002   5.3%    82.0    12.22      4    4%  void vllm::cross_device_reduce_1stage<__hip_bfloat16, 2>
+   0.987   5.2%    40.0    24.68   8320 8000%  void moe_gemm_w4a8_kernel<16, 2, 4, 64, 0, 1, 64, 0>
+   0.860   4.5%    81.0    10.62    256  246%  void dense_gemm_n_kernel<2, 1, 2>
+   0.667   3.5%    40.0    16.67      8    8%  void moe_act_quant_kernel<__hip_bfloat16>
+   0.606   3.2%    30.0    20.19    512  492%  fused_recurrent_gated_delta_rule_packed_decode_kernel
+   0.602   3.2%    80.0     7.52     64   62%  void dense_gemm_n_kernel<1, 1, 4>
+   0.551   2.9%     1.0   551.33   1294 1244%  Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT96x32x64_MI16x16x
+   0.460   2.4%    10.0    45.95   4096 3938%  _qsa_mqa_paged_kernel
+   0.438   2.3%    40.0    10.95      1    1%  void vllm::moe::topkGating<8, 256, 4, 16, 64, int, __hip_bfloat1
+   0.424   2.2%    40.0    10.60     16   15%  void at::native::elementwise_kernel_manual_unroll<128, 8, at::na
+   0.411   2.2%    40.0    10.27      1    1%  moe_schedule_kernel
+   0.353   1.9%    79.0     4.47     32   31%  _hc_combine_norm_kernel
+   0.344   1.8%    81.0     4.25      8    8%  _hc_silu_kernel
+   0.342   1.8%    81.0     4.22     32   31%  _hc_gate_mix_kernel
+   0.338   1.8%    80.0     4.23     12   12%  __amd_rocclr_fillBufferUnAligned
+   0.222   1.2%    40.0     5.54      1    1%  void at::native::vectorized_elementwise_kernel<8, at::native::si
+   0.204   1.1%    57.0     3.59      4    4%  __amd_rocclr_copyBuffer
+   0.189   1.0%    40.0     4.73      4    4%  triton_poi_fused_mul_silu_slice_0
+   0.169   0.9%    40.0     4.24      1    1%  moe_scatter_kernel
+   0.169   0.9%    40.0     4.24      8    8%  void at::native::vectorized_elementwise_kernel<4, at::native::bf
+   0.169   0.9%    40.0     4.23      1    1%  moe_hist_kernel
+   0.140   0.7%    10.0    14.00     88   85%  _qsa_prepare_kernel
+   0.138   0.7%    30.0     4.61    128  123%  _causal_conv1d_update_kernel
+
+launches below 104 workgroups (cannot fill every CU): 70 kernels, 8.843 ms/step = 47% of the step's 19.012 ms of kernel time

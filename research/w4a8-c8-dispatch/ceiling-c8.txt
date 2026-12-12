@@ -1,0 +1,39 @@
+window [640.9 ms]; client ITL p50 17.772 / mean 19.357 ms, concurrency 8
+steps: 35 cuts, 34 complete (signature 441 dense calls/step); ragged steps at the window edges are dropped
+
+dense bucket (the 441 `dense_gemm_n_kernel` calls):
+  441 calls, 5.489 ms/step, 2.174 GB/step, 396 GB/s
+
+two-term fit over the 11 geometries (calls-weighted, r2=0.918):
+  t = 6.83 us + bytes / 877 GB/s
+  -> 3.011 ms/step of the 5.489 is paid per LAUNCH whatever the call reads (55%), and 2.478 ms/step is the stream
+
+the in-serving control: lm_head, ONE call, 508.6 MB, 3880 workgroups, cold, same step:
+  0.551 ms/step for 1.00 calls -> 922 GB/s. That is the rate this step reaches when the work per launch is large
+
+what the bucket costs as the launches are pooled. Per-launch term 6.83 us (from the fit); stream 2.174 GB.
+
+  groups left                        fit marginal lm_head in serving     probe grid 208     probe grid 416
+  441 (today)                               5.489              5.367              4.534              4.481
+  361: the 80 legal merges of `pairs`              4.942              4.821              3.988              3.935
+  ~240: a per-layer regrouping              4.116              3.995              3.162              3.109
+  40: one per layer (megakernel)              2.751              2.629              1.797              1.744
+  1: one per step (megakernel)              2.485              2.363              1.530              1.477
+
+  and the same as served ITL / tok per user (baseline ITL 18.75 ms = 53.40):
+  groups left                        fit marginal lm_head in serving     probe grid 208     probe grid 416
+  441 (today)                     18.75/  53.3       18.63/  53.7       17.80/  56.2       17.74/  56.4   
+  361: the 80 legal merges of `pairs`    18.20/  54.9       18.08/  55.3       17.25/  58.0       17.20/  58.2   
+  ~240: a per-layer regrouping    17.38/  57.5       17.26/  57.9       16.42/  60.9       16.37/  61.1   
+  40: one per layer (megakernel)    16.01/  62.5       15.89/  62.9       15.06/  66.4       15.00/  66.6   
+  1: one per step (megakernel)    15.75/  63.5       15.62/  64.0       14.79/  67.6       14.74/  67.8   
+
+the same rows on the trace's own 18.078 ms step (shares, not tok/s):
+  groups left                        fit marginal lm_head in serving     probe grid 208     probe grid 416
+  441 (today)                              18.078             17.956             17.123             17.070
+  361: the 80 legal merges of `pairs`             17.532             17.410             16.577             16.524
+  ~240: a per-layer regrouping             16.705             16.584             15.751             15.698
+  40: one per layer (megakernel)             15.340             15.219             14.386             14.333
+  1: one per step (megakernel)             15.074             14.952             14.120             14.066
+
+  (the served baseline is ITL 18.75 ms = 53.40 tok/s/user; a ms saved in the bucket moves the served ITL by the same ms)

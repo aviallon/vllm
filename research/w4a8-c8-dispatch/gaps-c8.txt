@@ -1,0 +1,21 @@
+window [640.9 ms]; client ITL p50 17.772 / mean 19.357 ms, concurrency 8
+steps: 35 cuts, 34 complete (signature 441 dense calls/step); ragged steps at the window edges are dropped
+
+wall step median 17.743 ms over 34 steps; mean 18.078, p99 26.41, min 16.90, max 26.41
+  per-step spans (ms): 16.90 17.67 17.67 17.67 17.68 17.68 17.70 17.70 17.71 17.71 17.72 17.72 17.73 17.73 17.73 17.74 17.74 17.74 17.75 17.75 17.75 17.75 17.75 17.76 17.77 17.78 17.78 17.87 17.90 17.97 18.14 18.40 20.18 26.41
+mean step 18.078 ms; sum of kernel durations   19.012 ms/step  (105.2 % of it -- two queues overlap)
+GPU busy (interval union)  17.391 ms/step  (96.2 %)
+GPU idle                    0.687 ms/step  (3.8 %)   <- every launch hole in the step, on every queue together
+idle is 86 holes/step: 2202 us, 345 us, 336 us, 233 us, 206 us, 197 us ... p50 6.4 us
+  the 8 holes >100 us carry 0.112 ms/step of the 0.687; every other hole in the step is a few microseconds wide
+
+launch bubbles per queue (upper bound: a hole on one queue can be covered by another)
+    q  disp/step  holes/step   ms/step   p50 us   max us  dense?
+    2      465.9        37.9    10.360   204.00   6813.5  39/step
+    4       14.1         1.1     0.286   199.68    390.4  1/step
+    6     1164.0        86.1     5.120    11.04   2308.0  401/step
+    8        2.0         0.0     0.000     0.00      0.0  0/step
+
+dense family, 441 calls/step, 5.489 ms/step of kernel time
+  holes between consecutive dense calls  11.809 ms/step -- but the GPU is idle in only 0.290 ms/step of them; the rest is the MoE, attention and the rest of the graph running in that window
+  so removing a dense LAUNCH buys its own duration and nothing more: the step's dead time is not where the dense bucket's cost is
