@@ -566,11 +566,21 @@ def lmhead_skinny_guard_permits(weight: torch.Tensor, n: int) -> bool:
 
 
 def rocm_unquantized_gemm_impl(
+    x: torch.Tensor, weight: torch.Tensor, bias: torch.Tensor | None = None
+) -> torch.Tensor:
+    return _rocm_unquantized_gemm_body(x, weight, bias, None, None)
+
+
+def _rocm_unquantized_gemm_body(
     x: torch.Tensor,
     weight: torch.Tensor,
-    bias: torch.Tensor | None = None,
-    dense_i8: tuple[torch.Tensor, torch.Tensor] | None = None,
+    bias: torch.Tensor | None,
+    weight_q: torch.Tensor | None,
+    weight_scale: torch.Tensor | None,
 ) -> torch.Tensor:
+    # Every parameter is a plain tensor because this function is registered as an
+    # opaque custom op and the schema is inferred from the signature: a tuple
+    # cannot cross that boundary, so path I's pair arrives as two tensors.
     if envs.VLLM_BATCH_INVARIANT:
         from vllm.model_executor.determinism.batch_invariant import (
             linear_batch_invariant,
@@ -657,10 +667,10 @@ def rocm_unquantized_gemm_impl(
                 # LDS stage), path N (the shipped bf16 read). The value of
                 # PATH_L / I8 is the k-steps buffered per stage, 0 keeping the
                 # arm to its right.
-                i8 = dense_i8 if envs.VLLM_ROCM_DENSE_GEMM_I8 else None
+                i8 = weight_q if envs.VLLM_ROCM_DENSE_GEMM_I8 else None
                 if i8 is not None:
                     out = ops.dense_gemm_bf16_gfx90a_i8(
-                        x_view, i8[0], i8[1], envs.VLLM_ROCM_DENSE_GEMM_I8
+                        x_view, i8, weight_scale, envs.VLLM_ROCM_DENSE_GEMM_I8
                     )
                 elif envs.VLLM_ROCM_DENSE_GEMM_PATH_L:
                     out = ops.dense_gemm_bf16_gfx90a_l(
@@ -670,7 +680,7 @@ def rocm_unquantized_gemm_impl(
                     out = ops.dense_gemm_bf16_gfx90a(x_view, weight)
                 return out.view(*x.shape[:-1], m)
         if (m, k) not in _PATH_N_WARMED:
-            if envs.VLLM_ROCM_DENSE_GEMM_I8 and dense_i8 is not None:
+            if envs.VLLM_ROCM_DENSE_GEMM_I8 and weight_q is not None:
                 need = ops.dense_gemm_bf16_gfx90a_i8_prewarm(weight, _PATH_N_WARM_N)
             elif envs.VLLM_ROCM_DENSE_GEMM_PATH_L:
                 need = ops.dense_gemm_bf16_gfx90a_l_prewarm(weight, _PATH_N_WARM_N)
@@ -846,9 +856,7 @@ def rocm_unquantized_gemm_i8_impl(
     weight_scale: torch.Tensor,
     bias: torch.Tensor | None = None,
 ) -> torch.Tensor:
-    return rocm_unquantized_gemm_impl(
-        x, weight, bias, dense_i8=(weight_q, weight_scale)
-    )
+    return _rocm_unquantized_gemm_body(x, weight, bias, weight_q, weight_scale)
 
 
 def rocm_unquantized_gemm_i8_fake(

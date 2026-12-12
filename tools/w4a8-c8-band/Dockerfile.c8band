@@ -142,9 +142,12 @@ RUN grep -q 'dense_gemm_i_kernel' /src/vllm/csrc/rocm/dense_gemm_bf16_gfx90a.cu 
  && grep -q 'dense_gemm_bf16_gfx90a_i8(Tensor! out' /src/vllm/csrc/rocm/torch_bindings.cpp \
  && grep -q 'VLLM_ROCM_DENSE_GEMM_I8' /src/vllm/vllm/envs.py \
  && grep -q 'ops.dense_gemm_bf16_gfx90a_i8' /src/vllm/vllm/model_executor/layers/utils.py \
- && grep -q '_DENSE_I8\[w.data_ptr()\] = (wq, scale)' /src/vllm/vllm/model_executor/layers/utils.py \
- && grep -q 'dense_i8_quantise(layer.weight)' /src/vllm/vllm/model_executor/layers/linear.py \
- && echo "path-I gate OK (int8 weights built at load, kernel registered and dispatched)"
+ && grep -q 'layer._dense_i8 = (wq, scale)' /src/vllm/vllm/model_executor/layers/utils.py \
+ && grep -q 'op_name="rocm_unquantized_gemm_i8"' /src/vllm/vllm/model_executor/layers/utils.py \
+ && grep -q 'getattr(layer, "_dense_i8", None)' /src/vllm/vllm/model_executor/layers/utils.py \
+ && grep -q 'dense_i8_quantise(layer)' /src/vllm/vllm/model_executor/layers/linear.py \
+ && ! grep -q '_DENSE_I8\[' /src/vllm/vllm/model_executor/layers/utils.py \
+ && echo "path-I gate OK (int8 pair on the module, its own op, quantiser at load)"
 
 # Gate 3 -- merge lineage (the campaign work this branch descends from is IN
 # the tree the wheel is compiled from). Fail BEFORE the compile.
