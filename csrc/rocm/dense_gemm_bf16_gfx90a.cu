@@ -106,14 +106,26 @@ constexpr int RWG = RW * MT;
 inline int l_ceil16(int v) { return ((v + 15) / 16) * 16; }
 
 // The k-split for path L: workgroups of 64 rows leave the M axis short for every
-// family but lm_head, so K is split until the grid can fill the machine, bounded
-// by "each workgroup still gets two stages": KC = ceil16(K/nks) >= 2*LS.
+// family but lm_head, so K is split until the grid can fill the machine — bounded
+// twice, and the second bound is the one that matters:
+//
+//   * each workgroup still gets two stages (KC = ceil16(K/nks) >= 2*LS);
+//   * the split-K scratch stays a small fraction of the weight. Each additional
+//     split writes and reads RWG*n*4 bytes per row block, so a grid chased to
+//     208 workgroups on a 2.2 MB weight publishes 29 % of that weight in
+//     partials — measured: hc.inject went from 13.8 us to 32.3 us at nks = 64
+//     with nothing else changed. A sixth of the weight is the ceiling.
 constexpr int kLTargetGrid = 208;
+constexpr int kLScratchInv = 8;              // scratch <= weight / 8
+constexpr int kLSlotsBytes = RWG * 8 * 4;    // one workgroup's partials, n = 8
 template <int S>
 inline int l_split(int M, int K) {
   const int gm = (M + RWG - 1) / RWG;
+  const int max_grid = (int)(((long long)M * K) / (kLScratchInv * kLSlotsBytes));
   int nks = 1;
-  while (nks < 64 && gm * nks < kLTargetGrid && (K / nks) >= 32 * S) nks <<= 1;
+  while (nks < 64 && gm * nks < kLTargetGrid && gm * nks <= max_grid &&
+         (K / nks) >= 32 * S)
+    nks <<= 1;
   return nks;
 }
 
