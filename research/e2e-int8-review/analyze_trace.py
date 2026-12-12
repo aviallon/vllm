@@ -96,7 +96,8 @@ def main() -> None:
     parser.add_argument(
         "--gate0-sweep1-log",
         default=str(
-            root / "vllm-w8a8-fused/research/w4a8-w8a8-fused"
+            root
+            / "vllm-w8a8-fused/research/w4a8-w8a8-fused"
             / "evidence-gate0-sweep1/session.log"
         ),
     )
@@ -277,13 +278,13 @@ def main() -> None:
         first = (sweep1[family]["Q"] - sweep1[family]["N"]) * counts[family] / 1000
         second = (best[(family, "Q")] - best[(family, "N")]) * counts[family] / 1000
         print(f"{family:26s} first={first:+.4f} second={second:+.4f}")
-    for label, values in (("first", sweep1), ("second", None)):
+    for label, sweep in (("first", sweep1), ("second", None)):
         total = 0.0
         for family in selected:
-            if values is None:
+            if sweep is None:
                 delta = best[(family, "Q")] - best[(family, "N")]
             else:
-                delta = values[family]["Q"] - values[family]["N"]
+                delta = sweep[family]["Q"] - sweep[family]["N"]
             total += delta * counts[family] / 1000
         print(f"{label} sweep total: {total:+.4f} ms/step")
 

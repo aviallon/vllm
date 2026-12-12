@@ -386,11 +386,13 @@ tête KV :
 * QK+PV pour 8 têtes = `2 × 8 × 256 + 2 × 8 × 256 = 8 192 FLOPs` ;
 * intensité = **8 FLOP/octet** en BF16, 16 en INT8.
 
-Avec les taux mesurés dans le gate, 169,6 TFLOP/s et 1,6 TB/s, le point
-d'équilibre est environ **106 FLOP/octet**. Comme **8 < 106**, le reader est
-bien du côté **mémoire** du roofline : la bande passante plafonne théoriquement
-le calcul à 12,8 TFLOP/s. En INT8, **16 < 106** également : le reader reste du
-côté mémoire, avec un plafond théorique de 25,6 TFLOP/s. Cela soutient
+Avec les débits MFMA mesurés dans le gate (166,9 TFLOP/s en BF16 et 169,6 en
+INT8) et la bande passante HBM nominale de 1,6 TB/s, les points d'équilibre
+sont environ **104 FLOP/octet en BF16 et 106 en INT8**. Comme **8 < 104**, le
+reader est bien du côté **mémoire** du roofline : la bande passante plafonne
+théoriquement le calcul à 12,8 TFLOP/s. En INT8, **16 < 106** également : le
+reader reste du côté mémoire, avec un plafond théorique de 25,6 TFLOP/s. Cela
+soutient
 l'hypothèse « probablement byte-bound » et laisse un gain aux octets divisés par
 deux. Cela ne prouve toutefois pas que le kernel atteint le roofline : latence,
 pagination, cache et occupation peuvent empêcher le gain de se matérialiser.
