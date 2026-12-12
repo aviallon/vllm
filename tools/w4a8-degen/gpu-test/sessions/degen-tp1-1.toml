@@ -1,0 +1,153 @@
+# DEGEN diagnosis session — the QSA split-K arm and the two-instrument arm
+#
+# # The two remaining dispatches that key on four: the Qwen4 sparse attention's
+# split-K degree (64 splits at rows <= 4, 32 above) and both instruments at once.
+# The QSA instrument calls the sparse attention one row at a time, which is exact
+# and pins the split count at 64 for every row count.
+owner = "aviallon"
+gpus = 1
+lock_clocks = false
+image = "y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-42b3d6bea7-justai127@sha256:b82e22547031546555d39397948b29b725f4ab9f17143a3646576384ad4f265c"
+active_deadline_seconds = 10800
+results = true
+cpu = "14"
+memory = "100Gi"
+shm_size = "16Gi"
+ttl_seconds_after_finished = 86400
+
+host_mounts = [
+  { path = "/srv/models", mount_path = "/srv/models", read_only = true },
+]
+
+script = '''
+mkdir -p /work/dbg
+python3 -c "import base64,lzma,sys;sys.stdout.buffer.write(lzma.decompress(base64.b64decode(sys.stdin.read())))" > /work/dbg/sitecustomize.py <<'B64'
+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
+B64
+echo "86a07c28f3acdfc73b8d8d75df92db7a9093ebe3d9b25ded7dac2f1c46623f57  /work/dbg/sitecustomize.py" | sha256sum -c -
+python3 -c "import base64,lzma,sys;sys.stdout.buffer.write(lzma.decompress(base64.b64decode(sys.stdin.read())))" > /work/decprobe.py <<'B64'
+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
+B64
+echo "c7feb76545c7c6b681fa40732bd83ef5d7d335b7d736a20dee98d6ccfae68927  /work/decprobe.py" | sha256sum -c -
+
+#!/usr/bin/env bash
+# What the first matrix did NOT vary, and the offline bisect could not see.
+#
+# Cleared already: the vendored path-N dense band, the cudagraph regime, the
+# custom all-reduce (PYNCCL alone still fails) and the W4A8 seam's GEMV band.
+# The offline bisect (TP=1, no HTTP, no async scheduling, short decode) shows a
+# 1-ULP row difference at layer 0 and IDENTICAL completions — so the defect
+# needs one of the four things that differ between that run and the served one:
+#
+#   nopc     prefix caching off           (the served probes share a prompt)
+#   noasync  --async-scheduling off       (the served engine feeds tokens from
+#                                          the GPU without a host sync)
+#   qsa      the Qwen4 sparse attention called one row at a time: its split-K
+#            degree is 64 for rows*2 <= 8 (rows <= 4) and 32 above
+#   tp1      tensor parallel 1: no all-reduce at all (38.8 GiB fits one MI210)
+set -uo pipefail
+export HSA_ENABLE_IPC_MODE_LEGACY=0
+MODEL="${MODEL:-/srv/models/Qwen4-35B-A3B-W4A8}"
+ARMS="${ARMS-tp1}"
+NS="${NS-1,2,4,5,6,8}"
+MAXTOK="${MAXTOK-24}"
+PORT=8123
+mkdir -p /results/probe
+export PYTHONPATH_ORIG="${PYTHONPATH:-}"
+
+echo "=== identity ==="
+date -u +%FT%TZ
+python3 -c 'import importlib.metadata as m; print("vllm", m.version("vllm"))'
+echo "arms: $ARMS ns: $NS maxtok=$MAXTOK"
+
+vram_released() {
+  rocm-smi --showmeminfo vram 2>/dev/null | python3 -c '
+import re, sys
+v = [int(m) for m in re.findall(r"VRAM Total Used Memory \(B\): (\d+)", sys.stdin.read())]
+sys.exit(0 if v and max(v) < 2 * 2**30 else 1)'
+}
+
+set -m
+stop_serve() {
+  kill -TERM -"$SERVE_PID" 2>/dev/null
+  for i in $(seq 1 150); do kill -0 "$SERVE_PID" 2>/dev/null || break; sleep 1; done
+  kill -KILL -"$SERVE_PID" 2>/dev/null
+  wait "$SERVE_PID" 2>/dev/null
+  for i in $(seq 1 120); do
+    if vram_released; then echo "VRAM_RELEASED_AFTER=${i}0s"; return 0; fi
+    sleep 10
+  done
+  echo "FATAL: VRAM not released"
+  return 1
+}
+
+wait_health() {
+  local ok=0
+  for i in $(seq 1 900); do
+    if curl -sf "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then ok=1; break; fi
+    if ! kill -0 "$SERVE_PID" 2>/dev/null; then echo "SERVE_DIED_EARLY"; break; fi
+    sleep 2
+  done
+  echo "SERVE_HEALTH_OK=$ok"
+  [ "$ok" = 1 ] || { echo "FATAL: serve never healthy"; tail -40 "$LOG"; return 1; }
+  grep -nE "degen-dbg|all-reduce backends" "$LOG" | cut -c1-170 | head -4
+}
+
+start_serve() {  # start_serve <tag> <qsa:0|1> <tp> <flags...>
+  local tag="$1" qsa="$2" tp="$3"
+  shift 3
+  LOG="/results/serve-$tag.log"
+  export VLLM_ROCM_DENSE_GEMM_PATH_N=1
+  export VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION=1
+  if [ "$qsa" = 1 ]; then
+    export PYTHONPATH="/work/dbg${PYTHONPATH_ORIG:+:$PYTHONPATH_ORIG}"
+    export VLLM_DBG_QSA_ROWLOOP=1
+  else
+    export PYTHONPATH="$PYTHONPATH_ORIG"
+    unset VLLM_DBG_QSA_ROWLOOP
+  fi
+  echo "=== vllm serve tag=$tag qsa=$qsa tp=$tp extra='$*' (log $LOG) ==="
+  vllm serve "$MODEL" --tensor-parallel-size "$tp" --trust-remote-code \
+    --served-model-name qwen4-speed --port $PORT \
+    --max-num-seqs 128 --async-scheduling --enable-prefix-caching \
+    --seed 42 --generation-config=auto \
+    --gpu-memory-utilization 0.95 --max-num-batched-tokens 4096 \
+    --optimization-level 3 -cc.cudagraph_mode=FULL_DECODE_ONLY \
+    --max-cudagraph-capture-size 256 -cc.pass_config.fuse_norm_quant=True \
+    "$@" > "$LOG" 2>&1 &
+  SERVE_PID=$!
+  wait_health || return 1
+}
+
+run_arm() {  # run_arm <tag> <qsa> <tp> [flags...]
+  local tag="$1"
+  start_serve "$@" || { echo "ARM_START_FAILED=$tag"; return 1; }
+  echo "=== sweep ($tag) ==="
+  timeout -k 30 1200 python3 /work/decprobe.py --mode sweep --tag "$tag" \
+    --ns "$NS" --max-tokens "$MAXTOK" --topk 5 --out /results/probe 2>&1 | tail -40
+  echo "=== text ($tag) ==="
+  timeout -k 30 1200 python3 /work/decprobe.py --mode text --tag "$tag" \
+    --ns 1,8 --max-tokens 64 --out /results/probe 2>&1 | tail -22
+  stop_serve
+  echo "=== ARM_END=$tag ==="
+}
+
+for arm in $ARMS; do
+  case "$arm" in
+    nopc)    run_arm nopc    0 2 --no-enable-prefix-caching ;;
+    noasync) run_arm noasync 0 2 --no-async-scheduling ;;
+    qsa)     run_arm qsa     1 2 ;;
+    tp1)     run_arm tp1     0 1 --max-model-len 4096 ;;
+    *) echo "unknown arm $arm" ;;
+  esac
+done
+
+echo "=== SESSION END ==="
+'''
+
+# LAST in the file on purpose: in TOML every key after a table header belongs to
+# that table (a `script` written below [env] becomes env.script).
+[env]
+HSA_ENABLE_IPC_MODE_LEGACY = "0"
+VLLM_WORKER_MULTIPROC_METHOD = "spawn"
+PYTHONDONTWRITEBYTECODE = "1"

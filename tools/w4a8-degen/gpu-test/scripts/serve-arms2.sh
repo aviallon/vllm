@@ -105,7 +105,7 @@ for arm in $ARMS; do
     nopc)    run_arm nopc    0 2 --no-enable-prefix-caching ;;
     noasync) run_arm noasync 0 2 --no-async-scheduling ;;
     qsa)     run_arm qsa     1 2 ;;
-    tp1)     run_arm tp1     0 1 ;;
+    tp1)     run_arm tp1     0 1 --max-model-len 4096 ;;
     *) echo "unknown arm $arm" ;;
   esac
 done

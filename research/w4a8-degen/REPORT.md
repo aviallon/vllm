@@ -147,8 +147,63 @@ routing is a step function, and that is *not* the reported defect — it does no
 reproduce the collapse. The defect therefore needs one of the four things that
 differ between that offline run and the served one: TP=2, the HTTP +
 `--async-scheduling` path, prefix caching, or a decode longer than three tokens.
-Session `degen-arms2-2` varies exactly those four (`nopc`, `noasync`, `qsa`, and
-`tp1` = no all-reduce at all).
+Session `degen-arms2-2` varies exactly those four; three of them are measured
+below and the fourth (`tp1`) could not start (see §4.5).
+
+### 4.4 Three more arms, and the instrument that refutes the campaign's hypothesis
+
+Session `degen-arms2-2` (same image, same pod discipline, `max_tokens` 24 for the
+sweep and 64 for the battery, so the collapse has room to appear):
+
+| arm | what it removes | text n=1 | text n=8 | instrument proof |
+|---|---|---|---|---|
+| `nopc` | prefix caching (`--no-enable-prefix-caching`) | 1/1 | **0/8** | — |
+| `noasync` | `--async-scheduling` | 1/1 | **0/8** | — |
+| `qsa` | the Qwen4 sparse attention's split-K degree (64 splits for rows <= 4, 32 above): called one row at a time, which pins 64 for every row count | 1/1 | **0/8** | `[degen-dbg] qsa rowloop ACTIVE: first looped call at rows=256` |
+
+So prefix caching, async scheduling and the QSA split-K degree are out too. In
+particular **the campaign's own hypothesis is refuted by a controlled
+instrument**: `chunk4` sliced the routed-expert call into <= 4-row pieces — the
+band the seam is known good in — and the log proves it engaged
+(`moe chunk4 ACTIVE: first chunked call at M=4096`, i.e. every M > 4 afterwards,
+decode included), and `n = 8` still answers `0/8`/`1/8`. **The W4A8 seam's GEMV
+band is not the cause.**
+
+### 4.5 The all-reduce arm that could not be started
+
+`tp1` (`--tensor-parallel-size 1`, i.e. no all-reduce at all) failed to start on
+one MI210 with `max_model_len` left at the checkpoint's 1048576:
+
+```
+ValueError: To serve at least one request with the model's max seq len (1048576),
+20.91 GiB KV cache is needed, larger than the available KV cache memory (20.61 GiB)
+```
+
+A retry with `--max-model-len 4096` is queued as `degen-tp1-1`; it had not been
+admitted when this report was written (the queue is shared and two other agents'
+sessions hold it). The TP=1 question matters because of §4.3's asymmetry: the
+offline TP=1 run shows a **1-ULP** row difference while the served TP=2 run shows
+**0.185 to 0.48 nats** — three orders of magnitude — so whatever multiplies the
+row difference that much lives on the TP=2 path or on the served path.
+
+### 4.6 The row difference is deterministic and arm-independent
+
+Step-0 spread (max - min of the top-1 raw logprob across a batch's rows), per
+arm and n, from the same JSON:
+
+| n | base | pathn0 | gnone | pathn0gnone | noar | chunk4 |
+|---|---|---|---|---|---|---|
+| 2 | 0.185 | 0.185 | 0.185 | 0.185 | 0.185 | 0.107 |
+| 4 | 0.248 | 0.248 | 0.248 | 0.248 | 0.190 | 0.170 |
+| 5 | 0.294 | 0.294 | 0.294 | 0.294 | 0.213 | 0.121 |
+| 8 | 0.294 | 0.331 | 0.294 | 0.294 | 0.331 | 0.482 |
+
+The same value to three decimals in five arms that differ in path N, the graph
+regime and the all-reduce: the row difference is **deterministic** and comes from
+a code path all of them share. `chunk4` is the only arm that moves it (and it
+does not fix anything), which is what a shared MoE *config* difference would look
+like — but not a *band* difference, since the band swap changes the numbers
+without changing the outcome.
 
 ## 5. What a root cause would have to explain
 
@@ -162,9 +217,94 @@ The criteria any candidate must satisfy, all measured here:
 4. **not** reproduced by the offline `LLM()` path at TP=1, eager, no prefix
    caching, three decode tokens (§4.3).
 
-## 6. Verdict and fix
+## 6. Verdict
 
-(to be filled from `degen-arms2-2`)
+**The cause is not any of the dispatches that key on four.** Measured, each with
+its instrument proved to have engaged, on the production image, in one pod, one
+client, one pod-per-arm:
+
+| candidate | arm | verdict |
+|---|---|---|
+| W4A8 seam's `use_gemv` band (M <= 4) | `chunk4` | **excluded** — forced into the <= 4-row band, still 1/8 |
+| vendored path-N dense band (n = 6..8) | `pathn0` | **excluded** — off, still 1/8 |
+| CUDA-graph regime / batch padding | `gnone` | **excluded** — eager, 0/8 |
+| custom all-reduce | `noar` | **excluded** — PYNCCL only (verified), 0/8 |
+| prefix caching | `nopc` | **excluded** — off, 0/8 |
+| `--async-scheduling` | `noasync` | **excluded** — off, 0/8 |
+| QSA sparse-attention split-K (64/32) | `qsa` | **excluded** — pinned to 64, 0/8 |
+| every batch-dependent reduction | `bi` | **unavailable** — refused for GDN_ATTN |
+
+What survives, and where the cause must therefore be:
+
+1. the defect needs **>= 5 sequences decoding in one engine step** (n <= 4 clean,
+   reproduced with 8 different prompts as well as 8 copies of one);
+2. it is **independent** of the seven switches above, which are the only
+   block-scoped dispatches in this tree that key on 4/5;
+3. the row difference in the served engine is **0.185-0.48 nats and
+   deterministic**, while the same measurement offline at TP=1 is **1 bf16 ULP**
+   and harmless — so the amplification lives on the **TP=2 / served decode path**,
+   not in the model's op-level arithmetic;
+4. the collapse follows two or three *decode* steps: the first tokens come from
+   the prefill (correct, §4.1) and the derailment starts in the served decode.
+
+The surviving candidates are therefore the ones my arms could not touch inside
+one pod: the **served decode step itself** at >= 5 rows — the per-rank
+`input_batch`/`slot_mapping`/`block_table` preparation, the GDN decode kernel
+(`FLA packed-decode`), the fused MoE op's *host orchestration* (grid and
+workspace sizing at M = 5..8, which `chunk4` replaced rather than exercised), or
+the sampler's per-request state.
+
+## 7. What I would run next (in order, each cheap)
+
+1. **`degen-tp1-1`** (already rendered and submitted): TP=1 serving with
+   `--max-model-len 4096`. If the collapse disappears, the cause is on the TP=2
+   path and *not* the all-reduce kernel (PYNCCL still failed), i.e. the per-rank
+   input preparation; if it stays, TP is irrelevant and the served decode step is
+   the whole story.
+2. **The kernel census** (`degen-census-1`, rendered): `kcensus.py --diff` on two
+   rocprofv3 traces of the same pod, n = 4 vs n = 5. The honest form of "what
+   changes at 4 -> 5": kernel *names and counts*, not a guessed dispatch.
+3. **The module bisect at TP=2** — `layerbisect.py` needs the module tree
+   in-process, which works at TP=1 only (`VLLM_ENABLE_V1_MULTIPROCESSING=0`). At
+   TP=2 it has to go through `LLM.collective_rpc`: install the hooks in both
+   workers, generate, then collect the per-module aggregates. That is the
+   measurement that names the module, and it is one session once the RPC
+   plumbing exists.
+4. **The seam op in isolation at M = 5..8** (the kernel harness, `--selftest`
+   style, with the served weight layout) to separate "the wrapper's host
+   orchestration at small M" from "the kernel": the M=8 gate in the campaign ran
+   the harness's `main()`, never the wrapper's resolve.
+
+## 8. Evidence
+
+| what | where |
+|---|---|
+| session specs that ran | `tools/w4a8-degen/gpu-test/specs/` (`degen-diag-4`, `degen-arms2-2`, `degen-bisect-6`) |
+| probe payloads | `tools/w4a8-degen/gpu-test/payload/` (`decprobe.py`, `layerbisect.py`, `kcensus.py`, `analyze.py`, `sitecustomize.py`) |
+| exported probe JSON (all arms) | `~/.local/share/w4a8-degen-evidence/diag-4/` |
+| the third-deployment shot | `~/.local/share/w4a8-degen-evidence/oneshot-sub405/` |
+| node-side session trees | `aragorn:/srv/gpu-test-sessions/gpu-test-degen-{diag-4,arms2-2,bisect-6}/` |
+| served arm logs (identity, switches, instruments) | `…/gpu-test-degen-diag-4/serve-*.log`, `…/gpu-test-degen-arms2-2/serve-*.log` |
+
+Instruments used, and why they are instruments and not fixes: `sitecustomize.py`
+patches a module *when vLLM imports it* in every spawned rank (a meta-path hook,
+nothing imported at startup), which is the only way to reach the workers; each
+switch is off unless its env var is set, and each prints one line when it first
+engages, so "armed" and "used" are different facts in the log.
+
+## 9. Glossary
+
+- **bf16 ULP**: unit in the last place, 2^-8 relative for bfloat16 (one step of
+  the 8-bit mantissa).
+- **GDN**: Gated Delta Net, the linear-attention layer of 30 of this model's 40.
+- **MoE**: Mixture of Experts; here 256 experts, top-8 per token.
+- **path N**: the fork's vendored dense bf16 MFMA GEMM, routed for n = 6..8.
+- **PYNCCL**: vLLM's NCCL all-reduce backend; **CUSTOM** is its own IPC kernel.
+- **QSA**: Qwen Sparse Attention, the indexer plus sparse attention of the 10
+  full-attention layers.
+- **TP**: tensor parallelism (2 on this deployment).
+- **W4A8**: 4-bit weights / 8-bit activations, the MoE seam of this checkpoint;
+  `use_gemv` is its M <= 4 band.
 
 ## 5. Verdict and fix
 

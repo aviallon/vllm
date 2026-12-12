@@ -25,15 +25,14 @@ run() {  # run <tag> <n> <extra flags...>
   local tag="$1" n="$2"
   shift 2
   echo "=== layerbisect $tag (n=$n) ==="
-  timeout -k 30 3600 python3 /work/layerbisect.py --n "$n" --tp 1 --max-tokens 4 \
+  timeout -k 30 3600 python3 /work/layerbisect.py --n "$n" --tp 1 --max-tokens 24 \
     --tolerance 2e-2 "$@" > "/results/bisect-$tag.log" 2>&1
   echo "BISECT_${tag}_RC=$?"
   tail -40 "/results/bisect-$tag.log"
 }
 
-run n2-eager   2
 run n5-eager   5
-run n5-graph   5 --cudagraph
+run n4-eager   4
 
 echo "=== SESSION END ==="
 rocm-smi --showclocks --showtemp --showuse 2>&1 | head -4
