@@ -113,11 +113,14 @@ struct DgEpi {
   float silu_inv;
 };
 
-__device__ __forceinline__ void dg_store(const DgEpi* e, bfu16* Y, int M, int tok,
+// `DgEpi` travels BY VALUE: a kernel argument is copied into the kernarg segment,
+// while the address of a host local would be a host pointer the device cannot
+// dereference (the op gate's first run took exactly that memory fault).
+__device__ __forceinline__ void dg_store(const DgEpi& e, bfu16* Y, int M, int tok,
                                          int r, float v) {
-  if (e != nullptr && r < e->silu_cols) {
-    const float x = bf2f(f2bf(v)) * e->silu_inv;
-    e->lo[(size_t)tok * e->silu_cols + r] =
+  if (e.lo != nullptr && r < e.silu_cols) {
+    const float x = bf2f(f2bf(v)) * e.silu_inv;
+    e.lo[(size_t)tok * e.silu_cols + r] =
         f2bf(x * (1.f / (1.f + expf(-x))));
     return;
   }
@@ -537,7 +540,7 @@ __global__ void __launch_bounds__(256) dense_gemm_n_kernel(
     const bfu16* __restrict__ X, const bfu16* __restrict__ W,
     bfu16* __restrict__ Y, float* __restrict__ scratch,
     unsigned* __restrict__ cnt, int M, int K, int NTOK, int KCW,
-    const DgEpi* __restrict__ epi = nullptr) {
+    DgEpi epi = DgEpi{nullptr, 0, 0.f}) {
   // The reduce buffer is ONE 16-row tile, reused for each of the MT tiles. That
   // is a static-budget decision, not tidiness: a full [4][16·NT][16·MT] block
   // is 5.1 kB at MT = 1 but 17.4 kB at MT = 4, and 17.4 kB is 3 workgroups per
@@ -1176,7 +1179,7 @@ static NPlan plan_n(int M, int K, int n, int mt_override, int u_override,
 static bool launch_n(const bfu16* X, const bfu16* W, bfu16* Y, int n, int M,
                      int K, int mt_override, int u_override, int ks_override,
                      hipStream_t s, const DgWorkspace* ws = nullptr,
-                     const DgEpi* epi = nullptr) {
+                     DgEpi epi = DgEpi{nullptr, 0, 0.f}) {
   if ((K & 15) != 0 || n < 1 || n > 32) return false;
   NPlan p = plan_n(M, K, n, mt_override, u_override, ks_override);
   const int gm = (M + 16 * p.mt - 1) / (16 * p.mt);
@@ -1259,8 +1262,8 @@ bool dense_gemm_bf16_launch_n_epi(bfu16* Y, bfu16* Ylow, const bfu16* X,
                                   const bfu16* W, int n, int M, int K,
                                   int silu_cols, float silu_inv, hipStream_t s,
                                   const DgWorkspace* ws) {
-  DgEpi epi{Ylow, silu_cols, silu_inv};
-  return launch_n(X, W, Y, n, M, K, 0, 0, 0, s, ws, &epi);
+  const DgEpi epi{Ylow, silu_cols, silu_inv};
+  return launch_n(X, W, Y, n, M, K, 0, 0, 0, s, ws, epi);
 }
 
 // =============================================================================
