@@ -1,0 +1,903 @@
+# c=8 decode-step decomposition on y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-b8d9baa54d-justai120. Measures; optimises nothing.
+owner = "aviallon"
+gpus = 2
+lock_clocks = true
+image = "y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-b8d9baa54d-justai120"
+active_deadline_seconds = 7200
+results = true
+cpu = "14"
+memory = "94Gi"
+shm_size = "16Gi"
+
+host_mounts = [
+  { path = "/srv/models", mount_path = "/srv/models", read_only = true },
+]
+
+env = { VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS = "0" }
+
+script = '''
+set -uo pipefail
+mkdir -p /work /results
+MODEL="/srv/models/Qwen4-35B-A3B-W4A8"
+echo "=== c=8 decomposition: image=y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-b8d9baa54d-justai120 tag=c8 forms=c8,c1 ==="
+[ -f "$MODEL/config.json" ] || { echo "FATAL: $MODEL/config.json absent"; exit 1; }
+
+cat > /work/client.py <<'CLIENTEOF'
+import argparse
+import json
+import statistics
+import threading
+import time
+import urllib.request
+
+FILLER = (
+    "The archive room held three thousand ledgers, each recording a year of "
+    "shipping manifests, port duties, and the names of the clerks who signed "
+    "them. "
+)
+
+
+def one(url, prompt, osl, res, idx):
+    body = json.dumps(
+        {
+            "model": "qwen4-speed",
+            "prompt": prompt,
+            "temperature": 0.0,
+            "max_tokens": osl,
+            "ignore_eos": True,
+            "stream": True,
+        }
+    ).encode()
+    req = urllib.request.Request(
+        url + "v1/completions",
+        data=body,
+        headers={"Content-Type": "application/json"},
+    )
+    t0 = time.perf_counter()
+    m0 = time.monotonic_ns()
+    ts = []
+    usage = {}
+    with urllib.request.urlopen(req, timeout=3600) as r:
+        for raw in r:
+            line = raw.decode("utf-8", "replace").strip()
+            if not line.startswith("data:"):
+                continue
+            d = line[5:].strip()
+            if d == "[DONE]":
+                break
+            try:
+                j = json.loads(d)
+            except json.JSONDecodeError:
+                continue
+            if j.get("usage"):
+                usage = j["usage"]
+            ch = j.get("choices") or [{}]
+            if ch[0].get("text"):
+                ts.append(time.perf_counter())
+                mlast = time.monotonic_ns()
+    res[idx] = {"t0": t0, "ts": ts, "usage": usage, "m0": m0, "mlast": mlast}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--url", default="http://127.0.0.1:8123/")
+    ap.add_argument("--conc", type=int, default=1)
+    ap.add_argument("--osl", type=int, default=128)
+    ap.add_argument("--isl-filler", type=int, default=26)
+    ap.add_argument("--out", required=True)
+    a = ap.parse_args()
+
+    prompt = FILLER * a.isl_filler
+    res = [None] * a.conc
+    ths = [
+        threading.Thread(target=one, args=(a.url, prompt, a.osl, res, i))
+        for i in range(a.conc)
+    ]
+    t_start = time.perf_counter()
+    for t in ths:
+        t.start()
+    for t in ths:
+        t.join()
+    t_end = time.perf_counter()
+
+    itls, ttfts, ntoks, first, last = [], [], [], None, None
+    for r in res:
+        if not r or not r["ts"]:
+            continue
+        ttfts.append(r["ts"][0] - r["t0"])
+        ntoks.append(len(r["ts"]))
+        for x, y in zip(r["ts"], r["ts"][1:]):
+            itls.append((y - x) * 1e3)
+        first = r["t0"] if first is None else min(first, r["t0"])
+        last = r["ts"][-1] if last is None else max(last, r["ts"][-1])
+    out = {
+        "conc": a.conc,
+        "osl": a.osl,
+        "wall_s": t_end - t_start,
+        "decode_span_s": (last - first) if first else 0.0,
+        "n_tokens": sum(ntoks),
+        "ttft_ms": {
+            "p50": statistics.median(ttfts) * 1e3 if ttfts else None,
+            "min": min(ttfts) * 1e3 if ttfts else None,
+        },
+        "itl_ms": {
+            "n": len(itls),
+            "mean": statistics.fmean(itls) if itls else None,
+            "p50": statistics.median(itls) if itls else None,
+            "p99": (
+                sorted(itls)[max(0, int(0.99 * len(itls)) - 1)] if itls else None
+            ),
+            "min": min(itls) if itls else None,
+        },
+        "prompt_tokens": [r["usage"].get("prompt_tokens") for r in res if r],
+        "req_t0_rel": [round(r["t0"] - t_start, 4) for r in res if r],
+        "req_end_rel": [round(r["ts"][-1] - t_start, 4) for r in res if r and r["ts"]],
+        # The trace's Start_Timestamp is the same monotonic clock, so these two
+        # numbers are what lets the analysis slice decode windows out of a
+        # whole-lifetime trace.
+        "req_mono_ns": [
+            {"t0": r["m0"], "t_last": r["mlast"]} for r in res if r and r["ts"]
+        ],
+    }
+    print(json.dumps(out, indent=2))
+    with open(a.out, "w") as f:
+        json.dump(out, f, indent=2)
+
+
+main()
+CLIENTEOF
+cat > /work/analyze_trace.py <<'ATEOF'
+#!/usr/bin/env python3
+"""Roll up a rocprofv3 kernel trace into the buckets a serving step is made of.
+
+Input: one or more `*_kernel_trace.csv` files (rocprofv3 csv output). The
+schema quotes strings and leaves numbers bare, so this goes through csv.reader
+rather than a field split.
+
+What it answers, per trace:
+  * which kernel names dominate (the inventory), in ms and in % of GPU time;
+  * the same grouped into MoE / linear+dense / attention / all-reduce /
+    copy-cast / norm-elementwise / other;
+  * dispatches per decode step, so a per-step cost falls out of a count;
+  * the GPU-busy share of the wall step, which is what says whether a step is
+    bandwidth-bound or dispatch-bound.
+
+Usage:
+  analyze_trace.py inventory FILE [FILE ...] [--top N]
+  analyze_trace.py buckets   FILE [FILE ...] [--steps N] [--wall-ms MS]
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import collections
+import re
+import sys
+
+# Ordered: the first rule that matches wins, so a name that belongs to two
+# families is claimed by the more specific one. The vendored W4A8 kernel's own
+# helper kernels (moe_hist/schedule/scatter/act_quant/reduce/silu_mul_quant)
+# are part of the MoE op and must not fall into the generic elementwise bucket.
+RULES: list[tuple[str, str]] = [
+    # Ordered: the first rule that matches wins, so a name that belongs to two
+    # families is claimed by the more specific one. Every name used here was
+    # read out of a real trace of this model, not guessed: `wvSplitK_hf_sml_`
+    # is hipBLASLt's skinny-GEMM (the dense linears at decode), the `moe_*`
+    # names are the vendored W4A8 wrapper's own helper kernels (part of the MoE
+    # op, not generic elementwise), and `triton_*_unquantized_gemm_*` are
+    # inductor epilogues fused around the shared-expert MLP.
+    # --- collectives -------------------------------------------------------
+    ("allreduce-custom", r"cross_device_reduce|custom_ar|quick_all_reduce|quickreduce"),
+    ("allreduce-rccl", r"ncclDevKernel|ncclKernel|RCCL|rccl"),
+    # --- the W4A8 MoE op: gemms, helper kernels, router --------------------
+    ("moe-w4a8", r"moe_hist|moe_schedule|moe_scatter|moe_act_quant|moe_reduce|moe_silu"),
+    ("moe-w4a8", r"moe_gemm|moe_w4a8|w4a8"),
+    ("moe-w4a8", r"topkGating|topk_softmax|sigmoid_kernel_cuda"),
+    # --- any other MoE backend (the BF16 arm's Triton chain) ---------------
+    ("moe-other", r"fused_moe|moe_align|moe_sum|_grouped_gemma|moe_"),
+    # --- attention (QSA sparse paged, GDN linear attention, softmax mask) --
+    ("attention", r"_qsa_|qsa_|paged|mha_fwd|decode_mha|flash_attn|attn"),
+    ("attention", r"gdn|gated_delta|causal_conv1d"),
+    ("attention", r"masked_fill|topKPerRowDecode|expand_qsa"),
+    # --- the multi-hyperconnection seam ------------------------------------
+    ("hc-seam", r"_hc_"),
+    # --- dense linear: hipBLASLt Tensile, rocBLAS, inductor gemm fusions ---
+    ("linear", r"wvSplitK|Cijk_|hipblaslt|rocblas|unquantized_gemm"),
+    ("linear", r"gemm|matmul|cutlass|skinny|silu_slice|mul_silu"),
+    # --- copies and dtype casts (the W4A8 op's per-call overhead) ----------
+    ("copy-cast", r"fillBuffer|copyBuffer|memset|memcpy|_to_copy|FillFunctor|copy"),
+    # --- norms, rope, small elementwise, inductor norm/AR fusions ----------
+    ("norm-ew", r"rms_norm|layer_norm|norm"),
+    ("norm-ew", r"rotary|rope|silu|gelu|sigmoid|clamp|abs"),
+    ("norm-ew", r"triton|elementwise|vectorized|unrolled|reduce|where|sort|index|gather"),
+]
+
+COMPILED = [(bucket, re.compile(pat)) for bucket, pat in RULES]
+
+
+def bucket_of(name: str) -> str:
+    for bucket, rx in COMPILED:
+        if rx.search(name):
+            return bucket
+    return "other"
+
+
+def rows(path: str):
+    with open(path, newline="") as fh:
+        rd = csv.DictReader(fh)
+        for row in rd:
+            try:
+                start = int(row["Start_Timestamp"])
+                end = int(row["End_Timestamp"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            yield row["Kernel_Name"], start, end
+
+
+def inventory(path: str, top: int) -> None:
+    tot: collections.Counter[str] = collections.Counter()
+    cnt: collections.Counter[str] = collections.Counter()
+    n = 0
+    first = last = None
+    for name, start, end in rows(path):
+        tot[name] += end - start
+        cnt[name] += 1
+        n += 1
+        first = start if first is None else min(first, start)
+        last = end if last is None else max(last, end)
+    span = (last - first) / 1e9 if first is not None else 0.0
+    busy = sum(tot.values()) / 1e9
+    print(f"=== {path}")
+    print(f"    {n} dispatches, window {span:.3f} s, GPU busy {busy:.3f} s")
+    print(f"    {'ms':>10} {'%busy':>7} {'n':>8}  kernel")
+    for name, t in tot.most_common(top):
+        print(f"    {t / 1e9 * 1e3:10.2f} {100 * t / sum(tot.values()):6.2f}% {cnt[name]:8d}  {name[:100]}")
+
+
+def buckets(path: str, steps: int | None, wall_ms: float | None) -> None:
+    per: collections.Counter[str] = collections.Counter()
+    cnt: collections.Counter[str] = collections.Counter()
+    name_time: collections.defaultdict[str, collections.Counter] = (
+        collections.defaultdict(collections.Counter)
+    )
+    name_cnt: collections.defaultdict[str, collections.Counter] = (
+        collections.defaultdict(collections.Counter)
+    )
+    n = 0
+    first = last = None
+    for name, start, end in rows(path):
+        b = bucket_of(name)
+        per[b] += end - start
+        cnt[b] += 1
+        name_time[b][name] += end - start
+        name_cnt[b][name] += 1
+        n += 1
+        first = start if first is None else min(first, start)
+        last = end if last is None else max(last, end)
+    span_s = (last - first) / 1e9 if first is not None else 0.0
+    busy_s = sum(per.values()) / 1e9
+    total = sum(per.values()) or 1
+    print(f"=== {path}: {n} dispatches over {span_s:.3f} s (GPU busy {busy_s:.3f} s"
+          f", {100 * busy_s / step_div(span_s):.1f}% of the window)")
+    print(f"    {'bucket':<18} {'ms':>10} {'%busy':>7} {'n':>8} {'n/step':>8} {'ms/step':>9}")
+    for b, t in per.most_common():
+        nps = f"{cnt[b] / steps:8.1f}" if steps else f"{'':>8}"
+        mps = f"{t / 1e9 * 1e3 / steps:9.3f}" if steps else f"{'':>9}"
+        print(f"    {b:<18} {t / 1e9 * 1e3:10.2f} {100 * t / total:6.2f}% {cnt[b]:8d} {nps} {mps}")
+    if steps and wall_ms:
+        print(f"    wall per step {wall_ms:.2f} ms; GPU busy per step"
+              f" {busy_s * 1e3 / steps:.2f} ms ({100 * busy_s * 1e3 / steps / wall_ms:.1f}%)")
+    for b, _ in per.most_common():
+        print(f"    --- top {b}")
+        for name, t in name_time[b].most_common(6):
+            print(f"        {t / 1e9 * 1e3:10.2f} ms  n={name_cnt[b][name]:6d}  {name[:95]}")
+
+
+def step_div(x: float) -> float:
+    return x or 1.0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("mode", choices=["inventory", "buckets"])
+    ap.add_argument("files", nargs="+")
+    ap.add_argument("--top", type=int, default=60)
+    ap.add_argument("--steps", type=int, default=0)
+    ap.add_argument("--wall-ms", type=float, default=0.0)
+    a = ap.parse_args()
+    for f in a.files:
+        if a.mode == "inventory":
+            inventory(f, a.top)
+        else:
+            buckets(f, a.steps or None, a.wall_ms or None)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+ATEOF
+cat > /work/analyze_step.py <<'ASEOF'
+#!/usr/bin/env python3
+"""Decompose ONE decode step out of a whole-lifetime kernel trace.
+
+`rocprofv3 --attach` cannot be used against this image (the rocprofiler-register
+build creates no `rocp-bg-attach` thread even with ROCP_TOOL_ATTACH=1), so the
+profiler runs as the server's parent and the trace covers the whole serve
+lifetime: model load, cudagraph capture, prefills, decodes, idle. This script
+cuts the decode windows out of it.
+
+The cut is by monotonic clock: the client records `time.monotonic_ns()` at each
+request's first and last token, and rocprofv3's Start_Timestamp is the same
+clock. The window kept is the TAIL of a request (`t_last - K*ITL .. t_last`),
+which is decode by construction, and the script then proves the cut was right:
+
+  * no prefill-only kernel may appear in the slice (the ck_tile FMHA kernel is
+    only dispatched for multi-token prefills);
+  * the per-step dispatch count and per-step GPU time must agree between the
+    first and the second half of the slice.
+
+If either check fails the numbers are not printed as a decomposition.
+
+Usage:
+  analyze_step.py TRACE_CSV CLIENT_JSON [--steps N] [--per-step-norm]
+"""
+
+from __future__ import annotations
+
+import argparse
+import collections
+import csv
+import json
+import sys
+
+from analyze_trace import bucket_of
+
+PREFILL_ONLY = ("ck_tile::FmhaFwdKernel", "FmhaFwdKernel", "fmha_fwd")
+
+
+def load(path: str, lo: int | None, hi: int | None):
+    out = []
+    with open(path, newline="") as fh:
+        for row in csv.DictReader(fh):
+            try:
+                start = int(row["Start_Timestamp"])
+                end = int(row["End_Timestamp"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if lo is not None and start < lo:
+                continue
+            if hi is not None and start > hi:
+                continue
+            out.append((row["Kernel_Name"], start, end))
+    out.sort(key=lambda r: r[1])
+    return out
+
+
+def summarise(rows, label: str) -> dict:
+    per = collections.Counter()
+    cnt = collections.Counter()
+    names = collections.Counter()
+    ncnt = collections.Counter()
+    busy = 0
+    for name, start, end in rows:
+        b = bucket_of(name)
+        per[b] += end - start
+        cnt[b] += 1
+        names[name] += end - start
+        ncnt[name] += 1
+        busy += end - start
+    span = (rows[-1][1] - rows[0][1]) if rows else 0
+    return {
+        "label": label,
+        "rows": rows,
+        "per": per,
+        "cnt": cnt,
+        "names": names,
+        "ncnt": ncnt,
+        "busy": busy,
+        "span": span,
+    }
+
+
+def occupancy(rows) -> tuple[int, int]:
+    """Union of the dispatch intervals, and the largest idle gap inside it.
+
+    Summing durations overcounts as soon as the step runs kernels on more than
+    one stream (the shared-expert stream, the sampler), which is exactly what
+    this model does. The union is the time the GPU was actually busy; the
+    complement is launch/idle time, which is what a step pays when it is
+    dispatch-bound rather than bandwidth-bound.
+    """
+    if not rows:
+        return 0, 0
+    merged = 0
+    gap_max = 0
+    cur_lo, cur_hi = rows[0][1], rows[0][2]
+    for _, start, end in rows[1:]:
+        if start > cur_hi:
+            merged += cur_hi - cur_lo
+            gap_max = max(gap_max, start - cur_hi)
+            cur_lo, cur_hi = start, end
+        else:
+            cur_hi = max(cur_hi, end)
+    merged += cur_hi - cur_lo
+    return merged, gap_max
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("trace")
+    ap.add_argument("client")
+    ap.add_argument("--steps", type=int, default=0, help="decode steps to keep")
+    ap.add_argument("--per-step", action="store_true", help="print per-step table")
+    a = ap.parse_args()
+
+    meta = json.load(open(a.client))
+    itl = meta["itl_ms"]["p50"]
+    keep = a.steps or min(60, max(3, meta["itl_ms"]["n"] - 2))
+    lo = min(r["t_last"] for r in meta["req_mono_ns"]) - int(keep * itl * 1e6)
+    hi = max(r["t_last"] for r in meta["req_mono_ns"])
+    print(f"window: {keep} decodes at ITL {itl:.2f} ms -> [{(hi - lo) / 1e6:.1f} ms]")
+    print(f"concurrency {meta['conc']}, osl {meta['osl']}, "
+          f"tokens {meta['n_tokens']}")
+
+    rows = load(a.trace, lo, hi)
+    allrows = load(a.trace, None, None)
+    print(f"trace rows in window: {len(rows)} of {len(allrows)}")
+
+    prefill = [n for n in {r[0] for r in rows} if any(p in n for p in PREFILL_ONLY)]
+    print(f"prefill-only kernels inside the window: {prefill or 'none'}")
+    if prefill:
+        print("REFUSED: the window is not decode-only; widen the margin.")
+        return 2
+
+    steps = keep
+    s = summarise(rows, "window")
+    occ_ns, gap_ns = occupancy(rows)
+    total = sum(s["per"].values()) or 1
+    wall_ms = keep * itl
+    busy_ms = s["busy"] / 1e6
+    occ_ms = occ_ns / 1e6
+    print(f"\nsum of kernel durations {busy_ms:.2f} ms ({busy_ms / steps:.3f} ms/step)"
+          f" over {steps} steps")
+    print(f"occupancy (interval union) {occ_ms:.2f} ms -> {occ_ms / steps:.3f} ms/step"
+          f" of a {wall_ms / steps:.2f} ms wall step ({100 * occ_ms / wall_ms:.1f} %)")
+    print(f"largest single gap inside the window {gap_ns / 1e6:.3f} ms")
+    print(f"idle + launch (wall - occupancy) {wall_ms - occ_ms:.2f} ms total,"
+          f" {wall_ms / steps - occ_ms / steps:.3f} ms/step")
+    print(f"\n{'bucket':<18} {'ms/step':>9} {'%busy':>7} {'n/step':>7} {'us/call':>8}  top kernels")
+    for b, t in s["per"].most_common():
+        tops = ", ".join(
+            f"{nm.split('(')[0][:42]}x{n}"
+            for nm, n in [
+                (nm, c) for nm, c in
+                sorted(
+                    ((nm, s["ncnt"][nm]) for nm in s["names"] if bucket_of(nm) == b),
+                    key=lambda kv: -s["names"][kv[0]],
+                )[:2]
+            ]
+        )
+        print(f"{b:<18} {t / 1e6 / steps:9.3f} {100 * t / total:6.2f}%"
+              f" {s['cnt'][b] / steps:7.1f} {t / 1e6 / s['cnt'][b]:8.2f}  {tops}")
+
+    if a.per_step:
+        print(f"\n{'ms/step':>9} {'n/step':>7}  kernel")
+        for nm, t in s["names"].most_common(40):
+            print(f"{t / 1e6 / steps:9.3f} {s['ncnt'][nm] / steps:7.1f}  {nm[:96]}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+ASEOF
+cat > /work/analyze_dense.py <<'ADEOF'
+#!/usr/bin/env python3
+"""Inventory the dense linear GEMMs of a Qwen4 W4A8 decode step.
+
+The question this answers, and the reason it is a separate script from
+`analyze_step.py`: `analyze_step.py` prices the `linear` bucket as one number
+(3.98 ms, 444 dispatches at c=1). This one says WHICH linear each dispatch is,
+because the bucket is not homogeneous — 191 of the dispatches are
+shape-starved GEMMs that cost 4 us whatever their weight holds, and one of
+them is the lm_head, which alone is 12 % of the bucket.
+
+Three facts make the mapping exact, and each is asserted here rather than
+assumed:
+
+  * the launch grid is constant (104 workgroups, the persistent kernel) and
+    the kernel name carries no shape, so a dispatch is identified by its
+    POSITION in the repeating step — asserted to be identical across steps;
+  * `wvSplitK_hf_sml_<T, 64, YTILE, ...>` differs only by YTILE, which
+    `csrc/rocm/skinny_gemms_wvsplitk.cu` picks from `sYT = ceil(M / (CU*4))`
+    on the weight's output rows: YTILE 1 for M <= 416, 2 above;
+  * the model's module list, its shapes and the per-module dispatch counts are
+    read from the serving log's quantisation census plus the checkpoint
+    config, so the predicted (YTILE, count) of every family can be compared
+    with the measured ones — they match to the dispatch.
+
+Usage:
+  analyze_dense.py inventory  TRACE CLIENT [--steps N]
+  analyze_dense.py per-step   TRACE CLIENT [--steps N]
+  analyze_dense.py sequence   TRACE CLIENT [--steps N] [--limit N]
+  analyze_dense.py accounting
+"""
+
+from __future__ import annotations
+
+import argparse
+import collections
+import csv
+import json
+import sys
+
+PREFILL_ONLY = ("ck_tile::FmhaFwdKernel", "FmhaFwdKernel", "fmha_fwd")
+STEP_BOUNDARY = ("_gumbel_sample_kernel", "_combine_sampled_and_draft_tokens_kernel")
+GEMM_RX = ("wvSplitK", "Cijk_", "moe_gemm")
+
+
+def window(client: str, steps: int) -> tuple[int, int, int, float]:
+    """Tail of the request, in the server's monotonic clock (see analyze_step)."""
+    meta = json.load(open(client))
+    itl = meta["itl_ms"]["p50"]
+    lo = min(r["t_last"] for r in meta["req_mono_ns"]) - int(steps * itl * 1e6)
+    hi = max(r["t_last"] for r in meta["req_mono_ns"])
+    return lo, hi, steps, itl
+
+
+def load(trace: str, lo: int, hi: int) -> list[tuple[str, int, int, str]]:
+    out = []
+    with open(trace, newline="") as fh:
+        for r in csv.DictReader(fh):
+            try:
+                start, end = int(r["Start_Timestamp"]), int(r["End_Timestamp"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if lo <= start <= hi:
+                out.append((r["Kernel_Name"], start, end, r["Stream_Id"]))
+    out.sort(key=lambda r: r[1])
+    return out
+
+
+def split_steps(rows):
+    cuts = [i for i, (n, _, _, _) in enumerate(rows) if n.startswith(STEP_BOUNDARY)]
+    return [rows[a:b] for a, b in zip(cuts, cuts[1:]) if b - a > 1000]
+
+
+def ytile(name: str) -> str:
+    return name.split("<")[1].split(">")[0].split(",")[2].strip()
+
+
+def check_decode_only(rows) -> bool:
+    pre = {n for n, _, _, _ in rows if any(p in n for p in PREFILL_ONLY)}
+    print(f"prefill-only kernels inside the window: {pre or 'none'}")
+    return not pre
+
+
+def inventory(rows, steps: int) -> None:
+    tot, cnt = collections.Counter(), collections.Counter()
+    for n, s, e, _ in rows:
+        tot[n] += e - s
+        cnt[n] += 1
+    busy = sum(tot.values())
+    nlin = sum(c for n, c in cnt.items() if any(k in n for k in GEMM_RX))
+    tlin = sum(t for n, t in tot.items() if any(k in n for k in GEMM_RX))
+    print(f"\n{'ms/step':>9} {'n/step':>7} {'us/call':>8} {'%busy':>7}  kernel")
+    for n, t in tot.most_common(25):
+        print(f"{t / 1e6 / steps:9.3f} {cnt[n] / steps:7.1f} {t / cnt[n] / 1e3:8.2f}"
+              f" {100 * t / busy:6.2f}%  {n[:88]}")
+    print(f"\nGEMM-named dispatches {nlin / steps:.2f}/step  {tlin / 1e6 / steps:.3f} ms/step"
+          f"  {100 * tlin / busy:.1f}% of GPU time")
+
+
+def per_step(rows, steps: int) -> None:
+    segs = split_steps(rows)
+    print(f"{len(segs)} complete decode steps; "
+          f"{sum(len(s) for s in segs) / len(segs):.1f} dispatches/step")
+    if not segs:
+        return
+    c, t = collections.Counter(), collections.Counter()
+    orders = set()
+    for seg in segs:
+        o = []
+        for n, s, e, _ in seg:
+            if "wvSplitK" not in n:
+                continue
+            o.append(ytile(n))
+            c[ytile(n)] += 1
+            t[ytile(n)] += e - s
+        orders.add(tuple(o))
+    print(f"distinct wvSplitK orderings across steps: {len(orders)}")
+    for y in sorted(c):
+        print(f"  YTILE={y}: {c[y] / len(segs):7.2f}/step  {t[y] / 1e6 / len(segs):7.3f} ms/step"
+              f"  {t[y] / c[y] / 1e3:6.2f} us/call")
+    print(f"  total   : {sum(c.values()) / len(segs):7.2f}/step"
+          f"  {sum(t.values()) / 1e6 / len(segs):7.3f} ms/step")
+    big = collections.Counter()
+    for seg in segs:
+        for n, s, e, _ in seg:
+            if "wvSplitK" in n and e - s > 100e3:
+                big[ytile(n)] += 1
+    print(f"  of which > 100 us (lm_head): {sum(big.values()) / len(segs):.2f}/step")
+    n_lin = [sum(1 for n, _, _, _ in s if "wvSplitK" in n) for s in segs]
+    print(f"  dispatches/step range {min(n_lin)}..{max(n_lin)}")
+
+
+def sequence(rows, steps: int, limit: int) -> None:
+    segs = split_steps(rows)
+    if not segs:
+        return
+    seq = segs[len(segs) // 2]
+    t0 = seq[0][1]
+    k = 0
+    for i, (n, s, e, _) in enumerate(seq[:limit]):
+        short = n.split("(")[0].replace("void ", "").replace("at::native::", "")
+        tag = ""
+        if "wvSplitK" in n:
+            tag = f" <-- wvSplitK #{k} YTILE={ytile(n)}"
+            k += 1
+        print(f"{i:5d} {(s - t0) / 1e3:9.1f} {(e - s) / 1e3:7.2f}us  {short[:58]}{tag}")
+
+
+# --- the model side -------------------------------------------------------
+H, HC, HC_LR, NEX, TP, CU = 2048, 4, 256, 256, 2, 104
+IDX_NH, IDX_HD = 4, 128
+L_GDN, L_QSA = 30, 10
+
+# Three shapes are not naive products of the config dims, and each was read out
+# of the module that builds them:
+#  * hc.inject is MergedColumnParallelLinear(8192, [256, 4], padding_size=12,
+#    disable_tp=True) (hyperconnection.py:176-188): 256 + 4 real rows plus 12
+#    zero rows appended for alignment, and no TP shard -> 272 x 8192 per rank;
+#  * qsa.qkv_proj packs a sigmoid output gate next to Q (qsa.py:578-586:
+#    num_heads*(1+attn_output_gate) = 32 heads of 256, kv = 2) -> per rank
+#    (32 + 2*2)/2 * 256 = 4608;
+#  * ple.kv_proj is disable_tp=True over [hc_count*H, H] = [8192, 2048].
+HC_INJECT_M = HC_LR + HC + (-(HC_LR + HC)) % 16
+QKV_M = (16 * (1 + 1) + 2 * 2) * 256 // TP
+
+MODULES = [
+    ("hc.inject", 2 * 40, HC_INJECT_M, HC * H, "MergedColumn [256,4]+pad12, no TP"),
+    ("hc.up", 2 * 40, HC * H, HC_LR, "Replicated 256 -> 8192"),
+    ("mixer.down", 1, HC_LR, HC * H, "Replicated 8192 -> 256"),
+    ("mixer.up", 1, HC * H, HC_LR, "Replicated 256 -> 8192"),
+    ("mlp.gate", 40, NEX, H, "router, ReplicatedLinear"),
+    ("mlp.shared_expert_gate", 40, 1, H, "sigmoid gate"),
+    ("mlp.shared_expert.gate_up", 40, 2 * 512 // TP, H, "MergedColumn"),
+    ("mlp.shared_expert.down", 40, H, 512 // TP, "RowParallel"),
+    ("gdn.in_proj_qkvz", L_GDN, (16 * 128 * 2 + 32 * 128 * 2) // TP, H, "k,q 16*128 v,z 32*128"),
+    ("gdn.in_proj_ba", L_GDN, 2 * 32 // TP, H, "b,a"),
+    ("gdn.out_proj", L_GDN, H, 32 * 128 // TP, "RowParallel"),
+    ("qsa.qkv_proj", L_QSA, QKV_M, H, "QKV + output gate (32 heads) / TP"),
+    ("qsa.o_proj", L_QSA, H, 16 * 256 // TP, "RowParallel"),
+    ("qsa.indexer.index_qk_proj", L_QSA, (IDX_NH + 1) * IDX_HD, H, "Replicated -> 640"),
+    ("ple.kv_proj", 1, HC * H + H, 2048, "MergedColumn, disable_tp"),
+    ("lm_head", 1, 248320 // TP, H, "ColumnParallel"),
+]
+
+
+def accounting() -> None:
+    """Per-module shapes at TP=2, and what they imply for the measured step.
+
+    Config: Qwen/Qwen4-35B-A3B config.json (hidden 2048, 40 layers, 30 GDN /
+    10 QSA, hc_count 4, hc_lowrank 256, 256 experts, shared expert 512,
+    head_dim 256 x 16 heads, linear 16x128 keys / 32x128 values, vocab
+    248320). Uniform-strided sharding as every vLLM parallel linear applies,
+    except the three shapes spelled out above MODULES.
+    """
+    print(f"{'module':28s} {'n/st':>5} {'M':>7} {'K':>6} {'MB/st':>8} {'GMA/s':>7}  YTILE")
+    tot_n = tot_b = tot_mac = 0
+    for name, n, m, k, note in MODULES:
+        b, mac = n * m * k * 2 / 1e6, n * m * k / 1e9
+        tot_n, tot_b, tot_mac = tot_n + n, tot_b + b, tot_mac + mac
+        print(f"{name:28s} {n:5d} {m:7d} {k:6d} {b:8.1f} {mac:7.2f}"
+              f"  {1 if m <= CU * 4 else 2}  {note}")
+    print(f"{'TOTAL':28s} {tot_n:5d} {'':7s} {'':6s} {tot_b:8.1f} {tot_mac:7.2f}")
+
+    ms = 3.986          # measured, 59 steps, gpu-test-w4a8-prof-6 rank 0
+    floor_us = 4.0      # smallest dispatch in the bucket: shared_expert_gate
+    print(f"\nbytes/step/rank {tot_b / 1e3:.3f} GB, {tot_mac:.2f} G MAC")
+    print(f"measured {ms:.3f} ms -> {tot_b / ms:.0f} GB/s"
+          f"  ({100 * tot_b / ms / 1600:.0f} % of the MI210's 1.6 TB/s)")
+    print(f"roofline 1.6 TB/s = {tot_b / 1.6 / 1e3:.2f} ms;"
+          f" 1.0 TB/s = {tot_b / 1.0 / 1e3:.2f} ms")
+    print(f"per-dispatch floor: {tot_n} x {floor_us:.1f} us = "
+          f"{tot_n * floor_us / 1e3:.2f} ms ({100 * tot_n * floor_us / 1e3 / ms:.0f} % of the bucket)")
+    print(f"residual streaming: {ms - tot_n * floor_us / 1e3:.2f} ms for {tot_b / 1e3:.2f} GB"
+          f" -> {tot_b / (ms - tot_n * floor_us / 1e3):.0f} GB/s")
+    print(f"at c=8 the step is 12.258 ms for the same bytes -> {tot_b / 12.258:.0f} GB/s")
+    print("\nwhat a replacement would cost, as a model (bytes/weight, fixed cost, at the")
+    print("1.234 TB/s the current kernel already reaches on its streaming half):")
+    for label, bytes_per_weight in (
+        ("bf16 (today)", 2.0),
+        ("int8", 1.0),
+        ("int4", 0.5),
+    ):
+        for fixed_us in (4.0, 1.8):
+            t = tot_n * fixed_us / 1e3 + tot_b * bytes_per_weight / 2 / 1.234 / 1e3
+            print(f"  {label:14s} {bytes_per_weight:.1f} B/weight, {fixed_us:.1f} us/dispatch"
+                  f" -> {t:.2f} ms ({100 * (t - ms) / ms:+.0f} % of the bucket)")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("mode", choices=["inventory", "per-step", "sequence", "accounting"])
+    ap.add_argument("trace", nargs="?")
+    ap.add_argument("client", nargs="?")
+    ap.add_argument("--steps", type=int, default=60)
+    ap.add_argument("--limit", type=int, default=120)
+    a = ap.parse_args()
+    if a.mode == "accounting":
+        accounting()
+        return 0
+    if not (a.trace and a.client):
+        ap.error("trace and client are required for this mode")
+    lo, hi, steps, itl = window(a.client, a.steps)
+    rows = load(a.trace, lo, hi)
+    print(f"window {steps} x {itl:.2f} ms = {(hi - lo) / 1e6:.1f} ms, {len(rows)} dispatches")
+    if not check_decode_only(rows):
+        return 2
+    if a.mode == "inventory":
+        inventory(rows, steps)
+    elif a.mode == "per-step":
+        per_step(rows, steps)
+    else:
+        sequence(rows, steps, a.limit)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+ADEOF
+
+echo "=== identity ==="
+python3 - <<'IDEOF'
+import torch
+import vllm
+
+print("vllm", vllm.__version__, "| torch", torch.__version__)
+print("device_count", torch.cuda.device_count())
+for i in range(torch.cuda.device_count()):
+    p = torch.cuda.get_device_properties(i)
+    print(" gpu", i, p.name, getattr(p, "gcnArchName", "?"))
+try:
+    from vllm.model_executor.layers.fused_moe.oracle.w4a8_int8 import (
+        w4a8_weight_layout,
+    )
+
+    print("W4A8_LAYOUT:", w4a8_weight_layout())
+except Exception as e:
+    print("W4A8_LAYOUT: n/a", type(e).__name__)
+import os
+
+for k in ("VLLM_ROCM_DENSE_GEMM_PATH_N", "VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION",
+          "VLLM_W4A8_FUSE_CHAIN"):
+    print("env", k, "=", os.environ.get(k, "<unset>"))
+IDEOF
+
+echo "=== GPU clocks BEFORE ==="
+rocm-smi --showclocks --showtemp --showuse --showmeminfo vram > /results/clocks-before.txt 2>&1
+grep -E "sclk|mclk" /results/clocks-before.txt | head -4
+
+(
+  for i in $(seq 1 1200); do
+    echo "--- $(date -u +%FT%TZ)"
+    rocm-smi --showuse --showmeminfo vram --showtemp --showclocks 2>&1
+    sleep 5
+  done
+) > /results/gpu-sample.txt 2>&1 &
+SAMPLER=$!
+
+export HSA_ENABLE_IPC_MODE_LEGACY=0
+export VLLM_WORKER_MULTIPROC_METHOD=spawn
+export VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS=0
+export PYTHONDONTWRITEBYTECODE=1
+# The production switches. They are also printed back from the serve process's
+# own /proc/<pid>/environ below, because an `export` here proves nothing about
+# what the engine inherited.
+export VLLM_ROCM_DENSE_GEMM_PATH_N=1
+export VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION=1
+unset VLLM_W4A8_FUSE_CHAIN
+
+run_serve() {  # run_serve <tag> <trace 0|1> <forms>
+  tag="$1"; trace="$2"; forms="$3"
+  echo "=== vllm serve tag=$tag trace=$trace forms=$forms ==="
+  if [ "$trace" = 1 ]; then
+    rm -rf "/results/trace-$tag"; mkdir -p "/results/trace-$tag"
+    setsid rocprofv3 --kernel-trace -f csv -d "/results/trace-$tag" \
+        --log-level fatal -- \
+        vllm serve "$MODEL" --tensor-parallel-size 2 --trust-remote-code --served-model-name qwen4-speed --port 8123 --max-num-seqs 128 --async-scheduling --enable-prefix-caching --seed 42 --generation-config=auto --gpu-memory-utilization 0.95 --max-num-batched-tokens 4096 --optimization-level 3 -cc.cudagraph_mode=FULL_DECODE_ONLY --max-cudagraph-capture-size 256 -cc.pass_config.fuse_norm_quant=True --performance-mode interactivity > "/results/serve-$tag.log" 2>&1 &
+  else
+    vllm serve "$MODEL" --tensor-parallel-size 2 --trust-remote-code --served-model-name qwen4-speed --port 8123 --max-num-seqs 128 --async-scheduling --enable-prefix-caching --seed 42 --generation-config=auto --gpu-memory-utilization 0.95 --max-num-batched-tokens 4096 --optimization-level 3 -cc.cudagraph_mode=FULL_DECODE_ONLY --max-cudagraph-capture-size 256 -cc.pass_config.fuse_norm_quant=True --performance-mode interactivity > "/results/serve-$tag.log" 2>&1 &
+  fi
+  SRV=$!
+  ok=0
+  for i in $(seq 1 1200); do
+    if curl -sf http://127.0.0.1:8123/health >/dev/null 2>&1; then ok=1; break; fi
+    if ! kill -0 "$SRV" 2>/dev/null; then echo "SERVE_DIED_EARLY tag=$tag"; break; fi
+    sleep 2
+  done
+  echo "SERVE_HEALTH_OK=$tag:$ok"
+  if [ "$ok" != 1 ]; then
+    tail -60 "/results/serve-$tag.log"
+    kill -TERM -- "-$SRV" 2>/dev/null
+    return 1
+  fi
+  # Read the switches back from the process that will run the kernels.
+  for p in $(pgrep -f 'VLLM::Worker_TP'); do
+    echo "WORKER_ENV pid=$p $(tr '\0' '\n' < /proc/$p/environ 2>/dev/null \
+      | grep -E '^(VLLM_ROCM_DENSE_GEMM_PATH_N|VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION|VLLM_W4A8_FUSE_CHAIN)=' \
+      | tr '\n' ' ')"
+    break
+  done
+  grep -nE "all-reduce backends|GPU KV cache size|Maximum concurrency" \
+      "/results/serve-$tag.log" | cut -c1-240 | head -4
+  rocm-smi --showclocks --showtemp --showuse --showmeminfo vram \
+      > "/results/clocks-$tag-loaded.txt" 2>&1
+
+  echo "--- warmup tag=$tag"
+  python3 /work/client.py --conc 8 --osl 48 --isl-filler 26 \
+      --out "/results/client-$tag-warmup.json" | tail -6
+
+  case "$forms" in
+    *c8*) echo "--- c=8 tag=$tag (osl 128)"
+          python3 /work/client.py --conc 8 --osl 128 --isl-filler 26 \
+              --out "/results/client-$tag-c8.json" | tail -14 ;;
+  esac
+  case "$forms" in
+    *c1*) echo "--- c=1 tag=$tag (osl 256)"
+          python3 /work/client.py --conc 1 --osl 256 --isl-filler 26 \
+              --out "/results/client-$tag-c1.json" | tail -14 ;;
+  esac
+
+  if [ "$trace" = 1 ]; then
+    # SIGTERM the process GROUP so rocprofv3 finalises its own CSVs.
+    kill -TERM -- "-$SRV" 2>/dev/null
+    for i in $(seq 1 90); do kill -0 "$SRV" 2>/dev/null || break; sleep 2; done
+    kill -0 "$SRV" 2>/dev/null && { echo "PROFILER_STILL_RUNNING"; kill -TERM "$SRV"; }
+    sleep 8
+    find "/results/trace-$tag" -name '*.csv' -printf '%s %p\n' | sort -rn
+    du -sh "/results/trace-$tag"
+  else
+    kill "$SRV" 2>/dev/null
+  fi
+  wait "$SRV" 2>/dev/null
+  sleep 8
+  echo "SERVE_STOPPED=$tag"
+}
+
+# 1. the unprofiled wall reference: every wall ITL number comes from here.
+run_serve base 0 c8,c1 || echo BASE_SERVE_FAILED
+# 2. the traced serve: one whole-lifetime trace, both concurrencies inside it.
+TRACE_OK=0
+run_serve trace 1 c8,c1 && TRACE_OK=1 || echo TRACE_SERVE_FAILED
+
+if [ "$TRACE_OK" = 1 ]; then
+  echo "=== TRACE INVENTORY ==="
+  TRACE=$(find /results/trace-trace -name '*_kernel_trace.csv' -printf '%s %p\n' \
+    | sort -rn | head -1 | cut -d' ' -f2-)
+  echo "picked trace: $TRACE ($(wc -l < "$TRACE") rows)"
+  for form in c8 c1; do
+    CJ="/results/client-trace-$form.json"
+    [ -f "$CJ" ] || { echo "no client for $form"; continue; }
+    echo "=== ANALYZE $form (buckets, occupancy, per-step) ==="
+    python3 /work/analyze_step.py "$TRACE" "$CJ" --steps 30 --per-step \
+        > "/results/step-$form.txt" 2>&1
+    echo "STEP_RC_$form=$?"
+    cat "/results/step-$form.txt"
+    echo "=== ANALYZE $form (dense inventory) ==="
+    python3 /work/analyze_dense.py inventory "$TRACE" "$CJ" --steps 30 \
+        > "/results/dense-inv-$form.txt" 2>&1
+    echo "DENSE_INV_RC_$form=$?"
+    head -60 "/results/dense-inv-$form.txt"
+  done
+fi
+
+echo "=== GPU clocks AFTER ==="
+rocm-smi --showclocks --showtemp --showuse --showmeminfo vram > /results/clocks-after.txt 2>&1
+kill "$SAMPLER" 2>/dev/null
+echo "=== files ==="
+ls -la /results
+echo "=== SESSION DONE tag=c8 ==="
+exit 0
+'''

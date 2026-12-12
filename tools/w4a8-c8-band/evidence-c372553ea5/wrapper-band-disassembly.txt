@@ -1,0 +1,25 @@
+# the band is in the shipped _rocm_C, not only in the source
+# symbol _Z19moe_w4a8_moe_gfx90aRN2at6TensorERKS0_S3_S3_S3_S3_S3_S3_lll
+# extracted from /usr/local/lib/python3.12/dist-packages/vllm/_rocm_C.abi3.so of each image
+
+== justai120 (b8d9baa54d, the anchor) ==
+ 166b591:	add    %r13,0x2c8(%rsp)
+ 166b599:	mov    0x78(%rsp),%r8
+ 166b59e:	cmp    $0x21,%r8d
+ 166b5a2:	setl   %cl
+ 166b5a5:	movabs $0x100000100,%rsi
+
+== justai131 (c372553ea5, this wave) ==
+ 166b5a5:	mov    %r14,%rcx
+ 166b5a8:	setl   %r14b
+ 166b5ac:	mov    0x68(%rsp),%r8
+ 166b5b1:	cmp    $0x41,%r8d
+ 166b5b5:	setl   %al
+ 166b5b8:	and    %bpl,%r14b
+ 166b5bb:	and    %al,%r14b
+ 166b5be:	movzbl 0x9f(%rsp),%eax
+ 166b5c6:	and    %r14b,%al
+
+# 0x21 = 33 -> total < 33   (the pre-wave band)
+# 0x41 = 65 -> total < 65   (this wave's band)
+# 0x101 = 257 -> E < 257 in both (the E gate did not move)

@@ -1,0 +1,178 @@
+# syntax=docker/dockerfile:1
+#
+# The W4A8 image, C8 PREP wave: the fuse-chain tree (W1 bf16 in/out, W2 one prep
+# launch, W3 row-select top-k) with W2's band widened from 32 to 64 slots, so
+# the lean single-workgroup prep also serves the batch-8 decode step. Every
+# path stays GATED AT RUN TIME by VLLM_W4A8_FUSE_CHAIN, so one image is still
+# the whole A/B; the chain=1 arm runs the pre-wave six-launch prep at c=8.
+#
+# HARNESS ADAPTATION of tools/rebase-prep/evidence/gpu-validation/Dockerfile.merged:
+#   - same base by digest, same one-arch build, same uninstall+install swap;
+#   - the merge-lineage gates stay (this branch descends from that merge and the
+#     E2E must exercise the same tree);
+#   - the MoE tile-table stage is DROPPED: that table is the Triton W4A16 int4
+#     tuning for dsv41, and this image's MoE path is the vendored HIP kernel;
+#   - NEW gates pin the artifact itself: the vendored kernel's sha256, its V5
+#     address path, its --wlayout/--wpad kernel arguments, the loader's layout
+#     switch, and (gate 1b) the GEMV both vendored and launched at its band. A wheel
+#     built from a tree whose kernel is not the one the E2E claims to measure
+#     fails HERE, before the compile.
+#
+ARG NIGHTLY=docker.io/vllm/vllm-openai-rocm@sha256:94e39a6e8237e21877efb70c8a33485557c051eac892cdee425483a7f5c0257f
+
+# ---------------------------------------------------------------------------
+# builder -- compile ONLY the vLLM wheel (setup.py bdist_wheel).
+# ---------------------------------------------------------------------------
+FROM ${NIGHTLY} AS builder
+
+ARG VLLM_VERSION=0.31.1rc0+SHA10PLACEHOLDER
+ENV VLLM_VERSION_OVERRIDE=${VLLM_VERSION}
+ENV PYTORCH_ROCM_ARCH=gfx90a
+# Rust frontend NOT built: no cargo in the nightly; setuptools-rust optional=True
+# when VLLM_REQUIRE_RUST_FRONTEND is unset (same as the campaign recipe).
+ARG MAX_JOBS=8
+ENV MAX_JOBS=${MAX_JOBS}
+
+# triton_kernels: pinned to the tree's own cmake pin.
+ARG ROCM_TRITON_KERNELS_COMMIT=3ef5021860f07f76820cce2e4c8e92d5e834bf39
+ENV TRITON_KERNELS_SRC_DIR=/opt/rocm-triton-kernels
+RUN curl -fsSL --retry 3 \
+      "https://codeload.github.com/ROCm/triton/tar.gz/${ROCM_TRITON_KERNELS_COMMIT}" \
+      -o /tmp/rocm-triton.tar.gz \
+ && mkdir -p "${TRITON_KERNELS_SRC_DIR}" \
+ && tar -xzf /tmp/rocm-triton.tar.gz -C "${TRITON_KERNELS_SRC_DIR}" --strip-components=4 \
+      "triton-${ROCM_TRITON_KERNELS_COMMIT}/python/triton_kernels/triton_kernels" \
+ && test -f "${TRITON_KERNELS_SRC_DIR}/__init__.py" \
+ && rm -f /tmp/rocm-triton.tar.gz
+
+COPY vllm/ /src/vllm/
+
+# Gate 1 -- the kernel artifact (m1-target-v1 @ 6ba26ce16, wave 15), byte for
+# byte.
+RUN test -f /src/vllm/csrc/rocm/moe_w4a8_gfx90a_kernel.hip \
+ && echo "6fe54103bf4cce7a283743014bbc8b56ff0e9795f95fbb1318319b8f41e74f44  /src/vllm/csrc/rocm/moe_w4a8_gfx90a_kernel.hip" \
+      | sha256sum -c - \
+ && grep -q 'w_off_padded' /src/vllm/csrc/rocm/moe_w4a8_gfx90a_kernel.hip \
+ && grep -q '#define W_V5_PAD 512' /src/vllm/csrc/rocm/moe_w4a8_gfx90a_kernel.hip \
+ && grep -q 'wlayout_i, wpad_i' /src/vllm/csrc/rocm/moe_w4a8_gfx90a.cu \
+ && echo "kernel gates OK (sha256 + V5 address path + wlayout/wpad args)"
+
+# Gate 1b -- the GEMV is vendored AND dispatched. A tree that carries the two
+# kernels without wiring them (or wires kernels the artifact does not define)
+# builds and serves, and silently never runs the BM=1 path: fail here, before
+# the compile. Gate 1c below pins the band the two are dispatched at.
+RUN grep -q 'moe_gemv_up_kernel' /src/vllm/csrc/rocm/moe_w4a8_gfx90a_kernel.hip \
+ && grep -q 'moe_gemv_down_kernel' /src/vllm/csrc/rocm/moe_w4a8_gfx90a_kernel.hip \
+ && grep -q '#define MOE_GEMV_M1 1' /src/vllm/csrc/rocm/moe_w4a8_gfx90a_kernel.hip \
+ && grep -q 'moe_sdot4' /src/vllm/csrc/rocm/moe_w4a8_gfx90a_kernel.hip \
+ && grep -q 'moe_gemv_up_kernel<kGemvGmax>' /src/vllm/csrc/rocm/moe_w4a8_gfx90a.cu \
+ && grep -q 'hipLaunchKernelGGL(moe_gemv_down_kernel' /src/vllm/csrc/rocm/moe_w4a8_gfx90a.cu \
+ && echo "GEMV gates OK (kernels vendored + launched)"
+
+# Gate 1d -- the FUSE-CHAIN paths exist in the artifact AND the wrapper drives
+# them. A tree that carries the templated kernels without the dispatch builds
+# and serves the old path silently: fail before the compile.
+RUN grep -q 'moe_prep_decode_kernel' /src/vllm/csrc/rocm/moe_w4a8_gfx90a_kernel.hip \
+ && grep -q 'moe_gemv_down_out_kernel' /src/vllm/csrc/rocm/moe_w4a8_gfx90a_kernel.hip \
+ && grep -q 'moe_quant_row' /src/vllm/csrc/rocm/moe_w4a8_gfx90a_kernel.hip \
+ && grep -q 'moe_prep_decode_kernel<__hip_bfloat16>' /src/vllm/csrc/rocm/moe_w4a8_gfx90a.cu \
+ && grep -q 'moe_gemv_down_out_kernel' /src/vllm/csrc/rocm/moe_w4a8_gfx90a.cu \
+ && grep -q 'moe_act_quant_kernel<__hip_bfloat16>' /src/vllm/csrc/rocm/moe_w4a8_gfx90a.cu \
+ && grep -q 'VLLM_W4A8_FUSE_CHAIN' /src/vllm/csrc/rocm/moe_w4a8_gfx90a.cu \
+ && echo "fuse-chain gates OK (W1/W2 kernels vendored + dispatched, switch present)"
+# Gate 1e -- the switch DEFAULTS to the full chain (bit 0|1|2 = 7): a default
+# of 0 would ship a path nothing exercises.
+RUN grep -q 'return 7;' /src/vllm/csrc/rocm/moe_w4a8_gfx90a.cu \
+ || { echo "gate 1e FAILED: VLLM_W4A8_FUSE_CHAIN does not default to the full chain" >&2; exit 1; }
+
+# Gate 1c -- the band itself, anchored on the assignment so a comment cannot
+# satisfy it, and loud on failure: a bare `grep -q` that returns 1 builds a
+# whole image and prints nothing about why the CMD stopped.
+RUN grep -qE 'use_gemv *=.*\(M <= 4\) *&& *\(total <= 32\)' \
+      /src/vllm/csrc/rocm/moe_w4a8_gfx90a.cu \
+ || { echo "gate 1c FAILED: the wrapper's GEMV band is not (M <= 4) && (total <= 32)" >&2; exit 1; }
+RUN echo "band gate OK (GEMV while M <= 4, i.e. total <= 32 slots at topk=8)"
+
+# Gate 1f -- the FUSED PREP's own band, anchored on the assignment and loud: it
+# is the whole point of this wave, and a tree that silently kept 32 slots would
+# build an image whose c=8 arm measures the pre-wave prep on both sides.
+RUN grep -qE 'prep_fused *=.*\(total <= 64\)' \
+      /src/vllm/csrc/rocm/moe_w4a8_gfx90a.cu \
+ || { echo "gate 1f FAILED: the wrapper's fused prep band is not total <= 64" >&2; exit 1; }
+RUN echo "prep band gate OK (fused prep while E <= 256 and total <= 64 slots)"
+
+# Gate 2 -- the loader can produce the layout the kernel reads.
+RUN grep -q '_W4A8_LAYOUT_IDS = {"v1": 0, "v2": 1, "v5": 4}' \
+      /src/vllm/vllm/model_executor/layers/fused_moe/oracle/w4a8_int8.py \
+ && grep -q 'VLLM_W4A8_WEIGHT_LAYOUT' \
+      /src/vllm/vllm/model_executor/layers/fused_moe/oracle/w4a8_int8.py \
+ && grep -q 'w4a8_weight_layout()' \
+      /src/vllm/vllm/model_executor/layers/fused_moe/experts/w4a8_hip_gfx90a_moe.py \
+ && echo "layout plumbing gates OK (loader + experts read one source)"
+
+# Gate 1w -- the router's row-select selection is both WIRED and COMPILED IN.
+# It lived behind a CUDA-only flag, so a tree can carry the path and still take
+# the generic loop on gfx90a; the launcher's lane choice and the instantiation's
+# own name in the shipped _moe_C close both halves.
+RUN grep -q 'static constexpr int ROW_SELECT_LANES = MIN(WARP_SIZE_PARAM, 32);' \
+      /src/vllm/csrc/moe/topk_softmax_kernels.cu \
+ && grep -q 'VLLM_TOPK_HAS_ROW_SELECT' /src/vllm/csrc/moe/topk_softmax_kernels.cu \
+ && echo "router gate OK (row-select lane group wired)"
+
+# Gate 3 -- merge lineage (the campaign work this branch descends from is IN
+# the tree the wheel is compiled from). Fail BEFORE the compile.
+RUN test -f /src/vllm/vllm/compilation/passes/fusion/ar_norm_quant_fusion.py \
+ && grep -q 'defined(__gfx942__) || defined(__gfx90a__)' /src/vllm/csrc/rocm/quickreduce/base.h \
+ && test -f /src/vllm/vllm/model_executor/layers/mhc.py \
+ && test -f /src/vllm/vllm/model_executor/kernels/mhc/fused_seam.py \
+ && test -d /src/vllm/vllm/models/qwen4_exp \
+ && grep -q '"Qwen4MoeForConditionalGeneration"' /src/vllm/vllm/model_executor/models/registry.py \
+ && grep -q '"utils/numa_wrapper.sh",' /src/vllm/setup.py \
+ && echo "content gates OK (merge lineage + Qwen4 registration)"
+
+RUN mkdir -p /out/wheels && cd /src/vllm \
+ && python3 setup.py bdist_wheel --dist-dir /out/wheels \
+ && ls -la /out/wheels
+
+# ---------------------------------------------------------------------------
+# final -- the nightly, with dist-packages/vllm replaced by our wheel, plus numactl.
+# ---------------------------------------------------------------------------
+FROM ${NIGHTLY} AS final
+
+ARG VLLM_VERSION=0.31.1rc0+SHA10PLACEHOLDER
+
+RUN apt-get update -qq \
+ && apt-get install -y --no-install-recommends numactl \
+ && apt-get clean \
+ && rm -rf /var/lib/apt/lists/* \
+ && command -v numactl
+
+COPY --from=builder /out/wheels/ /tmp/wheels/
+# The nightly base ships NEITHER orjson NOR the pin the fork's requirements
+# name, and --no-deps cannot add them: measured on the first build of this
+# image, `vllm serve` died at import (ModuleNotFoundError: orjson) while the
+# wheel was installed. These are the pins the operator's F6 decision fixed for
+# the seam (orjson 3.13.0, tilelang 0.1.15 — which pulls apache-tvm-ffi 0.1.12),
+# and installing them keeps this image's package set identical to the seam's
+# justai121 that the sub-360 anchor was measured on.
+RUN python3 -m pip uninstall -y vllm \
+ && python3 -m pip install --no-deps --no-cache-dir /tmp/wheels/*.whl \
+ && python3 -m pip install --no-cache-dir orjson==3.13.0 tilelang==0.1.15 \
+ && rm -rf /tmp/wheels /root/.cache/pip
+
+# Identity gate on the INSTALLED package, GPU-less (deterministic mode): version,
+# the NEW op schema (it carries the layout arguments), the loader's default
+# layout, and the model registrations.
+# The imports `vllm serve` needs at startup, proven IN the image: the first
+# build shipped without orjson and only failed at serve time on the GPU.
+RUN python3 -c "import importlib.metadata as m; import orjson; print('serve-time imports OK:', orjson.__version__, m.version('tilelang'), m.version('apache-tvm-ffi'))"
+
+COPY verify_wave12_identity.py /opt/overlay/verify_wave12_identity.py
+# The row-select top-k has to be in the BINARY, not only in the source: its
+# mangled name (FULL_WARP_SELECT = true, int32 indices, bf16 input, 256 experts
+# on a 64-lane wave) is what this greps for, and the generic-only build has zero.
+RUN SO=$(ls /usr/local/lib/python3.12/dist-packages/vllm/_moe_C*.so) \
+ && grep -aq 'topkGatingILi8ELi256ELi4ELi16ELi64Ei14__hip_bfloat16LNS0_11ScoringFuncE0ELb1ELb0' "$SO" \
+ && echo "router gate OK (row-select top-k instantiation in the shipped _moe_C)"
+RUN HIP_VISIBLE_DEVICES= ROCR_VISIBLE_DEVICES= \
+      python3 /opt/overlay/verify_wave12_identity.py "${VLLM_VERSION}"

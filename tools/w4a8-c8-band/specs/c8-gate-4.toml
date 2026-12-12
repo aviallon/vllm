@@ -1,0 +1,272 @@
+# The widened MoE prep band, gated through the production op. One GPU.
+owner = "aviallon"
+gpus = 1
+lock_clocks = true
+image = "y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-c372553ea5-justai131"
+active_deadline_seconds = 3600
+results = true
+cpu = "3"
+memory = "32Gi"
+shm_size = "8Gi"
+
+host_mounts = [
+  { path = "/srv/models", mount_path = "/srv/models", read_only = true },
+]
+
+script = '''
+set -uo pipefail
+mkdir -p /work /results
+cd /work
+echo "=== prep-band gate: image=y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-c372553ea5-justai131 tag=c8gate ==="
+
+cat > /work/prep_probe.py <<'PEOF'
+"""The prep band, through the production op, at M = 1, 4 and 8.
+
+The oracle is built from the LOGICAL int4 codes and their fp32 scales (not from
+the packed buffer): the packed layouts are already gated by the wave-12 and
+path-N campaigns and by the image's own numel checks, and the repo's own
+`reference_w4a8` cannot read a V5 buffer at all — it dequantizes whatever it is
+handed as `[E, N, K/2]`, which is the V1 shape, so it raises on the default
+layout. This emulates the same pipeline (per-token int8 activation, int4
+weights, silu-mul, per-32 int8 intermediate, fp32 atomic accumulation) from the
+weights as the loader holds them before packing.
+
+Also dumps the op output per (arm, M) for a cross-arm diff, times the op at M=8,
+and — when run under rocprofv3 — is the census: which prep kernels are on the
+wire in each arm.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+
+import torch
+
+GROUP = 128
+
+E, H, IM, TOPK = 256, 2048, 256, 8
+
+
+def quantize_rows(rows: torch.Tensor):
+    r, k = rows.shape
+    g = rows.reshape(r, k // GROUP, GROUP).to(torch.float32)
+    amax = g.abs().amax(dim=-1, keepdim=True)
+    s = torch.where(amax > 0, amax / 7.0, torch.ones_like(amax))
+    code = torch.clamp(torch.round(g / s), -7, 7)
+    return code.reshape(r, k).to(torch.int8), s.reshape(r, k // GROUP)
+
+
+def make_weights(seed: int):
+    gen = torch.Generator(device="cpu").manual_seed(seed)
+    w13 = torch.randn(E, 2 * IM, H, generator=gen) * 0.5
+    w2 = torch.randn(E, H, IM, generator=gen) * 0.5
+    q13, s13 = quantize_rows(w13.reshape(E * 2 * IM, H))
+    q2, s2 = quantize_rows(w2.reshape(E * H, IM))
+    return (
+        q13.reshape(E, 2 * IM, H).to("cuda"),
+        q2.reshape(E, H, IM).to("cuda"),
+        s13.reshape(E, 2 * IM, H // GROUP).to("cuda", torch.float32),
+        s2.reshape(E, H, IM // GROUP).to("cuda", torch.float32),
+    )
+
+
+def route(m: int, seed: int):
+    gen = torch.Generator(device="cpu").manual_seed(seed + 1000)
+    x = torch.randn(m, H, generator=gen, dtype=torch.float32)
+    ids = torch.randint(0, E, (m, TOPK), generator=gen, dtype=torch.int32)
+    w = torch.rand(m, TOPK, generator=gen, dtype=torch.float32)
+    w = w / w.sum(dim=-1, keepdim=True)
+    return x.to("cuda"), ids.to("cuda"), w.to("cuda")
+
+
+def per_token_int8(x: torch.Tensor):
+    mx = x.to(torch.float32).abs().amax(dim=-1, keepdim=True)
+    s = torch.where(mx > 0, mx / 127.0, torch.ones_like(mx))
+    q = torch.clamp(torch.round(x.to(torch.float32) / s), -127, 127)
+    return q.to(torch.int8), s
+
+
+@torch.no_grad()
+def reference(x, ids, w, q13, q2, s13, s2):
+    """fp32 emulation of the kernel's fused pipeline, from the logical weights."""
+    d13 = q13.to(torch.float32) * s13.repeat_interleave(GROUP, dim=-1)
+    d2 = q2.to(torch.float32) * s2.repeat_interleave(GROUP, dim=-1)
+    xq, xs = per_token_int8(x)
+    out = torch.zeros(x.shape[0], H, dtype=torch.float32, device=x.device)
+    for t in range(x.shape[0]):
+        xrow = xq[t].to(torch.float32) * xs[t, 0]
+        for j in range(TOPK):
+            e = int(ids[t, j])
+            c1 = d13[e] @ xrow  # [2I] logical order: gate [0,I), up [I,2I)
+            y = torch.nn.functional.silu(c1[:IM]) * c1[IM:]
+            y32 = y.reshape(IM // 32, 32)
+            ya = y32.abs().amax(dim=-1, keepdim=True)
+            ys = torch.where(ya > 0, ya / 127.0, torch.ones_like(ya))
+            yq = torch.clamp(torch.round(y32 / ys), -127, 127)
+            ydeq = (yq * ys).reshape(IM)
+            out[t] += float(w[t, j]) * (d2[e] @ ydeq)
+    return out.to(x.dtype)
+
+
+def run_op(x, ids, w, q13, q2, s13, s2):
+    from vllm import _custom_ops
+    from vllm.model_executor.layers.fused_moe.oracle.w4a8_int8 import (
+        convert_to_w4a8_int8_moe_format_gfx90a,
+        w4a8_weight_layout,
+    )
+
+    p13, p2, ps13, ps2 = convert_to_w4a8_int8_moe_format_gfx90a(q13, q2, s13, s2, GROUP)
+    _, layout, pad = w4a8_weight_layout()
+    out = torch.empty_like(x)
+    _custom_ops.moe_w4a8_moe_gfx90a(
+        out, x, ids, w, p13, ps13, p2, ps2, TOPK, layout, pad
+    )
+    return out
+
+
+def rel_dev(a, b):
+    a = a.to(torch.float32)
+    b = b.to(torch.float32)
+    den = b.abs().amax().clamp(min=1e-6)
+    return ((a - b).abs().amax() / den).item()
+
+
+def main() -> int:
+    arm = sys.argv[1] if len(sys.argv) > 1 else "unset"
+    reps = int(sys.argv[2]) if len(sys.argv) > 2 else 0
+    dump = sys.argv[3] if len(sys.argv) > 3 else ""
+    print(f"arm={arm} shape E={E} H={H} I={IM} topk={TOPK}")
+    print("chain env:", os.environ.get("VLLM_W4A8_FUSE_CHAIN", "<unset>"))
+
+    cells = []
+    ok = True
+    for M in (1, 4, 8):
+        q13, q2, s13, s2 = make_weights(seed=M)
+        x, ids, w = route(M, seed=M)
+        got = run_op(x, ids, w, q13, q2, s13, s2)
+        ref = reference(x, ids, w, q13, q2, s13, s2)
+        dev = rel_dev(got, ref)
+        band = "GEMV (M<=4)" if M <= 4 else "GEMM (M>4)"
+        print(f"M={M} band={band} op-vs-reference rel_dev={dev:.3e} gate=1e-3")
+        cells.append({"M": M, "band": band, "rel_dev": dev})
+        ok = ok and dev < 1e-3
+        if dump:
+            torch.save(got.float().cpu(), f"{dump}-M{M}.pt")
+    print("OP_VS_REFERENCE_VERDICT", "PASS" if ok else "FAIL")
+
+    if reps:
+        q13, q2, s13, s2 = make_weights(seed=8)
+        x, ids, w = route(8, seed=8)
+        from vllm import _custom_ops
+        from vllm.model_executor.layers.fused_moe.oracle.w4a8_int8 import (
+            convert_to_w4a8_int8_moe_format_gfx90a,
+            w4a8_weight_layout,
+        )
+
+        p13, p2, ps13, ps2 = convert_to_w4a8_int8_moe_format_gfx90a(
+            q13, q2, s13, s2, GROUP
+        )
+        _, layout, pad = w4a8_weight_layout()
+        o = torch.empty_like(x)
+        call = lambda: _custom_ops.moe_w4a8_moe_gfx90a(  # noqa: E731
+            o, x, ids, w, p13, ps13, p2, ps2, TOPK, layout, pad
+        )
+        for _ in range(20):
+            call()
+        torch.cuda.synchronize()
+        t0 = torch.cuda.Event(enable_timing=True)
+        t1 = torch.cuda.Event(enable_timing=True)
+        t0.record()
+        for _ in range(reps):
+            call()
+        t1.record()
+        torch.cuda.synchronize()
+        us = t0.elapsed_time(t1) * 1e3 / reps
+        print(f"TIME M=8 reps={reps} us_per_call={us:.2f}")
+        cells.append({"M": 8, "us_per_call": us})
+
+    print("CELLS " + json.dumps(cells))
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+PEOF
+
+echo "=== identity ==="
+python3 -c 'import importlib.metadata as m; import vllm, torch; print("vllm", m.version("vllm"), "| torch", torch.__version__)'
+python3 -c 'import torch; [print("dev",i,torch.cuda.get_device_properties(i).name,getattr(torch.cuda.get_device_properties(i),"gcnArchName","?")) for i in range(torch.cuda.device_count())]'
+rocm-smi --showclocks --showtemp --showuse 2>&1 | grep -E "sclk|mclk|Temperature" | head -4
+
+PY=python3
+
+export HSA_ENABLE_IPC_MODE_LEGACY=0
+export VLLM_ROCM_DENSE_GEMM_PATH_N=1
+export VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION=1
+export PYTHONDONTWRITEBYTECODE=1
+RPROF="$(command -v rocprofv3 || true)"
+echo "rocprofv3: ${RPROF:-<absent>}"
+
+for arm in 1 3 unset; do
+  if [ "$arm" = "unset" ]; then unset VLLM_W4A8_FUSE_CHAIN; else export VLLM_W4A8_FUSE_CHAIN=$arm; fi
+  echo
+  echo "############ ARM chain=$arm ############"
+  echo "--- numeric + timing (M=1,4,8) ---"
+  timeout -k 10 1800 "$PY" /work/prep_probe.py "$arm" 200 "/results/out-$arm" \
+      > "/results/probe-$arm.log" 2>&1
+  echo "PROBE_RC_$arm=$?"
+  grep -E '^(arm=|chain env|M=|TIME|OP_VS_REFERENCE_VERDICT|CELLS)' "/results/probe-$arm.log" || tail -20 "/results/probe-$arm.log"
+
+  if [ -n "$RPROF" ]; then
+    echo "--- the census: rocprofv3 around the same loop at M=8 ---"
+    rm -rf "/results/trace-$arm"; mkdir -p "/results/trace-$arm"
+    timeout -k 10 1800 "$RPROF" --kernel-trace -f csv -d "/results/trace-$arm" --log-level fatal -- \
+        "$PY" /work/prep_probe.py "$arm" 100 \
+        > "/results/trace-run-$arm.log" 2>&1
+    echo "TRACE_RC_$arm=$?"
+    for f in $(find "/results/trace-$arm" -name '*_kernel_trace.csv'); do
+      echo "-- $f"
+      python3 - "$f" <<'PYEOF'
+import collections, csv, sys
+tot = collections.Counter(); cnt = collections.Counter()
+for r in csv.DictReader(open(sys.argv[1], newline="")):
+    try:
+        d = int(r["End_Timestamp"]) - int(r["Start_Timestamp"])
+    except (KeyError, TypeError, ValueError):
+        continue
+    tot[r["Kernel_Name"]] += d; cnt[r["Kernel_Name"]] += 1
+print(f"   {'n':>6} {'us_total':>10}  kernel")
+for k, v in tot.most_common():
+    print(f"   {cnt[k]:6d} {v/1e3:10.1f}  {k[:88]}")
+PYEOF
+    done
+  fi
+done
+
+echo
+echo "=== CROSS-ARM: the op's output at the same inputs ==="
+python3 - <<'PYEOF'
+import torch
+for M in (1, 4, 8):
+    try:
+        a = torch.load(f"/results/out-1-M{M}.pt", weights_only=True)
+        b = torch.load(f"/results/out-3-M{M}.pt", weights_only=True)
+        bd = torch.load(f"/results/out-unset-M{M}.pt", weights_only=True)
+    except Exception as e:
+        print(f"M={M}: no dump ({e})"); continue
+    den = b.abs().amax().clamp(min=1e-6)
+    r13 = ((a - b).abs().amax() / den).item()
+    r3d = ((bd - b).abs().amax() / den).item()
+    n13 = (a != b).sum().item()
+    print(f"M={M}: chain1 vs chain3 rel_dev={r13:.3e} differing={n13}/{a.numel()}"
+          f" | chain3 vs unset rel_dev={r3d:.3e}")
+PYEOF
+
+echo "=== clocks after ==="
+rocm-smi --showclocks --showtemp --showuse 2>&1 | grep -E "sclk|mclk|Temperature" | head -4
+ls -la /results
+echo "=== GATE SESSION DONE tag=c8gate ==="
+exit 0
+'''

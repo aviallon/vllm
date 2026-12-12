@@ -1,0 +1,10 @@
+image:        y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-c372553ea5-justai131   (= w4a8-c8prep-e2e-c372553ea5, local vllm-gfx90a:c8prep-c372553ea5)
+vllm branch:  c8-throughput-v1
+vllm commit:  c372553ea51ba6669773bc877fa6df6892387004
+kernel:       csrc/rocm/moe_w4a8_gfx90a_kernel.hip sha256 6fe54103... (fuse-chain, 6ba26ce16 + W1/W2)
+layouts:      VLLM_W4A8_WEIGHT_LAYOUT=v5 default (id 4, pad 512)
+kernel:       csrc/rocm/dense_gemm_bf16_gfx90a_kernel.hip sha256 e7b39c00... (path N, dense-mfma-nopad-v1)
+change:       W2 fused-prep band 32 -> 64 slots (M <= 8); chain=1 is the pre-wave arm
+base image:   docker.io/vllm/vllm-openai-rocm@sha256:94e39a6e8237e21877efb70c8a33485557c051eac892cdee425483a7f5c0257f
+VLLM_VERSION 0.31.1rc0+c372553ea5   MAX_JOBS 5   PYTORCH_ROCM_ARCH=gfx90a
+built-at:     2026-12-12T01:24:14+01:00
