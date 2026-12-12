@@ -574,10 +574,13 @@ def rocm_unquantized_gemm_impl(
     # (which is n >= 10 and a different arch), so what it replaces is unambiguous:
     # the whole GEMM fall-through, not a skinny kernel. The shapes are the
     # measured table (_PATH_N_SHAPES); at n outside 6..8 the only thing that
-    # happens is one workspace sizing per shape, on the model's first full
-    # forward (the profile run's prefill) and therefore before any capture. The
-    # kernel's split-K scratch is otherwise grown with hipMalloc, which is
-    # illegal inside a capture.
+    # happens is one split-K pool allocation, on the model's first full forward
+    # (the profile run's prefill) and therefore before any capture — hipMalloc is
+    # illegal inside a capture, and the launch itself never allocates. The pool is
+    # one region per stream (the kernel's split-K protocol is only valid without
+    # overlapping launches, and a stream is that serialization domain), so the
+    # router on the main stream and the shared expert on the aux stream cannot
+    # interleave their counters.
     if (
         envs.VLLM_ROCM_DENSE_GEMM_PATH_N
         and on_gfx90a()
@@ -601,8 +604,8 @@ def rocm_unquantized_gemm_impl(
             _PATH_N_WARMED.add((m, k))
             logger.info(
                 "dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): "
-                "weight [%d,%d] routed at n=%d..%d, split-K workspace %d B "
-                "(%d counters) sized ahead of capture",
+                "weight [%d,%d] routed at n=%d..%d, split-K need %d B "
+                "(%d counters) per stream, pool sized ahead of capture",
                 m,
                 k,
                 _PATH_N_MIN_TOKENS,
