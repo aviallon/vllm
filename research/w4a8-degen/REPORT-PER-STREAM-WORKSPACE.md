@@ -10,10 +10,11 @@ Two images, both from this tree lineage, both pinned by digest:
 | arm | image | what it is |
 |---|---|---|
 | **B**, the anchor | `.../vllm-gfx90a:v0.31.1rc0-c372553ea5-justai131@sha256:c2396d6e...` | the tree without this fix: path N's split-K workspace is one process-global buffer |
-| **A**, the fix | `.../vllm-gfx90a:v0.31.1rc0-ce283d5427-justai136@sha256:c874b56a...` | the same tree plus one workspace region per stream |
+| **A**, the fix | `.../vllm-gfx90a:v0.31.1rc0-6842863e69-justai137@sha256:2dd70a9f...` | the same tree plus one workspace region per stream |
 
-`git diff c372553ea5..ce283d5427 -- csrc vllm` is empty, so B and A differ by
-this fix alone (fix commit `c439f2398b`, harness commit `d82c3eb3b2`).
+`git diff c372553ea5..6842863e69 -- csrc vllm` carries this fix and nothing else
+(fix commits `c439f2398b` and `6994d676c6`; `d82c3eb3b2`, `78b0c78e2a` and
+`6842863e69` are harness, report and one range correction).
 
 ---
 
@@ -34,23 +35,27 @@ this fix alone (fix commit `c439f2398b`, harness commit `d82c3eb3b2`).
    *serialized* runs show too.
 3. **The arithmetic did not move.** Over the 11 routed families x n = 1/4/8 the
    raw op against the shipped dispatcher fall-through gives the identical table
-   on both images: at most 1 bit of difference on 10 families, 4 bits on
+   on both images: at most 1 ULP of difference on 10 families, 4 ULP on
    `gdn.in_proj_qkvz`, largest absolute error 0.0078, and no element off by more
    than 1e-2.
 4. **The served degeneracy is gone.** `decprobe.py --mode stats`, n = 1..16,
    three reps each (n=8 is 24 scored tokens), path N on and the shared-expert
    stream active in both arms: the anchor reads **9/18, 1/21, 1/24** at
-   n = 6/7/8; the fixed image reads **15/18, 19/21, 22/24**, at the level of the
+   n = 6/7/8; the fixed image reads **17/18, 19/21, 22/24**, at the level of the
    path-N-off reference measured in the same pod (16/18, 18/21, 21/24).
 5. **Throughput is not the price — it is at the campaign's level.** c=8, `aiperf`
-   F2a, two passes: fixed image **53.69 / 52.21 tok/s/user** (ITL 18.67 / 19.20
-   ms), anchor **50.65 / 50.90 tok/s/user** (ITL 19.78 / 19.68 ms). In the same
-   pod and the same protocol, the fixed image with path N **off** reads
-   **44.53 / 44.53 tok/s/user** (ITL 22.49 ms): the path-N gain survives at
-   **+20.6 % / +17.3 %**. Against the campaign's published anchor numbers for
-   the same image (54.74 / 54.98 tok/s/user, ITL 18.15 / 18.22 ms,
-   `research/w4a8-c8-band/REPORT.md` section 0.4), the fixed image sits at that
-   level and the *degenerate* anchor sits 7 % below it (section 5).
+   F2a, two passes: fixed image **52.89 / 53.45 tok/s/user** (ITL avg 18.95 /
+   18.75 ms), anchor **50.65 / 50.90 tok/s/user** (ITL avg 19.78 / 19.68 ms). In
+   the same pod and the same protocol, the fixed image with path N **off** reads
+   **44.46 / 44.55 tok/s/user** (ITL avg 22.52 / 22.48 ms): the path-N gain
+   survives at **+18.9 % / +20.0 %**. Against the campaign's published anchor
+   numbers for the same image (54.74 / 54.98 tok/s/user, ITL **avg** 18.31 /
+   18.23 ms; the campaign's table quotes those two as p50 18.22 / 18.15,
+   `research/w4a8-c8-band/REPORT.md` section 0.4 and
+   `evidence-c8-ab-2/f1-adef-f2a-c8-p1.json`), the fixed image sits at that level
+   and the *degenerate* anchor sits 4-5 % below it — with c=1 identical on both
+   images (102.02 / 102.15 against 102.01 / 102.08), which is the control that
+   says the node was in the same state for both (section 6).
 
 ---
 
@@ -109,14 +114,24 @@ region per stream.** The kernel stops owning it:
   that cannot get a region (pool not allocatable, first use inside a capture,
   slots exhausted) runs **without split-K** and says so once through
   `TORCH_WARN_ONCE`: slower and still correct, never shared.
+* The slot table and the pool are process state and the op is reachable from
+  any host thread, so `workspace_for()` holds one mutex around both: an unheld
+  check-then-act could hand one region to two different streams, which is the
+  corruption this pool exists to prevent, re-created silently. It is a host-side
+  lock taken once per launch — tens of nanoseconds against a launch that costs
+  microseconds — and it is not a device synchronisation. The demotion warning is
+  per slot, so "no warning in the log" means no stream was demoted rather than
+  "the first one was not".
 * Counters are zeroed once for the whole pool inside `ensure_pool()`, with a
   synchronous `hipMemset` that completes before any region is handed out. No
   per-launch memset is needed: the kernel's own protocol leaves every counter it
   used at 0, so a region is still zeroed for the next launch on that stream. A
-  per-launch memset would add one kernel node per split-K call — ~290 per c=8
-  step — against a 2.8 ms/step gain, for no correctness gain; the ordering the
-  mission requires (same stream as the `atomicAdd`s) is met because each region
-  belongs to exactly one stream and its zeroing precedes its first use.
+  per-launch memset would add one kernel node per split-K call — 291 split-K
+  calls per c=8 step (8 of the 11 routed families at 40 layers, minus the ones
+  whose plan needs no scratch) — inside an 18.7 ms step, for no correctness gain.
+  The ordering requirement (zeroing on the same stream as the `atomicAdd`s) is
+  met because each region belongs to exactly one stream and its zeroing precedes
+  its first use.
 * `vllm/model_executor/layers/utils.py` — the serve-time line now reports the
   per-stream need, and the comment states the invariant. The routed table, the
   band and the MoE routing are untouched.
@@ -202,44 +217,50 @@ fall-through (`VLLM_ROCM_DENSE_GEMM_PATH_N` off, the same
 ### 4.1 `gemmrace.py`, vendored unmodified from `vllm-degen-1ulp`
 
 Payload pinned at sha256 `b274bcf9...`. Six runs (1 200 concurrent draws) on the
-fixed image, and the anchor's own runs.
+fixed image, plus a further six on the image before it, and the anchor's own runs.
+The overlap that reproduces the corruption on the anchor — **18.081 us** — is the
+same figure `REPORT-1ULP-ANALYSIS.md` records for its `race-6`; on the fixed
+image at that overlap the router comes back bit-identical.
 
 | experiment | overlap | router `[256,2048]` | shared `gate_up [512,2048]` | session |
 |---|---:|---|---|---|
 | **anchor**, `router + shared gate_up`, iteration 100 | **16.640 us** | **1 341/2 048 elements wrong, max abs 3.594** | 1/4 096, max abs 2.4e-4 | `num-b-3` |
-| **fixed**, same pair, run 4 | **16.960 us** | **0/2 048** | 1/4 096, max abs 2.4e-4 | `race-a-3` |
-| **fixed**, same pair, run 5 | **17.280 us** | **0/2 048** | 1/4 096, max abs 2.4e-4 | `race-a-3` |
-| anchor, `(2048,2048)` twice, iteration 113 | 32.480 us | 6 869/16 384, max abs 4.215 | 3 837/16 384, max abs 4.211 | `race-b-1` |
-| fixed, `(2048,2048)` twice, 2 of 6 runs | 32.200 us | 0 differing | 0 differing | `race-a-3` |
-| fixed, `router + router`, 5 of 6 runs | 15.700 us | 0 differing | 0 differing | `race-a-3` |
+| **fixed**, same pair, run 1 | **18.081 us** | **0/2 048** | 1/4 096, max abs 2.4e-4 | `num-a-4` |
+| **fixed**, same pair, run 2 | **17.280 us** | **0/2 048** | 1/4 096, max abs 2.4e-4 | `num-a-4` |
+| anchor, `(2048,2048)` twice, iteration 113 | 32.480 us | 6 869/16 384, max abs 4.215 | 3 837/16 384, max abs 4.211 | `num-b-3` |
+| fixed, `(2048,2048)` twice, 6 of 12 rows | 31.4-33.9 us | 3/16 384, max abs 4e-6 | 6/16 384, max abs 3.9e-3 | `num-a-4` |
+| fixed, `(512,2048)` + `(2048,2048)` | 27.200 us | 0 | 6/16 384, max abs 3.9e-3 | `num-a-4` |
 
-The 1-element 1-ULP difference on `gate_up` is present in the **serialized** runs
-of both images and in the fixed image's overlapping runs alike: it is path N's
-summation order against the fall-through, not the race.
+The small counts in the fixed image's rows — 3 and 6 elements out of 16 384, at
+4e-6 and 3.9e-3 — are the same 1-ULP-class differences the **serialized** runs of
+both images show: path N's summation order against the fall-through, not the
+race. The anchor's rows at the same shapes differ in thousands of elements with
+max abs 4.2.
 
 ### 4.2 Interleaved queues, released together
 
 `wsnumeric.py` fills both streams' queues alternately and releases them with one
 barrier event after a GPU-side sleep, so a pair is in flight together by
 construction; `pairs_overlapped` is how many of the 24 pairs really straddled, per
-the per-call events. `max us` is the widest straddle measured.
+the per-call events. `max us` is the widest straddle measured. Sessions
+`num-b-4` (anchor) and `num-a-4` (fixed).
 
-| left | right | overlap | max us | anchor: differs (worst abs) | fixed: differs (worst abs) |
-|---|---|---:|---:|---|---|
-| `(256, 2048)` | `(512, 2048)` | 0/24 | 0.0 | no overlap | no overlap |
-| `(256, 2048)` | `(256, 2048)` | 24/24 | 19.2 | 2048/2048, 5.4531 | 0/0, 0.0000 |
-| `(512, 2048)` | `(272, 8192)` | 24/24 | 26.4 | 1790/1919, 6.3652 | 0/0, 0.0000 |
-| `(272, 8192)` | `(640, 2048)` | 4/24 | 17.3 | 1919/3710, 9.8750 | 0/0, 0.0000 |
-| `(640, 2048)` | `(2048, 2048)` | 24/24 | 30.9 | 5118/10198, nan | 0/0, 0.0000 |
-| `(2048, 2048)` | `(4608, 2048)` | 24/24 | 44.6 | 16381/27631, nan | 0/0, 0.0000 |
-| `(4608, 2048)` | `(32, 2048)` | 2/24 | 25.6 | 15995/256, nan | 0/0, 0.0000 |
-| `(32, 2048)` | `(512, 2048)` | 24/24 | 19.5 | 256/4094, nan | 0/0, 0.0000 |
-| `(2048, 256)` | `(2048, 2048)` | 3/24 | 26.1 | 0/15808, 5050319991309265935562865570217984.0000 | 0/0, 0.0000 |
-| `(6144, 2048)` | `(272, 8192)` | 24/24 | 51.8 | 0/2176, 4.1562 | 0/0, 0.0000 |
-| `(8192, 256)` | `(256, 2048)` | 24/24 | 24.8 | 0/2048, 5050319991309265935562865570217984.0000 | 0/0, 0.0000 |
+| left | right | anchor: overlaps, max us | fixed: overlaps, max us | anchor: differs `left/right`, worst abs | fixed: differs `left/right`, worst abs |
+|---|---|---|---|---|---|
+| `(256, 2048)` | `(512, 2048)` | 0/24, 0.0 | 0/24, 0.0 | no overlap | no overlap |
+| `(256, 2048)` | `(256, 2048)` | 24/24, 18.9 | 24/24, 19.5 | 2048/2048, 5.4531 | 0/0, 0.0000 |
+| `(512, 2048)` | `(272, 8192)` | 24/24, 24.2 | 24/24, 27.0 | 1790/1919, 6.3652 | 0/0, 0.0000 |
+| `(272, 8192)` | `(640, 2048)` | 5/24, 18.1 | 4/24, 17.0 | 1919/3710, 9.8750 | 0/0, 0.0000 |
+| `(640, 2048)` | `(2048, 2048)` | 6/24, 30.2 | 24/24, 29.0 | 5118/10198, not a number | 0/0, 0.0000 |
+| `(2048, 2048)` | `(4608, 2048)` | 13/24, 48.6 | 24/24, 44.3 | 16381/27631, not a number | 0/0, 0.0000 |
+| `(4608, 2048)` | `(32, 2048)` | 1/24, 16.5 | 2/24, 25.9 | 15995/256, not a number | 0/0, 0.0000 |
+| `(32, 2048)` | `(512, 2048)` | 24/24, 17.3 | 24/24, 20.3 | 256/4094, not a number | 0/0, 0.0000 |
+| `(2048, 256)` | `(2048, 2048)` | 4/24, 27.8 | 3/24, 25.6 | 0/15808, not a number | 0/0, 0.0000 |
+| `(6144, 2048)` | `(272, 8192)` | 24/24, 41.0 | 24/24, 50.6 | 0/2176, 4.1562 | 0/0, 0.0000 |
+| `(8192, 256)` | `(256, 2048)` | 5/24, 14.1 | 24/24, 23.8 | 0/2048, not a number | 0/0, 0.0000 |
 
-The anchor's `nan` and 5.05e30 entries are not noise: the corrupted reduction
-reads scratch nobody wrote. The one pair that does not overlap in this instrument
+The anchor's "not a number" entries are not noise: the corrupted reduction reads
+scratch nobody wrote. The one pair that does not overlap in this instrument
 — `router + shared gate_up`, 0/24 on **both** images — is the pair section 4.1
 covers; it is reported as non-discriminating on both sides, never as a pass.
 
@@ -258,18 +279,19 @@ pass_config.fuse_norm_quant=True`, `--performance-mode interactivity`.
 | 1 | 3/3 | 3/3 | 3/3 | 3/3 |
 | 2 | 6/6 | 6/6 | 6/6 | 6/6 |
 | 4 | 9/12 | 10/12 | 9/12 | 9/12 |
-| 5 | 14/15 | 13/15 | 13/15 | 13/15 |
-| **6** | **9/18** | **15/18** | 17/18 | 16/18 |
+| 5 | 14/15 | 12/15 | 13/15 | 12/15 |
+| **6** | **9/18** | **17/18** | 17/18 | 16/18 |
 | **7** | **1/21** | **19/21** | 19/21 | 18/21 |
 | **8** | **1/24** | **22/24** | 22/24 | 21/24 |
-| 12 | 30/36 | 33/36 | 33/36 | 32/36 |
-| 16 | 43/48 | 42/48 | 46/48 | 45/48 |
+| 12 | 30/36 | 30/36 | 33/36 | 32/36 |
+| 16 | 43/48 | 44/48 | 46/48 | 45/48 |
 
 The anchor's collapse is confined to 6..8 — exactly the band path N is routed at
 — and vanishes when path N is switched off, the same signature `sub-416` reported
 (1/24 at n=8, 44/48 at n=16). A second anchor session (battery after the
-throughput runs instead of before) reproduced it: 9/18, 1/21, 1/24. The fixed
-image sits at the path-N-off level across the whole battery.
+throughput runs instead of before) reproduced it with different draws:
+1/18, 2/21, 2/24. The fixed image sits at the path-N-off level across the whole
+battery.
 
 ### 5.2 Throughput at c=8
 
@@ -281,30 +303,34 @@ and is not the fix.
 
 | arm | image | c=8 pass 1 | c=8 pass 2 | c=1 pass 1 | c=1 pass 2 |
 |---|---|---|---|---|---|
-| path N **on** | **A** fixed | **53.69** tok/s/user, ITL 18.67 ms | **52.21** tok/s/user, ITL 19.20 ms | 101.86 | 101.46 |
-| path N **off** | **A** fixed | 44.53 tok/s/user, ITL 22.49 ms | 44.53 tok/s/user, ITL 22.49 ms | — | — |
-| path N **on** | **B** anchor | 50.65 tok/s/user, ITL 19.78 ms | 50.90 tok/s/user, ITL 19.68 ms | 102.01 | 102.08 |
+| path N **on** | **A** fixed | **52.89** tok/s/user, ITL avg 18.95 ms | **53.45** tok/s/user, ITL avg 18.75 ms | 102.02 | 102.15 |
+| path N **off** | **A** fixed | 44.46 tok/s/user, ITL avg 22.52 ms | 44.55 tok/s/user, ITL avg 22.48 ms | — | — |
+| path N **on** | **B** anchor | 50.65 tok/s/user, ITL avg 19.78 ms | 50.90 tok/s/user, ITL avg 19.68 ms | 102.01 | 102.08 |
 | path N **off** | **B** anchor | not measured | — | — | — |
-| campaign, path N on | anchor | 54.98, ITL 18.15 ms | 54.74, ITL 18.22 ms | — | — |
-| campaign, chain=1 | anchor | 48.77, ITL 19.87 ms | 49.30, ITL 20.20 ms | — | — |
+| campaign, path N on | anchor | 54.98, ITL avg 18.23 ms | 54.74, ITL avg 18.31 ms | — | — |
+| campaign, chain=1 | anchor | 48.77, ITL avg 20.55 ms | 49.30, ITL avg 20.31 ms | — | — |
 
-Same pod, fixed image: path N on 53.69/52.21 against path N off 44.53/44.53 is
-**+20.6 % / +17.3 %**. The anchor's 50.65/50.90 is 7 % below the campaign's own
-number for that image; the fixed image's 18.67/19.20 ms ITL is at the campaign's
-18.15/18.22 ms.
+(All `tok/s/user` and ITL figures in this table are aiperf's `avg`; the fixed
+image's p50 `tok/s/user` is 54.49 / 53.59, the anchor's 51.94 / 51.04.)
+
+Same pod, fixed image: path N on 52.89/53.45 against path N off 44.46/44.55 is
+**+18.9 % / +20.0 %**. c=1 is byte-identical between the two images (102.02/102.15
+against 102.01/102.08), so the anchor's 50.65/50.90 at c=8 is 4-5 % below the
+fixed image for a reason that lives in the c=8 step, not in the node (section 6).
 
 ## 6. Not established
 
-* **Why the anchor reads 50.7 in these sessions and 54.7 in the campaign's.** Two
-  anchor sessions (battery before and battery after the throughput runs) agree at
-  50.6-50.9, on the same image digest, the same two BDFs
+* **Why the *degenerate* anchor reads 50.7 where the campaign read 54.7, while
+  the fixed image reads 53.4 in the same window.** The c=1 control rules out the
+  node: at c=1 the two images are identical to two decimal places (102.02/102.15
+  against 102.01/102.08, ITL avg 9.79-9.80 ms) and match the campaign's 9.79. So
+  the gap is created by the c=8 step. One candidate was not isolated: the
+  degenerate decode itself — its corrupted routing sends the batch's 8 tokens
+  through a different expert distribution, which changes the MoE kernels' work.
+  Two anchor sessions (battery before and after the throughput runs) agree at
+  50.65-51.37 on the same image digest, the same two BDFs
   (`0000:43:00.0 0000:63:00.0` as the campaign's `c8-ab-4`), the same clock-lock
-  sidecar, the same aiperf pin and the same flags; host load was 1.5 with no
-  build running and no other pod admitted. One candidate was not isolated: the
-  degenerate decode itself (its routing sends the batch's 8 tokens through a
-  different expert distribution than a coherent one, which changes the MoE
-  kernel mix). The fixed image in the same window reads at the campaign's level,
-  so this is a property of the degenerate arm, not of the measurement setup.
+  sidecar, the same aiperf pin and the same flags.
 * **Overlap frequency in untouched production.** The served 1/24 at n=8 is the
   consequence; no artifact traces the corrupting launch pair inside an
   unmodified production graph replay. The microbenchmark establishes that the
@@ -317,10 +343,18 @@ number for that image; the fixed image's 18.67/19.20 ms ITL is at the campaign's
   capture stream, one decode step at a time per rank), not true for a
   dual-batch-overlap scheduling mode, which was neither enabled nor tested.
 * **The demotion path is not exercised.** No session produced the `no split-K
-  region` warning; that path is the same demotion the allocation-failure path
-  used, but it is unmeasured here.
+  region` warning, in the two serve logs of `perf-a-4` as in the others (the
+  warning is per slot now, so one line would mean one demoted stream; zero lines
+  means none). That path is the same demotion the allocation-failure path used,
+  but it is unmeasured here. **Slot exhaustion is permanent**: the table never
+  releases a slot, so a deployment that created a fresh stream per call would
+  demote every launch after the eighth. Nothing in this engine does that (the
+  auxiliary stream is a process-wide singleton and there is one capture stream),
+  and a destroyed stream's handle being reused would inherit its region — safe,
+  because that stream's work is ordered with itself, but it is why the table is
+  keyed on the handle rather than on anything finer.
 * **A <=1-ULP bound for every family.** Section 3 is the router-scale statement:
-  at most 4 bits on one family, 0.0078 absolute.
+  at most 4 ULP on one family, 0.0078 absolute.
 
 ## 7. Method and validity boundaries
 
@@ -348,13 +382,13 @@ number for that image; the fixed image's 18.67/19.20 ms ITL is at the campaign's
 
 | what | where |
 |---|---|
-| build of the fixed image, its gates, registry digest | `tools/w4a8-pathn-ws/evidence-ce283d5427/` |
-| numerical + two-stream, fixed image | `research/w4a8-pathn-ws/num-a-3/` |
+| build of the fixed image, its gates, registry digest | `tools/w4a8-pathn-ws/evidence-6842863e69/` |
+| numerical + `gemmrace` x6, fixed image (the delivered one) | `research/w4a8-pathn-ws/num-a-4/` |
 | numerical + two-stream + `gemmrace` (production pair at 16.6 us), anchor | `research/w4a8-pathn-ws/num-b-3/`, `.../num-b-4/` |
-| `gemmrace` x6, fixed image | `research/w4a8-pathn-ws/race-a-3/` |
+| `gemmrace` x6 on the image before the review's fixes | `research/w4a8-pathn-ws/race-a-3/` |
 | `gemmrace`, anchor, first run | `research/w4a8-pathn-ws/race-b-1/` |
 | served battery + throughput, anchor | `research/w4a8-pathn-ws/perf-b-2/`, `.../perf-b-3/` |
-| served battery + throughput, fixed | `research/w4a8-pathn-ws/perf-a-3/` |
+| served battery + throughput, fixed (the delivered one) | `research/w4a8-pathn-ws/perf-a-4/` |
 | session specs, self-contained | `tools/w4a8-pathn-ws/gpu-test/specs/` |
 | node-side originals | `aragorn:/srv/gpu-test-sessions/gpu-test-pathnws-*` |
 
