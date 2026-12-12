@@ -1,0 +1,4 @@
+# Session archives and the submit-side copies: per-run state, not evidence.
+sessions/
+# Build transcripts: 2 MB each, and the digests they produced are committed.
+evidence-*/build-*.log
