@@ -1,0 +1,52 @@
+# syntax=docker/dockerfile:1
+#
+# c8-harvest, ITEM 2: all-reduce + HC combine + grouped Gemma norm in one
+# launch. A THIN overlay on the delivered `justai143` digest.
+#
+# The change is four Python files -- a new Triton kernel, the selector that
+# calls it, the layer wiring that defers the projection's all-reduce, and the
+# run-time switch -- and no C++ at all: the cross-rank half is
+# `vllm/kernels/triton/ar_norm_quant.py`'s one-shot publish/spin/peer-load
+# protocol, already in the base image, reused rather than rebuilt. So rebuilding
+# the wheel would spend ~an hour recompiling csrc to produce the same
+# `_moe_C`/`_rocm_C` the base already carries.
+#
+# The identity claim is therefore the overlay's own: "the justai143 digest's
+# vllm package, with EXACTLY these four files replaced" -- overlay_gate_hcar.py
+# proves it by diffing a sha256 manifest of every .py in the package against
+# the base's, and it pins the BASE by content too (the three justai143 files
+# must still be the justai143 bytes, so a mistyped tag cannot silently put this
+# wave on the anchor digest).
+ARG BASE
+FROM ${BASE}
+
+# Gate A -- this really is the base we claim.
+RUN python3 -c "import importlib.metadata as m, sys; v = m.version('vllm'); \
+print('base vllm', v); sys.exit(0 if v == '0.31.1rc0+6842863e69' else 1)"
+
+COPY overlay_gate_hcar.py /opt/overlay/overlay_gate_hcar.py
+COPY vllm/envs.py /opt/overlay/envs.py
+COPY vllm/models/qwen4_exp/amd/model.py /opt/overlay/model.py
+COPY vllm/models/qwen4_exp/amd/hyperconnection.py /opt/overlay/hyperconnection.py
+COPY vllm/models/qwen4_exp/amd/ops/hc_ar.py /opt/overlay/hc_ar.py
+
+# Gate B -- the base is justai143 (its rowgate payload is in the package), each
+# shipped file differs from the base's copy, and the manifest is recorded.
+RUN python3 /opt/overlay/overlay_gate_hcar.py base
+
+RUN PKG=/usr/local/lib/python3.12/dist-packages/vllm \
+ && cp /opt/overlay/envs.py "$PKG/envs.py" \
+ && cp /opt/overlay/model.py "$PKG/models/qwen4_exp/amd/model.py" \
+ && cp /opt/overlay/hyperconnection.py \
+       "$PKG/models/qwen4_exp/amd/hyperconnection.py" \
+ && cp /opt/overlay/hc_ar.py "$PKG/models/qwen4_exp/amd/ops/hc_ar.py" \
+ && rm -rf "$PKG/__pycache__" "$PKG/models/qwen4_exp/amd/__pycache__" \
+           "$PKG/models/qwen4_exp/amd/ops/__pycache__"
+
+# Gate C -- nothing else moved.
+RUN python3 /opt/overlay/overlay_gate_hcar.py verify
+
+# Gate D -- the kernel is in the INSTALLED package, the layer passes its
+# rank-partial block into it, the projections defer their reduce, and the
+# switch defaults to the fused arm. Read with `ast`, never by importing.
+RUN python3 /opt/overlay/overlay_gate_hcar.py wired
