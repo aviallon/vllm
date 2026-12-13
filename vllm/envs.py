@@ -94,6 +94,7 @@ if TYPE_CHECKING:
     VLLM_FLOAT32_MATMUL_PRECISION: Literal["highest", "high", "medium"] = "highest"
     VLLM_BATCH_INVARIANT: bool = False
     VLLM_TRITON_USE_TD: bool | None = None
+    VLLM_MOE_OUTPUT_ALIAS: bool = True
     VLLM_GPU_SYNC_CHECK: Literal["warn", "error"] | None = None
     MAX_JOBS: str | None = None
     NVCC_THREADS: str | None = None
@@ -668,6 +669,14 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # benchmarking the TD path.
     "VLLM_TRITON_USE_TD": lambda: {"1": True, "0": False}.get(
         os.getenv("VLLM_TRITON_USE_TD", "").strip()
+    ),
+    # Let a modular MoE whose finalize is a NO-OP write straight into the
+    # caller's output buffer instead of a workspace it has to be copied back
+    # from (the `output.copy_(fused_expert_output)` in
+    # topk_weight_and_reduce.py, i.e. one D2D blit a layer on ROCm). Default ON;
+    # 0 restores the write-back for the A/B.
+    "VLLM_MOE_OUTPUT_ALIAS": lambda: bool(
+        int(os.getenv("VLLM_MOE_OUTPUT_ALIAS", "1") or 0)
     ),
     # If set, enable GPU<->CPU synchronization checking around the worker's
     # `execute_model` and `sample_tokens` calls, via PyTorch's sync debug mode

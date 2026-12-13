@@ -1522,10 +1522,28 @@ class FusedMoEKernelModularImpl:
         # to skip the redundant copy in TopKWeightAndReduceNoOP.apply downstream.
         # This eliminates ~94% of __amd_rocclr_copyBuffer events (Copy 2 of the
         # double-copy MoE write-back path).
+        #
+        # The property that makes that copy redundant is the finalize being a
+        # NO-OP -- such an expert writes the whole weighted, reduced result into
+        # the `output` it is handed -- not which kernel the expert runs. The
+        # ROCm gate below asked the narrower question ("is AITER's fused MoE
+        # on?", the only ROCm expert verified when it was written), so every
+        # other ROCm expert paid an 8 MB-scale write-back per call that its own
+        # finalize says is unnecessary.
+        from vllm.model_executor.layers.fused_moe.topk_weight_and_reduce import (
+            TopKWeightAndReduceNoOP,
+        )
+
+        no_op_finalize = envs.VLLM_MOE_OUTPUT_ALIAS and isinstance(
+            self.fused_experts.finalize_weight_and_reduce_impl(),
+            TopKWeightAndReduceNoOP,
+        )
         if current_platform.is_rocm():
             from vllm._aiter_ops import rocm_aiter_ops
 
-            if use_output_alias and rocm_aiter_ops.is_fused_moe_enabled():
+            if use_output_alias and (
+                no_op_finalize or rocm_aiter_ops.is_fused_moe_enabled()
+            ):
                 fused_out = output_alias
         elif use_output_alias:
             fused_out = output_alias
