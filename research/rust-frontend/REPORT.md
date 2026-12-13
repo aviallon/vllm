@@ -119,6 +119,12 @@ A second image, `v0.31.1rc0-d1e03a04e5-compat-justai151@sha256:0e96b782…`, is 
 same overlay carrying the **previous** overlay's binary (`f18b932d…`, built
 before this change). It exists to measure §5.4.
 
+The tag carries `d1e03a04e5`, the commit the images were built from. That commit
+was rebased onto `origin/gfx90a` before the push (another campaign merged its MTP
+docs in between), so it now reads `50dac112aa`: `git diff d1e03a04e5 50dac112aa --
+vllm/ rust/ tests/ pyproject.toml tools/rust-frontend` is **empty**, i.e. every
+file these images were built from is in the commit that was pushed.
+
 ## 5. End to end, on the image
 
 The session serves both arms in one pod — python then rust, same hives, same
