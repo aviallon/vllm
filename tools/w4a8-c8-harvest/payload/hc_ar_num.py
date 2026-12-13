@@ -38,7 +38,9 @@ def ulp_key(t: torch.Tensor) -> torch.Tensor:
 
 
 def ulp_dist(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
-    return (ulp_key(a) - ulp_key(b)).abs()
+    """|key_a - key_b|, with numerically-equal values mapped to 0 first: the
+    bit patterns of +0.0 and -0.0 are 32768 apart in the key space."""
+    return torch.where(a == b, 0, (ulp_key(a) - ulp_key(b)).abs())
 
 
 def make(seed: int, rows: int, device: str, shared_weight: bool):
@@ -107,17 +109,25 @@ def main() -> int:
     block, residual, injection, weight = make(0, 8, device, False)
     ref_out, ref_y = hc_combine_norm(residual, block, injection, weight, 1e-6, HC)
     mutated = injection.clone()
-    mutated[..., 0] = (mutated[..., 0].to(torch.float32) * 1.0001).to(
+    # 1.05, not 1.0001: a 1e-4 relative change rounds AWAY in bf16, so the
+    # "mutation" would not change the input at all -- measured on the first run
+    # of this gate (2026-12-13), where it reported BLIND while every case was
+    # bit-identical. A mutation that cannot bite is a TEST bug, so assert it
+    # changed the bytes.
+    mutated[..., 0] = (mutated[..., 0].to(torch.float32) * 1.05).to(
         torch.bfloat16
+    )
+    assert not torch.equal(mutated, injection), (
+        "the mutation did not change the input AT ALL -- TEST bug"
     )
     out2, y2 = hc_combine_norm(residual, block, mutated, weight, 1e-6, HC)
     out_moves = not torch.equal(out2, ref_out)
     y_moves = int(ulp_dist(y2, ref_y).max())
     print(
-        f"MUTATION injection*1.0001: out moves={out_moves} "
+        f"MUTATION injection*1.05: out moves={out_moves} "
         f"y_ulp_max={y_moves} -> {'discriminates' if out_moves else 'BLIND'}"
     )
-    if not out_moves or y_moves < 2:
+    if not out_moves or y_moves < 8:
         fail += 1
 
     print("NUMERICS_VERDICT", "PASS" if fail == 0 else "FAIL")

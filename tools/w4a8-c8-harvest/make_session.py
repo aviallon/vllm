@@ -106,6 +106,24 @@ sys.exit(0 if v and max(v) < 2 * 2**30 else 1)'
 
 set -m
 
+alive() {  # a zombie that nobody reaps still satisfies `kill -0`
+  local s
+  s="$(ps -o stat= -p "$1" 2>/dev/null)"
+  s="${s// /}"
+  [ -n "$s" ] && [ "${s#Z}" = "$s" ]
+}
+
+kill_serves() {  # by the INTERPRETER path, never a bare "vllm serve": the
+  # session script's own argv contains that string, so a loose pattern would
+  # take this shell with it.
+  local p
+  for p in $(pgrep -f -- 'python3 /usr/local/bin/vllm serve' 2>/dev/null); do
+    [ "$p" = "$$" ] && continue
+    [ "$p" = "$BASHPID" ] && continue
+    kill -KILL "$p" 2>/dev/null
+  done
+}
+
 stop_profiler() {
   # rocprofv3's parent survives SIGTERM to its process group: measured twice
   # (c8harv-ab-1 at 01:18, c8harv-ab-2 at 01:59) the profiler was still alive
@@ -130,9 +148,21 @@ stop_profiler() {
 }
 
 stop_serve() {
+  local p
   kill -TERM -"$SERVE_PID" 2>/dev/null
-  for i in $(seq 1 150); do kill -0 "$SERVE_PID" 2>/dev/null || break; sleep 1; done
+  for i in $(seq 1 150); do alive "$SERVE_PID" || break; sleep 1; done
   kill -KILL -"$SERVE_PID" 2>/dev/null
+  # Measured 2026-12-13 (session census-1): under rocprofv3 the profiler is what
+  # dies on SIGTERM -- the profiled `vllm serve` survives it, gets reparented to
+  # the container's pid 1, and `kill -0` on it then succeeds FOREVER because pid 1
+  # (a bash, not a reaper) never collects it. The serve-kill loop spun for its
+  # whole 300 s and the arm would have failed on "VRAM not released". Kill the
+  # survivors by name as well, and wait on `stat`, not on `kill -0`.
+  kill_serves
+  for i in $(seq 1 30); do
+    [ -z "$(pgrep -f -- 'python3 /usr/local/bin/vllm serve' 2>/dev/null)" ] && break
+    sleep 1
+  done
   wait "$SERVE_PID" 2>/dev/null
   for i in $(seq 1 120); do
     if vram_released; then echo "VRAM_RELEASED_AFTER=${i}0s"; return 0; fi
@@ -262,8 +292,9 @@ read_arm() {  # read_arm <rowgate 0|1> <alias 0|1> <tag> <profile>
     echo "LOAD_${tag}_RC=$?"
     echo "SERVE_LOG_BYTES=$(stat -c %s "$LOG" 2>/dev/null)" && df -h /results | tail -1
     kill -TERM -- "-$SERVE_PID" 2>/dev/null
-    for i in $(seq 1 150); do kill -0 "$SERVE_PID" 2>/dev/null || break; sleep 2; done
-    kill -0 "$SERVE_PID" 2>/dev/null && { echo "PROFILER_STILL_RUNNING"; kill -TERM "$SERVE_PID"; }
+    for i in $(seq 1 150); do alive "$SERVE_PID" || break; sleep 2; done
+    alive "$SERVE_PID" && { echo "PROFILER_STILL_RUNNING"; kill -TERM "$SERVE_PID"; }
+    kill_serves
     sleep 8
     wait "$SERVE_PID" 2>/dev/null
     stop_profiler || return 1
