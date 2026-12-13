@@ -1,0 +1,98 @@
+{
+ "tag": "w4a8-prefill-python-pf-p1",
+ "dir": "/results/w4a8-prefill-python-pf-p1",
+ "output_token_throughput_per_user": {
+  "avg": 69.1058679266334,
+  "p50": 69.1001016220096,
+  "p99": 69.16639751586908,
+  "min": 69.04975166459579,
+  "max": 69.16775049329479,
+  "std": 0.048345069347658115
+ },
+ "output_token_throughput": {
+  "avg": 17.105429807239847,
+  "p50": null,
+  "p99": null,
+  "min": null,
+  "max": null,
+  "std": null
+ },
+ "inter_token_latency": {
+  "avg": 14.470558280423278,
+  "p50": 14.471758746031746,
+  "p99": 14.482100266031745,
+  "min": 14.457604777777778,
+  "max": 14.482311317460317,
+  "std": 0.010122058882429426
+ },
+ "time_to_first_token": {
+  "avg": 2826.2662003333335,
+  "p50": 2381.397932,
+  "p99": 3692.20394292,
+  "min": 2378.4455829999997,
+  "max": 3718.955086,
+  "std": 631.2275152619962
+ },
+ "request_latency": {
+  "avg": 3737.911372,
+  "p50": 3293.783545,
+  "p99": 4603.064174159999,
+  "min": 3290.1663839999997,
+  "max": 4629.784187,
+  "std": 630.6510443266508
+ },
+ "input_sequence_length": {
+  "avg": 16406.0,
+  "p50": 16406.0,
+  "p99": 16406.0,
+  "min": 16406.0,
+  "max": 16406.0,
+  "std": 0.0
+ },
+ "output_sequence_length": {
+  "avg": 64.0,
+  "p50": 64.0,
+  "p99": 64.0,
+  "min": 64.0,
+  "max": 64.0,
+  "std": 0.0
+ },
+ "request_error_rate": {
+  "avg": 0.0,
+  "p50": null,
+  "p99": null,
+  "min": null,
+  "max": null,
+  "std": null
+ },
+ "benchmark_duration": {
+  "avg": 11.219654656000001,
+  "p50": null,
+  "p99": null,
+  "min": null,
+  "max": null,
+  "std": null
+ },
+ "prefill_tok_s_p50": 6889.230808318347,
+ "prefill_tok_s_avg": 5804.8318300891315,
+ "n_records": 3,
+ "phases": [
+  "profiling"
+ ],
+ "ttft_per_request_ms": [
+  3719.0,
+  2378.4,
+  2381.4
+ ],
+ "isl_per_request": [
+  16406
+ ],
+ "osl_per_request": [
+  64
+ ],
+ "record_keys": [
+  "metadata",
+  "metrics"
+ ],
+ "osl_forced": true
+}

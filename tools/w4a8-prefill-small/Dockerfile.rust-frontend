@@ -1,0 +1,44 @@
+# syntax=docker/dockerfile:1
+#
+# The campaign image WITH the Rust frontend, for the frontend A/B only.
+#
+# One file is added and nothing else: `vllm/vllm-rs`, the binary `vllm serve`
+# looks for when `VLLM_USE_RUST_FRONTEND=1` (vllm/envs.py::_resolve_rust_cli_path).
+# The delivered campaign image does not carry it -- the campaign's Dockerfile
+# says so in its own words ("Rust frontend NOT built: no cargo in the nightly;
+# setuptools-rust optional=True when VLLM_REQUIRE_RUST_FRONTEND is unset") -- so
+# the arm could not be served at all without this overlay.
+#
+# The binary is built in an Ubuntu 22.04 container
+# (tools/w4a8-prefill-small/build_rust_glibc235.sh) against this image's own
+# glibc 2.35, from the rust/ tree of the commit the image's Python package was
+# built from. A binary built on the NixOS host links against glibc 2.44 and
+# cannot start here, which is why the build happens in a container.
+ARG BASE
+FROM ${BASE}
+ARG RUST_SHA256=unknown
+
+# Gate A -- this is the campaign image, and the file we are about to add is not
+# already in it (otherwise the overlay would be hiding a difference).
+RUN python3 -c "import importlib.util, os, sys; \
+p = os.path.dirname(importlib.util.find_spec('vllm').origin); \
+print('pkg', p, 'vllm-rs present?', os.path.exists(p + '/vllm-rs')); \
+sys.exit(0 if not os.path.exists(p + '/vllm-rs') else 1)"
+
+COPY vllm-rs /opt/vllm-rs
+
+# Gate B -- install it where the code resolves it, and prove it RUNS here (a
+# glibc mismatch fails exactly at this step).
+RUN set -eux; \
+    PKG=$(python3 -c 'import importlib.util, os; print(os.path.dirname(importlib.util.find_spec("vllm").origin))'); \
+    install -m 0755 /opt/vllm-rs "$PKG/vllm-rs"; \
+    ln -sf "$PKG/vllm-rs" /usr/local/bin/vllm-rs; \
+    "$PKG/vllm-rs" --version; \
+    test "$(sha256sum "$PKG/vllm-rs" | cut -d' ' -f1)" = "${RUST_SHA256}" \
+      || { echo "FATAL: shipped binary is not the built one"; exit 1; }
+
+# Gate C -- the env var resolves to that path through envs.py itself, not
+# through a path we typed.
+RUN VLLM_USE_RUST_FRONTEND=1 python3 -c "from vllm import envs; \
+p = envs.VLLM_RUST_FRONTEND_PATH; print('rust_frontend_path', p); \
+assert p and p.endswith('/vllm/vllm-rs'), p"

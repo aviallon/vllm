@@ -1,0 +1,263 @@
+{
+ "mode": "stats",
+ "tag": "w4a8-rust",
+ "records": {
+  "1": {
+   "n": 1,
+   "ok": 0,
+   "total": 2,
+   "reps": [
+    {
+     "ok": 0,
+     "n": 1,
+     "rows": [
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      }
+     ]
+    },
+    {
+     "ok": 0,
+     "n": 1,
+     "rows": [
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      }
+     ]
+    }
+   ]
+  },
+  "8": {
+   "n": 8,
+   "ok": 0,
+   "total": 16,
+   "reps": [
+    {
+     "ok": 0,
+     "n": 8,
+     "rows": [
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      },
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      },
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      },
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      },
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      },
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      },
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      },
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      }
+     ]
+    },
+    {
+     "ok": 0,
+     "n": 8,
+     "rows": [
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      },
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      },
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      },
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      },
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      },
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      },
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      },
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      }
+     ]
+    }
+   ]
+  },
+  "16": {
+   "n": 16,
+   "ok": 0,
+   "total": 32,
+   "reps": [
+    {
+     "ok": 0,
+     "n": 16,
+     "rows": [
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      },
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      },
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      },
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      },
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      },
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      },
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      },
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      },
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      },
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      },
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      },
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      },
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      },
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      },
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      },
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      }
+     ]
+    },
+    {
+     "ok": 0,
+     "n": 16,
+     "rows": [
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      },
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      },
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      },
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      },
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      },
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      },
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      },
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      },
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      },
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      },
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      },
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      },
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      },
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      },
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      },
+      {
+       "want": null,
+       "text": "ERROR URLError: <urlopen error [Errno 111] Connection refused>"
+      }
+     ]
+    }
+   ]
+  }
+ }
+}

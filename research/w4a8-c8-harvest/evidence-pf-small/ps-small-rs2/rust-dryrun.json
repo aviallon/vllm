@@ -1,0 +1,7 @@
+[0;36m(RustFrontend pid=740)[0m [33mWARNING[0m [90m12-13 18:17:39[0m [90m[unsupported.rs:133][0m argument 'enable_auto_tool_choice' currently has no effect in Rust frontend, ignoring
+[0;36m(RustFrontend pid=740)[0m [32mINFO[0m [90m12-13 18:17:39[0m [90m[tiktoken.rs:270][0m loading tokenizer with riptoken (BPE file) [3mpath[0m[2m=[0m/srv/models/Qwen4-35B-A3B-W4A8/tiktoken.model
+[0;36m(RustFrontend pid=740)[0m [32mINFO[0m [90m12-13 18:17:40[0m [90m[hf/mod.rs:92][0m loaded text backend with Hugging Face model files [3mmodel_id[0m[2m=[0m"/srv/models/Qwen4-35B-A3B-W4A8"
+[0;36m(RustFrontend pid=740)[0m [32mINFO[0m [90m12-13 18:17:40[0m [90m[parsers.rs:197][0m using tool parser [3mparser_name[0m[2m=[0m"qwen4"
+[0;36m(RustFrontend pid=740)[0m [32mINFO[0m [90m12-13 18:17:40[0m [90m[parsers.rs:222][0m reasoning parsing disabled
+[0;36m(RustFrontend pid=740)[0m [32mINFO[0m [90m12-13 18:17:40[0m [90m[hf.rs:103][0m loaded chat backend with Hugging Face model files [3mmodel_id[0m[2m=[0m"/srv/models/Qwen4-35B-A3B-W4A8" [3mmodel_type[0m[2m=[0m"qwen4_moe" [3mrenderer[0m[2m=[0m"qwen4"
+{"supported":true}
