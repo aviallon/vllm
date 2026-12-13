@@ -1,0 +1,485 @@
+{
+  "a_tool_then_more_text": {
+    "synthetic_text": "Paris needs get_weather. Tokyo needs get_time.\n</think>\nI'll check Paris first.\n<tool_call>\n<function=get_weather>\n<parameter=city>\nParis\n</parameter>\n</function>\n</tool_call>\nNow, do I need Tokyo? Yes.\n<tool_call>\n<function=get_time>\n<parameter=city>\nTokyo\n</parameter>\n</function>\n</tool_call>",
+    "tool_only_nonstream": {
+      "reasoning": null,
+      "content": "Paris needs get_weather. Tokyo needs get_time.\n</think>\nI'll check Paris first.",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        },
+        {
+          "name": "get_time",
+          "arguments": "{\"city\": \"Tokyo\"}"
+        }
+      ]
+    },
+    "tool_only_stream": {
+      "reasoning": "",
+      "content": "Paris needs get_weather. Tokyo needs get_time.\n</think>\nI'll check Paris first.\n\nNow, do I need Tokyo? Yes.\n",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        },
+        {
+          "name": "get_time",
+          "arguments": "{\"city\": \"Tokyo\"}"
+        }
+      ]
+    },
+    "reasoning+tool_nonstream": {
+      "reasoning": "Paris needs get_weather. Tokyo needs get_time.\n",
+      "content": "I'll check Paris first.",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        },
+        {
+          "name": "get_time",
+          "arguments": "{\"city\": \"Tokyo\"}"
+        }
+      ]
+    },
+    "reasoning+tool_stream": {
+      "reasoning": "Paris needs get_weather. Tokyo needs get_time.\n",
+      "content": "\nI'll check Paris first.\n\nNow, do I need Tokyo? Yes.\n",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        },
+        {
+          "name": "get_time",
+          "arguments": "{\"city\": \"Tokyo\"}"
+        }
+      ]
+    }
+  },
+  "b_tool_inside_reasoning": {
+    "synthetic_text": "Let me think about Paris.\n<tool_call>\n<function=get_weather>\n<parameter=city>\nParis\n</parameter>\n</function>\n</tool_call>Then Tokyo too.\n</think>\nHere you go:",
+    "tool_only_nonstream": {
+      "reasoning": null,
+      "content": "Let me think about Paris.",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        }
+      ]
+    },
+    "tool_only_stream": {
+      "reasoning": "",
+      "content": "Let me think about Paris.\nThen Tokyo too.\n</think>\nHere you go:",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        }
+      ]
+    },
+    "reasoning+tool_nonstream": {
+      "reasoning": "Let me think about Paris.\n",
+      "content": null,
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        }
+      ]
+    },
+    "reasoning+tool_stream": {
+      "reasoning": "Let me think about Paris.\n",
+      "content": "Then Tokyo too.\n\nHere you go:",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        }
+      ]
+    }
+  },
+  "c_calls_split_by_text": {
+    "synthetic_text": "Think first.\n</think>\nChecking Paris.\n<tool_call>\n<function=get_weather>\n<parameter=city>\nParis\n</parameter>\n</function>\n</tool_call>\nAlso Tokyo.\n<tool_call>\n<function=get_time>\n<parameter=city>\nTokyo\n</parameter>\n</function>\n</tool_call>",
+    "tool_only_nonstream": {
+      "reasoning": null,
+      "content": "Think first.\n</think>\nChecking Paris.",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        },
+        {
+          "name": "get_time",
+          "arguments": "{\"city\": \"Tokyo\"}"
+        }
+      ]
+    },
+    "tool_only_stream": {
+      "reasoning": "",
+      "content": "Think first.\n</think>\nChecking Paris.\n\nAlso Tokyo.\n",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        },
+        {
+          "name": "get_time",
+          "arguments": "{\"city\": \"Tokyo\"}"
+        }
+      ]
+    },
+    "reasoning+tool_nonstream": {
+      "reasoning": "Think first.\n",
+      "content": "Checking Paris.",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        },
+        {
+          "name": "get_time",
+          "arguments": "{\"city\": \"Tokyo\"}"
+        }
+      ]
+    },
+    "reasoning+tool_stream": {
+      "reasoning": "Think first.\n",
+      "content": "\nChecking Paris.\n\nAlso Tokyo.\n",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        },
+        {
+          "name": "get_time",
+          "arguments": "{\"city\": \"Tokyo\"}"
+        }
+      ]
+    }
+  },
+  "d_text_call_text": {
+    "synthetic_text": "Thought.\n</think>\nBefore:\n<tool_call>\n<function=get_weather>\n<parameter=city>\nParis\n</parameter>\n</function>\n</tool_call>After the call.",
+    "tool_only_nonstream": {
+      "reasoning": null,
+      "content": "Thought.\n</think>\nBefore:",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        }
+      ]
+    },
+    "tool_only_stream": {
+      "reasoning": "",
+      "content": "Thought.\n</think>\nBefore:\nAfter the call.",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        }
+      ]
+    },
+    "reasoning+tool_nonstream": {
+      "reasoning": "Thought.\n",
+      "content": "Before:",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        }
+      ]
+    },
+    "reasoning+tool_stream": {
+      "reasoning": "Thought.\n",
+      "content": "\nBefore:\nAfter the call.",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        }
+      ]
+    }
+  },
+  "e_control": {
+    "synthetic_text": "Thought.\n</think>\n<tool_call>\n<function=get_weather>\n<parameter=city>\nParis\n</parameter>\n</function>\n</tool_call>\n<tool_call>\n<function=get_time>\n<parameter=city>\nTokyo\n</parameter>\n</function>\n</tool_call>",
+    "tool_only_nonstream": {
+      "reasoning": null,
+      "content": "Thought.\n</think>",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        },
+        {
+          "name": "get_time",
+          "arguments": "{\"city\": \"Tokyo\"}"
+        }
+      ]
+    },
+    "tool_only_stream": {
+      "reasoning": "",
+      "content": "Thought.\n</think>\n\n",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        },
+        {
+          "name": "get_time",
+          "arguments": "{\"city\": \"Tokyo\"}"
+        }
+      ]
+    },
+    "reasoning+tool_nonstream": {
+      "reasoning": "Thought.\n",
+      "content": null,
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        },
+        {
+          "name": "get_time",
+          "arguments": "{\"city\": \"Tokyo\"}"
+        }
+      ]
+    },
+    "reasoning+tool_stream": {
+      "reasoning": "Thought.\n",
+      "content": "",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        },
+        {
+          "name": "get_time",
+          "arguments": "{\"city\": \"Tokyo\"}"
+        }
+      ]
+    }
+  },
+  "f_truncated_args": {
+    "synthetic_text": "Thought.\n</think>\n<tool_call>\n<function=get_weather>\n<parameter=city>\nParis",
+    "tool_only_nonstream": {
+      "reasoning": null,
+      "content": "Thought.\n</think>",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{}"
+        }
+      ]
+    },
+    "tool_only_stream": {
+      "reasoning": "",
+      "content": "Thought.\n</think>\n",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris"
+        }
+      ]
+    },
+    "reasoning+tool_nonstream": {
+      "reasoning": "Thought.\n",
+      "content": null,
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{}"
+        }
+      ]
+    },
+    "reasoning+tool_stream": {
+      "reasoning": "Thought.\n",
+      "content": "",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris"
+        }
+      ]
+    }
+  },
+  "g_shared_wrapper": {
+    "synthetic_text": "Thought.\n</think>\n<tool_call>\n<function=get_weather>\n<parameter=city>\nParis\n</parameter>\n</function>\n\n<function=get_time>\n<parameter=city>\nTokyo\n</parameter>\n</function>\n</tool_call>",
+    "tool_only_nonstream": {
+      "reasoning": null,
+      "content": "Thought.\n</think>",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        },
+        {
+          "name": "get_time",
+          "arguments": "{\"city\": \"Tokyo\"}"
+        }
+      ]
+    },
+    "tool_only_stream": {
+      "reasoning": "",
+      "content": "Thought.\n</think>\n",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        },
+        {
+          "name": "get_time",
+          "arguments": "{\"city\": \"Tokyo\"}"
+        }
+      ]
+    },
+    "reasoning+tool_nonstream": {
+      "reasoning": "Thought.\n",
+      "content": null,
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        },
+        {
+          "name": "get_time",
+          "arguments": "{\"city\": \"Tokyo\"}"
+        }
+      ]
+    },
+    "reasoning+tool_stream": {
+      "reasoning": "Thought.\n",
+      "content": "",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        },
+        {
+          "name": "get_time",
+          "arguments": "{\"city\": \"Tokyo\"}"
+        }
+      ]
+    }
+  },
+  "h_reopened_reasoning": {
+    "synthetic_text": "First thought.\n</think>\nChecking Paris.\n<tool_call>\n<function=get_weather>\n<parameter=city>\nParis\n</parameter>\n</function>\n</tool_call>\n<thi.. >Let me reconsider Tokyo.\n</think>\nNow calling time.\n<tool_call>\n<function=get_time>\n<parameter=city>\nTokyo\n</parameter>\n</function>\n</tool_call>",
+    "tool_only_nonstream": {
+      "reasoning": null,
+      "content": "First thought.\n</think>\nChecking Paris.",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        },
+        {
+          "name": "get_time",
+          "arguments": "{\"city\": \"Tokyo\"}"
+        }
+      ]
+    },
+    "tool_only_stream": {
+      "reasoning": "",
+      "content": "First thought.\n</think>\nChecking Paris.\n\n<thi.. >Let me reconsider Tokyo.\n</think>\nNow calling time.\n",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        },
+        {
+          "name": "get_time",
+          "arguments": "{\"city\": \"Tokyo\"}"
+        }
+      ]
+    },
+    "reasoning+tool_nonstream": {
+      "reasoning": "First thought.\n",
+      "content": "Checking Paris.",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        },
+        {
+          "name": "get_time",
+          "arguments": "{\"city\": \"Tokyo\"}"
+        }
+      ]
+    },
+    "reasoning+tool_stream": {
+      "reasoning": "First thought.\n",
+      "content": "\nChecking Paris.\n\n<thi.. >Let me reconsider Tokyo.\n\nNow calling time.\n",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        },
+        {
+          "name": "get_time",
+          "arguments": "{\"city\": \"Tokyo\"}"
+        }
+      ]
+    }
+  },
+  "i_calls_only_in_reasoning": {
+    "synthetic_text": "Thinking.\n<tool_call>\n<function=get_weather>\n<parameter=city>\nParis\n</parameter>\n</function>\n</tool_call>\n<tool_call>\n<function=get_time>\n<parameter=city>\nTokyo\n</parameter>\n</function>\n</tool_call>",
+    "tool_only_nonstream": {
+      "reasoning": null,
+      "content": "Thinking.",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        },
+        {
+          "name": "get_time",
+          "arguments": "{\"city\": \"Tokyo\"}"
+        }
+      ]
+    },
+    "tool_only_stream": {
+      "reasoning": "",
+      "content": "Thinking.\n\n",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        },
+        {
+          "name": "get_time",
+          "arguments": "{\"city\": \"Tokyo\"}"
+        }
+      ]
+    },
+    "reasoning+tool_nonstream": {
+      "reasoning": "Thinking.\n",
+      "content": null,
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        },
+        {
+          "name": "get_time",
+          "arguments": "{\"city\": \"Tokyo\"}"
+        }
+      ]
+    },
+    "reasoning+tool_stream": {
+      "reasoning": "Thinking.\n",
+      "content": "",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        },
+        {
+          "name": "get_time",
+          "arguments": "{\"city\": \"Tokyo\"}"
+        }
+      ]
+    }
+  }
+}
