@@ -1,0 +1,3 @@
+Copying blob sha256:5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef
+Copying config sha256:59bc8df190af19e13c8646a33a4111deccd46eea46578eb6c74623dc0436dc78
+Writing manifest to image destination

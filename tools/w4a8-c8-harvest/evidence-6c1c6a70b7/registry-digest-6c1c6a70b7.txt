@@ -1,0 +1,1 @@
+digest OK: v0.31.1rc0-6c1c6a70b7-justai142 resolves to 7c6f9e1c1b1a0387439afb41b453456e33cd7f2ba9452c86e063aec80f3283b3 (= the local image id)
