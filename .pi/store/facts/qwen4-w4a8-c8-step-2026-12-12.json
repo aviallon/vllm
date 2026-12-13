@@ -1,0 +1,45 @@
+{
+  "namespace": "facts",
+  "key": "qwen4-w4a8-c8-step-2026-12-12",
+  "value": {
+    "measured": "2026-12-12, image justai120 (justai131 for the A/B), TP=2 on 2xMI210 gfx90a",
+    "c8_step_ms": 18.157,
+    "kernel_sum_ms_per_step": 19.095,
+    "dispatches_per_step": 1650,
+    "buckets_ms": {
+      "dense_linear": 6.613,
+      "moe_op": 5.273,
+      "attention": 3.363,
+      "hc_seam": 1.045,
+      "allreduce_custom": 1.003,
+      "copy_cast": 0.983,
+      "norm_ew": 0.611
+    },
+    "dense_effective_GBps": 412,
+    "dense_dispatches": 428,
+    "prep_tax_ms": 1.59,
+    "c8_tok_s_user_before": 49.3,
+    "c8_tok_s_user_after_justai131": 54.74,
+    "c8_itl_ms": {
+      "before": 20.31,
+      "after": 18.31
+    },
+    "c1_itl_ms": 9.796,
+    "ceiling": "70 tok/s/user requires dense linear at the hardware roofline (2.5 ms) which requires dense weights at 1 byte: an operator checkpoint decision, not a kernel one. In-tree levers cap out at ~59 (LDS-swizzled dense kernel, -1.3 ms). int8 dense alone -> 66; int8 + LDS kernel -> 73; int4 -> 75-83.",
+    "lever_landed": "csrc/rocm/moe_w4a8_gfx90a.cu: prep_fused band 32 -> 64 slots (M<=8). +11.0% per user at c=8, -1.99 ms/step, numerics 1.6e-07 vs the control, c=1 unchanged (+0.07% ITL). Commits c372553ea5..7cc5422727 on gfx90a, image v0.31.1rc0-c372553ea5-justai131."
+  },
+  "tags": [
+    "vllm",
+    "w4a8",
+    "c8",
+    "profile",
+    "qwen4"
+  ],
+  "createdAt": 1797039655488,
+  "updatedAt": 1797039655488,
+  "provenance": {
+    "agent": "sub-410",
+    "name": "worker",
+    "mode": "subagent"
+  }
+}

@@ -1,0 +1,11 @@
+local image:   vllm-gfx90a:c8prep-4f679a383f
+local image id:f72016ca71a57cc578ba29bac31b079465652b5bae4b871f59a176699a00e9a7
+tag v0.31.1rc0-4f679a383f-justai135
+  manifest digest (registry, and sha256 of the body): sha256:e76bd748ee604927211550c6d08df5baf50a1665c3feb5a52ef0cb1aa4bfbdec
+  config digest (= local image id):                  sha256:f72016ca71a57cc578ba29bac31b079465652b5bae4b871f59a176699a00e9a7
+  layers/total bytes:                                48 16932936445
+tag w4a8-c8prep-e2e-4f679a383f
+  manifest digest (registry, and sha256 of the body): sha256:e76bd748ee604927211550c6d08df5baf50a1665c3feb5a52ef0cb1aa4bfbdec
+  config digest (= local image id):                  sha256:f72016ca71a57cc578ba29bac31b079465652b5bae4b871f59a176699a00e9a7
+  layers/total bytes:                                48 16932936445
+OK: every tag resolves to sha256:e76bd748ee604927211550c6d08df5baf50a1665c3feb5a52ef0cb1aa4bfbdec, and that manifest is this image

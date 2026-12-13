@@ -1,0 +1,52 @@
+{
+  "namespace": "facts",
+  "key": "qwen4-c8-dense-launch-axis-exhausted",
+  "value": {
+    "measured": "2026-12-12, no GPU: the existing whole-lifetime trace ~/.local/share/w4a8-c8-band-evidence/c8-prof-1/2317_kernel_trace.csv (image justai120), rank 0, decode window cut at _gumbel_sample_kernel, 34 complete steps",
+    "tool": "tools/w4a8-c8-dispatch/analyze_dispatch.py (gaps, occ, pairs, ceiling, all) + research/w4a8-c8-dispatch/REPORT.md, commit 871a1d5553 on c8-throughput-v1",
+    "verdict": "the axis 'launch defect / grids too small' is DEAD as a grouped-dispatch campaign: ceiling 54.9-55.3 tok/s/user vs 53.40 baseline (+3.0%), single-family Phase B deliverable +1.3-1.5%",
+    "step": {
+      "dense_calls_per_step": 441,
+      "signature": "every complete step = 1646 dispatches / 441 dense_gemm_n / 80 moe_gemm, identical 34 times",
+      "wall_step_ms": 18.078,
+      "median_ms": 17.743,
+      "sum_durations_ms": 19.012,
+      "gpu_busy_union_ms": 17.391,
+      "gpu_idle_ms": 0.687,
+      "busy_pct": 96.2
+    },
+    "dense_bucket": {
+      "ms_per_step": 5.489,
+      "GB_per_step": 2.174,
+      "GBps": 396,
+      "fit": "t = 6.83 us + bytes / 877 GB/s, r2 0.918 -> 3.011 ms/step (55 %) paid per launch",
+      "calls_below_104_workgroups": "240/step, 2.313 ms/step (42 %)",
+      "hc_inject": "68 wg for 416 resident waves, 80 calls/step, 13.38 us, 1.071 ms/step, 333 GB/s"
+    },
+    "why_not_collectable": "of 440 consecutive dense pairs: 320 have a kernel between them (dependency), 40 already run concurrently (gate_up || mlp.gate on 2 queues), only 80 are serialised+independent (shared_down->shared_gate 40, qkvz->b_a 30, qkv->index_qk 10) and their second calls total only 0.514 ms/step",
+    "in_serving_roofline": "lm_head: one call, 508.6 MB, 1294 wg, 0.551 ms/step = 922 GB/s on the same step -> 2.3x is physically available but only for wide, large launches; 40/1 launches per step (a megakernel, out of scope) would reach 62-68 tok/s/user",
+    "corrections": [
+      "the trace's grid columns are THREADS not workgroups (all 884595 rows grid%workgroup==0; resolves REPORT.md 8.9)",
+      "441 dense calls/step, not 428",
+      "profiler inflation is +3.3 % on ITL p50 (17.208 -> 17.772), NOT 1.72x: '1.72' was a measured +1.72 ms step cost of path I (W8A16)",
+      "the per-queue gap sums (33.8 ms/step) are meaningless; only the interval union over all queues is dead time (0.687 ms/step)",
+      "901 of 1646 launches are <8 us and carry 3.955 ms/step (21 % of kernel time); 769 are <5 us carrying 3.177 ms (17 %)"
+    ]
+  },
+  "tags": [
+    "vllm",
+    "w4a8",
+    "c8",
+    "dense",
+    "dispatch",
+    "qwen4",
+    "verdict"
+  ],
+  "createdAt": 1797108541625,
+  "updatedAt": 1797108541625,
+  "provenance": {
+    "agent": "sub-421",
+    "name": "worker",
+    "mode": "subagent"
+  }
+}

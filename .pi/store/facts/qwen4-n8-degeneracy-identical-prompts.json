@@ -1,0 +1,23 @@
+{
+  "namespace": "facts",
+  "key": "qwen4-n8-degeneracy-identical-prompts",
+  "value": {
+    "finding": "At batch 8 a full M=8 batch of IDENTICAL prompts decodes to garbage, reproducibly, on the ANCHOR image (justai120) as well as on justai131: the campaign's bracket probe (8 identical prompts released through a thread barrier) gets 0/8, 1/8, 1/8 correct answers at n=8 on the anchor and 0/8, 1/8, 0/8 on justai131, 3 of 3 passes each. The greedy battery (8 DISTINCT prompts, no barrier) is clean, 0/8 salad, 3 of 3 passes on both images.",
+    "implication": "pre-existing, not caused by the c=8 prep-band wave; but it sits on the c=8 operating point, so throughput targets there are not meaningful until it is understood. The two probes differ in prompt identity AND in the barrier, so the cause is not separated. Owner branch: gfx90a-degen-fix-v1 (another agent).",
+    "evidence": "research/w4a8-c8-band/evidence-c8-degen-1/session.log (anchor), evidence-c8-census-1/session.log (justai131)"
+  },
+  "tags": [
+    "vllm",
+    "w4a8",
+    "degeneracy",
+    "qwen4",
+    "correctness"
+  ],
+  "createdAt": 1797039657039,
+  "updatedAt": 1797039657039,
+  "provenance": {
+    "agent": "sub-410",
+    "name": "worker",
+    "mode": "subagent"
+  }
+}
