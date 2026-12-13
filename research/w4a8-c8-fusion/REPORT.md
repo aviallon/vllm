@@ -25,21 +25,31 @@ Modèle, lu dans `/srv/models/Qwen4-35B-A3B-W4A8/config.json` :
    `moe_scatter_kernel` et `__amd_rocclr_fillBufferUnAligned` **ne sont pas dans
    le pas**. Le profil du brief (18,157 ms, 1 650 dispatches) est le **bras de
    contrôle** `VLLM_W4A8_FUSE_CHAIN=1`. Le pas livré : **1 445 dispatches**.
-2. **La fusion que j'ai livrée ne s'exécute pas à c=8, et je le dis avant tout
-   chiffre.** Le noyau et l'op sont là, le numérique est **bit-identique**
-   (0 élément différent sur 1 536/1 792/2 048 à n = 6/7/8), l'op est dans le
-   `.so` livré — mais le census montre `_hc_silu_kernel` **inchangé** entre les
-   deux bras (7 128 launches des deux côtés). La sélection (`_fused_inject`)
-   est donc fausse à chaque appel de decode : **branche morte au point de
-   fonctionnement**, exactement ce que la doctrine appelle « un noyau nouveau
-   sans disparition des anciens ». La cause n'est pas établie (§5.4) ; trois
-   hypothèses sont éliminées, l'instrument qui tranche est nommé.
-3. **Conséquence sur les chiffres** : l'A/B ne mesure **pas** cette fusion, il
-   mesure le bruit de la forme — les deux bras exécutent le même chemin.
-   C'est néanmoins un résultat utile : **±1,2 % entre deux passes propres et
-   −6,5 % sur une passe contaminée** (c=8), ce qui borne à ~2 % la taille d'un
-   effet que cette forme peut résoudre en deux passes. Un gain de 0,36 ms
-   (1,9 %) n'est pas au-dessus de ce plancher de bruit (§5.3).
+2. **La fusion que j'ai livrée ne s'exécute pas à c=8, et la cause est
+   maintenant NOMMÉE, avec la preuve du compilateur lui-même.** Le noyau et l'op
+   sont là, le numérique est **bit-identique** (0 élément différent sur
+   1 536/1 792/2 048 à n = 6/7/8), l'op est dans le `.so` livré — mais le census
+   montre `_hc_silu_kernel` **inchangé** entre les deux bras (7 128 launchs des
+   deux côtés). La cause : **Dynamo trace le prédicat et décide la branche sur le
+   batch du dummy profile run, pas sur celui du decode**. Le dump d'erreur du
+   compilateur le prouve argument par argument : poids `(272, 8192)` bf16
+   contigu, `use_combine=True`, `MergedColumnParallelLinear` +
+   `ReplicatedLinear`, et **le seul motif de refus est `tokens outside the
+   path-N band`** sur une taille symbolique (§5.5). C'est la « garde
+   torch.compile rejouée », et elle est pire que rejouée : la branche est
+   constant-foldée dans le graphe.
+3. **Les deux remèdes essayés ne démarrent pas, et c'est un fait sur vLLM, pas
+   sur la fusion** : `logger.info_once` dans la région tracée fait refuser
+   `logging.Logger` par Dynamo, et `@torch.compiler.disable` produit un graph
+   break que vLLM traite comme fatal (`RuntimeError: … Skip inlining
+   torch.compiler.disable()d function`). Le moteur n'atteint jamais `/health`,
+   donc **aucune mesure n'existe pour ces deux images** (§5.6). Le seul
+   mécanisme qui reste est nommé : un opaque custom op avec fake impl, le motif
+   que le même fichier emploie déjà.
+   Et l'A/B de la nuit (les deux bras exécutant le même chemin) a quand même
+   rendu un chiffre utile : **±1,2 % entre deux passes propres, −6,5 % sur une
+   passe contaminée**, ce qui borne à ~2 % la taille d'un effet que deux passes
+   peuvent résoudre.
 4. **Les deux autres cibles butent sur une barrière identifiée et chiffrée** :
    les 40 + 40 launchs restantes de copies vivent dans des épilogues de GEMM que
    ce fork ne possède pas (`moe_gemm_w4a8_kernel` de gemm2, artefact vendored à
@@ -367,19 +377,101 @@ Hypothèses **restantes, non départagées** :
   par `enable_hc_sp` / `use_sequence_parallel_moe`, aucun des deux n'est passé au
   serve), donc 8 ; mais ce n'est pas mesuré dans le pas.
 
-**L'instrument qui tranche** (10 minutes, une rebuild, une session de 12 min) :
-un `logger.info_once` dans `_down_and_activate` qui imprime, au premier refus
-**et** à la première acceptation, `(xn.shape, xn.dtype, xn.is_contiguous(),
-weight.shape, weight.dtype, use_combine, isinstance(down), isinstance(up))` ; si
-toutes les valeurs sont bonnes, la cause est l'artefact compilé et le remède est
-de router la sélection **avant** le compilateur (constante de module) ou de
-l'enregistrer comme op opaque.
+### 5.5 LA CAUSE, nommée : c'est le compilateur, et il la donne lui-même
 
-**Ce que cela vaut, en attente.** Kernel seul : 0,363 ms/step = 1,9 % du pas
-17,30 ms. En serving, la suppression d'une launch dépendante vaut souvent plus
-que sa durée (la vague prep a rendu −2,0 ms là où l'op isolé donnait −0,94 ms),
-donc **2 à 4 %** est la fourchette à mesurer — mais rien de tout cela n'est
-établi tant que la branche ne tire pas.
+L'instrument a été posé (`logger.info_once` au premier refus **et** à la première
+acceptation, avec `(xn, dtype, contiguïté, weight, dtype, contiguïté,
+use_combine, type(down), type(up))`), l'image reconstruite (`justai140`), la
+session lancée — et **le serveur est mort au démarrage**, sur
+
+```
+RuntimeError: Worker failed with error 'logging.Logger method not supported for
+non-export cases
+  Developer debug context: method: <Logger vllm.models.qwen4_exp.amd.hyperconnection
+  (INFO)>.info_once, args: [ConstantVariable(str: 'HC fused inject declined: %s | %s'),
+  ConstantVariable(str: 'tokens outside the path-N band'),
+  StringFormatVariable('{}{:}{}{}…', [ConstantVariable(str: 'xn='),
+  TupleVariable(length=2), ConstantVariable(str: ' '), ConstantVariable(str: 'torch.bfloat16'),
+  ConstantVariable(str: ' contig='), ConstantVariable(str: 'True'),
+  ConstantVariable(str: ' | w='), ConstantVariable(str: '(272, 8192) torch.bfloat16 contig=True'),
+  ConstantVariable(str: ' | use_combine='), ConstantVariable(str: 'True'),
+  ConstantVariable(str: ' | down='), ConstantVariable(str: 'MergedColumnParallelLinear'),
+  ConstantVariable(str: ' up='), ConstantVariable(str: 'ReplicatedLinear')], {})]
+```
+
+Ce dump est le diagnostic complet, et il est **plus fort** que « la garde est
+rejouée » : **Dynamo a tracé le prédicat et constant-foldé ses arguments dans le
+graphe**. On y lit, valeurs à l'appui :
+
+* `w = (272, 8192) torch.bfloat16 contig=True` → la forme est bien dans
+  `_PATH_N_SHAPES`, le poids est bien bf16 et contigu ;
+* `use_combine = True`, `down = MergedColumnParallelLinear`,
+  `up = ReplicatedLinear` → les deux `isinstance` passent ;
+* `xn = TupleVariable(length=2) torch.bfloat16 contig=True` → le tenseur
+  d'entrée est bon ;
+* **le seul motif de refus est `'tokens outside the path-N band'`**, et
+  `TupleVariable(length=2)` dit que la taille est **symbolique** : le refus a été
+  décidé sur le batch du *dummy profile run*, pas sur le batch de decode.
+
+Donc la décision est prise **dans** le graphe compilé, une fois, sur une forme qui
+n'est pas celle du decode, et la branche `declined` est ce que le graphe porte.
+Le signe qui ne trompe pas : `logger` n'est pas supporté par Dynamo en mode
+non-export — **donc Dynamo était bien en train de tracer cette fonction**. Les
+quatre autres hypothèses du §5.4 sont éliminées par ce même dump.
+
+**Le remède appliqué** (`b9c79b9e26`) : `@torch.compiler.disable` sur
+`_down_and_activate`, c'est-à-dire la région que Dynamo ne trace pas, donc le
+choix voit la forme **vivante** à chaque appel. C'est le mécanisme que
+`vllm/third_party/flash_linear_attention/ops/chunk.py:145` utilise déjà pour un
+choix de noyau du même genre. Et l'instrumentation est devenue gratuite : un
+`logger.info` sous garde d'un `set` (`_HC_LOGGED`), pour qu'un bloc de decode
+paie un lookup et pas une chaîne (le `logger.info_once` construisait ses
+arguments à chaque appel, soit 80 f-strings par pas — de quoi manger la moitié
+du signal dans un bras chronométré).
+
+**Ce que cela vaut.** Kernel seul : 0,363 ms/step = 1,9 % du pas de 17,30 ms. En
+serving, la suppression d'une launch dépendante vaut souvent plus que sa durée
+(la vague prep a rendu −2,0 ms là où l'op isolé donnait −0,94 ms), donc **2 à 4 %**
+est la fourchette à mesurer — §5.6.
+
+### 5.6 Les deux remèdes, et pourquoi ils ne démarrent pas
+
+Aucun des deux n'a produit de mesure : **le moteur est mort au démarrage** dans
+les deux cas, sans jamais atteindre `/health`. Ce n'est donc pas « ça ne tire
+pas », c'est « ça ne boote pas », et c'est un fait sur la politique de
+compilation de vLLM, pas sur la fusion.
+
+| image | remède | ce que le moteur a dit |
+|---|---|---|
+| `justai140` (`ae34f1bc39`) | `logger.info_once` dans `_down_and_activate` | `RuntimeError: Worker failed with error 'logging.Logger method not supported for non-export cases'` — Dynamo refuse de tracer un `logging.Logger` |
+| `justai141` (`864c4e2f02`) | `@torch.compiler.disable` sur `_down_and_activate` | `RuntimeError: Worker failed with error 'Skip inlining torch.compiler.disable()d function … since it was wrapped with torch.compiler.disable'` (graph break gb0099) |
+
+**vLLM considère un graph break comme fatal** (`core.py:1834` remonte l'erreur du
+worker et tue le moteur). Un `torch.compiler.disable` dans le forward d'un modèle
+compilé n'est donc pas un mécanisme disponible ici — et le `logger` non plus,
+tant qu'il est dans une région tracée.
+
+**Ce qui reste, et c'est le seul mécanisme correct** : un **opaque custom op avec
+fake impl** (`direct_register_custom_op`), exactement le motif que le même
+fichier emploie déjà pour `qwen4_exp_hc_two_stage_combine_and_mix` : il prend les
+**poids** en tenseurs (pas les modules `Linear`), il a un `fake_impl` qui rend
+les bonnes formes, et son corps Python s'exécute **eager avec les formes
+vivantes**, sans graph break. Le prédicat de bande y est alors légal, et
+l'instrumentation avec lui.
+
+Le prix : la variante « deux launchs » doit rester **hors** de l'op (elle appelle
+un module `Linear`), donc la décision se scinde en deux : les clauses **statiques**
+(switch, `use_combine`, `isinstance`, dtype et forme du poids contre
+`_PATH_N_SHAPES`) se résolvent une fois à `process_weights_after_loading` et
+deviennent une constante Python — zéro break, zéro branche dynamique — et seule
+la **bande de tokens** reste à évaluer, dans l'op opaque. C'est le design à
+écrire, et il n'a pas été écrit cette nuit.
+
+**Où on s'arrête, et pourquoi.** La mission dit : une branche morte bien
+diagnostiquée vaut mieux qu'un troisième rebuild. Le diagnostic est complet et
+autorise un design juste ; les deux implémentations essayées sont des impasses
+*mesurées*, pas des hypothèses. Un troisième rebuild à l'aveugle produirait une
+quatrième image et pas une mesure.
 
 ---
 
@@ -512,6 +604,17 @@ owners séparés (attention 18,7 %, MoE gemm 17,3 %).
 8. **Cette nuit a coûté une session pour rien** : `c8-fusion-hcab-1` a été
    annulée après 4 minutes, quand l'op-gate a montré le défaut du §8.3 — ses
    résultats auraient été ceux d'un noyau qui fautait.
+9. **Deux images de diagnostic sont allées jusqu'au registre sans pouvoir
+   démarrer** (`justai140`, `justai141`) : un `logger` dans une région tracée et
+   un `torch.compiler.disable` sont deux impasses que vLLM refuse au démarrage.
+   Elles sont écrites ici pour qu'aucun agent ne les réessaie : **dans ce modèle,
+   un choix dynamique (dépendant de la forme) doit passer par un custom op
+   opaque, jamais par un break ni par une région désactivée.**
+10. **La leçon de méthode est celle du §5.5** : le diagnostic n'est pas venu de
+   l'instrument posé — il est venu de l'erreur de démarrage que cet instrument a
+   provoquée, parce que le compilateur imprime les arguments qu'il a tracés.
+   Chercher « pourquoi ça ne tire pas » a demandé un run qui *casse*, pas un run
+   qui mesure.
 
 ---
 

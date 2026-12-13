@@ -1,0 +1,15 @@
+# The two remedies, and the engine's refusal of each (session c8-fusion-hcab-3)
+
+## justai141 @sha256:27ac519b... — @torch.compiler.disable on _down_and_activate
+(Worker_TP1 pid=1487) ERROR 12-13 00:07:32 [multiproc_executor.py:1291] torch._dynamo.exc.Unsupported: Skip inlining `torch.compiler.disable()`d function
+(Worker_TP1 pid=1487) ERROR 12-13 00:07:32 [multiproc_executor.py:1291]   Explanation: Skip inlining function <function GatedResidual._down_and_activate at 0x790f86f0c5e0> since it was wrapped with `torch.compiler.disable` (reason: None)
+(Worker_TP1 pid=1487) ERROR 12-13 00:07:32 [multiproc_executor.py:1291]   Hint: Remove the `torch.compiler.disable` call
+(Worker_TP1 pid=1487) ERROR 12-13 00:07:32 [multiproc_executor.py:1291] 
+
+## justai140 @sha256:1dcd231a... — logger.info_once inside the traced predicate
+(engine refused: logging.Logger method not supported for non-export cases)
+Developer debug context (the diagnosis):
+  reason traced : 'tokens outside the path-N band'
+  xn=TupleVariable(length=2) torch.bfloat16 contig=True
+  w=(272, 8192) torch.bfloat16 contig=True
+  use_combine=True | down=MergedColumnParallelLinear up=ReplicatedLinear
