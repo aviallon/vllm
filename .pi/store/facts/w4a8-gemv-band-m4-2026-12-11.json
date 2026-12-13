@@ -1,0 +1,28 @@
+{
+  "namespace": "facts",
+  "key": "w4a8-gemv-band-m4-2026-12-11",
+  "value": {
+    "band": "csrc/rocm/moe_w4a8_gfx90a.cu: (M <= 4) && (total <= 32) selects the GEMV (was M == 1 && total <= 8)",
+    "branch": "w4a8-gemv-band-v1 merged into gfx90a, pushed to git@github.com:aviallon/vllm.git (tip 7471e222b7 after the docs commits). Commits to read: e31a489794 band, 7ad37d6a2e build gate, 8eebdde264 sessions+report, 10968b5046/9bb830778a tooling+review fixes",
+    "image": "y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-7ad37d6a2e-justai126@sha256:72bc22346bfeb21a2544d5def1cec5fd71b545d6462ce54fd1e2d4ce7c880e65 (vllm 0.31.1rc0+7ad37d6a2e, V5 layout). justai124/125 untouched",
+    "gates": "verify_numeric_bf16.py PASS M=1,2,3,4,8 (2 passes); int32 checksums MATCH M=1..4 GEMV + M=8 GEMM; rocprofv3 M=1..4 = 46 gemv/0 gemm, M=8 = 0 gemv/46 gemm; M=8 graph replay 111.7/112.3 us/layer (no regression); CPU seam suite 17 passed",
+    "serving_ratio_w4a8_over_bf16": "F1 c=1 0.867/0.879; F2a c=8 1.042/1.062; F2b c=32 1.027/1.012; F3 prefill 0.961/0.945 (two passes, same image justai126, Qwen4-35B-A3B TP=2 2xMI210). KV cache 2.26x the BF16 arm",
+    "report": "tools/w4a8-m4-band/M4-BAND-REPORT.md; evidence ~/.local/share/w4a8-m4-band-evidence/ and /srv/gpu-test-sessions/ on aragorn",
+    "caveat": "the three mandatory aiperf forms only hit M=2..4 transiently (steady state is M=1 or M>=8); the widening itself needs a --concurrency 2,3,4 sweep. The c=1 gain vs the wave-12 anchor (0.811 -> 0.87) is attributed, not verified in-image (MOE_GEMV_M1=0 A/B not run)"
+  },
+  "tags": [
+    "w4a8",
+    "gfx90a",
+    "moe",
+    "aiperf",
+    "image",
+    "band"
+  ],
+  "createdAt": 1796986899456,
+  "updatedAt": 1796986899456,
+  "provenance": {
+    "agent": "sub-390",
+    "name": "worker",
+    "mode": "subagent"
+  }
+}
