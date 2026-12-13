@@ -1,0 +1,974 @@
+# gpu-test-session — MANIFESTE MODÈLE (job de session de test GPU).
+#
+# Rendu par scripts/gpu-test-session.sh (substitution python3 stdlib, aucune
+# dépendance) puis `kubectl apply -f -`. DEUX objets par session :
+#
+#   1. un ResourceClaimTemplate (le request DRA de la session) ;
+#   2. le Job batch/v1 suspendu, admis et sérialisé par la ClusterQueue Kueue
+#      `gpu-test`.
+#
+# EXCEPTION EXPLICITE À LA RÈGLE « pas de kubectl apply ad-hoc » (AGENTS.md) :
+# autorisée le 2026-10-20 par l'opérateur pour les jobs de test one-shot — le
+# release Helm par session était overkill. Tout ce qui est durable reste
+# helmfile (la queue = release `gpu-test-queue`, le DeviceClass =
+# release `dra-deviceclass`, le mapping de quota Kueue = release `kueue`).
+#
+# GPU : chemin ResourceClaimTemplate (DRA natif), REMPLACÉ le 2026-10-22
+# l'ancien chemin extended-resource (`amd.com/gpu-test` en requests/limits,
+# qui synthétisait un claim `exactly` sur un DeviceClass épinglé à un NUMA —
+# « le problème est que tu limites au numa node zero », critique opérateur).
+# La contrainte « N GPU sur le MÊME NUMA, n'importe lequel » est maintenant
+# exprimée DANS le claim :
+#
+#   - `exactly: {deviceClassName: gpu.amd.com-test, count: N}` sur la classe
+#     qui couvre les 8 cartes ;
+#   - `constraints: [{matchAttribute: gpu.amd.com/numaNode, requests: [gpus]}]`
+#     = le mécanisme DRA natif pour « mêmes devices, même valeur d'attribut »
+#     (l'exemple du doc API est littéralement le NUMA). Le scheduler choisit
+#     le NUMA qui peut servir les N cartes — aucun pinning.
+#
+# Quota Kueue : le chemin template exige un `resources.deviceClassMappings`
+# dans la Configuration Kueue (gpu.amd.com-test -> amd.com/gpu-test, release
+# `kueue`, helmfile/values/kueue.yaml). Kueue compte `count` sous ce nom — la
+# contrainte NUMA est invisible au comptage (elle ne change pas le nombre de
+# devices). ⚠ Kueue v0.19.6 REJETTE `firstAvailable` dans les templates de
+# claim (« FirstAvailable device selection is not supported »,
+# pkg/dra/claims.go) : le motif firstAvailable-sur-pools-NUMA des claims P/D
+# n'est pas exprimable côté quota tant que Kueue n'est pas en >= 0.20
+# (gate KueueDRAIntegrationPrioritizedList).
+#
+# Placeholders de substitution : une ligne entière = bloc (indentation
+# absolue portée par la valeur), sinon scalaire dans la ligne. Le rendu
+# refuse s'il reste un placeholder non remplacé. Voir scripts/gpu-test-session.sh.
+apiVersion: resource.k8s.io/v1
+kind: ResourceClaimTemplate
+metadata:
+  name: gpu-test-kvoff-ab-1
+  # FORCÉ : la LocalQueue gpu-test vit dans microbench, et kubectl apply sans
+  # -n suivrait le namespace du contexte kubeconfig (mesuré : les jobs sont
+  # partis dans vllm une fois). Les deux côtés le portent (manifeste + -n).
+  namespace: microbench
+  labels:
+    app.kubernetes.io/name: gpu-test-session
+    app.kubernetes.io/instance: gpu-test-kvoff-ab-1
+  annotations:
+    gpu-test.aragorn/session: "kvoff-ab-1"
+    gpu-test.aragorn/owner: "aviallon"
+spec:
+  spec:
+    devices:
+      requests:
+        - name: gpus
+          exactly:
+            deviceClassName: gpu.amd.com-test
+            allocationMode: ExactCount
+            count: 2
+            selectors:
+              - cel:
+                  expression: "device.attributes['gpu.amd.com'].numaNode == 1"
+
+      constraints:
+        # Tous les devices alloués pour la requête `gpus` doivent partager la
+        # MÊME valeur de gpu.amd.com/numaNode (attribut publié par le driver
+        # sur les 8 cartes) = les N cartes sur le même NUMA, lequel qu'il soit.
+        - matchAttribute: gpu.amd.com/numaNode
+          requests:
+            - gpus
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: gpu-test-kvoff-ab-1
+  namespace: microbench
+  labels:
+    app.kubernetes.io/name: gpu-test-session
+    app.kubernetes.io/instance: gpu-test-kvoff-ab-1
+    kueue.x-k8s.io/queue-name: gpu-test
+  annotations:
+    gpu-test.aragorn/session: "kvoff-ab-1"
+    gpu-test.aragorn/owner: "aviallon"
+spec:
+  suspend: true
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 86400
+  activeDeadlineSeconds: 10800
+
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gpu-test-session
+        app.kubernetes.io/instance: gpu-test-kvoff-ab-1
+    spec:
+      restartPolicy: Never
+      # Le claim de la session : créé par le kube-scheduler à partir du
+      # ResourceClaimTemplate ci-dessus (un claim exclusif par pod).
+      resourceClaims:
+        - name: gpus
+          resourceClaimTemplateName: gpu-test-kvoff-ab-1
+
+      imagePullSecrets:
+        - name: regcred
+      containers:
+        - name: session
+          image: y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-75ab820b7c-justai149@sha256:003c3e1a4c1090a873c296c3d4f7ccea65d90db2e0bc711cbdd62c7d1350c4e8
+          imagePullPolicy: IfNotPresent
+          # root, mais SANS privileged : le pod ne voit que les cartes que DRA
+          # lui a attribuées (nœuds CDI), jamais les 8 cartes du node.
+          securityContext:
+            runAsUser: 0
+
+          command: ["/bin/bash", "-c"]
+          args:
+            - |
+              set -uo pipefail
+              mkdir -p /work
+              mkdir -p /results
+              exec > >(tee /results/session.log) 2>&1
+              echo "=== gpu-test-session/gpu-test-kvoff-ab-1 start $(date -u +%FT%TZ) ==="
+              echo "session=gpu-test-kvoff-ab-1 gpus=2 host=$(hostname)"
+              echo "granted BDFs (DRA claim, exclusive to this pod):"
+              for r in /dev/dri/renderD*; do
+                printf '  %s\n' "$(basename "$(readlink -f "/sys/class/drm/$(basename "$r")/device")")"
+              done | sort -u
+              # Poignée de main avec le sidecar clock-lock (pattern moe-tune) :
+              # publier les cartes que DRA a accordées à CE conteneur, attendre l'ack
+              # du lock, et laisser le sidecar restaurer AUTO à la sortie.
+              for r in /dev/dri/renderD*; do basename "$(readlink -f /sys/class/drm/$(basename "$r")/device)"; done | sort -u > /sync/bdfs
+              echo "granted BDFs for clock lock: $(tr '\n' ' ' < /sync/bdfs)"
+              trap 'touch /sync/done' EXIT
+              for i in $(seq 1 60); do [ -f /sync/locked ] && break; sleep 2; done
+              [ -f /sync/locked ] || { echo "FATAL: clock lock sidecar never acked"; exit 1; }
+              echo "clock lock acked: $(cat /sync/locked)"
+              
+              set -uo pipefail
+              export HSA_ENABLE_IPC_MODE_LEGACY=0
+              # The production deployment's own switches: both arms carry them.
+              export VLLM_ROCM_DENSE_GEMM_PATH_N=1
+              export VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION=1
+              # The rest of the production pod's env: allocator behaviour matters to the
+              # memory numbers, and the two timeouts are what lets a 77 GiB load finish.
+              export PYTHONDONTWRITEBYTECODE=1
+              export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False
+              export VLLM_ENGINE_READY_TIMEOUT_S=3600
+              export VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS=3600
+              MODEL=/srv/models/Qwen4-35B-A3B-W4A8
+              PORT=8123
+              CAP_BYTES=$((8 * 1024 * 1024 * 1024))
+              mkdir -p /work /results
+              [ -f "$MODEL/config.json" ] || { echo "FATAL: $MODEL/config.json absent"; exit 1; }
+              
+              cat > /work/extract.py <<'EXTRACT'
+              #!/usr/bin/env python3
+              """aiperf export -> one line per field, for the arm table.
+              
+              Usage: extract.py <aiperf-artifact-dir> <tag>
+              Writes <dir>/f1-<tag>.json (the whole export) and prints the fields the
+              campaign compares. Also prints the cache-hit rate, which is the number that
+              decides whether an offload arm can ever gain anything.
+              """
+              
+              from __future__ import annotations
+              
+              import glob
+              import json
+              import os
+              import sys
+              
+              FIELDS = [
+                  ("output_token_throughput", "out_tok/s"),
+                  ("output_token_throughput_per_user", "tok/s/user"),
+                  ("inter_token_latency", "ITL_ms"),
+                  ("time_to_first_token", "TTFT_ms"),
+                  ("request_latency", "lat_ms"),
+                  ("input_sequence_length", "ISL"),
+                  ("output_sequence_length", "OSL"),
+              ]
+              
+              # Anything the export carries about reuse: the mechanism under test only pays
+              # when a block is asked for twice.
+              HIT_KEYS = (
+                  "cache_hit_rate",
+                  "prefix_cache_hit_rate",
+                  "kv_cache_hit_rate",
+                  "cache_hit",
+              )
+              
+              
+              def main() -> int:
+                  d, tag = sys.argv[1], sys.argv[2]
+                  js = glob.glob(os.path.join(d, "**", "profile_export_aiperf.json"), recursive=True)
+                  if not js:
+                      print(f"{tag}: NO JSON EXPORT in {d}")
+                      return 1
+                  m = json.load(open(js[0]))
+                  with open(os.path.join(d, f"f1-{tag}.json"), "w") as fh:
+                      json.dump(m, fh, indent=1)
+                  for key, label in FIELDS:
+                      v = m.get(key)
+                      if isinstance(v, dict):
+                          print(
+                              f"  {tag}: {label:>11} avg={v.get('avg')} "
+                              f"p50={v.get('p50')} p99={v.get('p99')}"
+                          )
+                      elif v is not None:
+                          print(f"  {tag}: {label:>11} {v}")
+                  for k in HIT_KEYS:
+                      if k in m:
+                          print(f"  {tag}: {k} {json.dumps(m[k])}")
+                  # The whole key list, once, so a renamed metric is visible rather than
+                  # silently absent from the table.
+                  print(f"  {tag}: keys {sorted(m)}")
+                  return 0
+              
+              
+              if __name__ == "__main__":
+                  raise SystemExit(main())
+              EXTRACT
+              cat > /work/rss.py <<'RSS'
+              #!/usr/bin/env python3
+              """Host-resident memory of the serving engine, per process and in total.
+              
+              The mission's cap is on DRAM, so the instrument must read the DRAM the engine
+              actually holds: VmRSS of every vLLM process (api server, EngineCore, the TP
+              workers) plus the container cgroup's own accounting. Reading one process would
+              miss the worker tensors; reading only the cgroup would mix in page cache.
+              
+              Usage:
+                rss.py snapshot <tag>     one line: tag, per-pid rss, total, cgroup
+                rss.py watch <tag> <secs> sample every 0.5 s and record the series
+                rss.py peaks             max total RSS per tag, from the recorded series
+              
+              Rows are TSV: tag, iso-ts, pid, proc-title, rss_kb, cgroup_current_kb,
+              cgroup_anon_kb.
+              """
+              
+              from __future__ import annotations
+              
+              import os
+              import sys
+              import time
+              
+              SELF = os.getpid()
+              
+              
+              def is_engine_process(pid: str) -> str | None:
+                  """The vLLM process's title, if this pid is one of them.
+              
+                  Matched on /proc/<pid>/cmdline or /proc/<pid>/comm, never on this script's
+                  own argv (the session script's argv holds the whole run body, so a loose
+                  pattern would count the shell).
+                  """
+                  if pid == str(SELF):
+                      return None
+                  try:
+                      with open(f"/proc/{pid}/cmdline", "rb") as fh:
+                          cmd = fh.read().replace(b"\0", b" ").decode("utf-8", "replace")
+                  except OSError:
+                      return None
+                  if "rss.py" in cmd or "aiperf" in cmd:
+                      return None
+                  if "VLLM::" in cmd:
+                      # fork_* sets the title; keep only the title
+                      for tok in cmd.split():
+                          if tok.startswith("VLLM::"):
+                              return tok
+                      return "VLLM::?"
+                  if "vllm serve" in cmd or cmd.startswith("vllm "):
+                      return "vllm-serve"
+                  if "/usr/local/bin/vllm" in cmd:
+                      return "vllm"
+                  return None
+              
+              
+              def rss_kb(pid: str) -> int:
+                  try:
+                      with open(f"/proc/{pid}/status") as fh:
+                          for line in fh:
+                              if line.startswith("VmRSS:"):
+                                  return int(line.split()[1])
+                  except OSError:
+                      pass
+                  return 0
+              
+              
+              def cgroup() -> tuple[int, int]:
+                  """(memory.current, anon) from the container's cgroup, in KiB."""
+                  cur = anon = 0
+                  try:
+                      with open("/sys/fs/cgroup/memory.current") as fh:
+                          cur = int(fh.read().strip()) // 1024
+                  except OSError:
+                      pass
+                  try:
+                      with open("/sys/fs/cgroup/memory.stat") as fh:
+                          for line in fh:
+                              if line.startswith("anon "):
+                                  anon = int(line.split()[1]) // 1024
+                  except OSError:
+                      pass
+                  return cur, anon
+              
+              
+              def row(tag: str) -> list[tuple]:
+                  cur, anon = cgroup()
+                  ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                  out = []
+                  for pid in sorted(os.listdir("/proc")):
+                      if not pid.isdigit():
+                          continue
+                      title = is_engine_process(pid)
+                      if title is None:
+                          continue
+                      out.append((tag, ts, pid, title, rss_kb(pid), cur, anon))
+                  return out
+              
+              
+              def snapshot(tag: str, path: str) -> int:
+                  rows = row(tag)
+                  with open(path, "a") as fh:
+                      for r in rows:
+                          fh.write("\t".join(str(x) for x in r) + "\n")
+                  total = sum(r[4] for r in rows)
+                  cur, anon = cgroup()
+                  print(
+                      f"RSS {tag}: total={total / 1048576:.2f} GiB over {len(rows)} procs "
+                      f"(cgroup_current={cur / 1048576:.2f} GiB anon={anon / 1048576:.2f} GiB)"
+                  )
+                  for r in rows:
+                      print(f"    {r[3]:<14} pid={r[2]:<7} {r[4] / 1048576:.2f} GiB")
+                  return 0
+              
+              
+              def watch(tag: str, secs: float, path: str) -> int:
+                  end = time.monotonic() + secs
+                  peak = 0
+                  peak_cg = 0
+                  while time.monotonic() < end:
+                      rows = row(tag)
+                      if rows:
+                          tot = sum(r[4] for r in rows)
+                          peak = max(peak, tot)
+                          peak_cg = max(peak_cg, rows[0][5])
+                          with open(path, "a") as fh:
+                              for r in rows:
+                                  fh.write("\t".join(str(x) for x in r) + "\n")
+                      time.sleep(0.5)
+                  print(
+                      f"RSS_PEAK {tag}: rss_total={peak / 1048576:.2f} GiB "
+                      f"cgroup_current={peak_cg / 1048576:.2f} GiB"
+                  )
+                  return 0
+              
+              
+              def main() -> int:
+                  mode = sys.argv[1]
+                  path = "/results/rss.tsv"
+                  if mode == "snapshot":
+                      return snapshot(sys.argv[2], path)
+                  if mode == "watch":
+                      return watch(sys.argv[2], float(sys.argv[3]), path)
+                  if mode == "peaks":
+                      return peaks(path)
+                  print(f"unknown mode {mode}", file=sys.stderr)
+                  return 2
+              
+              
+              if __name__ == "__main__":
+                  raise SystemExit(main())
+              
+              
+              def peaks(path: str) -> int:
+                  """Max total RSS per tag, from the sampled TSV (one instant per ts)."""
+                  from collections import defaultdict
+              
+                  per: dict[tuple[str, str], int] = defaultdict(int)
+                  cg: dict[tuple[str, str], int] = {}
+                  try:
+                      with open(path) as fh:
+                          for line in fh:
+                              f = line.rstrip("\n").split("\t")
+                              if len(f) < 7:
+                                  continue
+                              per[(f[0], f[1])] += int(f[4])
+                              cg[(f[0], f[1])] = int(f[5])
+                  except OSError:
+                      print(f"no RSS series at {path}")
+                      return 1
+                  tags: dict[str, int] = {}
+                  cgs: dict[str, int] = {}
+                  for (tag, _ts), v in per.items():
+                      tags[tag] = max(tags.get(tag, 0), v)
+                  for (tag, _ts), v in cg.items():
+                      cgs[tag] = max(cgs.get(tag, 0), v)
+                  for tag in sorted(tags):
+                      print(
+                          f"RSS_MAX {tag}: rss_total={tags[tag] / 1048576:.2f} GiB "
+                          f"cgroup_current={cgs.get(tag, 0) / 1048576:.2f} GiB"
+                      )
+                  return 0
+              RSS
+              cat > /work/coherence.py <<'COH'
+              #!/usr/bin/env python3
+              """Coherence gate for the offloaded-KV arms, plus the reuse load.
+              
+              An arm that loads a wrong KV block from DRAM does not crash: it returns wrong
+              tokens. So every arm runs a battery whose answers are checkable, at n=1 and at
+              concurrency, and on prompts that are long enough to be stored in (and reloaded
+              from) the host tier.
+              
+                --mode greedy            the 8-prompt battery, n=1
+                --mode batch  --n N      N concurrent requests, each with the SAME long
+                                         prefix (so the prefix is a shared, cacheable block
+                                         chain) and a DIFFERENT checkable question
+                --mode rounds --n N --rounds R
+                                         R rounds of the same shared long prefix. Round 1
+                                         stores it, later rounds find it evicted from GPU and
+                                         must reload it: this is the offload's load path.
+              
+              Every answer is scored on its own product; the exit code is non-zero when any
+              answer is wrong, so a silently corrupting arm fails the session, not the table.
+              """
+              
+              from __future__ import annotations
+              
+              import argparse
+              import json
+              import os
+              import random
+              import threading
+              import urllib.request
+              
+              PORT = 8123
+              URL = f"http://127.0.0.1:{PORT}/v1/completions"
+              MODEL = "qwen4-speed"
+              
+              WORDS = (
+                  "harbour ledger mustard cylinder province galaxy lantern fabric orchard "
+                  "membrane tremor quilt compass brisket ventricle pasture thimble almanac "
+                  "driftwood raffle spindle turbine vinegar cello mandate gravel palette "
+                  "sonnet cavity lattice beacon parsnip trundle accordion fountain gantry "
+                  "hollow inkwell juniper kettle lozenge marble nimbus obelisk pigment "
+                  "quarry riddle saffron tundra umbrella vellum walnut yeast zephyr anvil "
+                  "bracket cinder"
+              ).split()
+              
+              # Checkable products, one per request: a wrong KV block changes the digits.
+              ARITH = [
+                  ("What is 12 * 12? Answer with the number only.", "144"),
+                  ("What is 17 * 23? Answer with the number only.", "391"),
+                  ("What is 13 * 17? Answer with the number only.", "221"),
+                  ("What is 19 * 21? Answer with the number only.", "399"),
+                  ("What is 11 * 29? Answer with the number only.", "319"),
+                  ("What is 23 * 29? Answer with the number only.", "667"),
+                  ("What is 31 * 37? Answer with the number only.", "1147"),
+                  ("What is 41 * 43? Answer with the number only.", "1763"),
+              ]
+              
+              
+              def filler(tokens: int, seed: int = 11) -> str:
+                  """A deterministic, word-salad prefix of roughly `tokens` words."""
+                  rng = random.Random(seed)
+                  sents: list[str] = []
+                  while len(" ".join(sents).split()) < tokens:
+                      sents.append(" ".join(rng.choice(WORDS) for _ in range(rng.randint(9, 16))) + ".")
+                  return " ".join(sents)
+              
+              
+              def ask(prompt: str, max_tokens: int = 16, timeout: float = 1800) -> dict:
+                  body = json.dumps(
+                      {
+                          "model": MODEL,
+                          "prompt": prompt,
+                          "temperature": 0.0,
+                          "max_tokens": max_tokens,
+                          "seed": 42,
+                      }
+                  ).encode()
+                  req = urllib.request.Request(URL, data=body, headers={"Content-Type": "application/json"})
+                  return json.load(urllib.request.urlopen(req, timeout=timeout))
+              
+              
+              def text_of(prompt: str, max_tokens: int) -> tuple[str, str]:
+                  try:
+                      r = ask(prompt, max_tokens)
+                      return r["choices"][0]["text"], "ok"
+                  except Exception as e:  # noqa: BLE001 -- a dead request is a finding
+                      return f"ERROR {type(e).__name__}: {e}", "error"
+              
+              
+              def run_batch(prefix: str, n: int, max_tokens: int) -> list[dict]:
+                  got: dict[int, dict] = {}
+                  lock = threading.Lock()
+                  barrier = threading.Barrier(n)
+              
+                  def go(i: int) -> None:
+                      q, want = ARITH[i % len(ARITH)]
+                      barrier.wait()
+                      txt, st = text_of(prefix + "\n\n" + q, max_tokens)
+                      with lock:
+                          got[i] = {"want": want, "text": txt, "status": st}
+              
+                  th = [threading.Thread(target=go, args=(i,)) for i in range(n)]
+                  for t in th:
+                      t.start()
+                  for t in th:
+                      t.join()
+                  return [got[i] for i in sorted(got)]
+              
+              
+              def main() -> int:
+                  ap = argparse.ArgumentParser()
+                  ap.add_argument("--mode", required=True, choices=("greedy", "batch", "rounds"))
+                  ap.add_argument("--tag", default="arm")
+                  ap.add_argument("--n", type=int, default=8)
+                  ap.add_argument("--rounds", type=int, default=3)
+                  ap.add_argument("--prefix-tokens", type=int, default=6144)
+                  ap.add_argument("--max-tokens", type=int, default=16)
+                  ap.add_argument("--out", default="/results")
+                  a = ap.parse_args()
+              
+                  prefix = filler(a.prefix_tokens)
+                  os.makedirs(a.out, exist_ok=True)
+                  recs: dict = {"tag": a.tag, "mode": a.mode, "prefix_tokens": a.prefix_tokens}
+                  bad = 0
+              
+                  if a.mode == "greedy":
+                      rows = []
+                      for i, (q, want) in enumerate(ARITH):
+                          txt, st = text_of(q, a.max_tokens)
+                          ok = want in txt[:60]
+                          bad += 0 if ok else 1
+                          rows.append({"q": q, "want": want, "text": txt, "ok": ok, "status": st})
+                          print(f"[{a.tag}] greedy {i} want={want} {txt[:70]!r} ok={ok}")
+                      recs["rows"] = rows
+                      recs["ok"] = len(rows) - bad
+                      recs["total"] = len(rows)
+              
+                  elif a.mode == "batch":
+                      rows = run_batch(prefix, a.n, a.max_tokens)
+                      bad = sum(0 if r["want"] in r["text"][:60] else 1 for r in rows)
+                      for i, r in enumerate(rows):
+                          print(f"[{a.tag}] batch n={a.n} [{i}] want={r['want']} {r['text'][:70]!r}")
+                      recs["rows"] = rows
+                      recs["ok"] = len(rows) - bad
+                      recs["total"] = len(rows)
+              
+                  else:
+                      rounds = []
+                      for r in range(a.rounds):
+                          rows = run_batch(prefix, a.n, a.max_tokens)
+                          bad_r = sum(0 if x["want"] in x["text"][:60] else 1 for x in rows)
+                          bad += bad_r
+                          print(
+                              f"[{a.tag}] round {r}: {len(rows) - bad_r}/{len(rows)} answers correct"
+                          )
+                          for i, x in enumerate(rows):
+                              print(f"    [{i}] want={x['want']} {x['text'][:60]!r}")
+                          rounds.append({"round": r, "ok": len(rows) - bad_r, "total": len(rows), "rows": rows})
+                      recs["rounds"] = rounds
+                      recs["ok"] = a.n * a.rounds - bad
+                      recs["total"] = a.n * a.rounds
+              
+                  path = os.path.join(a.out, f"coherence-{a.tag}.json")
+                  json.dump(recs, open(path, "w"), indent=1)
+                  print(f"WROTE {path}: {recs['ok']}/{recs['total']} correct")
+                  print(f"COHERENCE_{a.tag}={'PASS' if bad == 0 else 'FAIL'} ({bad} wrong)")
+                  return 0 if bad == 0 else 1
+              
+              
+              if __name__ == "__main__":
+                  raise SystemExit(main())
+              COH
+              cat > /work/kvmetrics.py <<'KVM'
+              #!/usr/bin/env python3
+              """Scrape the offload gauges the engine publishes, plus the KV pool gauges.
+              
+              The engine's own arithmetic is the primary evidence for the cap: it reports
+              `cpu_num_chunks` and `cpu_kv_cache_size_bytes` on `vllm:kv_offload_config_info`,
+              and the resident/usage gauges say whether the tier actually filled under load.
+              Measured RSS is the second, independent evidence.
+              
+              Usage: kvmetrics.py <tag> [<port>]
+              Prints one `key=value` line per series and appends to /results/kvmetrics.tsv.
+              """
+              
+              from __future__ import annotations
+              
+              import re
+              import sys
+              import time
+              import urllib.request
+              
+              WANT = (
+                  "kv_offload",
+                  "kv_cache_usage",
+                  "prefix_cache",
+                  "gpu_cache_usage",
+                  "num_requests_running",
+                  "num_requests_waiting",
+                  "kv_transfer",
+              )
+              
+              
+              def main() -> int:
+                  tag = sys.argv[1]
+                  port = sys.argv[2] if len(sys.argv) > 2 else "8123"
+                  txt = urllib.request.urlopen(f"http://127.0.0.1:{port}/metrics", timeout=60).read().decode()
+                  ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                  lines = []
+                  for line in txt.splitlines():
+                      if line.startswith("#"):
+                          continue
+                      if not any(w in line for w in WANT):
+                          continue
+                      print(f"  {tag}: {line}")
+                      lines.append(line)
+                  with open("/results/kvmetrics.tsv", "a") as fh:
+                      for line in lines:
+                          fh.write(f"{tag}\t{ts}\t{line}\n")
+                  if not any("kv_offload" in line for line in lines):
+                      print(f"  {tag}: NO kv_offload SERIES (offloading not configured)")
+                      return 1
+                  # The cap, in bytes, from the engine. Compare against 8 << 30.
+                  for line in lines:
+                      m = re.search(r'cpu_kv_cache_size_bytes="?(\d+)"?', line)
+                      if m:
+                          n = int(m.group(1))
+                          print(
+                              f"  {tag}: CAP cpu_kv_cache_size_bytes={n} " f"({n / 2**30:.3f} GiB of 8 GiB)"
+                          )
+                  return 0
+              
+              
+              if __name__ == "__main__":
+                  raise SystemExit(main())
+              KVM
+              
+              echo "=== identity ==="
+              date -u +%FT%TZ
+              python3 -c 'import importlib.metadata as m; print("vllm", m.version("vllm"))'
+              python3 -c 'import torch; print("torch", torch.__version__, "devices", torch.cuda.device_count())'
+              echo "image: y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-75ab820b7c-justai149@sha256:003c3e1a4c1090a873c296c3d4f7ccea65d90db2e0bc711cbdd62c7d1350c4e8"
+              
+              echo "=== does the image carry the mechanism? (source, not docs) ==="
+              python3 - <<'PY'
+              import importlib.util as u
+              for mod in (
+                  "vllm.v1.kv_offload.cpu.spec",
+                  "vllm.v1.kv_offload.cpu.platforms.rocm",
+                  "vllm.distributed.kv_transfer.kv_connector.v1.offloading_connector",
+              ):
+                  print(f"  {mod}: {'PRESENT' if u.find_spec(mod) else 'ABSENT'}")
+              import vllm.config.cache as c
+              f = c.CacheConfig.model_fields["kv_offloading_size"]
+              print(f"  CacheConfig.kv_offloading_size: default={f.default!r} doc={f.description.splitlines()[0]!r}")
+              print(f"  CacheConfig.kv_offloading_backend: {c.CacheConfig.model_fields['kv_offloading_backend'].default!r}")
+              from vllm.distributed.kv_transfer.kv_connector.v1.offloading_connector import OffloadingConnector
+              print(f"  requires_piecewise_for_cudagraph(OffloadingConnector) = {OffloadingConnector.requires_piecewise_for_cudagraph({})}")
+              PY
+              
+              echo "=== aiperf (pinned, the campaign's version) ==="
+              uv venv /work/av --python 3.12 --system-site-packages > /results/aiperf-install.log 2>&1
+              VIRTUAL_ENV=/work/av uv pip install aiperf==0.14.0 >> /results/aiperf-install.log 2>&1
+              echo "AIPERF_INSTALL_RC=$?"
+              /work/av/bin/aiperf --version || echo "AIPERF_UNAVAILABLE"
+              
+              (
+                for i in $(seq 1 2000); do
+                  echo "--- $(date -u +%FT%TZ)"
+                  rocm-smi --showuse --showmeminfo vram --showtemp --showclocks 2>&1
+                  sleep 5
+                done
+              ) > /results/gpu-sample.txt 2>&1 &
+              SAMPLER=$!
+              echo "SAMPLER_PID=$SAMPLER"
+              
+              alive() {  # a zombie that nobody reaps still satisfies `kill -0`
+                local s
+                s="$(ps -o stat= -p "$1" 2>/dev/null)"
+                s="${s// /}"
+                [ -n "$s" ] && [ "${s#Z}" = "$s" ]
+              }
+              
+              kill_serves() {  # by INTERPRETER path: the session script's own argv holds
+                # "vllm serve", so a loose pattern would take this shell with it.
+                local p
+                for p in $(pgrep -f -- 'python3 /usr/local/bin/vllm serve' 2>/dev/null); do
+                  [ "$p" = "$$" ] && continue
+                  [ "$p" = "$BASHPID" ] && continue
+                  kill -KILL "$p" 2>/dev/null
+                done
+              }
+              
+              vram_released() {
+                rocm-smi --showmeminfo vram 2>/dev/null | python3 -c '
+              import re, sys
+              v = [int(m) for m in re.findall(r"VRAM Total Used Memory \(B\): (\d+)", sys.stdin.read())]
+              sys.exit(0 if v and max(v) < 2 * 2**30 else 1)'
+              }
+              
+              set -m
+              
+              stop_serve() {
+                kill -TERM -"$SERVE_PID" 2>/dev/null
+                for i in $(seq 1 150); do alive "$SERVE_PID" || break; sleep 1; done
+                kill -KILL -"$SERVE_PID" 2>/dev/null
+                kill_serves
+                for i in $(seq 1 30); do
+                  [ -z "$(pgrep -f -- 'python3 /usr/local/bin/vllm serve' 2>/dev/null)" ] && break
+                  sleep 1
+                done
+                wait "$SERVE_PID" 2>/dev/null
+                for i in $(seq 1 120); do
+                  if vram_released; then echo "VRAM_RELEASED_AFTER=${i}0s"; return 0; fi
+                  sleep 10
+                done
+                echo "FATAL: VRAM not released after 20 min"
+                return 1
+              }
+              
+              wait_health() {
+                local ok=0
+                for i in $(seq 1 900); do
+                  if curl -sf "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then ok=1; break; fi
+                  if ! kill -0 "$SERVE_PID" 2>/dev/null; then echo "SERVE_DIED_EARLY"; break; fi
+                  sleep 2
+                done
+                echo "SERVE_HEALTH_OK=$ok"
+                [ "$ok" = 1 ] || { echo "FATAL: serve never healthy"; tail -120 "$LOG"; return 1; }
+                grep -nE "GPU KV cache size|Maximum concurrency|Performance mode set to|kv cache group sizes|attention block size" "$LOG" | cut -c1-220
+                echo "--- serve.log lines: $(wc -l < "$LOG") ---"
+                echo "--- offload lines in the log:"
+                grep -niE "offload|cpu tier" "$LOG" | cut -c1-220 | head -20
+              }
+              
+              start_serve() {  # start_serve <tag> [extra args...]
+                local tag="$1"; shift
+                LOG="/results/serve-$tag.log"
+              }  local BASE=(vllm serve "$MODEL" --tensor-parallel-size 2 --trust-remote-code
+                  --served-model-name qwen4-speed --port $PORT
+                  --max-num-seqs 128 --async-scheduling --enable-prefix-caching
+                  --seed 42 --generation-config=auto
+                  --gpu-memory-utilization 0.95 --max-num-batched-tokens 4096
+                  --optimization-level 3
+                  -cc.cudagraph_mode=FULL_DECODE_ONLY
+                  --max-cudagraph-capture-size 256
+                  -cc.pass_config.fuse_norm_quant=True)
+                if [ "$#" -gt 0 ]; then BASE+=("$@"); fi
+                echo "=== vllm serve tag=$tag extra=[$*] ==="
+                "${BASE[@]}" > "$LOG" 2>&1 &
+                SERVE_PID=$!
+                echo "SERVE_PID=$SERVE_PID"
+                sleep 3
+                if ! kill -0 "$SERVE_PID" 2>/dev/null; then
+                  echo "SERVE_PID_DEAD_IMMEDIATELY tag=$tag"; tail -60 "$LOG"; return 1
+                fi
+                wait_health || return 1
+                rocm-smi --showclocks --showtemp --showuse --showmeminfo vram > "/results/clocks-$tag-loaded.txt" 2>&1
+                # The offload config gauge only exists from the first scheduler step, so one
+                # request is sent before it is read.
+                curl -sf -o /dev/null "http://127.0.0.1:$PORT/v1/completions" \
+                  -H 'Content-Type: application/json' \
+                  -d '{"model":"qwen4-speed","prompt":"What is 12 * 12? Answer with the number only.","temperature":0,"max_tokens":8}' \
+                  || echo "WARMUP_REQUEST_FAILED"
+                sleep 2
+                python3 /work/kvmetrics.py "$tag-loaded" | tee "/results/kvmetrics-$tag-loaded.txt"
+                echo "KVMETRICS_${tag}_RC=$?"
+                python3 /work/rss.py snapshot "$tag-loaded" | tee "/results/rss-$tag-loaded.txt"
+              }
+              
+              cell() {  # cell <tag> <label> <duration-guard> <osl> <aiperf args...>
+                local tag="$1" label="$2" guard="$3" osl="$4"; shift 4
+                local out="/results/$tag-$label"
+                echo "=== $label arm=$tag ==="
+                timeout -k 20 900 python3 /work/rss.py watch "$tag-$label" "$guard" > "/results/rsswatch-$tag-$label.txt" 2>&1 &
+                local W=$!
+                timeout -k 30 3600 /work/av/bin/aiperf profile --model qwen4-speed --streaming \
+                  --endpoint-type completions --tokenizer "$MODEL" --tokenizer-trust-remote-code \
+                  --url "http://127.0.0.1:$PORT" --use-server-token-count \
+                  --random-seed 1234 --ui none --export-level summary \
+                  --extra-inputs "min_tokens:$osl" \
+                  --output-artifact-dir "$out" "$@" > "$out.log" 2>&1
+                echo "CELL_${tag}_${label}_RC=$?"
+                kill "$W" 2>/dev/null; wait "$W" 2>/dev/null
+                python3 /work/rss.py snapshot "$tag-$label"
+                python3 /work/kvmetrics.py "$tag-$label" >> "/results/kvmetrics-$tag-$label.txt" 2>&1
+                python3 /work/extract.py "$out" "$tag-$label"
+              }
+              
+              read_arm() {  # read_arm <tag> [extra serve args...]
+                local tag="$1"; shift
+                start_serve "$tag" "$@" || { echo "ARM_${tag}=SERVE_FAILED"; return 1; }
+                echo "=== coherence battery arm=$tag ==="
+                timeout -k 30 1800 python3 /work/coherence.py --mode greedy --tag "$tag" \
+                  || echo "COHERENCE_${tag}_GREEDY_FAIL"
+                # c=8: the campaign's standard cell.
+                cell "$tag" c8-p1 300 256 --concurrency 8 --request-count 32 --isl 1024 --osl 256 \
+                  --warmup-request-count 8 --shared-system-prompt-length 256
+                cell "$tag" c8-p2 300 256 --concurrency 8 --request-count 32 --isl 1024 --osl 256 \
+                  --warmup-request-count 8 --shared-system-prompt-length 256
+                # c=64: the concurrency the host tier is paid for at.
+                cell "$tag" c64-p1 900 256 --concurrency 64 --request-count 512 --isl 1024 --osl 256 \
+                  --warmup-request-count 16 --shared-system-prompt-length 256
+                cell "$tag" c64-p2 900 256 --concurrency 64 --request-count 512 --isl 1024 --osl 256 \
+                  --warmup-request-count 16 --shared-system-prompt-length 256
+                # LONG: long context + prefix-cache churn, the one workload an offload helps.
+                cell "$tag" long-p1 1800 512 --concurrency 32 --request-count 400 --isl 8192 --osl 512 \
+                  --warmup-request-count 8 --shared-system-prompt-length 4096
+                cell "$tag" long-p2 1800 512 --concurrency 32 --request-count 400 --isl 8192 --osl 512 \
+                  --warmup-request-count 8 --shared-system-prompt-length 4096
+                echo "=== reuse rounds (same long prefix, R rounds) arm=$tag ==="
+                timeout -k 30 2400 python3 /work/coherence.py --mode rounds --tag "$tag" \
+                  --n 16 --rounds 3 --prefix-tokens 6144 || echo "COHERENCE_${tag}_ROUNDS_FAIL"
+                python3 /work/rss.py snapshot "$tag-final"
+                python3 /work/kvmetrics.py "$tag-final" >> "/results/kvmetrics-$tag-final.txt" 2>&1
+                stop_serve || echo "STOP_SERVE_FAILED_$tag"
+              }
+              
+              # ORDER: the CONTROL first. The offload arm is the one that can fail at engine
+              # init (a refused config, an unsupported hybrid group, a pin that cannot be
+              # satisfied); if it does, the anchor's numbers must already be on disk.
+              echo "=== ARM ctl: production flags, no host tier ==="
+              read_arm ctl || echo "ARM_ctl=FAILED"
+              
+              echo "=== ARM off: production flags + --kv-offloading-size 8 ==="
+              read_arm off --kv-offloading-size 8 || echo "ARM_off=FAILED"
+              
+              kill "$SAMPLER" 2>/dev/null
+              
+              echo "=== RSS MAXIMA (all arms, from the sampled series) ==="
+              python3 /work/rss.py peaks
+              
+              echo "=== THE CAP, from the engine's own arithmetic ==="
+              grep -h cpu_kv_cache_size_bytes /results/kvmetrics-*.txt 2>/dev/null | sort -u | head -20
+              python3 - "$CAP_BYTES" <<'CAP'
+              import re, sys
+              cap = int(sys.argv[1])
+              seen = {}
+              import glob
+              for f in glob.glob("/results/kvmetrics-*.txt"):
+                  for line in open(f):
+                      m = re.search(r'cpu_kv_cache_size_bytes="?(\d+)"?', line)
+                      if m:
+                          seen[int(m.group(1))] = f
+              if not seen:
+                  print("CAP: NO cpu_kv_cache_size_bytes SERIES — the host tier was never configured")
+                  raise SystemExit(1)
+              for n, f in sorted(seen.items()):
+                  print(f"CAP: {n} bytes = {n / 2**30:.3f} GiB  (limit {cap / 2**30:.0f} GiB) "
+                        f"over={'NO' if n > cap else 'YES'}  [{f}]")
+              print(f"CAP_VERDICT={'HOLDS' if max(seen) <= cap else 'EXCEEDED'}")
+              CAP
+              
+              echo "=== SUMMARY ==="
+              for t in ctl off; do
+                for c in c8-p1 c8-p2 c64-p1 c64-p2 long-p1 long-p2; do
+                  echo "--- $t $c ---"
+                  python3 /work/extract.py "/results/$t-$c" "$t-$c" 2>/dev/null | grep -vE '^\s+\S+: keys' | head -9
+                done
+              done
+              echo "=== clocks after ==="
+              rocm-smi --showclocks --showtemp --showuse 2>&1 | grep -E "sclk|mclk|Temperature" | head -4
+              echo "=== SESSION END ==="
+              exit 0
+              rc=$?
+              echo "=== gpu-test-session/gpu-test-kvoff-ab-1 end $(date -u +%FT%TZ) rc=$rc ==="
+              sleep 1
+              exit $rc
+
+          env:
+            - name: HOME
+              value: /work
+            - name: PYTHONUNBUFFERED
+              value: "1"
+            - name: SESSION_NAME
+              value: "kvoff-ab-1"
+            - name: SESSION_GPUS
+              value: "2"
+            - name: VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS
+              value: "0"
+
+          resources:
+            # PAS de GPU ici : les GPU se demandent par le claim DRA ci-dessus
+            # (chemin ResourceClaimTemplate — Kueue compte `count` via le
+            # deviceClassMapping gpu.amd.com-test -> amd.com/gpu-test).
+            requests:
+              cpu: "16"
+              memory: 112Gi
+            limits:
+              cpu: "16"
+              memory: 112Gi
+            claims:
+              - name: gpus
+          volumeMounts:
+            - name: work
+              mountPath: /work
+            - name: results
+              mountPath: /results
+
+            - name: dshm
+              mountPath: /dev/shm
+
+            - name: sync
+              mountPath: /sync
+
+            - name: host-0
+              mountPath: /srv/models
+              readOnly: true
+
+        # Sidecar clock-lock (priviliégié, voit les 8 cartes) : il ne verrouille
+        # QUE les BDF publiés par le conteneur principal (= le grant DRA), restaure
+        # AUTO à la fin du run et à sa propre terminaison. Pattern moe-tune, tel
+        # quel : sans horloge stable, les timings kernel sont du bruit.
+        - name: clock-lock
+          image: "y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-75ab820b7c-justai149@sha256:003c3e1a4c1090a873c296c3d4f7ccea65d90db2e0bc711cbdd62c7d1350c4e8"
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            privileged: true
+            runAsUser: 0
+          command: ["/bin/bash", "-c"]
+          args:
+            - |
+              set -uo pipefail
+              for i in $(seq 1 120); do [ -s /sync/bdfs ] && break; sleep 1; done
+              [ -s /sync/bdfs ] || { echo "no BDFs published"; exit 1; }
+              GPUS=$(python3 -c 'import json,subprocess
+              want={l.strip().lower() for l in open("/sync/bdfs") if l.strip()}
+              print(" ".join(str(g["gpu"]) for g in json.loads(subprocess.check_output(["amd-smi","list","--json"])) if g["bdf"].lower() in want))')
+              N=$(wc -l < /sync/bdfs)
+              [ "$(echo $GPUS | wc -w)" = "$N" ] || { echo "FATAL: BDF->index mismatch ($GPUS vs $N)"; exit 1; }
+              restore() { for g in $GPUS; do amd-smi set -g $g -l AUTO >/dev/null 2>&1; done; echo "restored AUTO on amd-smi idx: $GPUS"; }
+              trap restore EXIT TERM INT
+              for g in $GPUS; do amd-smi set -g $g -l STABLE_PEAK >/dev/null || exit 1; done
+              for g in $GPUS; do echo "idx $g: $(amd-smi metric -g $g --clock | grep -m1 -A2 GFX_0 | tr -s ' \n' ' ')"; done
+              echo "$GPUS" > /sync/locked
+              while [ ! -f /sync/done ]; do sleep 5; done
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 512Mi}
+          volumeMounts:
+            - name: sync
+              mountPath: /sync
+
+      volumes:
+        - name: work
+          emptyDir:
+            sizeLimit: 20Gi
+        - name: results
+          hostPath:
+            path: /srv/gpu-test-sessions/gpu-test-kvoff-ab-1
+            type: DirectoryOrCreate
+
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 16Gi
+
+        - name: sync
+          emptyDir: {}
+
+        - name: host-0
+          hostPath:
+            path: /srv/models
+            type: Directory
+

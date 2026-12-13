@@ -1,0 +1,4 @@
+# The gpu-test harness writes one TOML per session here; they are rendered by
+# make_session.py and the ones that matter are committed under specs/.
+sessions/
+__pycache__/
