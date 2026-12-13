@@ -1,0 +1,8 @@
+image:        y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-b8d9baa54d-justai120   (= w4a8-fuse-chain-e2e-b8d9baa54d, local vllm-gfx90a:fusechain-b8d9baa54d)
+vllm branch:  w4a8-fuse-chain-v1
+vllm commit:  b8d9baa54dbb855dededb25479c025941e9dcb93
+kernel:       csrc/rocm/moe_w4a8_gfx90a_kernel.hip sha256 6bd3e3b0... (fuse-chain, 6ba26ce16 + W1/W2)
+layouts:      VLLM_W4A8_WEIGHT_LAYOUT=v5 default (id 4, pad 512)
+base image:   docker.io/vllm/vllm-openai-rocm@sha256:94e39a6e8237e21877efb70c8a33485557c051eac892cdee425483a7f5c0257f
+VLLM_VERSION 0.31.1rc0+b8d9baa54d   MAX_JOBS 7   PYTORCH_ROCM_ARCH=gfx90a
+built-at:     2026-12-11T23:54:29+01:00
