@@ -1,0 +1,9 @@
+# same request three times: temperature 0.0, seed 42, identical payload
+run0: content="The user is asking for the weather in Paris and the local time in Tokyo. Since these are independent calls, they can be executed in parallel.</think>"
+       tool_calls=[('get_weather', '{"city": "Paris"}'), ('get_time', '{"city": "Tokyo"}')]
+run1: content="The user is asking for the weather in Paris and the local time in Tokyo. Since these are independent calls, they can be executed in parallel.</think>"
+       tool_calls=[('get_weather', '{"city": "Paris"}'), ('get_time', '{"city": "Tokyo"}')]
+run2: content="The user is asking for the weather in Paris and the local time in Tokyo. Since these are independent calls, they can be executed in parallel.</think>"
+       tool_calls=[('get_weather', '{"city": "Paris"}'), ('get_time', '{"city": "Tokyo"}')]
+all three identical: True
+distinct contents: 1

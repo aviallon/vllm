@@ -1,0 +1,52 @@
+[
+  {
+    "name": "a_reason_then_tool",
+    "thinking": true,
+    "messages": [
+      {
+        "role": "user",
+        "content": "Think carefully about which tools you need, then get the weather in Paris and the local time in Tokyo. Use the tools."
+      }
+    ]
+  },
+  {
+    "name": "b_tool_then_reason",
+    "thinking": true,
+    "messages": [
+      {
+        "role": "user",
+        "content": "Call get_weather for Paris immediately, as your very first output token, before writing any analysis at all. Only after that tool call has been emitted, continue reasoning about whether you also need the local time in Tokyo and then call get_time."
+      }
+    ]
+  },
+  {
+    "name": "c_tool_mid_reasoning",
+    "thinking": true,
+    "messages": [
+      {
+        "role": "user",
+        "content": "While you are still thinking out loud, as soon as you mention Paris emit the get_weather tool call right there in the middle of your reasoning, then resume your reasoning about the result and finally call get_time for Tokyo. Do not close your thinking block before the first tool call."
+      }
+    ]
+  },
+  {
+    "name": "d_interleaved_multi",
+    "thinking": true,
+    "messages": [
+      {
+        "role": "user",
+        "content": "Interleave reasoning and tool calls: think a little, emit get_weather(Paris), think a little more, emit get_time(Tokyo), think again, then answer."
+      }
+    ]
+  },
+  {
+    "name": "e_control_no_reasoning",
+    "thinking": false,
+    "messages": [
+      {
+        "role": "user",
+        "content": "Get the weather in Paris and the local time in Tokyo. Use the tools."
+      }
+    ]
+  }
+]
