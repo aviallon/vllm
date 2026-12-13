@@ -1,0 +1,169 @@
+# What a draft step costs, by kernel name. The arithmetic in the grid says the
+# MTP forward costs ~7 ms at c=1 — 70 % of a full 40-layer target step — which
+# is absurd for one layer; only a kernel census can say what it actually is.
+#
+# Two traced serves (control, K=1), each loaded once, one aiperf run per serve
+# at c=1 and c=8, `--log-level fatal` on the profiler (a per-dispatch log line
+# reaches 10.8 GB and OOMKills the pod -- campaign lesson).
+owner = "aviallon"
+gpus = 2
+numa = 1
+lock_clocks = true
+image = "y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-75ab820b7c-justai149@sha256:003c3e1a4c1090a873c296c3d4f7ccea65d90db2e0bc711cbdd62c7d1350c4e8"
+active_deadline_seconds = 10800
+results = true
+cpu = "14"
+memory = "94Gi"
+shm_size = "16Gi"
+
+host_mounts = [
+  { path = "/srv/models", mount_path = "/srv/models", read_only = true },
+]
+
+env = { VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS = "0" }
+
+script = '''
+set -uo pipefail
+mkdir -p /work /results
+MODEL=/srv/models/Qwen4-35B-A3B-W4A8
+PORT=8123
+URL="http://127.0.0.1:$PORT"
+
+RPROF="$(command -v rocprofv3 || true)"
+echo "rocprofv3: ${RPROF:-ABSENT}"
+[ -n "$RPROF" ] || { echo "FATAL: rocprofv3 absent in this image"; }
+
+echo "=== AIPERF"
+uv venv /work/av --python 3.12 --system-site-packages > /results/aiperf-install.log 2>&1
+VIRTUAL_ENV=/work/av uv pip install aiperf==0.14.0 >> /results/aiperf-install.log 2>&1
+/work/av/bin/aiperf --version || echo "AIPERF_UNAVAILABLE"
+
+export HSA_ENABLE_IPC_MODE_LEGACY=0
+export VLLM_ROCM_DENSE_GEMM_PATH_N=1
+export VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION=1
+export PYTHONDONTWRITEBYTECODE=1
+
+PROD_ARGS="--tensor-parallel-size 2 --trust-remote-code --served-model-name qwen4-speed \
+--port $PORT --max-num-seqs 128 --async-scheduling --enable-prefix-caching --seed 42 \
+--generation-config=auto --gpu-memory-utilization 0.95 --max-num-batched-tokens 4096 \
+--optimization-level 3 -cc.cudagraph_mode=FULL_DECODE_ONLY \
+--max-cudagraph-capture-size 256 -cc.pass_config.fuse_norm_quant=True"
+
+vram_released() {
+  rocm-smi --showmeminfo vram 2>/dev/null | python3 -c '
+import re, sys
+v = [int(m) for m in re.findall(r"VRAM Total Used Memory \(B\): (\d+)", sys.stdin.read())]
+sys.exit(0 if v and max(v) < 2 * 2**30 else 1)'
+}
+
+kill_profiler() {
+  # rocprofv3's parent survives SIGTERM to the process group and keeps its
+  # buffers inside the pod's cgroup -> the next load OOMKills. Kill by full
+  # path and PROVE it is gone before anything else starts.
+  for p in $(pgrep -f "rocprofv3" 2>/dev/null); do
+    kill -KILL "$p" 2>/dev/null
+  done
+  for i in $(seq 1 60); do
+    pgrep -f "rocprofv3" >/dev/null 2>&1 || { echo "PROFILER_GONE_AFTER=${i}s"; return 0; }
+    sleep 1
+  done
+  echo "FATAL: profiler still alive"; return 1
+}
+
+stop_serve() {
+  [ -n "${SERVE_PID:-}" ] || return 0
+  kill -TERM -"$SERVE_PID" 2>/dev/null
+  for i in $(seq 1 180); do kill -0 "$SERVE_PID" 2>/dev/null || break; sleep 1; done
+  kill -KILL -"$SERVE_PID" 2>/dev/null
+  wait "$SERVE_PID" 2>/dev/null
+  SERVE_PID=
+  kill_profiler
+  for i in $(seq 1 120); do vram_released && { echo "VRAM_RELEASED"; return 0; }; sleep 10; done
+  echo "FATAL: VRAM not released"; return 1
+}
+
+wait_health() {
+  local ok=0
+  for i in $(seq 1 900); do
+    if curl -sf "$URL/health" >/dev/null 2>&1; then ok=1; break; fi
+    if ! kill -0 "$SERVE_PID" 2>/dev/null; then echo "SERVE_DIED_EARLY"; break; fi
+    sleep 2
+  done
+  echo "SERVE_HEALTH_OK=$ok"
+  [ "$ok" = 1 ] || { echo "FATAL: serve never healthy"; tail -80 "$LOG"; return 1; }
+}
+
+start_traced() {  # start_traced <tag> <spec>
+  local tag="$1" spec="$2"
+  LOG="/results/serve-$tag.log"
+  rm -rf "/results/trace-$tag"; mkdir -p "/results/trace-$tag"
+  echo "=== traced vllm serve tag=$tag spec=${spec:-<none>} ==="
+  if [ -n "$spec" ]; then
+    setsid "$RPROF" --kernel-trace -f csv -d "/results/trace-$tag" \
+      --log-level fatal -- vllm serve "$MODEL" $PROD_ARGS --speculative-config "$spec" \
+      > "$LOG" 2>&1 &
+  else
+    setsid "$RPROF" --kernel-trace -f csv -d "/results/trace-$tag" \
+      --log-level fatal -- vllm serve "$MODEL" $PROD_ARGS > "$LOG" 2>&1 &
+  fi
+  SERVE_PID=$!
+  sleep 5
+  kill -0 "$SERVE_PID" 2>/dev/null || { echo "SERVE_PID_DEAD tag=$tag"; tail -30 "$LOG"; return 1; }
+  wait_health
+}
+
+run() {  # run <tag> <conc> <reqs> <osl>
+  local tag="$1" c="$2" reqs="$3" osl="$4"
+  echo "=== load tag=$tag c=$c reqs=$reqs osl=$osl ==="
+  timeout -k 30 1800 /work/av/bin/aiperf profile --model qwen4-speed --streaming \
+    --endpoint-type completions --tokenizer "$MODEL" --tokenizer-trust-remote-code \
+    --url "$URL" --use-server-token-count --random-seed 1234 --ui none --export-level summary \
+    --concurrency "$c" --request-count "$reqs" --isl 1024 --osl "$osl" \
+    --warmup-request-count 2 --shared-system-prompt-length 256 \
+    --extra-inputs min_tokens:"$osl" --output-artifact-dir "/results/load-$tag-c$c" \
+    > "/results/load-$tag-c$c.log" 2>&1
+  echo "LOAD_${tag}_c${c}_RC=$?"
+  curl -s "$URL/metrics" | grep spec_decode | grep -v "^#" > "/results/spec-$tag-c$c.txt" 2>/dev/null
+  tail -3 "/results/spec-$tag-c$c.txt"
+}
+
+census() {  # census <tag>
+  local tag="$1"
+  for f in $(find "/results/trace-$tag" -name '*_kernel_trace.csv'); do
+    echo "-- trace $f ($(wc -l < "$f") rows)"
+    python3 - "$f" <<'PYEOF'
+import collections, csv, sys
+tot = collections.Counter(); cnt = collections.Counter()
+for r in csv.DictReader(open(sys.argv[1], newline="")):
+    try:
+        d = int(r["End_Timestamp"]) - int(r["Start_Timestamp"])
+    except (KeyError, TypeError, ValueError):
+        continue
+    tot[r["Kernel_Name"]] += d; cnt[r["Kernel_Name"]] += 1
+steps = cnt.get("_gumbel_sample_kernel", 0) or cnt.get(
+    "at::native::vectorized_elementwise_kernel<4, gumbel_sample_kernel_cuda>", 0)
+print(f"   counted sampler launches (steps) = {steps}")
+print(f"   {'n':>7} {'n/step':>7} {'us_tot':>10} {'us/step':>9}  kernel")
+for k, v in tot.most_common(28):
+    print(f"   {cnt[k]:7d} {(cnt[k]/steps if steps else 0):7.1f} {v/1e3:10.1f} "
+          f"{(v/steps/1e3 if steps else 0):9.1f}  {k[:88]}")
+print("   --- attention / MTP / head suspects")
+for k in sorted(tot):
+    if any(s in k for s in ("qsa", "indexer", "lm_head", "logits", "gemv", "moe_", "_hc_",
+                            "gumbel", "topk", "argmax", "sampl")):
+        print(f"   {cnt[k]:7d} {(cnt[k]/steps if steps else 0):7.1f} {tot[k]/1e3:10.1f} "
+              f"{(tot[k]/steps/1e3 if steps else 0):9.1f}  {k[:88]}")
+PYEOF
+  done
+}
+
+# control, then K=1: each loaded once, c=1 and c=8 measured inside the trace
+start_traced ctl "" && { run ctl 1 8 512; run ctl 8 32 512; }
+stop_serve
+start_traced k1 '{"method":"mtp","num_speculative_tokens":1}' && { run k1 1 8 512; run k1 8 32 512; }
+stop_serve
+
+echo "=== CENSUS control ==="; census ctl
+echo "=== CENSUS k1 ==="; census k1
+du -sh /results/trace-* 2>/dev/null
+'''
