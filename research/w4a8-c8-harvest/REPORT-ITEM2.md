@@ -300,6 +300,12 @@ That one removes three launches *and* is a different question from this item.
   the pin prepared for a future deployment, **not** deployed.
 * Prod is **untouched**: it stays at `justai143`. Re-deploying a live service is
   the operator's call.
+* **The rollback is one environment variable, and needs no image change:**
+  `VLLM_HC_AR_FUSION=0` restores `justai143`'s two-launch chain exactly. So a
+  deployment that measures a step regression on the *served* image can be
+  compared against the chain in-place, same pod, same image, and can be rolled
+  back the same way — that is the procedure to cite, not an image revert.
+  Prepared pin for the deployment: `PIN-JUSTAI149.md`.
 
 Artifacts: `evidence-item2-ab-1/` (both arms, c=8+c=1, degeneracy, sweeps,
 control census), `evidence-hcar-num-3/` (numerics), `evidence-*-justai14N/`
