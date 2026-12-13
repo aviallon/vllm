@@ -292,10 +292,20 @@ read_arm() {  # read_arm <rowgate 0|1> <alias 0|1> <tag> <profile>
     echo "LOAD_${tag}_RC=$?"
     echo "SERVE_LOG_BYTES=$(stat -c %s "$LOG" 2>/dev/null)" && df -h /results | tail -1
     kill -TERM -- "-$SERVE_PID" 2>/dev/null
-    for i in $(seq 1 150); do alive "$SERVE_PID" || break; sleep 2; done
-    alive "$SERVE_PID" && { echo "PROFILER_STILL_RUNNING"; kill -TERM "$SERVE_PID"; }
+    for i in $(seq 1 90); do alive "$SERVE_PID" || break; sleep 1; done
+    # The engine's workers do NOT die on SIGTERM: measured 2026-12-13, both
+    # `VLLM::Worker_TP*` were still at 129% CPU and holding ~40 GiB of VRAM 300 s
+    # after the TERM, and the VRAM guard then failed the arm. The process GROUP
+    # is the handle that reaches them, and $SERVE_PID IS that group id ($! of a
+    # `set -m` background job). Prove the group is empty, not just the leader.
+    kill -KILL -- "-$SERVE_PID" 2>/dev/null
+    for i in $(seq 1 30); do
+      [ -z "$(ps -eo pgid= | awk -v g="$SERVE_PID" '$1==g')" ] && break
+      sleep 1
+    done
+    echo "GROUP_GONE_AFTER=${i}s"
     kill_serves
-    sleep 8
+    sleep 4
     wait "$SERVE_PID" 2>/dev/null
     stop_profiler || return 1
     census "$tag"

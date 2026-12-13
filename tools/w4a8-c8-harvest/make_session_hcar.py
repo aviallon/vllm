@@ -310,10 +310,20 @@ read_arm() {  # read_arm <fusion 0|1> <tag> <profile>
     echo "LOAD_${tag}_RC=$?"
     echo "SERVE_LOG_BYTES=$(stat -c %s "$LOG" 2>/dev/null)" && df -h /results | tail -1
     kill -TERM -- "-$SERVE_PID" 2>/dev/null
-    for i in $(seq 1 150); do alive "$SERVE_PID" || break; sleep 2; done
-    alive "$SERVE_PID" && { echo "PROFILER_STILL_RUNNING"; kill -TERM "$SERVE_PID"; }
+    for i in $(seq 1 90); do alive "$SERVE_PID" || break; sleep 1; done
+    # The engine's workers do NOT die on SIGTERM: measured 2026-12-13, both
+    # `VLLM::Worker_TP*` were still at 129% CPU and holding ~40 GiB of VRAM 300 s
+    # after the TERM, and the VRAM guard then failed the arm. The process GROUP
+    # is the handle that reaches them, and $SERVE_PID IS that group id ($! of a
+    # `set -m` background job). Prove the group is empty, not just the leader.
+    kill -KILL -- "-$SERVE_PID" 2>/dev/null
+    for i in $(seq 1 30); do
+      [ -z "$(ps -eo pgid= | awk -v g="$SERVE_PID" '$1==g')" ] && break
+      sleep 1
+    done
+    echo "GROUP_GONE_AFTER=${i}s"
     kill_serves
-    sleep 8
+    sleep 4
     wait "$SERVE_PID" 2>/dev/null
     stop_profiler || return 1
     census "$tag"
@@ -323,6 +333,14 @@ read_arm() {  # read_arm <fusion 0|1> <tag> <profile>
       sleep 10
     done
     [ "$rel" = 1 ] || { echo "FATAL: VRAM not released after 10 min; a serve after this would OOM"; return 1; }
+  elif [ "${QUICK_ONLY:-0}" = "1" ]; then
+    # Iteration instrument, not evidence: c=1 is the tight form (its within-arm
+    # scatter is ~0.01 ms, so a per-site cost shows), and a two-serve session is
+    # 12 minutes instead of 50. The final claim is always made on the full form.
+    echo "=== QUICK: c=1 only, arm=$tag ==="
+    f1 "$tag" 1
+    f1 "$tag" 2
+    stop_serve
   else
     f2a "$tag" 1
     f2a "$tag" 2
@@ -428,7 +446,7 @@ host_mounts = [
   { path = "/srv/models", mount_path = "/srv/models", read_only = true },
 ]
 
-env = { VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS = "0", CENSUS_ONLY = "@CENSUS@", NUMERICS_ONLY = "@NUMERICS@" }
+env = { VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS = "0", CENSUS_ONLY = "@CENSUS@", NUMERICS_ONLY = "@NUMERICS@", QUICK_ONLY = "@QUICK@" }
 
 script = '''
 @SCRIPT@
@@ -442,6 +460,7 @@ def main() -> int:
     ap.add_argument("--out", required=True)
     ap.add_argument("--census-only", action="store_true")
     ap.add_argument("--numerics-only", action="store_true")
+    ap.add_argument("--quick", action="store_true", help="c=1 only, both arms")
     ap.add_argument("--numa", type=int, default=None, choices=(0, 1))
     a = ap.parse_args()
 
@@ -463,6 +482,7 @@ def main() -> int:
         .replace("@SCRIPT@", body.strip("\n"))
         .replace("@CENSUS@", "1" if a.census_only else "0")
         .replace("@NUMERICS@", "1" if a.numerics_only else "0")
+        .replace("@QUICK@", "1" if a.quick else "0")
         .replace("@NUMA@", str(a.numa) if a.numa is not None else "")
     )
     pathlib.Path(a.out).write_text(out)
