@@ -337,10 +337,17 @@ if [ "${CENSUS_ONLY:-0}" = "1" ]; then
     # BOTH arms, control first: a census is a two-way claim (the new kernel on
     # the wire AND the old ones gone), and the copyBuffer count is only a
     # comparison against its own control.
-    echo "=== CENSUS-ONLY: traced control ==="
-    read_arm 0 0 pa0 1 || echo "ARM_FAILED=pa0"
-    echo "=== CENSUS-ONLY: traced both switches on ==="
-    read_arm 1 1 pa12 1 || echo "ARM_FAILED=pa12"
+    # CENSUS_ARM selects which side to trace: the two-way claim traces both,
+    # but a control already measured on this digest in another session can be
+    # reused, and only the changed side then costs a serve.
+    if [ "${CENSUS_ARM:-both}" != "fused" ]; then
+      echo "=== CENSUS-ONLY: traced control ==="
+      read_arm 0 0 pa0 1 || echo "ARM_FAILED=pa0"
+    fi
+    if [ "${CENSUS_ARM:-both}" != "control" ]; then
+      echo "=== CENSUS-ONLY: traced both switches on ==="
+      read_arm 1 1 pa12 1 || echo "ARM_FAILED=pa12"
+    fi
   else
     echo "no rocprofv3"
   fi
@@ -404,12 +411,12 @@ image = "@IMAGE@"
 active_deadline_seconds = 7200
 results = true
 cpu = "14"
-# 96Gi, not 160Gi: this is the measurement pod, not the whole node. The traced
-# serve's rocprofv3 buffers (~270 MB a rank) fit with room to spare, and the
-# Kueue gpu-test memory quota is 256Gi -- 160Gi guaranteed no second session
-# could ever fit beside it, which is an accident waiting to be blamed on the
-# cluster.
-memory = "96Gi"
+# 96Gi normally, so two sessions fit in the Kueue gpu-test 256Gi quota. A
+# TRACED serve does not fit: measured 2026-12-13, a census pod was OOMKilled at
+# 96Gi -- the page cache of two 76 GB checkpoints plus the profiler's buffers
+# share the cgroup, which is why the campaign's 160Gi existed. So --census-only
+# renders 160Gi.
+memory = "@MEMORY@"
 shm_size = "16Gi"
 ttl_seconds_after_finished = 86400
 
@@ -417,7 +424,7 @@ host_mounts = [
   { path = "/srv/models", mount_path = "/srv/models", read_only = true },
 ]
 
-env = { VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS = "0", CENSUS_ONLY = "@CENSUS@" }
+env = { VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS = "0", CENSUS_ONLY = "@CENSUS@", CENSUS_ARM = "@CENSUS_ARM@" }
 
 script = '''
 @SCRIPT@
@@ -430,7 +437,11 @@ def main() -> int:
     ap.add_argument("--tag", default="c8harvab")
     ap.add_argument("--out", required=True)
     ap.add_argument("--census-only", action="store_true")
+    ap.add_argument(
+        "--census-arm", default="both", choices=("both", "control", "fused")
+    )
     ap.add_argument("--numa", type=int, default=None, choices=(0, 1))
+    ap.add_argument("--memory", default=None, help="override, e.g. 160Gi")
     a = ap.parse_args()
 
     repo = "y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a"
@@ -451,7 +462,9 @@ def main() -> int:
         TEMPLATE.replace("@IMAGE@", image)
         .replace("@SCRIPT@", body.strip("\n"))
         .replace("@CENSUS@", "1" if a.census_only else "0")
+        .replace("@CENSUS_ARM@", a.census_arm)
         .replace("@NUMA@", str(a.numa) if a.numa is not None else "")
+        .replace("@MEMORY@", a.memory or ("160Gi" if a.census_only else "96Gi"))
     )
     pathlib.Path(a.out).write_text(out)
     print(f"wrote {a.out} ({len(out)} bytes)")

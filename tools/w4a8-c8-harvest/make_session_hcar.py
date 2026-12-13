@@ -435,10 +435,12 @@ image = "@IMAGE@"
 active_deadline_seconds = 10800
 results = true
 cpu = "14"
-# 96Gi: the traced serve's rocprofv3 buffers (~270 MB a rank) fit with room to
-# spare, and this leaves the Kueue gpu-test memory quota able to admit a second
-# session beside it.
-memory = "96Gi"
+# 96Gi normally: two sessions then fit in the Kueue gpu-test 256Gi quota.
+# A TRACED serve does not fit: measured 2026-12-13, the census pod was OOMKilled
+# at 96Gi because the page cache of two 76 GB checkpoints plus the profiler's
+# buffers live in the same cgroup, which is why the campaign's own 160Gi was
+# there. --census-only therefore renders 160Gi and everything else 96Gi.
+memory = "@MEMORY@"
 shm_size = "16Gi"
 ttl_seconds_after_finished = 86400
 
@@ -462,6 +464,7 @@ def main() -> int:
     ap.add_argument("--numerics-only", action="store_true")
     ap.add_argument("--quick", action="store_true", help="c=1 only, both arms")
     ap.add_argument("--numa", type=int, default=None, choices=(0, 1))
+    ap.add_argument("--memory", default=None, help="override, e.g. 160Gi")
     a = ap.parse_args()
 
     repo = "y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a"
@@ -483,6 +486,7 @@ def main() -> int:
         .replace("@CENSUS@", "1" if a.census_only else "0")
         .replace("@NUMERICS@", "1" if a.numerics_only else "0")
         .replace("@QUICK@", "1" if a.quick else "0")
+        .replace("@MEMORY@", a.memory or ("160Gi" if a.census_only else "96Gi"))
         .replace("@NUMA@", str(a.numa) if a.numa is not None else "")
     )
     pathlib.Path(a.out).write_text(out)
