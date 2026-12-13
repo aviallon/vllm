@@ -1,0 +1,1 @@
+environment: line 900: rocm-smi: command not found

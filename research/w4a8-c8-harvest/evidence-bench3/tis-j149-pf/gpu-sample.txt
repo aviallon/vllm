@@ -1,0 +1,2706 @@
+--- 2026-12-13T12:18:38Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 44.0
+GPU[0]		: Temperature (Sensor junction) (C): 54.0
+GPU[0]		: Temperature (Sensor memory) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 55.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 57.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 56.0
+GPU[1]		: Temperature (Sensor edge) (C): 48.0
+GPU[1]		: Temperature (Sensor junction) (C): 52.0
+GPU[1]		: Temperature (Sensor memory) (C): 46.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 45.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 46.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 46.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 43.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3798783326
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 13256464
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 10981376
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 10981376
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:18:43Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 45.0
+GPU[0]		: Temperature (Sensor junction) (C): 54.0
+GPU[0]		: Temperature (Sensor memory) (C): 57.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 55.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 57.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 57.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 56.0
+GPU[1]		: Temperature (Sensor edge) (C): 48.0
+GPU[1]		: Temperature (Sensor junction) (C): 51.0
+GPU[1]		: Temperature (Sensor memory) (C): 47.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 46.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 46.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 47.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 43.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3798783326
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 13256464
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 10981376
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 10981376
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:18:48Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 45.0
+GPU[0]		: Temperature (Sensor junction) (C): 54.0
+GPU[0]		: Temperature (Sensor memory) (C): 57.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 55.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 56.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 57.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 56.0
+GPU[1]		: Temperature (Sensor edge) (C): 48.0
+GPU[1]		: Temperature (Sensor junction) (C): 52.0
+GPU[1]		: Temperature (Sensor memory) (C): 47.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 46.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 46.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 47.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 44.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3798783326
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 13256464
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 10981376
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 10981376
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:18:53Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 45.0
+GPU[0]		: Temperature (Sensor junction) (C): 53.0
+GPU[0]		: Temperature (Sensor memory) (C): 57.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 56.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 57.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 57.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 56.0
+GPU[1]		: Temperature (Sensor edge) (C): 48.0
+GPU[1]		: Temperature (Sensor junction) (C): 52.0
+GPU[1]		: Temperature (Sensor memory) (C): 47.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 46.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 46.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 47.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 44.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3798783326
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 13256464
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 10981376
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 10981376
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:18:58Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 45.0
+GPU[0]		: Temperature (Sensor junction) (C): 54.0
+GPU[0]		: Temperature (Sensor memory) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 56.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 57.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 56.0
+GPU[1]		: Temperature (Sensor edge) (C): 48.0
+GPU[1]		: Temperature (Sensor junction) (C): 52.0
+GPU[1]		: Temperature (Sensor memory) (C): 47.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 46.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 46.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 47.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 44.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3798783326
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 13256464
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 10981376
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 10981376
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:19:03Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 45.0
+GPU[0]		: Temperature (Sensor junction) (C): 54.0
+GPU[0]		: Temperature (Sensor memory) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 56.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 57.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 56.0
+GPU[1]		: Temperature (Sensor edge) (C): 48.0
+GPU[1]		: Temperature (Sensor junction) (C): 52.0
+GPU[1]		: Temperature (Sensor memory) (C): 47.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 45.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 46.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 47.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 44.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3798783326
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 13256464
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 10981376
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 10981376
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:19:09Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 44.0
+GPU[0]		: Temperature (Sensor junction) (C): 54.0
+GPU[0]		: Temperature (Sensor memory) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 57.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 57.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 56.0
+GPU[1]		: Temperature (Sensor edge) (C): 48.0
+GPU[1]		: Temperature (Sensor junction) (C): 52.0
+GPU[1]		: Temperature (Sensor memory) (C): 47.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 45.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 46.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 47.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 44.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3798783326
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 13256464
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 10981376
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 10981376
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:19:14Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 44.0
+GPU[0]		: Temperature (Sensor junction) (C): 54.0
+GPU[0]		: Temperature (Sensor memory) (C): 57.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 57.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 56.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 57.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 56.0
+GPU[1]		: Temperature (Sensor edge) (C): 48.0
+GPU[1]		: Temperature (Sensor junction) (C): 51.0
+GPU[1]		: Temperature (Sensor memory) (C): 47.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 46.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 46.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 47.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 44.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3798783326
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 13256464
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 10981376
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 10981376
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:19:19Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 45.0
+GPU[0]		: Temperature (Sensor junction) (C): 54.0
+GPU[0]		: Temperature (Sensor memory) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 56.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 57.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 56.0
+GPU[1]		: Temperature (Sensor edge) (C): 48.0
+GPU[1]		: Temperature (Sensor junction) (C): 52.0
+GPU[1]		: Temperature (Sensor memory) (C): 47.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 46.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 46.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 47.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 44.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3798783326
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 13256464
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 10981376
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 10981376
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:19:24Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 45.0
+GPU[0]		: Temperature (Sensor junction) (C): 54.0
+GPU[0]		: Temperature (Sensor memory) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 56.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 57.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 56.0
+GPU[1]		: Temperature (Sensor edge) (C): 48.0
+GPU[1]		: Temperature (Sensor junction) (C): 52.0
+GPU[1]		: Temperature (Sensor memory) (C): 46.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 46.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 46.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 46.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 44.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3798783326
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 13256464
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 10981376
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 10981376
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:19:29Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 45.0
+GPU[0]		: Temperature (Sensor junction) (C): 54.0
+GPU[0]		: Temperature (Sensor memory) (C): 57.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 56.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 57.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 57.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 56.0
+GPU[1]		: Temperature (Sensor edge) (C): 48.0
+GPU[1]		: Temperature (Sensor junction) (C): 52.0
+GPU[1]		: Temperature (Sensor memory) (C): 47.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 46.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 46.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 47.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 44.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3798783326
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 13256464
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 10981376
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 10981376
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:19:34Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 45.0
+GPU[0]		: Temperature (Sensor junction) (C): 54.0
+GPU[0]		: Temperature (Sensor memory) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 56.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 57.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 56.0
+GPU[1]		: Temperature (Sensor edge) (C): 48.0
+GPU[1]		: Temperature (Sensor junction) (C): 52.0
+GPU[1]		: Temperature (Sensor memory) (C): 47.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 45.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 46.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 47.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 43.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3798783326
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 13256464
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 10981376
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 10981376
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:19:40Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 44.0
+GPU[0]		: Temperature (Sensor junction) (C): 54.0
+GPU[0]		: Temperature (Sensor memory) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 56.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 57.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 56.0
+GPU[1]		: Temperature (Sensor edge) (C): 48.0
+GPU[1]		: Temperature (Sensor junction) (C): 52.0
+GPU[1]		: Temperature (Sensor memory) (C): 47.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 46.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 46.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 47.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 44.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3798783326
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 13256464
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 10981376
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 10981376
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:19:45Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 45.0
+GPU[0]		: Temperature (Sensor junction) (C): 54.0
+GPU[0]		: Temperature (Sensor memory) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 57.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 57.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 56.0
+GPU[1]		: Temperature (Sensor edge) (C): 48.0
+GPU[1]		: Temperature (Sensor junction) (C): 52.0
+GPU[1]		: Temperature (Sensor memory) (C): 47.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 46.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 46.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 47.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 44.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3798783326
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 13256464
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 10981376
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 10981376
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:19:50Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 45.0
+GPU[0]		: Temperature (Sensor junction) (C): 54.0
+GPU[0]		: Temperature (Sensor memory) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 56.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 57.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 56.0
+GPU[1]		: Temperature (Sensor edge) (C): 48.0
+GPU[1]		: Temperature (Sensor junction) (C): 52.0
+GPU[1]		: Temperature (Sensor memory) (C): 47.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 45.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 46.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 47.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 44.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3798783326
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 13256464
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 10981376
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 10981376
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:19:55Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 45.0
+GPU[0]		: Temperature (Sensor junction) (C): 54.0
+GPU[0]		: Temperature (Sensor memory) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 57.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 57.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 56.0
+GPU[1]		: Temperature (Sensor edge) (C): 48.0
+GPU[1]		: Temperature (Sensor junction) (C): 52.0
+GPU[1]		: Temperature (Sensor memory) (C): 47.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 45.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 46.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 47.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 44.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3798783326
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 13256464
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 10981376
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 10981376
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:20:00Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 45.0
+GPU[0]		: Temperature (Sensor junction) (C): 54.0
+GPU[0]		: Temperature (Sensor memory) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 56.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 57.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 56.0
+GPU[1]		: Temperature (Sensor edge) (C): 48.0
+GPU[1]		: Temperature (Sensor junction) (C): 52.0
+GPU[1]		: Temperature (Sensor memory) (C): 47.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 45.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 46.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 47.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 44.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3798784927
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 13258026
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 1642504192
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 1642500096
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:20:05Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 45.0
+GPU[0]		: Temperature (Sensor junction) (C): 54.0
+GPU[0]		: Temperature (Sensor memory) (C): 57.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 56.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 57.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 56.0
+GPU[1]		: Temperature (Sensor edge) (C): 48.0
+GPU[1]		: Temperature (Sensor junction) (C): 52.0
+GPU[1]		: Temperature (Sensor memory) (C): 47.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 46.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 46.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 47.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 44.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3798785373
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 13258466
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 3112570880
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 3112566784
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:20:11Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 45.0
+GPU[0]		: Temperature (Sensor junction) (C): 54.0
+GPU[0]		: Temperature (Sensor memory) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 56.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 57.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 56.0
+GPU[1]		: Temperature (Sensor edge) (C): 48.0
+GPU[1]		: Temperature (Sensor junction) (C): 52.0
+GPU[1]		: Temperature (Sensor memory) (C): 47.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 46.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 46.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 47.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 43.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3798785373
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 13258466
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 3112570880
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 3112566784
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:20:16Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 45.0
+GPU[0]		: Temperature (Sensor junction) (C): 54.0
+GPU[0]		: Temperature (Sensor memory) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 56.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 57.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 56.0
+GPU[1]		: Temperature (Sensor edge) (C): 48.0
+GPU[1]		: Temperature (Sensor junction) (C): 52.0
+GPU[1]		: Temperature (Sensor memory) (C): 47.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 45.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 46.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 47.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 44.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3798785373
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 13258467
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 3187421184
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 3247046656
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:20:21Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 45.0
+GPU[0]		: Temperature (Sensor junction) (C): 54.0
+GPU[0]		: Temperature (Sensor memory) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 56.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 57.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 57.0
+GPU[1]		: Temperature (Sensor edge) (C): 48.0
+GPU[1]		: Temperature (Sensor junction) (C): 52.0
+GPU[1]		: Temperature (Sensor memory) (C): 47.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 46.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 46.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 47.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 44.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 7
+GPU[0]		: GFX Activity: 3798811754
+GPU[1]		: GPU use (%): 6
+GPU[1]		: GFX Activity: 13286173
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 23684440064
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 23684435968
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:20:26Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 45.0
+GPU[0]		: Temperature (Sensor junction) (C): 54.0
+GPU[0]		: Temperature (Sensor memory) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 57.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 57.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 57.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 56.0
+GPU[1]		: Temperature (Sensor edge) (C): 48.0
+GPU[1]		: Temperature (Sensor junction) (C): 52.0
+GPU[1]		: Temperature (Sensor memory) (C): 47.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 46.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 46.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 47.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 44.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 7
+GPU[0]		: GFX Activity: 3798888963
+GPU[1]		: GPU use (%): 4
+GPU[1]		: GFX Activity: 13361108
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 23684440064
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 23684435968
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:20:31Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 46.0
+GPU[0]		: Temperature (Sensor junction) (C): 54.0
+GPU[0]		: Temperature (Sensor memory) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 56.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 57.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 57.0
+GPU[1]		: Temperature (Sensor edge) (C): 49.0
+GPU[1]		: Temperature (Sensor junction) (C): 53.0
+GPU[1]		: Temperature (Sensor memory) (C): 48.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 46.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 47.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 48.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 44.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3798999373
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 13472040
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 23917592576
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 23917588480
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:20:37Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 45.0
+GPU[0]		: Temperature (Sensor junction) (C): 54.0
+GPU[0]		: Temperature (Sensor memory) (C): 57.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 56.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 57.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 57.0
+GPU[1]		: Temperature (Sensor edge) (C): 49.0
+GPU[1]		: Temperature (Sensor junction) (C): 53.0
+GPU[1]		: Temperature (Sensor memory) (C): 48.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 46.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 47.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 48.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 44.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3798999799
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 13472466
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 24220106752
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 24220102656
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:20:42Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 52.0
+GPU[0]		: Temperature (Sensor junction) (C): 69.0
+GPU[0]		: Temperature (Sensor memory) (C): 63.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 61.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 62.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 63.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 63.0
+GPU[1]		: Temperature (Sensor edge) (C): 55.0
+GPU[1]		: Temperature (Sensor junction) (C): 68.0
+GPU[1]		: Temperature (Sensor memory) (C): 54.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 53.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 53.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 54.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 51.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1500Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1510Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 100
+GPU[0]		: GFX Activity: 3799416255
+GPU[1]		: GPU use (%): 100
+GPU[1]		: GFX Activity: 13881308
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 26317135872
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 26317127680
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:20:47Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 51.0
+GPU[0]		: Temperature (Sensor junction) (C): 60.0
+GPU[0]		: Temperature (Sensor memory) (C): 62.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 60.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 62.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 62.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 62.0
+GPU[1]		: Temperature (Sensor edge) (C): 54.0
+GPU[1]		: Temperature (Sensor junction) (C): 58.0
+GPU[1]		: Temperature (Sensor memory) (C): 53.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 51.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 52.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 53.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 50.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3799517998
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 13982993
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 26317135872
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 26317127680
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:20:52Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 51.0
+GPU[0]		: Temperature (Sensor junction) (C): 60.0
+GPU[0]		: Temperature (Sensor memory) (C): 63.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 61.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 63.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 63.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 62.0
+GPU[1]		: Temperature (Sensor edge) (C): 54.0
+GPU[1]		: Temperature (Sensor junction) (C): 58.0
+GPU[1]		: Temperature (Sensor memory) (C): 53.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 52.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 53.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 53.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 50.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3799567933
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 14032827
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 26384297984
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 26384289792
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:20:57Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 51.0
+GPU[0]		: Temperature (Sensor junction) (C): 60.0
+GPU[0]		: Temperature (Sensor memory) (C): 63.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 62.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 63.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 62.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 61.0
+GPU[1]		: Temperature (Sensor edge) (C): 54.0
+GPU[1]		: Temperature (Sensor junction) (C): 58.0
+GPU[1]		: Temperature (Sensor memory) (C): 53.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 52.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 52.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 53.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 50.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3799594868
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 14059544
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 26384326656
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 26384314368
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:21:02Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 51.0
+GPU[0]		: Temperature (Sensor junction) (C): 61.0
+GPU[0]		: Temperature (Sensor memory) (C): 63.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 61.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 63.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 63.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 63.0
+GPU[1]		: Temperature (Sensor edge) (C): 54.0
+GPU[1]		: Temperature (Sensor junction) (C): 58.0
+GPU[1]		: Temperature (Sensor memory) (C): 54.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 53.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 53.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 54.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 51.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3799658986
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 14123326
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 24991125504
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 24991113216
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:21:08Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 51.0
+GPU[0]		: Temperature (Sensor junction) (C): 61.0
+GPU[0]		: Temperature (Sensor memory) (C): 64.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 62.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 63.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 64.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 63.0
+GPU[1]		: Temperature (Sensor edge) (C): 55.0
+GPU[1]		: Temperature (Sensor junction) (C): 58.0
+GPU[1]		: Temperature (Sensor memory) (C): 54.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 53.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 54.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 54.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 51.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3799790846
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 14255825
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 24991354880
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 24991342592
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:21:13Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 51.0
+GPU[0]		: Temperature (Sensor junction) (C): 60.0
+GPU[0]		: Temperature (Sensor memory) (C): 63.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 62.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 62.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 63.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 62.0
+GPU[1]		: Temperature (Sensor edge) (C): 55.0
+GPU[1]		: Temperature (Sensor junction) (C): 62.0
+GPU[1]		: Temperature (Sensor memory) (C): 61.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 59.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 61.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 61.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 59.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3799912333
+GPU[1]		: GPU use (%): 100
+GPU[1]		: GFX Activity: 14385013
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 24991563776
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 24991571968
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:21:18Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 51.0
+GPU[0]		: Temperature (Sensor junction) (C): 63.0
+GPU[0]		: Temperature (Sensor memory) (C): 65.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 63.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 65.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 64.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 64.0
+GPU[1]		: Temperature (Sensor edge) (C): 55.0
+GPU[1]		: Temperature (Sensor junction) (C): 60.0
+GPU[1]		: Temperature (Sensor memory) (C): 60.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 58.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 58.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 60.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 58.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 100
+GPU[0]		: GFX Activity: 3799987932
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 14459346
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 24991731712
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 24991715328
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:21:23Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 51.0
+GPU[0]		: Temperature (Sensor junction) (C): 60.0
+GPU[0]		: Temperature (Sensor memory) (C): 63.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 62.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 63.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 62.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 62.0
+GPU[1]		: Temperature (Sensor edge) (C): 54.0
+GPU[1]		: Temperature (Sensor junction) (C): 58.0
+GPU[1]		: Temperature (Sensor memory) (C): 54.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 52.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 53.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 54.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 51.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3800052076
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 14518611
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 24993972224
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 24993955840
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:21:28Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 51.0
+GPU[0]		: Temperature (Sensor junction) (C): 60.0
+GPU[0]		: Temperature (Sensor memory) (C): 63.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 62.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 63.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 63.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 62.0
+GPU[1]		: Temperature (Sensor edge) (C): 54.0
+GPU[1]		: Temperature (Sensor junction) (C): 58.0
+GPU[1]		: Temperature (Sensor memory) (C): 55.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 53.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 54.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 55.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 52.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3800109534
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 14586019
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 24994148352
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 24994156544
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:21:33Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 50.0
+GPU[0]		: Temperature (Sensor junction) (C): 60.0
+GPU[0]		: Temperature (Sensor memory) (C): 61.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 60.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 61.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 61.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 61.0
+GPU[1]		: Temperature (Sensor edge) (C): 54.0
+GPU[1]		: Temperature (Sensor junction) (C): 58.0
+GPU[1]		: Temperature (Sensor memory) (C): 53.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 52.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 52.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 53.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 50.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3800138944
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 14605923
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 24994250752
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 24994230272
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:21:38Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 50.0
+GPU[0]		: Temperature (Sensor junction) (C): 59.0
+GPU[0]		: Temperature (Sensor memory) (C): 61.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 60.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 61.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 61.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 61.0
+GPU[1]		: Temperature (Sensor edge) (C): 54.0
+GPU[1]		: Temperature (Sensor junction) (C): 57.0
+GPU[1]		: Temperature (Sensor memory) (C): 54.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 52.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 53.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 54.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 51.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3800149072
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 14626084
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 24994279424
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 24994287616
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:21:44Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 50.0
+GPU[0]		: Temperature (Sensor junction) (C): 59.0
+GPU[0]		: Temperature (Sensor memory) (C): 62.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 60.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 62.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 62.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 61.0
+GPU[1]		: Temperature (Sensor edge) (C): 54.0
+GPU[1]		: Temperature (Sensor junction) (C): 60.0
+GPU[1]		: Temperature (Sensor memory) (C): 62.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 61.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 61.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 62.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 60.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3800179731
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 14657492
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 24996446208
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 24996446208
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:21:49Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 50.0
+GPU[0]		: Temperature (Sensor junction) (C): 59.0
+GPU[0]		: Temperature (Sensor memory) (C): 62.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 61.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 61.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 62.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 62.0
+GPU[1]		: Temperature (Sensor edge) (C): 53.0
+GPU[1]		: Temperature (Sensor junction) (C): 58.0
+GPU[1]		: Temperature (Sensor memory) (C): 53.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 52.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 52.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 53.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 50.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3800262369
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 14729037
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 24996622336
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 24996597760
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:21:54Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 50.0
+GPU[0]		: Temperature (Sensor junction) (C): 59.0
+GPU[0]		: Temperature (Sensor memory) (C): 63.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 61.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 61.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 63.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 61.0
+GPU[1]		: Temperature (Sensor edge) (C): 54.0
+GPU[1]		: Temperature (Sensor junction) (C): 58.0
+GPU[1]		: Temperature (Sensor memory) (C): 53.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 52.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 53.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 53.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 51.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3800342199
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 14810687
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 24996798464
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 24996773888
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:21:59Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 50.0
+GPU[0]		: Temperature (Sensor junction) (C): 60.0
+GPU[0]		: Temperature (Sensor memory) (C): 64.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 62.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 62.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 64.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 63.0
+GPU[1]		: Temperature (Sensor edge) (C): 54.0
+GPU[1]		: Temperature (Sensor junction) (C): 60.0
+GPU[1]		: Temperature (Sensor memory) (C): 56.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 56.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 55.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 57.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 54.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3800424020
+GPU[1]		: GPU use (%): 100
+GPU[1]		: GFX Activity: 14886482
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 24996974592
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 24996945920
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:22:04Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 50.0
+GPU[0]		: Temperature (Sensor junction) (C): 59.0
+GPU[0]		: Temperature (Sensor memory) (C): 62.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 61.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 62.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 61.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 61.0
+GPU[1]		: Temperature (Sensor edge) (C): 54.0
+GPU[1]		: Temperature (Sensor junction) (C): 57.0
+GPU[1]		: Temperature (Sensor memory) (C): 53.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 51.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 52.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 53.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 50.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3800474123
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 14943571
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 24997089280
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 24997060608
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:22:10Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 50.0
+GPU[0]		: Temperature (Sensor junction) (C): 59.0
+GPU[0]		: Temperature (Sensor memory) (C): 63.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 60.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 62.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 63.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 62.0
+GPU[1]		: Temperature (Sensor edge) (C): 53.0
+GPU[1]		: Temperature (Sensor junction) (C): 57.0
+GPU[1]		: Temperature (Sensor memory) (C): 52.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 51.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 52.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 52.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 50.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3800514082
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 14974215
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 24999305216
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 24999235584
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:22:15Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 49.0
+GPU[0]		: Temperature (Sensor junction) (C): 59.0
+GPU[0]		: Temperature (Sensor memory) (C): 62.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 59.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 61.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 62.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 61.0
+GPU[1]		: Temperature (Sensor edge) (C): 53.0
+GPU[1]		: Temperature (Sensor junction) (C): 57.0
+GPU[1]		: Temperature (Sensor memory) (C): 52.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 51.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 51.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 52.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 49.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3800514082
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 14983889
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 24999305216
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 24999280640
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:22:20Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 49.0
+GPU[0]		: Temperature (Sensor junction) (C): 58.0
+GPU[0]		: Temperature (Sensor memory) (C): 62.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 60.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 61.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 62.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 61.0
+GPU[1]		: Temperature (Sensor edge) (C): 53.0
+GPU[1]		: Temperature (Sensor junction) (C): 57.0
+GPU[1]		: Temperature (Sensor memory) (C): 52.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 51.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 51.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 52.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 49.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 4
+GPU[0]		: GFX Activity: 3800535117
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 15004283
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 24865148928
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 24999342080
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:22:25Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 51.0
+GPU[0]		: Temperature (Sensor junction) (C): 65.0
+GPU[0]		: Temperature (Sensor memory) (C): 64.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 63.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 64.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 64.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 64.0
+GPU[1]		: Temperature (Sensor edge) (C): 55.0
+GPU[1]		: Temperature (Sensor junction) (C): 64.0
+GPU[1]		: Temperature (Sensor memory) (C): 60.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 59.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 60.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 60.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 59.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1650Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 100
+GPU[0]		: GFX Activity: 3800646364
+GPU[1]		: GPU use (%): 100
+GPU[1]		: GFX Activity: 15080198
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 29363261440
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 29363236864
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:22:30Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 49.0
+GPU[0]		: Temperature (Sensor junction) (C): 59.0
+GPU[0]		: Temperature (Sensor memory) (C): 61.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 60.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 61.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 61.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 60.0
+GPU[1]		: Temperature (Sensor edge) (C): 54.0
+GPU[1]		: Temperature (Sensor junction) (C): 57.0
+GPU[1]		: Temperature (Sensor memory) (C): 53.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 51.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 52.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 53.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 49.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3800704097
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 15139333
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 25650802688
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 25650778112
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:22:35Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 50.0
+GPU[0]		: Temperature (Sensor junction) (C): 59.0
+GPU[0]		: Temperature (Sensor memory) (C): 61.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 59.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 61.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 61.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 61.0
+GPU[1]		: Temperature (Sensor edge) (C): 54.0
+GPU[1]		: Temperature (Sensor junction) (C): 58.0
+GPU[1]		: Temperature (Sensor memory) (C): 52.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 51.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 51.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 52.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 49.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3800711481
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 15256644
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 35238916096
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 35238895616
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:22:41Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 50.0
+GPU[0]		: Temperature (Sensor junction) (C): 58.0
+GPU[0]		: Temperature (Sensor memory) (C): 61.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 60.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 61.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 61.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 61.0
+GPU[1]		: Temperature (Sensor edge) (C): 53.0
+GPU[1]		: Temperature (Sensor junction) (C): 57.0
+GPU[1]		: Temperature (Sensor memory) (C): 52.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 51.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 51.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 52.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 49.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3800731989
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 15442961
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 36267556864
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 36267540480
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:22:46Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 49.0
+GPU[0]		: Temperature (Sensor junction) (C): 58.0
+GPU[0]		: Temperature (Sensor memory) (C): 61.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 59.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 61.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 61.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 61.0
+GPU[1]		: Temperature (Sensor edge) (C): 53.0
+GPU[1]		: Temperature (Sensor junction) (C): 57.0
+GPU[1]		: Temperature (Sensor memory) (C): 52.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 51.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 51.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 52.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 49.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3800766377
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 15545616
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 28228083712
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 28228079616
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:22:51Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 51.0
+GPU[0]		: Temperature (Sensor junction) (C): 66.0
+GPU[0]		: Temperature (Sensor memory) (C): 65.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 64.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 65.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 65.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 65.0
+GPU[1]		: Temperature (Sensor edge) (C): 55.0
+GPU[1]		: Temperature (Sensor junction) (C): 65.0
+GPU[1]		: Temperature (Sensor memory) (C): 60.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 59.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 60.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 59.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 58.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 100
+GPU[0]		: GFX Activity: 3800847942
+GPU[1]		: GPU use (%): 100
+GPU[1]		: GFX Activity: 15673220
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 29793546240
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 29793521664
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:22:56Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 52.0
+GPU[0]		: Temperature (Sensor junction) (C): 62.0
+GPU[0]		: Temperature (Sensor memory) (C): 63.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 63.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 63.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 63.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 63.0
+GPU[1]		: Temperature (Sensor edge) (C): 56.0
+GPU[1]		: Temperature (Sensor junction) (C): 61.0
+GPU[1]		: Temperature (Sensor memory) (C): 56.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 56.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 56.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 56.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 54.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 7
+GPU[0]		: GFX Activity: 3801130569
+GPU[1]		: GPU use (%): 7
+GPU[1]		: GFX Activity: 15963782
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 38003978240
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 38003953664
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:23:01Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 51.0
+GPU[0]		: Temperature (Sensor junction) (C): 60.0
+GPU[0]		: Temperature (Sensor memory) (C): 63.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 62.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 63.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 63.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 62.0
+GPU[1]		: Temperature (Sensor edge) (C): 54.0
+GPU[1]		: Temperature (Sensor junction) (C): 59.0
+GPU[1]		: Temperature (Sensor memory) (C): 54.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 52.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 53.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 54.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 51.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3801192527
+GPU[1]		: GPU use (%): 12
+GPU[1]		: GFX Activity: 16025542
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 26259742720
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 26264506368
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:23:07Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 51.0
+GPU[0]		: Temperature (Sensor junction) (C): 60.0
+GPU[0]		: Temperature (Sensor memory) (C): 63.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 61.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 62.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 63.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 62.0
+GPU[1]		: Temperature (Sensor edge) (C): 54.0
+GPU[1]		: Temperature (Sensor junction) (C): 58.0
+GPU[1]		: Temperature (Sensor memory) (C): 53.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 52.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 52.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 53.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 50.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3801241086
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 16073885
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 26317078528
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 26300014592
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:23:12Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 50.0
+GPU[0]		: Temperature (Sensor junction) (C): 59.0
+GPU[0]		: Temperature (Sensor memory) (C): 62.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 61.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 62.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 62.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 62.0
+GPU[1]		: Temperature (Sensor edge) (C): 54.0
+GPU[1]		: Temperature (Sensor junction) (C): 57.0
+GPU[1]		: Temperature (Sensor memory) (C): 53.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 51.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 52.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 53.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 50.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3801243818
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 16076585
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 63497580544
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 63480520704
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:23:17Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 50.0
+GPU[0]		: Temperature (Sensor junction) (C): 59.0
+GPU[0]		: Temperature (Sensor memory) (C): 62.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 61.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 62.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 62.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 61.0
+GPU[1]		: Temperature (Sensor edge) (C): 53.0
+GPU[1]		: Temperature (Sensor junction) (C): 57.0
+GPU[1]		: Temperature (Sensor memory) (C): 52.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 51.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 52.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 52.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 49.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3801243818
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 16076585
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 63497580544
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 63480520704
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:23:22Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 50.0
+GPU[0]		: Temperature (Sensor junction) (C): 58.0
+GPU[0]		: Temperature (Sensor memory) (C): 62.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 60.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 61.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 62.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 61.0
+GPU[1]		: Temperature (Sensor edge) (C): 53.0
+GPU[1]		: Temperature (Sensor junction) (C): 57.0
+GPU[1]		: Temperature (Sensor memory) (C): 52.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 51.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 51.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 52.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 49.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3801243818
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 16076585
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 63497580544
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 63480520704
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:23:27Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 50.0
+GPU[0]		: Temperature (Sensor junction) (C): 59.0
+GPU[0]		: Temperature (Sensor memory) (C): 62.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 60.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 61.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 62.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 61.0
+GPU[1]		: Temperature (Sensor edge) (C): 53.0
+GPU[1]		: Temperature (Sensor junction) (C): 57.0
+GPU[1]		: Temperature (Sensor memory) (C): 52.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 51.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 51.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 52.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 49.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3801257088
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 16089767
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 66385383424
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 66368323584
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:23:32Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 53.0
+GPU[0]		: Temperature (Sensor junction) (C): 64.0
+GPU[0]		: Temperature (Sensor memory) (C): 67.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 65.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 67.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 65.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 65.0
+GPU[1]		: Temperature (Sensor edge) (C): 57.0
+GPU[1]		: Temperature (Sensor junction) (C): 63.0
+GPU[1]		: Temperature (Sensor memory) (C): 60.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 60.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 60.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 60.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 58.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 100
+GPU[0]		: GFX Activity: 3801681465
+GPU[1]		: GPU use (%): 100
+GPU[1]		: GFX Activity: 16523775
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 66387566592
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 66370506752
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:23:38Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 53.0
+GPU[0]		: Temperature (Sensor junction) (C): 62.0
+GPU[0]		: Temperature (Sensor memory) (C): 64.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 63.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 64.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 64.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 63.0
+GPU[1]		: Temperature (Sensor edge) (C): 57.0
+GPU[1]		: Temperature (Sensor junction) (C): 61.0
+GPU[1]		: Temperature (Sensor memory) (C): 56.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 55.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 55.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 56.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 53.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3801924353
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 16766748
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 66387566592
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 66370506752
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:23:43Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 52.0
+GPU[0]		: Temperature (Sensor junction) (C): 62.0
+GPU[0]		: Temperature (Sensor memory) (C): 64.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 63.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 64.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 64.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 62.0
+GPU[1]		: Temperature (Sensor edge) (C): 56.0
+GPU[1]		: Temperature (Sensor junction) (C): 60.0
+GPU[1]		: Temperature (Sensor memory) (C): 55.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 54.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 54.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 55.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 52.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3801924353
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 16766748
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 66387566592
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 66370506752
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:23:48Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 55.0
+GPU[0]		: Temperature (Sensor junction) (C): 69.0
+GPU[0]		: Temperature (Sensor memory) (C): 69.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 68.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 69.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 68.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 68.0
+GPU[1]		: Temperature (Sensor edge) (C): 60.0
+GPU[1]		: Temperature (Sensor junction) (C): 68.0
+GPU[1]		: Temperature (Sensor memory) (C): 63.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 63.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 63.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 63.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 62.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 100
+GPU[0]		: GFX Activity: 3802314737
+GPU[1]		: GPU use (%): 100
+GPU[1]		: GFX Activity: 17157127
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 66387566592
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 66370506752
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:23:53Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 54.0
+GPU[0]		: Temperature (Sensor junction) (C): 64.0
+GPU[0]		: Temperature (Sensor memory) (C): 66.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 64.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 66.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 65.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 66.0
+GPU[1]		: Temperature (Sensor edge) (C): 59.0
+GPU[1]		: Temperature (Sensor junction) (C): 63.0
+GPU[1]		: Temperature (Sensor memory) (C): 58.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 57.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 57.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 58.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 55.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3802601838
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 17444227
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 66387566592
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 66370506752
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:23:58Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 54.0
+GPU[0]		: Temperature (Sensor junction) (C): 66.0
+GPU[0]		: Temperature (Sensor memory) (C): 65.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 64.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 65.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 65.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 65.0
+GPU[1]		: Temperature (Sensor edge) (C): 58.0
+GPU[1]		: Temperature (Sensor junction) (C): 62.0
+GPU[1]		: Temperature (Sensor memory) (C): 57.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 56.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 57.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 57.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 55.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 93
+GPU[0]		: GFX Activity: 3802686729
+GPU[1]		: GPU use (%): 27
+GPU[1]		: GFX Activity: 17541515
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 66387681280
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 66370621440
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:24:03Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 53.0
+GPU[0]		: Temperature (Sensor junction) (C): 62.0
+GPU[0]		: Temperature (Sensor memory) (C): 64.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 62.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 63.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 64.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 64.0
+GPU[1]		: Temperature (Sensor edge) (C): 57.0
+GPU[1]		: Temperature (Sensor junction) (C): 62.0
+GPU[1]		: Temperature (Sensor memory) (C): 56.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 55.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 56.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 56.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 53.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 61
+GPU[0]		: GFX Activity: 3802879298
+GPU[1]		: GPU use (%): 44
+GPU[1]		: GFX Activity: 17671028
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 66389884928
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 66372825088
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:24:09Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 52.0
+GPU[0]		: Temperature (Sensor junction) (C): 62.0
+GPU[0]		: Temperature (Sensor memory) (C): 64.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 62.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 63.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 63.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 64.0
+GPU[1]		: Temperature (Sensor edge) (C): 57.0
+GPU[1]		: Temperature (Sensor junction) (C): 61.0
+GPU[1]		: Temperature (Sensor memory) (C): 56.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 54.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 55.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 56.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 53.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3802978838
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 17748893
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 2313142272
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 2296074240
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+--- 2026-12-13T12:24:14Z
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 51.0
+GPU[0]		: Temperature (Sensor junction) (C): 61.0
+GPU[0]		: Temperature (Sensor memory) (C): 63.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 61.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 62.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 63.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 63.0
+GPU[1]		: Temperature (Sensor edge) (C): 56.0
+GPU[1]		: Temperature (Sensor junction) (C): 60.0
+GPU[1]		: Temperature (Sensor memory) (C): 55.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 54.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 54.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 55.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 52.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (1700Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (1700Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3802979270
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 17749293
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 10981376
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 10981376
+==========================================================================================
+================================== End of ROCm SMI Log ===================================

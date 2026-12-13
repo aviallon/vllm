@@ -1,0 +1,2284 @@
+{
+ "rows": [
+  {
+   "arm": "bf16-upstream",
+   "form": "c16",
+   "user_tps": 32.521454724920844,
+   "agg_tps": 514.9412457411577,
+   "itl_p50": 30.751492947728384,
+   "itl_p99": 31.07363406667806,
+   "ttft_p50": 581.643511,
+   "prefill_rate": 489.2875011643742,
+   "spread_user": 0.0371261382762853,
+   "spread_itl": 0.04559070933073173,
+   "flagset": "prod",
+   "sessions": [
+    "tis-up-c16"
+   ]
+  },
+  {
+   "arm": "first-prod",
+   "form": "c16",
+   "user_tps": 37.17333248512682,
+   "agg_tps": 587.513935695579,
+   "itl_p50": 26.86338211980948,
+   "itl_p99": 27.243543281455786,
+   "ttft_p50": 600.912853,
+   "prefill_rate": 472.9597910986037,
+   "spread_user": 0.16142608762666555,
+   "spread_itl": 0.02004457376648716,
+   "flagset": "prod",
+   "sessions": [
+    "tis-j127-c16"
+   ]
+  },
+  {
+   "arm": "latest",
+   "form": "c16",
+   "user_tps": 36.46182276497125,
+   "agg_tps": 575.2477057721288,
+   "itl_p50": 27.427945774548114,
+   "itl_p99": 27.962257241472884,
+   "ttft_p50": 562.894826,
+   "prefill_rate": 504.59549309708865,
+   "spread_user": 0.06582386728315726,
+   "spread_itl": 0.04760296384953833,
+   "flagset": "prod",
+   "sessions": [
+    "tis-j149-c16"
+   ]
+  },
+  {
+   "arm": "bf16-upstream",
+   "form": "c64",
+   "user_tps": 19.564235900737003,
+   "agg_tps": 1237.134576575368,
+   "itl_p50": 51.39464020456766,
+   "itl_p99": 53.41585569170738,
+   "ttft_p50": 860.074462,
+   "prefill_rate": 330.3497072616407,
+   "spread_user": 1.529350872572934,
+   "spread_itl": 4.329142270884219,
+   "flagset": "prod",
+   "sessions": [
+    "tis-up-c64"
+   ]
+  },
+  {
+   "arm": "first-prod",
+   "form": "c64",
+   "user_tps": 25.22631072706823,
+   "agg_tps": 1591.6551232621832,
+   "itl_p50": 39.582528200659496,
+   "itl_p99": 41.523432117684415,
+   "ttft_p50": 898.7822369999999,
+   "prefill_rate": 315.9971388777588,
+   "spread_user": 1.563521583775458,
+   "spread_itl": 2.2046461917440254,
+   "flagset": "prod",
+   "sessions": [
+    "tis-j127-c64"
+   ]
+  },
+  {
+   "arm": "latest",
+   "form": "c64",
+   "user_tps": 25.934362490715998,
+   "agg_tps": 1637.5199899356803,
+   "itl_p50": 38.528339402906695,
+   "itl_p99": 39.00139283784807,
+   "ttft_p50": 885.7864595,
+   "prefill_rate": 320.6447933660743,
+   "spread_user": 0.0036798148693613086,
+   "spread_itl": 0.021865239618954035,
+   "flagset": "prod",
+   "sessions": [
+    "tis-j149-c64"
+   ]
+  },
+  {
+   "arm": "bf16-upstream",
+   "form": "prefill",
+   "user_tps": 86.40813294195871,
+   "agg_tps": 25.713050639236933,
+   "itl_p50": 11.563289587301588,
+   "itl_p99": 11.597799820634922,
+   "ttft_p50": 1505.9297454999999,
+   "prefill_rate": 10894.295715399074,
+   "spread_user": 0.21017335944182491,
+   "spread_itl": 0.006356888888888079,
+   "flagset": "prod",
+   "sessions": [
+    "tis-up-pf"
+   ]
+  },
+  {
+   "arm": "first-prod",
+   "form": "prefill",
+   "user_tps": 86.80076749716602,
+   "agg_tps": 24.37215816928117,
+   "itl_p50": 11.518577238095236,
+   "itl_p99": 11.558414028095237,
+   "ttft_p50": 1651.0110129999998,
+   "prefill_rate": 9936.943064330035,
+   "spread_user": 0.010898586643961039,
+   "spread_itl": 0.0017825714285724104,
+   "flagset": "prod",
+   "sessions": [
+    "tis-j127-pf"
+   ]
+  },
+  {
+   "arm": "latest",
+   "form": "prefill",
+   "user_tps": 98.73661545091191,
+   "agg_tps": 25.171829824030876,
+   "itl_p50": 10.117988626984125,
+   "itl_p99": 10.149814523650793,
+   "ttft_p50": 1639.38456,
+   "prefill_rate": 10007.41400196098,
+   "spread_user": 0.2470327813799713,
+   "spread_itl": 0.009273857142856556,
+   "flagset": "prod",
+   "sessions": [
+    "tis-j149-pf"
+   ]
+  }
+ ],
+ "sessions": [
+  {
+   "session": "tis-j127-c16",
+   "arm": "first-prod",
+   "form": "c16",
+   "passes": [
+    {
+     "pass": "summary-first-prod-c16-p1.json",
+     "user_tps": 37.09261944131349,
+     "agg_tps": 584.9693360043198,
+     "itl_avg": 26.961172042005067,
+     "itl_p50": 26.853359832926234,
+     "itl_p99": 27.419020704948704,
+     "ttft_avg": 808.7655590625,
+     "ttft_p50": 617.1543305,
+     "ttft_p99": 1593.07231365,
+     "isl": 284.0,
+     "osl": 2048.0,
+     "err": 0.0,
+     "dur": 224.05293875200002,
+     "prefill_rate": 460.1766300009783,
+     "records": {},
+     "raw": {
+      "tag": "first-prod-c16-p1",
+      "dir": "/results/first-prod-c16-p1",
+      "output_token_throughput_per_user": {
+       "avg": 37.09261944131349,
+       "p50": 37.2392879781798,
+       "p99": 37.34771531725439,
+       "min": 36.407826650476366,
+       "max": 37.41588332174574,
+       "std": 0.28738057538253137
+      },
+      "output_token_throughput": {
+       "avg": 584.9693360043198,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "inter_token_latency": {
+       "avg": 26.961172042005067,
+       "p50": 26.853359832926234,
+       "p99": 27.419020704948704,
+       "min": 26.726617447484124,
+       "max": 27.46662165803615,
+       "std": 0.21050372828292463
+      },
+      "time_to_first_token": {
+       "avg": 808.7655590625,
+       "p50": 617.1543305,
+       "p99": 1593.07231365,
+       "min": 191.623068,
+       "max": 1593.307269,
+       "std": 426.9508091473889
+      },
+      "request_latency": {
+       "avg": 55998.28472904687,
+       "p50": 55997.3898155,
+       "p99": 56548.36510518,
+       "min": 55317.760074,
+       "max": 56692.294851,
+       "std": 464.2066450954038
+      },
+      "input_sequence_length": {
+       "avg": 284.0,
+       "p50": 284.0,
+       "p99": 284.0,
+       "min": 284.0,
+       "max": 284.0,
+       "std": 0.0
+      },
+      "output_sequence_length": {
+       "avg": 2048.0,
+       "p50": 2048.0,
+       "p99": 2048.0,
+       "min": 2048.0,
+       "max": 2048.0,
+       "std": 0.0
+      },
+      "request_error_rate": {
+       "avg": 0.0,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "benchmark_duration": {
+       "avg": 224.05293875200002,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "prefill_tok_s_p50": 460.1766300009783,
+      "prefill_tok_s_avg": 351.15244067663497,
+      "n_records": 80,
+      "record_keys": [
+       "metadata",
+       "metrics"
+      ]
+     }
+    },
+    {
+     "pass": "summary-first-prod-c16-p2.json",
+     "user_tps": 37.25404552894015,
+     "agg_tps": 590.0585353868383,
+     "itl_avg": 26.842944827842572,
+     "itl_p50": 26.87340440669272,
+     "itl_p99": 27.06806585796287,
+     "ttft_avg": 563.147933703125,
+     "ttft_p50": 584.6713755,
+     "ttft_p99": 651.9193320199998,
+     "isl": 284.0,
+     "osl": 2048.0,
+     "err": 0.0,
+     "dur": 222.119212288,
+     "prefill_rate": 485.7429521962291,
+     "records": {},
+     "raw": {
+      "tag": "first-prod-c16-p2",
+      "dir": "/results/first-prod-c16-p2",
+      "output_token_throughput_per_user": {
+       "avg": 37.25404552894015,
+       "p50": 37.21151160707602,
+       "p99": 37.41268923726153,
+       "min": 36.92404079586382,
+       "max": 37.43405161337435,
+       "std": 0.1071863974203074
+      },
+      "output_token_throughput": {
+       "avg": 590.0585353868383,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "inter_token_latency": {
+       "avg": 26.842944827842572,
+       "p50": 26.87340440669272,
+       "p99": 27.06806585796287,
+       "min": 26.7136459159746,
+       "max": 27.082626344406446,
+       "std": 0.07733098421126995
+      },
+      "time_to_first_token": {
+       "avg": 563.147933703125,
+       "p50": 584.6713755,
+       "p99": 651.9193320199998,
+       "min": 183.87727999999998,
+       "max": 684.7419199999999,
+       "std": 99.2549120052302
+      },
+      "request_latency": {
+       "avg": 55510.655996296875,
+       "p50": 55539.3834815,
+       "p99": 55635.919722629995,
+       "min": 55295.324931999996,
+       "max": 55659.277161,
+       "std": 104.22995169022279
+      },
+      "input_sequence_length": {
+       "avg": 284.0,
+       "p50": 284.0,
+       "p99": 284.0,
+       "min": 284.0,
+       "max": 284.0,
+       "std": 0.0
+      },
+      "output_sequence_length": {
+       "avg": 2048.0,
+       "p50": 2048.0,
+       "p99": 2048.0,
+       "min": 2048.0,
+       "max": 2048.0,
+       "std": 0.0
+      },
+      "request_error_rate": {
+       "avg": 0.0,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "benchmark_duration": {
+       "avg": 222.119212288,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "prefill_tok_s_p50": 485.7429521962291,
+      "prefill_tok_s_avg": 504.3079855278603,
+      "n_records": 80,
+      "record_keys": [
+       "metadata",
+       "metrics"
+      ]
+     }
+    }
+   ],
+   "flagset": "prod",
+   "health": "1",
+   "kv": "GPU KV cache size: 3,676,992 tokens, Maximum concurrency for 1,048,576 tokens per request: 3.51x",
+   "maxconc": "Maximum concurrency for 1,048,576 tokens per request: 3.51x",
+   "identity": [
+    "absent models/qwen4_exp/amd/ops/hc_ar.py",
+    "sha256 envs.py",
+    "sha256 kernels/triton/fused_sigmoid_gate_mul.py",
+    "sha256 model_executor/layers/fused_moe/modular_kernel.py",
+    "sha256 model_executor/models/qwen3_moe.py",
+    "sha256 models/qwen4_exp/amd/hyperconnection.py",
+    "sha256 models/qwen4_exp/amd/model.py"
+   ],
+   "pkg": "/usr/local/lib/python3.12/dist-packages/vllm/",
+   "pass_rc": {
+    "1": "0",
+    "2": "0"
+   },
+   "degeneracy": [],
+   "degen_rc": "0",
+   "errors": [
+    "XGRAMMAR=AttributeError: module 'xgrammar' has no attribute '__version__'"
+   ],
+   "degen_lines": [
+    "DEGEN_RC=0",
+    "=== coherence: long generation (700 tokens, loop/distinct/content) ===",
+    "distinct_4grams=0.993",
+    "longest_repeated_tail=0 chars",
+    "per-150-word-window distinct_4grams: [1.0, 1.0, 0.987]",
+    "discrimination: a synthetic loop of this text -> distinct_4grams=0.252 (flagged=True), repeated_tail=1240 (flagged=True)"
+   ]
+  },
+  {
+   "session": "tis-j127-c64",
+   "arm": "first-prod",
+   "form": "c64",
+   "passes": [
+    {
+     "pass": "summary-first-prod-c64-p1.json",
+     "user_tps": 24.4445499351805,
+     "agg_tps": 1540.7561375815233,
+     "itl_avg": 40.99468632340392,
+     "itl_p50": 40.68485129653151,
+     "itl_p99": 44.28771599670249,
+     "ttft_avg": 1110.5064381328125,
+     "ttft_p50": 904.7723579999999,
+     "ttft_p99": 2190.3954108499997,
+     "isl": 284.0,
+     "osl": 2048.0,
+     "err": 0.0,
+     "dur": 340.27256729600003,
+     "prefill_rate": 313.8911102763818,
+     "records": {},
+     "raw": {
+      "tag": "first-prod-c64-p1",
+      "dir": "/results/first-prod-c64-p1",
+      "output_token_throughput_per_user": {
+       "avg": 24.4445499351805,
+       "p50": 24.580810162333464,
+       "p99": 25.8693828703096,
+       "min": 22.488717044297132,
+       "max": 25.869539956984198,
+       "std": 1.1051625948177464
+      },
+      "output_token_throughput": {
+       "avg": 1540.7561375815233,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "inter_token_latency": {
+       "avg": 40.99468632340392,
+       "p50": 40.68485129653151,
+       "p99": 44.28771599670249,
+       "min": 38.65549993014167,
+       "max": 44.46674294626282,
+       "std": 1.8984898069745273
+      },
+      "time_to_first_token": {
+       "avg": 1110.5064381328125,
+       "p50": 904.7723579999999,
+       "p99": 2190.3954108499997,
+       "min": 217.561331,
+       "max": 2190.778966,
+       "std": 415.5515291582529
+      },
+      "request_latency": {
+       "avg": 85026.62934214062,
+       "p50": 84479.1153755,
+       "p99": 91236.82674665,
+       "min": 79717.384999,
+       "max": 91240.984142,
+       "std": 3680.9167818188803
+      },
+      "input_sequence_length": {
+       "avg": 284.0,
+       "p50": 284.0,
+       "p99": 284.0,
+       "min": 284.0,
+       "max": 284.0,
+       "std": 0.0
+      },
+      "output_sequence_length": {
+       "avg": 2048.0,
+       "p50": 2048.0,
+       "p99": 2048.0,
+       "min": 2048.0,
+       "max": 2048.0,
+       "std": 0.0
+      },
+      "request_error_rate": {
+       "avg": 0.0,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "benchmark_duration": {
+       "avg": 340.27256729600003,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "prefill_tok_s_p50": 313.8911102763818,
+      "prefill_tok_s_avg": 255.73917471159646,
+      "n_records": 320,
+      "record_keys": [
+       "metadata",
+       "metrics"
+      ]
+     }
+    },
+    {
+     "pass": "summary-first-prod-c64-p2.json",
+     "user_tps": 26.00807151895596,
+     "agg_tps": 1642.554108942843,
+     "itl_avg": 38.45061615561836,
+     "itl_p50": 38.48020510478749,
+     "itl_p99": 38.75914823866634,
+     "ttft_avg": 1047.1297574609375,
+     "ttft_p50": 892.792116,
+     "ttft_p99": 2174.3098548499997,
+     "isl": 284.0,
+     "osl": 2048.0,
+     "err": 0.0,
+     "dur": 319.182389248,
+     "prefill_rate": 318.1031674791358,
+     "records": {},
+     "raw": {
+      "tag": "first-prod-c64-p2",
+      "dir": "/results/first-prod-c64-p2",
+      "output_token_throughput_per_user": {
+       "avg": 26.00807151895596,
+       "p50": 25.98738747047011,
+       "p99": 26.301578746569042,
+       "min": 25.68096189052385,
+       "max": 26.302117809623397,
+       "std": 0.13363430305585103
+      },
+      "output_token_throughput": {
+       "avg": 1642.554108942843,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "inter_token_latency": {
+       "avg": 38.45061615561836,
+       "p50": 38.48020510478749,
+       "p99": 38.75914823866634,
+       "min": 38.01975214460186,
+       "max": 38.93935142550073,
+       "std": 0.19736935634613678
+      },
+      "time_to_first_token": {
+       "avg": 1047.1297574609375,
+       "p50": 892.792116,
+       "p99": 2174.3098548499997,
+       "min": 224.548475,
+       "max": 2174.605357,
+       "std": 401.61147009979493
+      },
+      "request_latency": {
+       "avg": 79755.54102801172,
+       "p50": 79851.5107705,
+       "p99": 80370.900763,
+       "min": 78920.197592,
+       "max": 80375.194597,
+       "std": 370.2286968515752
+      },
+      "input_sequence_length": {
+       "avg": 284.0,
+       "p50": 284.0,
+       "p99": 284.0,
+       "min": 284.0,
+       "max": 284.0,
+       "std": 0.0
+      },
+      "output_sequence_length": {
+       "avg": 2048.0,
+       "p50": 2048.0,
+       "p99": 2048.0,
+       "min": 2048.0,
+       "max": 2048.0,
+       "std": 0.0
+      },
+      "request_error_rate": {
+       "avg": 0.0,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "benchmark_duration": {
+       "avg": 319.182389248,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "prefill_tok_s_p50": 318.1031674791358,
+      "prefill_tok_s_avg": 271.2175811798515,
+      "n_records": 320,
+      "record_keys": [
+       "metadata",
+       "metrics"
+      ]
+     }
+    }
+   ],
+   "flagset": "prod",
+   "health": "1",
+   "kv": "GPU KV cache size: 3,676,992 tokens, Maximum concurrency for 1,048,576 tokens per request: 3.51x",
+   "maxconc": "Maximum concurrency for 1,048,576 tokens per request: 3.51x",
+   "identity": [
+    "absent models/qwen4_exp/amd/ops/hc_ar.py",
+    "sha256 envs.py",
+    "sha256 kernels/triton/fused_sigmoid_gate_mul.py",
+    "sha256 model_executor/layers/fused_moe/modular_kernel.py",
+    "sha256 model_executor/models/qwen3_moe.py",
+    "sha256 models/qwen4_exp/amd/hyperconnection.py",
+    "sha256 models/qwen4_exp/amd/model.py"
+   ],
+   "pkg": "/usr/local/lib/python3.12/dist-packages/vllm/",
+   "pass_rc": {
+    "1": "0",
+    "2": "0"
+   },
+   "degeneracy": [],
+   "degen_rc": "0",
+   "errors": [
+    "XGRAMMAR=AttributeError: module 'xgrammar' has no attribute '__version__'"
+   ],
+   "degen_lines": [
+    "DEGEN_RC=0",
+    "=== coherence: long generation (700 tokens, loop/distinct/content) ===",
+    "distinct_4grams=0.997",
+    "longest_repeated_tail=0 chars",
+    "per-150-word-window distinct_4grams: [1.0, 1.0]",
+    "discrimination: a synthetic loop of this text -> distinct_4grams=0.252 (flagged=True), repeated_tail=1432 (flagged=True)"
+   ]
+  },
+  {
+   "session": "tis-j127-pf",
+   "arm": "first-prod",
+   "form": "prefill",
+   "passes": [
+    {
+     "pass": "summary-first-prod-prefill-p1.json",
+     "user_tps": 86.806216790488,
+     "agg_tps": 21.879727500087093,
+     "itl_avg": 11.52018029100529,
+     "itl_p50": 11.519468523809524,
+     "itl_p99": 11.5872113815873,
+     "ttft_avg": 2195.760625,
+     "ttft_p50": 1651.6470419999998,
+     "ttft_p99": 3255.8743570399997,
+     "isl": 16406.0,
+     "osl": 64.0,
+     "err": 0.0,
+     "dur": 8.77095808,
+     "prefill_rate": 9933.114995401058,
+     "records": {},
+     "raw": {
+      "tag": "first-prod-prefill-p1",
+      "dir": "/results/first-prod-prefill-p1",
+      "output_token_throughput_per_user": {
+       "avg": 86.806216790488,
+       "p50": 86.80956052209402,
+       "p99": 87.30718821302733,
+       "min": 86.29174596918071,
+       "max": 87.31734388018924,
+       "std": 0.41870526958872956
+      },
+      "output_token_throughput": {
+       "avg": 21.879727500087093,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "inter_token_latency": {
+       "avg": 11.52018029100529,
+       "p50": 11.519468523809524,
+       "p99": 11.5872113815873,
+       "min": 11.45247846031746,
+       "max": 11.588593888888887,
+       "std": 0.055571170182637894
+      },
+      "time_to_first_token": {
+       "avg": 2195.760625,
+       "p50": 1651.6470419999998,
+       "p99": 3255.8743570399997,
+       "min": 1647.021143,
+       "max": 3288.6136899999997,
+       "std": 772.7661207184271
+      },
+      "request_latency": {
+       "avg": 2921.5319833333333,
+       "p50": 2373.1531849999997,
+       "p99": 3985.7842665999997,
+       "min": 2372.74766,
+       "max": 4018.695105,
+       "std": 775.8115010626572
+      },
+      "input_sequence_length": {
+       "avg": 16406.0,
+       "p50": 16406.0,
+       "p99": 16406.0,
+       "min": 16406.0,
+       "max": 16406.0,
+       "std": 0.0
+      },
+      "output_sequence_length": {
+       "avg": 64.0,
+       "p50": 64.0,
+       "p99": 64.0,
+       "min": 64.0,
+       "max": 64.0,
+       "std": 0.0
+      },
+      "request_error_rate": {
+       "avg": 0.0,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "benchmark_duration": {
+       "avg": 8.77095808,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "prefill_tok_s_p50": 9933.114995401058,
+      "prefill_tok_s_avg": 7471.67055152016,
+      "n_records": 3,
+      "record_keys": [
+       "metadata",
+       "metrics"
+      ]
+     }
+    },
+    {
+     "pass": "summary-first-prod-prefill-p2.json",
+     "user_tps": 86.79531820384403,
+     "agg_tps": 26.86458883847525,
+     "itl_avg": 11.521361915343915,
+     "itl_p50": 11.517685952380951,
+     "itl_p99": 11.529616674603174,
+     "ttft_avg": 1652.7314556666668,
+     "ttft_p50": 1650.3749839999998,
+     "ttft_p99": 1657.5004738399998,
+     "isl": 16406.0,
+     "osl": 64.0,
+     "err": 0.0,
+     "dur": 7.1419356160000005,
+     "prefill_rate": 9940.771133259012,
+     "records": {},
+     "raw": {
+      "tag": "first-prod-prefill-p2",
+      "dir": "/results/first-prod-prefill-p2",
+      "output_token_throughput_per_user": {
+       "avg": 86.79531820384403,
+       "p50": 86.822995880807,
+       "p99": 86.83146510723303,
+       "min": 86.73132078213645,
+       "max": 86.83163794858866,
+       "std": 0.04539033540890875
+      },
+      "output_token_throughput": {
+       "avg": 26.86458883847525,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "inter_token_latency": {
+       "avg": 11.521361915343915,
+       "p50": 11.517685952380951,
+       "p99": 11.529616674603174,
+       "min": 11.516539634920633,
+       "max": 11.529860158730157,
+       "std": 0.006027360750158901
+      },
+      "time_to_first_token": {
+       "avg": 1652.7314556666668,
+       "p50": 1650.3749839999998,
+       "p99": 1657.5004738399998,
+       "min": 1650.173491,
+       "max": 1657.645892,
+       "std": 3.4760047193152017
+      },
+      "request_latency": {
+       "avg": 2378.5772563333335,
+       "p50": 2375.916981,
+       "p99": 2383.86487998,
+       "min": 2375.787706,
+       "max": 2384.027082,
+       "std": 3.8539700616550663
+      },
+      "input_sequence_length": {
+       "avg": 16406.0,
+       "p50": 16406.0,
+       "p99": 16406.0,
+       "min": 16406.0,
+       "max": 16406.0,
+       "std": 0.0
+      },
+      "output_sequence_length": {
+       "avg": 64.0,
+       "p50": 64.0,
+       "p99": 64.0,
+       "min": 64.0,
+       "max": 64.0,
+       "std": 0.0
+      },
+      "request_error_rate": {
+       "avg": 0.0,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "benchmark_duration": {
+       "avg": 7.1419356160000005,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "prefill_tok_s_p50": 9940.771133259012,
+      "prefill_tok_s_avg": 9926.597538728558,
+      "n_records": 3,
+      "record_keys": [
+       "metadata",
+       "metrics"
+      ]
+     }
+    }
+   ],
+   "flagset": "prod",
+   "health": "1",
+   "kv": "GPU KV cache size: 3,374,332 tokens, Maximum concurrency for 1,048,576 tokens per request: 3.22x",
+   "maxconc": "Maximum concurrency for 1,048,576 tokens per request: 3.22x",
+   "identity": [
+    "absent models/qwen4_exp/amd/ops/hc_ar.py",
+    "sha256 envs.py",
+    "sha256 kernels/triton/fused_sigmoid_gate_mul.py",
+    "sha256 model_executor/layers/fused_moe/modular_kernel.py",
+    "sha256 model_executor/models/qwen3_moe.py",
+    "sha256 models/qwen4_exp/amd/hyperconnection.py",
+    "sha256 models/qwen4_exp/amd/model.py"
+   ],
+   "pkg": "/usr/local/lib/python3.12/dist-packages/vllm/",
+   "pass_rc": {
+    "1": "0",
+    "2": "0"
+   },
+   "degeneracy": [],
+   "degen_rc": "0",
+   "errors": [
+    "raise HTTPError(req.full_url, code, msg, hdrs, fp)",
+    "urllib.error.HTTPError: HTTP Error 404: Not Found"
+   ],
+   "degen_lines": [
+    "DEGEN_RC=0",
+    "=== coherence: long generation (700 tokens, loop/distinct/content) ==="
+   ]
+  },
+  {
+   "session": "tis-j149-c16",
+   "arm": "latest",
+   "form": "c16",
+   "passes": [
+    {
+     "pass": "summary-latest-c16-p1.json",
+     "user_tps": 36.49473469861283,
+     "agg_tps": 573.3249762258679,
+     "itl_avg": 27.402655978673057,
+     "itl_p50": 27.404144292623347,
+     "itl_p99": 28.276768371128476,
+     "ttft_avg": 1043.0190046406249,
+     "ttft_p50": 556.718844,
+     "ttft_p99": 2821.02823356,
+     "isl": 284.0,
+     "osl": 2048.0,
+     "err": 0.0,
+     "dur": 228.603574016,
+     "prefill_rate": 510.13182517673147,
+     "records": {},
+     "raw": {
+      "tag": "latest-c16-p1",
+      "dir": "/results/latest-c16-p1",
+      "output_token_throughput_per_user": {
+       "avg": 36.49473469861283,
+       "p50": 36.490831070007516,
+       "p99": 36.699835626308236,
+       "min": 34.89943592229088,
+       "max": 36.72930382557476,
+       "std": 0.26091379124985686
+      },
+      "output_token_throughput": {
+       "avg": 573.3249762258679,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "inter_token_latency": {
+       "avg": 27.402655978673057,
+       "p50": 27.404144292623347,
+       "p99": 28.276768371128476,
+       "min": 27.226217103077676,
+       "max": 28.653758250610647,
+       "std": 0.20186252016439926
+      },
+      "time_to_first_token": {
+       "avg": 1043.0190046406249,
+       "p50": 556.718844,
+       "p99": 2821.02823356,
+       "min": 182.67629599999998,
+       "max": 2821.047882,
+       "std": 951.7248461909909
+      },
+      "request_latency": {
+       "avg": 57136.255792984375,
+       "p50": 56652.398978,
+       "p99": 58922.47595166999,
+       "min": 56305.817355,
+       "max": 58922.536047999994,
+       "std": 1040.6353084012087
+      },
+      "input_sequence_length": {
+       "avg": 284.0,
+       "p50": 284.0,
+       "p99": 284.0,
+       "min": 284.0,
+       "max": 284.0,
+       "std": 0.0
+      },
+      "output_sequence_length": {
+       "avg": 2048.0,
+       "p50": 2048.0,
+       "p99": 2048.0,
+       "min": 2048.0,
+       "max": 2048.0,
+       "std": 0.0
+      },
+      "request_error_rate": {
+       "avg": 0.0,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "benchmark_duration": {
+       "avg": 228.603574016,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "prefill_tok_s_p50": 510.13182517673147,
+      "prefill_tok_s_avg": 272.2865055539932,
+      "n_records": 80,
+      "record_keys": [
+       "metadata",
+       "metrics"
+      ]
+     }
+    },
+    {
+     "pass": "summary-latest-c16-p2.json",
+     "user_tps": 36.428910831329674,
+     "agg_tps": 577.1704353183898,
+     "itl_avg": 27.45086343574438,
+     "itl_p50": 27.451747256472885,
+     "itl_p99": 27.64774611181729,
+     "ttft_avg": 561.61025740625,
+     "ttft_p50": 569.0708079999999,
+     "ttft_p99": 652.9937377899998,
+     "isl": 284.0,
+     "osl": 2048.0,
+     "err": 0.0,
+     "dur": 227.08032256,
+     "prefill_rate": 499.05916101744583,
+     "records": {},
+     "raw": {
+      "tag": "latest-c16-p2",
+      "dir": "/results/latest-c16-p2",
+      "output_token_throughput_per_user": {
+       "avg": 36.428910831329674,
+       "p50": 36.427553796990225,
+       "p99": 36.542603121381596,
+       "min": 36.141638924465575,
+       "max": 36.553967471879254,
+       "std": 0.08181307674068529
+      },
+      "output_token_throughput": {
+       "avg": 577.1704353183898,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "inter_token_latency": {
+       "avg": 27.45086343574438,
+       "p50": 27.451747256472885,
+       "p99": 27.64774611181729,
+       "min": 27.35681156277479,
+       "max": 27.66891678847093,
+       "std": 0.06180412527642579
+      },
+      "time_to_first_token": {
+       "avg": 561.61025740625,
+       "p50": 569.0708079999999,
+       "p99": 652.9937377899998,
+       "min": 194.33499,
+       "max": 689.243917,
+       "std": 96.50027047504496
+      },
+      "request_latency": {
+       "avg": 56753.527710375,
+       "p50": 56758.917302999995,
+       "p99": 56956.04930476999,
+       "min": 56594.328615,
+       "max": 57053.952703999996,
+       "std": 108.56814910376218
+      },
+      "input_sequence_length": {
+       "avg": 284.0,
+       "p50": 284.0,
+       "p99": 284.0,
+       "min": 284.0,
+       "max": 284.0,
+       "std": 0.0
+      },
+      "output_sequence_length": {
+       "avg": 2048.0,
+       "p50": 2048.0,
+       "p99": 2048.0,
+       "min": 2048.0,
+       "max": 2048.0,
+       "std": 0.0
+      },
+      "request_error_rate": {
+       "avg": 0.0,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "benchmark_duration": {
+       "avg": 227.08032256,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "prefill_tok_s_p50": 499.05916101744583,
+      "prefill_tok_s_avg": 505.6887694887025,
+      "n_records": 80,
+      "record_keys": [
+       "metadata",
+       "metrics"
+      ]
+     }
+    }
+   ],
+   "flagset": "prod",
+   "health": "1",
+   "kv": "GPU KV cache size: 3,676,992 tokens, Maximum concurrency for 1,048,576 tokens per request: 3.51x",
+   "maxconc": "Maximum concurrency for 1,048,576 tokens per request: 3.51x",
+   "identity": [
+    "sha256 envs.py",
+    "sha256 kernels/triton/fused_sigmoid_gate_mul.py",
+    "sha256 model_executor/layers/fused_moe/modular_kernel.py",
+    "sha256 model_executor/models/qwen3_moe.py",
+    "sha256 models/qwen4_exp/amd/hyperconnection.py",
+    "sha256 models/qwen4_exp/amd/model.py",
+    "sha256 models/qwen4_exp/amd/ops/hc_ar.py"
+   ],
+   "pkg": "/usr/local/lib/python3.12/dist-packages/vllm/",
+   "pass_rc": {
+    "1": "0",
+    "2": "0"
+   },
+   "degeneracy": [],
+   "degen_rc": "0",
+   "errors": [
+    "XGRAMMAR=AttributeError: module 'xgrammar' has no attribute '__version__'"
+   ],
+   "degen_lines": [
+    "DEGEN_RC=0",
+    "=== coherence: long generation (700 tokens, loop/distinct/content) ===",
+    "distinct_4grams=1.000",
+    "longest_repeated_tail=0 chars",
+    "per-150-word-window distinct_4grams: [1.0, 1.0, 1.0]",
+    "discrimination: a synthetic loop of this text -> distinct_4grams=0.252 (flagged=True), repeated_tail=1304 (flagged=True)"
+   ]
+  },
+  {
+   "session": "tis-j149-c64",
+   "arm": "latest",
+   "form": "c64",
+   "passes": [
+    {
+     "pass": "summary-latest-c64-p1.json",
+     "user_tps": 25.93620239815068,
+     "agg_tps": 1636.8859884491224,
+     "itl_avg": 38.55795984888327,
+     "itl_p50": 38.53927202271617,
+     "itl_p99": 39.097007738568635,
+     "ttft_avg": 1104.4432347304687,
+     "ttft_p50": 893.7256235,
+     "ttft_p99": 2182.8888936999997,
+     "isl": 284.0,
+     "osl": 2048.0,
+     "err": 0.0,
+     "dur": 320.280427264,
+     "prefill_rate": 317.7709047747807,
+     "records": {},
+     "raw": {
+      "tag": "latest-c64-p1",
+      "dir": "/results/latest-c64-p1",
+      "output_token_throughput_per_user": {
+       "avg": 25.93620239815068,
+       "p50": 25.947558101527754,
+       "p99": 26.3624469905314,
+       "min": 25.576468142279126,
+       "max": 26.3637340168648,
+       "std": 0.17801042037412282
+      },
+      "output_token_throughput": {
+       "avg": 1636.8859884491224,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "inter_token_latency": {
+       "avg": 38.55795984888327,
+       "p50": 38.53927202271617,
+       "p99": 39.097007738568635,
+       "min": 37.93089398339032,
+       "max": 39.098439801660966,
+       "std": 0.26432738725987737
+      },
+      "time_to_first_token": {
+       "avg": 1104.4432347304687,
+       "p50": 893.7256235,
+       "p99": 2182.8888936999997,
+       "min": 225.11835299999998,
+       "max": 2183.043428,
+       "std": 411.7769068706628
+      },
+      "request_latency": {
+       "avg": 80032.58704539452,
+       "p50": 79768.9962045,
+       "p99": 81621.01877319999,
+       "min": 78725.768153,
+       "max": 81622.76314699999,
+       "std": 779.6292647952273
+      },
+      "input_sequence_length": {
+       "avg": 284.0,
+       "p50": 284.0,
+       "p99": 284.0,
+       "min": 284.0,
+       "max": 284.0,
+       "std": 0.0
+      },
+      "output_sequence_length": {
+       "avg": 2048.0,
+       "p50": 2048.0,
+       "p99": 2048.0,
+       "min": 2048.0,
+       "max": 2048.0,
+       "std": 0.0
+      },
+      "request_error_rate": {
+       "avg": 0.0,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "benchmark_duration": {
+       "avg": 320.280427264,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "prefill_tok_s_p50": 317.7709047747807,
+      "prefill_tok_s_avg": 257.14313879545665,
+      "n_records": 320,
+      "record_keys": [
+       "metadata",
+       "metrics"
+      ]
+     }
+    },
+    {
+     "pass": "summary-latest-c64-p2.json",
+     "user_tps": 25.93252258328132,
+     "agg_tps": 1638.1539914222383,
+     "itl_avg": 38.562846034079975,
+     "itl_p50": 38.517406783097215,
+     "itl_p99": 38.9057779371275,
+     "ttft_avg": 1033.2006597499999,
+     "ttft_p50": 877.8472955,
+     "ttft_p99": 2156.7400211,
+     "isl": 284.0,
+     "osl": 2048.0,
+     "err": 0.0,
+     "dur": 320.03447244800003,
+     "prefill_rate": 323.51868195736785,
+     "records": {},
+     "raw": {
+      "tag": "latest-c64-p2",
+      "dir": "/results/latest-c64-p2",
+      "output_token_throughput_per_user": {
+       "avg": 25.93252258328132,
+       "p50": 25.962287795638666,
+       "p99": 26.177485105278272,
+       "min": 25.581445904605257,
+       "max": 26.177862578670638,
+       "std": 0.1463730976622365
+      },
+      "output_token_throughput": {
+       "avg": 1638.1539914222383,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "inter_token_latency": {
+       "avg": 38.562846034079975,
+       "p50": 38.517406783097215,
+       "p99": 38.9057779371275,
+       "min": 38.20021581191988,
+       "max": 39.09083183683439,
+       "std": 0.21777289463279653
+      },
+      "time_to_first_token": {
+       "avg": 1033.2006597499999,
+       "p50": 877.8472955,
+       "p99": 2156.7400211,
+       "min": 222.543986,
+       "max": 2157.055479,
+       "std": 401.996024423469
+      },
+      "request_latency": {
+       "avg": 79971.34649151172,
+       "p50": 80020.5939485,
+       "p99": 80665.88756999999,
+       "min": 79301.391679,
+       "max": 80678.59280099999,
+       "std": 346.84092117913394
+      },
+      "input_sequence_length": {
+       "avg": 284.0,
+       "p50": 284.0,
+       "p99": 284.0,
+       "min": 284.0,
+       "max": 284.0,
+       "std": 0.0
+      },
+      "output_sequence_length": {
+       "avg": 2048.0,
+       "p50": 2048.0,
+       "p99": 2048.0,
+       "min": 2048.0,
+       "max": 2048.0,
+       "std": 0.0
+      },
+      "request_error_rate": {
+       "avg": 0.0,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "benchmark_duration": {
+       "avg": 320.03447244800003,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "prefill_tok_s_p50": 323.51868195736785,
+      "prefill_tok_s_avg": 274.8740017923707,
+      "n_records": 320,
+      "record_keys": [
+       "metadata",
+       "metrics"
+      ]
+     }
+    }
+   ],
+   "flagset": "prod",
+   "health": "1",
+   "kv": "GPU KV cache size: 3,676,992 tokens, Maximum concurrency for 1,048,576 tokens per request: 3.51x",
+   "maxconc": "Maximum concurrency for 1,048,576 tokens per request: 3.51x",
+   "identity": [
+    "sha256 envs.py",
+    "sha256 kernels/triton/fused_sigmoid_gate_mul.py",
+    "sha256 model_executor/layers/fused_moe/modular_kernel.py",
+    "sha256 model_executor/models/qwen3_moe.py",
+    "sha256 models/qwen4_exp/amd/hyperconnection.py",
+    "sha256 models/qwen4_exp/amd/model.py",
+    "sha256 models/qwen4_exp/amd/ops/hc_ar.py"
+   ],
+   "pkg": "/usr/local/lib/python3.12/dist-packages/vllm/",
+   "pass_rc": {
+    "1": "0",
+    "2": "0"
+   },
+   "degeneracy": [],
+   "degen_rc": "0",
+   "errors": [
+    "XGRAMMAR=AttributeError: module 'xgrammar' has no attribute '__version__'"
+   ],
+   "degen_lines": [
+    "DEGEN_RC=0",
+    "=== coherence: long generation (700 tokens, loop/distinct/content) ===",
+    "per-150-word-window distinct_4grams: [1.0, 1.0, 1.0]",
+    "discrimination: a synthetic loop of this text -> distinct_4grams=0.252 (flagged=True), repeated_tail=1176 (flagged=True)"
+   ]
+  },
+  {
+   "session": "tis-j149-pf",
+   "arm": "latest",
+   "form": "prefill",
+   "passes": [
+    {
+     "pass": "summary-latest-prefill-p1.json",
+     "user_tps": 98.61309906022193,
+     "agg_tps": 22.304692477664776,
+     "itl_avg": 10.14072201058201,
+     "itl_p50": 10.122625555555555,
+     "itl_p99": 10.180133199999998,
+     "ttft_avg": 2227.3352276666665,
+     "ttft_p50": 1639.377068,
+     "ttft_p99": 3369.25866396,
+     "isl": 16406.0,
+     "osl": 64.0,
+     "err": 0.0,
+     "dur": 8.604046336,
+     "prefill_rate": 10007.459735919645,
+     "records": {},
+     "raw": {
+      "tag": "latest-prefill-p1",
+      "dir": "/results/latest-prefill-p1",
+      "output_token_throughput_per_user": {
+       "avg": 98.61309906022193,
+       "p50": 98.78859931267283,
+       "p99": 98.83062173793229,
+       "min": 98.21921852954512,
+       "max": 98.83147933844779,
+       "std": 0.2790651996544789
+      },
+      "output_token_throughput": {
+       "avg": 22.304692477664776,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "inter_token_latency": {
+       "avg": 10.14072201058201,
+       "p50": 10.122625555555555,
+       "p99": 10.180133199999998,
+       "min": 10.11823365079365,
+       "max": 10.181306825396824,
+       "std": 0.028753754560914575
+      },
+      "time_to_first_token": {
+       "avg": 2227.3352276666665,
+       "p50": 1639.377068,
+       "p99": 3369.25866396,
+       "min": 1638.066245,
+       "max": 3404.5623699999996,
+       "std": 832.4254673538702
+      },
+      "request_latency": {
+       "avg": 2866.2007143333335,
+       "p50": 2276.825788,
+       "p99": 4010.60152176,
+       "min": 2275.791655,
+       "max": 4045.9847,
+       "std": 834.2333634279277
+      },
+      "input_sequence_length": {
+       "avg": 16406.0,
+       "p50": 16406.0,
+       "p99": 16406.0,
+       "min": 16406.0,
+       "max": 16406.0,
+       "std": 0.0
+      },
+      "output_sequence_length": {
+       "avg": 64.0,
+       "p50": 64.0,
+       "p99": 64.0,
+       "min": 64.0,
+       "max": 64.0,
+       "std": 0.0
+      },
+      "request_error_rate": {
+       "avg": 0.0,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "benchmark_duration": {
+       "avg": 8.604046336,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "prefill_tok_s_p50": 10007.459735919645,
+      "prefill_tok_s_avg": 7365.7524903365165,
+      "n_records": 3,
+      "record_keys": [
+       "metadata",
+       "metrics"
+      ]
+     }
+    },
+    {
+     "pass": "summary-latest-prefill-p2.json",
+     "user_tps": 98.8601318416019,
+     "agg_tps": 28.038967170396976,
+     "itl_avg": 10.11530202116402,
+     "itl_p50": 10.113351698412698,
+     "itl_p99": 10.119495847301588,
+     "ttft_avg": 1641.8726476666666,
+     "ttft_p50": 1639.392052,
+     "ttft_p99": 1646.78513574,
+     "isl": 16406.0,
+     "osl": 64.0,
+     "err": 0.0,
+     "dur": 6.843352832000001,
+     "prefill_rate": 10007.368268002316,
+     "records": {},
+     "raw": {
+      "tag": "latest-prefill-p2",
+      "dir": "/results/latest-prefill-p2",
+      "output_token_throughput_per_user": {
+       "avg": 98.8601318416019,
+       "p50": 98.87918761462147,
+       "p99": 98.88319834447108,
+       "min": 98.81792771408354,
+       "max": 98.88328019610067,
+       "std": 0.029889558828908563
+      },
+      "output_token_throughput": {
+       "avg": 28.038967170396976,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "inter_token_latency": {
+       "avg": 10.11530202116402,
+       "p50": 10.113351698412698,
+       "p99": 10.119495847301588,
+       "min": 10.112933126984126,
+       "max": 10.119621238095238,
+       "std": 0.00305892428634555
+      },
+      "time_to_first_token": {
+       "avg": 1641.8726476666666,
+       "p50": 1639.392052,
+       "p99": 1646.78513574,
+       "min": 1639.2898759999998,
+       "max": 1646.936015,
+       "std": 3.580584360868519
+      },
+      "request_latency": {
+       "avg": 2279.1366749999997,
+       "p50": 2276.92819,
+       "p99": 2283.90834976,
+       "min": 2276.431033,
+       "max": 2284.0508019999997,
+       "std": 3.4807350181399905
+      },
+      "input_sequence_length": {
+       "avg": 16406.0,
+       "p50": 16406.0,
+       "p99": 16406.0,
+       "min": 16406.0,
+       "max": 16406.0,
+       "std": 0.0
+      },
+      "output_sequence_length": {
+       "avg": 64.0,
+       "p50": 64.0,
+       "p99": 64.0,
+       "min": 64.0,
+       "max": 64.0,
+       "std": 0.0
+      },
+      "request_error_rate": {
+       "avg": 0.0,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "benchmark_duration": {
+       "avg": 6.843352832000001,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "prefill_tok_s_p50": 10007.368268002316,
+      "prefill_tok_s_avg": 9992.248804019757,
+      "n_records": 3,
+      "record_keys": [
+       "metadata",
+       "metrics"
+      ]
+     }
+    }
+   ],
+   "flagset": "prod",
+   "health": "1",
+   "kv": "GPU KV cache size: 3,373,259 tokens, Maximum concurrency for 1,048,576 tokens per request: 3.22x",
+   "maxconc": "Maximum concurrency for 1,048,576 tokens per request: 3.22x",
+   "identity": [
+    "sha256 envs.py",
+    "sha256 kernels/triton/fused_sigmoid_gate_mul.py",
+    "sha256 model_executor/layers/fused_moe/modular_kernel.py",
+    "sha256 model_executor/models/qwen3_moe.py",
+    "sha256 models/qwen4_exp/amd/hyperconnection.py",
+    "sha256 models/qwen4_exp/amd/model.py",
+    "sha256 models/qwen4_exp/amd/ops/hc_ar.py"
+   ],
+   "pkg": "/usr/local/lib/python3.12/dist-packages/vllm/",
+   "pass_rc": {
+    "1": "0",
+    "2": "0"
+   },
+   "degeneracy": [],
+   "degen_rc": "0",
+   "errors": [
+    "raise HTTPError(req.full_url, code, msg, hdrs, fp)",
+    "urllib.error.HTTPError: HTTP Error 404: Not Found"
+   ],
+   "degen_lines": [
+    "DEGEN_RC=0",
+    "=== coherence: long generation (700 tokens, loop/distinct/content) ==="
+   ]
+  },
+  {
+   "session": "tis-up-c16",
+   "arm": "bf16-upstream",
+   "form": "c16",
+   "passes": [
+    {
+     "pass": "summary-bf16-upstream-c16-p1.json",
+     "user_tps": 32.502891655782705,
+     "agg_tps": 513.7139304853557,
+     "itl_avg": 30.767329784570407,
+     "itl_p50": 30.77428830239375,
+     "itl_p99": 31.24617443279433,
+     "ttft_avg": 788.82465159375,
+     "ttft_p50": 608.1470214999999,
+     "ttft_p99": 1530.33669997,
+     "isl": 284.0,
+     "osl": 2048.0,
+     "err": 0.0,
+     "dur": 255.13980697600002,
+     "prefill_rate": 466.99233895697057,
+     "records": {},
+     "raw": {
+      "tag": "bf16-upstream-c16-p1",
+      "dir": "/results/bf16-upstream-c16-p1",
+      "output_token_throughput_per_user": {
+       "avg": 32.502891655782705,
+       "p50": 32.4946588585192,
+       "p99": 32.668003713971736,
+       "min": 31.774896159668458,
+       "max": 32.68406907262206,
+       "std": 0.16880036366657583
+      },
+      "output_token_throughput": {
+       "avg": 513.7139304853557,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "inter_token_latency": {
+       "avg": 30.767329784570407,
+       "p50": 30.77428830239375,
+       "p99": 31.24617443279433,
+       "min": 30.595945620420128,
+       "max": 31.471385302882265,
+       "std": 0.16106427846489343
+      },
+      "time_to_first_token": {
+       "avg": 788.82465159375,
+       "p50": 608.1470214999999,
+       "p99": 1530.33669997,
+       "min": 215.379379,
+       "max": 1531.229587,
+       "std": 402.4889780582917
+      },
+      "request_latency": {
+       "avg": 63769.548720609375,
+       "p50": 63603.2125185,
+       "p99": 64544.65080347,
+       "min": 63259.042657,
+       "max": 65112.244346,
+       "std": 384.6104352447968
+      },
+      "input_sequence_length": {
+       "avg": 284.0,
+       "p50": 284.0,
+       "p99": 284.0,
+       "min": 284.0,
+       "max": 284.0,
+       "std": 0.0
+      },
+      "output_sequence_length": {
+       "avg": 2048.0,
+       "p50": 2048.0,
+       "p99": 2048.0,
+       "min": 2048.0,
+       "max": 2048.0,
+       "std": 0.0
+      },
+      "request_error_rate": {
+       "avg": 0.0,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "benchmark_duration": {
+       "avg": 255.13980697600002,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "prefill_tok_s_p50": 466.99233895697057,
+      "prefill_tok_s_avg": 360.0293163077539,
+      "n_records": 80,
+      "record_keys": [
+       "metadata",
+       "metrics"
+      ]
+     }
+    },
+    {
+     "pass": "summary-bf16-upstream-c16-p2.json",
+     "user_tps": 32.54001779405899,
+     "agg_tps": 516.1685609969597,
+     "itl_avg": 30.731455795936128,
+     "itl_p50": 30.728697593063018,
+     "itl_p99": 30.901093700561795,
+     "ttft_avg": 556.56000415625,
+     "ttft_p50": 555.1400004999999,
+     "ttft_p99": 683.4679201899997,
+     "isl": 284.0,
+     "osl": 2048.0,
+     "err": 0.0,
+     "dur": 253.91749657600002,
+     "prefill_rate": 511.5826633717778,
+     "records": {},
+     "raw": {
+      "tag": "bf16-upstream-c16-p2",
+      "dir": "/results/bf16-upstream-c16-p2",
+      "output_token_throughput_per_user": {
+       "avg": 32.54001779405899,
+       "p50": 32.542869648171326,
+       "p99": 32.595988122115116,
+       "min": 32.35735683406397,
+       "max": 32.628359170147256,
+       "std": 0.04727585382371519
+      },
+      "output_token_throughput": {
+       "avg": 516.1685609969597,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "inter_token_latency": {
+       "avg": 30.731455795936128,
+       "p50": 30.728697593063018,
+       "p99": 30.901093700561795,
+       "min": 30.648185364924277,
+       "max": 30.90487288959453,
+       "std": 0.044810259222375394
+      },
+      "time_to_first_token": {
+       "avg": 556.56000415625,
+       "p50": 555.1400004999999,
+       "p99": 683.4679201899997,
+       "min": 206.234239,
+       "max": 721.2312459999999,
+       "std": 98.52931217866107
+      },
+      "request_latency": {
+       "avg": 63463.8500184375,
+       "p50": 63458.6459555,
+       "p99": 63621.13997519,
+       "min": 63327.920809999996,
+       "max": 63712.60658,
+       "std": 74.16845598318012
+      },
+      "input_sequence_length": {
+       "avg": 284.0,
+       "p50": 284.0,
+       "p99": 284.0,
+       "min": 284.0,
+       "max": 284.0,
+       "std": 0.0
+      },
+      "output_sequence_length": {
+       "avg": 2048.0,
+       "p50": 2048.0,
+       "p99": 2048.0,
+       "min": 2048.0,
+       "max": 2048.0,
+       "std": 0.0
+      },
+      "request_error_rate": {
+       "avg": 0.0,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "benchmark_duration": {
+       "avg": 253.91749657600002,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "prefill_tok_s_p50": 511.5826633717778,
+      "prefill_tok_s_avg": 510.27741461685986,
+      "n_records": 80,
+      "record_keys": [
+       "metadata",
+       "metrics"
+      ]
+     }
+    }
+   ],
+   "flagset": "prod",
+   "health": "1",
+   "kv": "GPU KV cache size: 1,624,917 tokens, Maximum concurrency for 1,048,576 tokens per request: 1.55x",
+   "maxconc": "Maximum concurrency for 1,048,576 tokens per request: 1.55x",
+   "identity": [
+    "absent models/qwen4_exp/amd/ops/hc_ar.py",
+    "sha256 envs.py",
+    "sha256 kernels/triton/fused_sigmoid_gate_mul.py",
+    "sha256 model_executor/layers/fused_moe/modular_kernel.py",
+    "sha256 model_executor/models/qwen3_moe.py",
+    "sha256 models/qwen4_exp/amd/hyperconnection.py",
+    "sha256 models/qwen4_exp/amd/model.py"
+   ],
+   "pkg": "/usr/local/lib/python3.14/dist-packages/vllm/",
+   "pass_rc": {
+    "1": "0",
+    "2": "0"
+   },
+   "degeneracy": [],
+   "degen_rc": "0",
+   "errors": [
+    "XGRAMMAR=AttributeError: module 'xgrammar' has no attribute '__version__'"
+   ],
+   "degen_lines": [
+    "DEGEN_RC=0",
+    "=== coherence: long generation (700 tokens, loop/distinct/content) ===",
+    "distinct_4grams=0.995",
+    "longest_repeated_tail=0 chars",
+    "per-150-word-window distinct_4grams: [1.0, 1.0, 1.0]",
+    "discrimination: a synthetic loop of this text -> distinct_4grams=0.252 (flagged=True), repeated_tail=1320 (flagged=True)"
+   ]
+  },
+  {
+   "session": "tis-up-c64",
+   "arm": "bf16-upstream",
+   "form": "c64",
+   "passes": [
+    {
+     "pass": "summary-bf16-upstream-c64-p1.json",
+     "user_tps": 18.799560464450536,
+     "agg_tps": 1185.9587226280214,
+     "itl_avg": 53.43525443695804,
+     "itl_p50": 53.55921134000977,
+     "itl_p99": 57.30133592586712,
+     "ttft_avg": 1091.60216875,
+     "ttft_p50": 842.0094775,
+     "ttft_p99": 2384.56748025,
+     "isl": 284.0,
+     "osl": 2048.0,
+     "err": 0.0,
+     "dur": 442.07462425600005,
+     "prefill_rate": 337.2883650231835,
+     "records": {},
+     "raw": {
+      "tag": "bf16-upstream-c64-p1",
+      "dir": "/results/bf16-upstream-c64-p1",
+      "output_token_throughput_per_user": {
+       "avg": 18.799560464450536,
+       "p50": 18.734408381896888,
+       "p99": 20.231620546206898,
+       "min": 17.401211089667935,
+       "max": 20.231717926382156,
+       "std": 1.267179889808276
+      },
+      "output_token_throughput": {
+       "avg": 1185.9587226280214,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "inter_token_latency": {
+       "avg": 53.43525443695804,
+       "p50": 53.55921134000977,
+       "p99": 57.30133592586712,
+       "min": 49.42733996384953,
+       "max": 57.46726448216902,
+       "std": 3.5982044423302564
+      },
+      "time_to_first_token": {
+       "avg": 1091.60216875,
+       "p50": 842.0094775,
+       "p99": 2384.56748025,
+       "min": 238.938316,
+       "max": 2388.369843,
+       "std": 481.0080842783207
+      },
+      "request_latency": {
+       "avg": 110473.56800120312,
+       "p50": 110915.5040475,
+       "p99": 119383.0380768,
+       "min": 102152.446227,
+       "max": 119388.081568,
+       "std": 7397.10283945257
+      },
+      "input_sequence_length": {
+       "avg": 284.0,
+       "p50": 284.0,
+       "p99": 284.0,
+       "min": 284.0,
+       "max": 284.0,
+       "std": 0.0
+      },
+      "output_sequence_length": {
+       "avg": 2048.0,
+       "p50": 2048.0,
+       "p99": 2048.0,
+       "min": 2048.0,
+       "max": 2048.0,
+       "std": 0.0
+      },
+      "request_error_rate": {
+       "avg": 0.0,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "benchmark_duration": {
+       "avg": 442.07462425600005,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "prefill_tok_s_p50": 337.2883650231835,
+      "prefill_tok_s_avg": 260.168043019931,
+      "n_records": 320,
+      "record_keys": [
+       "metadata",
+       "metrics"
+      ]
+     }
+    },
+    {
+     "pass": "summary-bf16-upstream-c64-p2.json",
+     "user_tps": 20.32891133702347,
+     "agg_tps": 1288.3104305227146,
+     "itl_avg": 49.19177974267029,
+     "itl_p50": 49.23006906912555,
+     "itl_p99": 49.53037545754763,
+     "ttft_avg": 1007.4880151679687,
+     "ttft_p50": 878.1394465,
+     "ttft_p99": 2070.05504745,
+     "isl": 284.0,
+     "osl": 2048.0,
+     "err": 0.0,
+     "dur": 406.952640512,
+     "prefill_rate": 323.4110495000978,
+     "records": {},
+     "raw": {
+      "tag": "bf16-upstream-c64-p2",
+      "dir": "/results/bf16-upstream-c64-p2",
+      "output_token_throughput_per_user": {
+       "avg": 20.32891133702347,
+       "p50": 20.31278889159384,
+       "p99": 20.484510354669315,
+       "min": 20.142599322309042,
+       "max": 20.484563055384363,
+       "std": 0.07963502859021465
+      },
+      "output_token_throughput": {
+       "avg": 1288.3104305227146,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "inter_token_latency": {
+       "avg": 49.19177974267029,
+       "p50": 49.23006906912555,
+       "p99": 49.53037545754763,
+       "min": 48.817248251587685,
+       "max": 49.64602552027357,
+       "std": 0.19249105759889037
+      },
+      "time_to_first_token": {
+       "avg": 1007.4880151679687,
+       "p50": 878.1394465,
+       "p99": 2070.05504745,
+       "min": 235.016529,
+       "max": 2070.274062,
+       "std": 379.79173040628393
+      },
+      "request_latency": {
+       "avg": 101703.06114841405,
+       "p50": 101756.292827,
+       "p99": 102161.4670136,
+       "min": 100963.62663299999,
+       "max": 102165.426887,
+       "std": 247.5253313094881
+      },
+      "input_sequence_length": {
+       "avg": 284.0,
+       "p50": 284.0,
+       "p99": 284.0,
+       "min": 284.0,
+       "max": 284.0,
+       "std": 0.0
+      },
+      "output_sequence_length": {
+       "avg": 2048.0,
+       "p50": 2048.0,
+       "p99": 2048.0,
+       "min": 2048.0,
+       "max": 2048.0,
+       "std": 0.0
+      },
+      "request_error_rate": {
+       "avg": 0.0,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "benchmark_duration": {
+       "avg": 406.952640512,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "prefill_tok_s_p50": 323.4110495000978,
+      "prefill_tok_s_avg": 281.88920932488855,
+      "n_records": 320,
+      "record_keys": [
+       "metadata",
+       "metrics"
+      ]
+     }
+    }
+   ],
+   "flagset": "prod",
+   "health": "1",
+   "kv": "GPU KV cache size: 1,624,917 tokens, Maximum concurrency for 1,048,576 tokens per request: 1.55x",
+   "maxconc": "Maximum concurrency for 1,048,576 tokens per request: 1.55x",
+   "identity": [
+    "absent models/qwen4_exp/amd/ops/hc_ar.py",
+    "sha256 envs.py",
+    "sha256 kernels/triton/fused_sigmoid_gate_mul.py",
+    "sha256 model_executor/layers/fused_moe/modular_kernel.py",
+    "sha256 model_executor/models/qwen3_moe.py",
+    "sha256 models/qwen4_exp/amd/hyperconnection.py",
+    "sha256 models/qwen4_exp/amd/model.py"
+   ],
+   "pkg": "/usr/local/lib/python3.14/dist-packages/vllm/",
+   "pass_rc": {
+    "1": "0",
+    "2": "0"
+   },
+   "degeneracy": [],
+   "degen_rc": "0",
+   "errors": [
+    "XGRAMMAR=AttributeError: module 'xgrammar' has no attribute '__version__'"
+   ],
+   "degen_lines": [
+    "DEGEN_RC=0",
+    "=== coherence: long generation (700 tokens, loop/distinct/content) ===",
+    "distinct_4grams=0.995",
+    "longest_repeated_tail=0 chars",
+    "per-150-word-window distinct_4grams: [1.0, 1.0, 1.0]",
+    "discrimination: a synthetic loop of this text -> distinct_4grams=0.252 (flagged=True), repeated_tail=1320 (flagged=True)"
+   ]
+  },
+  {
+   "session": "tis-up-pf",
+   "arm": "bf16-upstream",
+   "form": "prefill",
+   "passes": [
+    {
+     "pass": "summary-bf16-upstream-prefill-p1.json",
+     "user_tps": 86.3030462622378,
+     "agg_tps": 22.827191665823708,
+     "itl_avg": 11.587180148148148,
+     "itl_p50": 11.566468031746032,
+     "itl_p99": 11.63465776952381,
+     "ttft_avg": 2070.494134333333,
+     "ttft_p50": 1508.3952239999999,
+     "ttft_p99": 3166.3963758,
+     "isl": 16406.0,
+     "osl": 64.0,
+     "err": 0.0,
+     "dur": 8.405685504000001,
+     "prefill_rate": 10876.459789161996,
+     "records": {},
+     "raw": {
+      "tag": "bf16-upstream-prefill-p1",
+      "dir": "/results/bf16-upstream-prefill-p1",
+      "output_token_throughput_per_user": {
+       "avg": 86.3030462622378,
+       "p50": 86.45681613914802,
+       "p99": 86.51138813197564,
+       "min": 85.93982080145042,
+       "max": 86.51250184611497,
+       "std": 0.25784333229470474
+      },
+      "output_token_throughput": {
+       "avg": 22.827191665823708,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "inter_token_latency": {
+       "avg": 11.587180148148148,
+       "p50": 11.566468031746032,
+       "p99": 11.63465776952381,
+       "min": 11.559023015873017,
+       "max": 11.636049396825397,
+       "std": 0.034689188181588074
+      },
+      "time_to_first_token": {
+       "avg": 2070.494134333333,
+       "p50": 1508.3952239999999,
+       "p99": 3166.3963758,
+       "min": 1502.854045,
+       "max": 3200.233134,
+       "std": 798.8493106512883
+      },
+      "request_latency": {
+       "avg": 2800.4864836666666,
+       "p50": 2236.6136739999997,
+       "p99": 3899.37043456,
+       "min": 2231.541531,
+       "max": 3933.3042459999997,
+       "std": 801.0257980248736
+      },
+      "input_sequence_length": {
+       "avg": 16406.0,
+       "p50": 16406.0,
+       "p99": 16406.0,
+       "min": 16406.0,
+       "max": 16406.0,
+       "std": 0.0
+      },
+      "output_sequence_length": {
+       "avg": 64.0,
+       "p50": 64.0,
+       "p99": 64.0,
+       "min": 64.0,
+       "max": 64.0,
+       "std": 0.0
+      },
+      "request_error_rate": {
+       "avg": 0.0,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "benchmark_duration": {
+       "avg": 8.405685504000001,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "prefill_tok_s_p50": 10876.459789161996,
+      "prefill_tok_s_avg": 7923.712377616795,
+      "n_records": 3,
+      "record_keys": [
+       "metadata",
+       "metrics"
+      ]
+     }
+    },
+    {
+     "pass": "summary-bf16-upstream-prefill-p2.json",
+     "user_tps": 86.51321962167962,
+     "agg_tps": 28.598909612650154,
+     "itl_avg": 11.558927571428573,
+     "itl_p50": 11.560111142857144,
+     "itl_p99": 11.560941871746031,
+     "ttft_avg": 1506.093281,
+     "ttft_p50": 1503.4642669999998,
+     "ttft_p99": 1511.93563788,
+     "isl": 16406.0,
+     "osl": 64.0,
+     "err": 0.0,
+     "dur": 6.708483328000001,
+     "prefill_rate": 10912.131641636151,
+     "records": {},
+     "raw": {
+      "tag": "bf16-upstream-prefill-p2",
+      "dir": "/results/bf16-upstream-prefill-p2",
+      "output_token_throughput_per_user": {
+       "avg": 86.51321962167962,
+       "p50": 86.50435862097123,
+       "p99": 86.53662585490214,
+       "min": 86.49801587418727,
+       "max": 86.53728436988033,
+       "std": 0.017212237674867754
+      },
+      "output_token_throughput": {
+       "avg": 28.598909612650154,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "inter_token_latency": {
+       "avg": 11.558927571428573,
+       "p50": 11.560111142857144,
+       "p99": 11.560941871746031,
+       "min": 11.555712746031746,
+       "max": 11.560958825396824,
+       "std": 0.002299415602723796
+      },
+      "time_to_first_token": {
+       "avg": 1506.093281,
+       "p50": 1503.4642669999998,
+       "p99": 1511.93563788,
+       "min": 1502.7070529999999,
+       "max": 1512.1085229999999,
+       "std": 4.264637186551122
+      },
+      "request_latency": {
+       "avg": 2234.305718,
+       "p50": 2231.47417,
+       "p99": 2240.26943382,
+       "min": 2230.994055,
+       "max": 2240.4489289999997,
+       "std": 4.3483260109454385
+      },
+      "input_sequence_length": {
+       "avg": 16406.0,
+       "p50": 16406.0,
+       "p99": 16406.0,
+       "min": 16406.0,
+       "max": 16406.0,
+       "std": 0.0
+      },
+      "output_sequence_length": {
+       "avg": 64.0,
+       "p50": 64.0,
+       "p99": 64.0,
+       "min": 64.0,
+       "max": 64.0,
+       "std": 0.0
+      },
+      "request_error_rate": {
+       "avg": 0.0,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "benchmark_duration": {
+       "avg": 6.708483328000001,
+       "p50": null,
+       "p99": null,
+       "min": null,
+       "max": null,
+       "std": null
+      },
+      "prefill_tok_s_p50": 10912.131641636151,
+      "prefill_tok_s_avg": 10893.083587164614,
+      "n_records": 3,
+      "record_keys": [
+       "metadata",
+       "metrics"
+      ]
+     }
+    }
+   ],
+   "flagset": "prod",
+   "health": "1",
+   "kv": "GPU KV cache size: 1,345,869 tokens, Maximum concurrency for 1,048,576 tokens per request: 1.28x",
+   "maxconc": "Maximum concurrency for 1,048,576 tokens per request: 1.28x",
+   "identity": [
+    "absent models/qwen4_exp/amd/ops/hc_ar.py",
+    "sha256 envs.py",
+    "sha256 kernels/triton/fused_sigmoid_gate_mul.py",
+    "sha256 model_executor/layers/fused_moe/modular_kernel.py",
+    "sha256 model_executor/models/qwen3_moe.py",
+    "sha256 models/qwen4_exp/amd/hyperconnection.py",
+    "sha256 models/qwen4_exp/amd/model.py"
+   ],
+   "pkg": "/usr/local/lib/python3.14/dist-packages/vllm/",
+   "pass_rc": {
+    "1": "0",
+    "2": "0"
+   },
+   "degeneracy": [],
+   "degen_rc": "0",
+   "errors": [
+    "XGRAMMAR=AttributeError: module 'xgrammar' has no attribute '__version__'"
+   ],
+   "degen_lines": [
+    "DEGEN_RC=0",
+    "=== coherence: long generation (700 tokens, loop/distinct/content) ===",
+    "distinct_4grams=0.995",
+    "longest_repeated_tail=0 chars",
+    "per-150-word-window distinct_4grams: [1.0, 1.0, 1.0]",
+    "discrimination: a synthetic loop of this text -> distinct_4grams=0.252 (flagged=True), repeated_tail=1320 (flagged=True)"
+   ]
+  }
+ ]
+}

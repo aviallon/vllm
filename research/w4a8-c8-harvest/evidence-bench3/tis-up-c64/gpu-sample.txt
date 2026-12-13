@@ -1,0 +1,554 @@
+--- 2026-12-13T13:35:36Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:35:41Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:35:46Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:35:51Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:35:56Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:36:01Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:36:06Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:36:11Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:36:16Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:36:21Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:36:26Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:36:31Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:36:36Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:36:41Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:36:46Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:36:51Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:36:56Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:37:01Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:37:06Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:37:11Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:37:16Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:37:21Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:37:26Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:37:31Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:37:36Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:37:41Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:37:46Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:37:51Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:37:56Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:38:01Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:38:06Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:38:11Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:38:16Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:38:21Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:38:26Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:38:31Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:38:36Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:38:41Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:38:46Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:38:51Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:38:56Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:39:01Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:39:06Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:39:11Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:39:16Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:39:21Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:39:26Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:39:31Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:39:36Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:39:41Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:39:46Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:39:51Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:39:56Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:40:01Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:40:06Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:40:11Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:40:16Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:40:21Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:40:26Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:40:31Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:40:36Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:40:41Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:40:46Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:40:51Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:40:56Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:41:01Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:41:06Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:41:11Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:41:16Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:41:21Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:41:26Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:41:31Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:41:36Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:41:41Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:41:46Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:41:51Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:41:56Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:42:01Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:42:06Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:42:11Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:42:16Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:42:21Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:42:26Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:42:31Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:42:36Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:42:41Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:42:46Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:42:51Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:42:56Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:43:01Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:43:06Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:43:11Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:43:16Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:43:21Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:43:26Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:43:31Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:43:36Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:43:41Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:43:46Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:43:51Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:43:56Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:44:01Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:44:06Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:44:11Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:44:16Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:44:21Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:44:26Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:44:31Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:44:36Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:44:41Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:44:46Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:44:51Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:44:56Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:45:01Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:45:06Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:45:11Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:45:16Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:45:21Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:45:26Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:45:31Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:45:36Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:45:41Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:45:46Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:45:51Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:45:56Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:46:01Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:46:06Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:46:11Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:46:16Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:46:21Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:46:26Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:46:31Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:46:36Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:46:41Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:46:46Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:46:51Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:46:56Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:47:01Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:47:06Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:47:11Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:47:16Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:47:21Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:47:26Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:47:31Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:47:36Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:47:41Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:47:46Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:47:51Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:47:56Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:48:01Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:48:06Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:48:11Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:48:16Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:48:21Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:48:26Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:48:31Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:48:36Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:48:41Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:48:46Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:48:51Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:48:56Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:49:01Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:49:06Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:49:11Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:49:16Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:49:21Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:49:26Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:49:31Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:49:36Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:49:41Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:49:46Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:49:51Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:49:56Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:50:01Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:50:06Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:50:11Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:50:16Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:50:21Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:50:26Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:50:31Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:50:36Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:50:41Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:50:46Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:50:51Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:50:56Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:51:01Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:51:06Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:51:11Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:51:16Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:51:21Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:51:26Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:51:31Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:51:36Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:51:41Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:51:46Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:51:51Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:51:56Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:52:01Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:52:06Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:52:11Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:52:16Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:52:21Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:52:26Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:52:31Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:52:36Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:52:41Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:52:46Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:52:51Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:52:56Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:53:01Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:53:06Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:53:11Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:53:16Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:53:21Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:53:26Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:53:31Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:53:36Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:53:41Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:53:46Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:53:51Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:53:56Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:54:01Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:54:06Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:54:11Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:54:16Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:54:21Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:54:26Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:54:31Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:54:36Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:54:41Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:54:46Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:54:51Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:54:56Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:55:01Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:55:06Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:55:11Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:55:16Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:55:21Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:55:26Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:55:31Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:55:37Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:55:42Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:55:47Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:55:52Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:55:57Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:56:02Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:56:07Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:56:12Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:56:17Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:56:22Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:56:27Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:56:32Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:56:37Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:56:42Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:56:47Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:56:52Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:56:57Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:57:02Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:57:07Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:57:12Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:57:17Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:57:22Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:57:27Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:57:32Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:57:37Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:57:42Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:57:47Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:57:52Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:57:57Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:58:02Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:58:07Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:58:12Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:58:17Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:58:22Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:58:27Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:58:32Z
+/bin/bash: line 848: rocm-smi: command not found
+--- 2026-12-13T13:58:37Z
+/bin/bash: line 848: rocm-smi: command not found

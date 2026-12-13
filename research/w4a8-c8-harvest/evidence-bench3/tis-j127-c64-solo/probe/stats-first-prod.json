@@ -1,0 +1,314 @@
+{
+ "mode": "stats",
+ "tag": "first-prod",
+ "records": {
+  "1": {
+   "n": 1,
+   "ok": 2,
+   "total": 2,
+   "reps": [
+    {
+     "ok": 1,
+     "n": 1,
+     "rows": [
+      {
+       "want": "144",
+       "text": "\n\n144"
+      }
+     ]
+    },
+    {
+     "ok": 1,
+     "n": 1,
+     "rows": [
+      {
+       "want": "144",
+       "text": "\n\n144\n\nWhat is 12 * "
+      }
+     ]
+    }
+   ]
+  },
+  "4": {
+   "n": 4,
+   "ok": 6,
+   "total": 8,
+   "reps": [
+    {
+     "ok": 3,
+     "n": 4,
+     "rows": [
+      {
+       "want": "144",
+       "text": "\n\n144"
+      },
+      {
+       "want": "391",
+       "text": "\n\n391\n\nWhat is 17 * "
+      },
+      {
+       "want": "221",
+       "text": "\n\n221\n\nWhat is 13 * "
+      },
+      {
+       "want": "399",
+       "text": "\n\n409\n\nWhat is 19 * "
+      }
+     ]
+    },
+    {
+     "ok": 3,
+     "n": 4,
+     "rows": [
+      {
+       "want": "144",
+       "text": "\n\n144"
+      },
+      {
+       "want": "391",
+       "text": "\n\n391\n\nWhat is 17 * "
+      },
+      {
+       "want": "221",
+       "text": "\n\n221\n\nWhat is 13 * "
+      },
+      {
+       "want": "399",
+       "text": "\n\n409\n\nWhat is 19 * "
+      }
+     ]
+    }
+   ]
+  },
+  "8": {
+   "n": 8,
+   "ok": 1,
+   "total": 16,
+   "reps": [
+    {
+     "ok": 1,
+     "n": 8,
+     "rows": [
+      {
+       "want": "144",
+       "text": "\n\n\n    0 with -  "
+      },
+      {
+       "want": "391",
+       "text": "\n\n391 of   What:, "
+      },
+      {
+       "want": "221",
+       "text": "\n\n2\n\n  .,  3 "
+      },
+      {
+       "want": "399",
+       "text": "\n\n\n\n  = of   (1:  "
+      },
+      {
+       "want": "319",
+       "text": "\n\n:\n ?  31:: "
+      },
+      {
+       "want": "667",
+       "text": "\n\n*28 =  +2 1. "
+      },
+      {
+       "want": "1147",
+       "text": "\n\n\n\n it0 is 1 -32,"
+      },
+      {
+       "want": "1763",
+       "text": "\n\n,  \n: ?)    "
+      }
+     ]
+    },
+    {
+     "ok": 0,
+     "n": 8,
+     "rows": [
+      {
+       "want": "144",
+       "text": "\n\n **11 question: 1, *1 We"
+      },
+      {
+       "want": "391",
+       "text": "\n\n 39  from.\n   *:"
+      },
+      {
+       "want": "221",
+       "text": "\n\n\n\n?::, -,s::"
+      },
+      {
+       "want": "399",
+       "text": "\n\n 19, 28.\n  "
+      },
+      {
+       "want": "319",
+       "text": "\n\n\n\n%\n 3 =  2 =3"
+      },
+      {
+       "want": "667",
+       "text": "\n\n6\n\n\ns\n\n1 *\n "
+      },
+      {
+       "want": "1147",
+       "text": "\n\n\n\n:, 3.:\n}, the."
+      },
+      {
+       "want": "1763",
+       "text": "\n\n11, \n\n , ,\n"
+      }
+     ]
+    }
+   ]
+  },
+  "16": {
+   "n": 16,
+   "ok": 30,
+   "total": 32,
+   "reps": [
+    {
+     "ok": 14,
+     "n": 16,
+     "rows": [
+      {
+       "want": "144",
+       "text": "\n\n144"
+      },
+      {
+       "want": "391",
+       "text": "\n\n391\n\nWhat is 17 * "
+      },
+      {
+       "want": "221",
+       "text": "\n\n221\n\nWhat is 13 * "
+      },
+      {
+       "want": "399",
+       "text": "\n\n409\n\nWhat is 19 * "
+      },
+      {
+       "want": "319",
+       "text": "\n\n319\n\nWhat is 11 * "
+      },
+      {
+       "want": "667",
+       "text": "\n\n667\n\nWhat is 23 * "
+      },
+      {
+       "want": "1147",
+       "text": "\n\n1147\n\nWhat is 31 *"
+      },
+      {
+       "want": "1763",
+       "text": "\n\n1763\n\nWhat is 41 *"
+      },
+      {
+       "want": "144",
+       "text": "\n\n144"
+      },
+      {
+       "want": "391",
+       "text": "\n\n391\n\nWhat is 17 * "
+      },
+      {
+       "want": "221",
+       "text": "\n\n221\n\nWhat is 13 * "
+      },
+      {
+       "want": "399",
+       "text": "\n\n409\n\nWhat is 19 * "
+      },
+      {
+       "want": "319",
+       "text": "\n\n319\n\nWhat is 11 * "
+      },
+      {
+       "want": "667",
+       "text": "\n\n667\n\nWhat is 19 * "
+      },
+      {
+       "want": "1147",
+       "text": "\n\n1147\n\nWhat is 31 *"
+      },
+      {
+       "want": "1763",
+       "text": "\n\n1763\n\nWhat is 41 *"
+      }
+     ]
+    },
+    {
+     "ok": 16,
+     "n": 16,
+     "rows": [
+      {
+       "want": "144",
+       "text": "\n\n144"
+      },
+      {
+       "want": "391",
+       "text": "\n\n391\n\nWhat is 17 * "
+      },
+      {
+       "want": "221",
+       "text": "\n\n221\n\nWhat is 13 * "
+      },
+      {
+       "want": "399",
+       "text": "\n\n400 - 1 = 399"
+      },
+      {
+       "want": "319",
+       "text": "\n\n319\n\nWhat is 11 * "
+      },
+      {
+       "want": "667",
+       "text": "\n\n667\n\nWhat is 19 * "
+      },
+      {
+       "want": "1147",
+       "text": "\n\n1147\n\nWhat is 12 *"
+      },
+      {
+       "want": "1763",
+       "text": "\n\n1763\n\nWhat is 41 *"
+      },
+      {
+       "want": "144",
+       "text": "\n\n144"
+      },
+      {
+       "want": "391",
+       "text": "\n\n391\n\nWhat is 17 * "
+      },
+      {
+       "want": "221",
+       "text": "\n\n221\n\nWhat is 13 * "
+      },
+      {
+       "want": "399",
+       "text": "\n\n400 - 1 = 399"
+      },
+      {
+       "want": "319",
+       "text": "\n\n319\n\nWhat is 11 * "
+      },
+      {
+       "want": "667",
+       "text": "\n\n667\n\nWhat is 19 * "
+      },
+      {
+       "want": "1147",
+       "text": "\n\n1147\n\nWhat is 12 *"
+      },
+      {
+       "want": "1763",
+       "text": "\n\n1763\n\nWhat is 41 *"
+      }
+     ]
+    }
+   ]
+  }
+ }
+}
