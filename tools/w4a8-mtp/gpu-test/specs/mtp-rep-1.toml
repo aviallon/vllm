@@ -1,0 +1,165 @@
+# Repeats, because the grid's c=4 cell moved against its neighbours: two passes
+# per (arm, concurrency) with a GPU sampler running throughout, so a transient
+# on a shared node cannot be mistaken for an effect of MTP.
+#
+# Same image as the grid (justai149, byte-identical to the base commit on every
+# MTP-relevant file, proved by sha256 in the pod's own log).
+owner = "aviallon"
+gpus = 2
+numa = 1
+lock_clocks = true
+image = "y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-75ab820b7c-justai149@sha256:003c3e1a4c1090a873c296c3d4f7ccea65d90db2e0bc711cbdd62c7d1350c4e8"
+active_deadline_seconds = 14400
+results = true
+cpu = "14"
+memory = "94Gi"
+shm_size = "16Gi"
+
+host_mounts = [
+  { path = "/srv/models", mount_path = "/srv/models", read_only = true },
+]
+
+env = { VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS = "0" }
+
+script = '''
+set -uo pipefail
+mkdir -p /work /results
+MODEL=/srv/models/Qwen4-35B-A3B-W4A8
+PORT=8123
+URL="http://127.0.0.1:$PORT"
+[ -f "$MODEL/config.json" ] || { echo "FATAL: $MODEL absent"; exit 1; }
+
+cat > /work/metrics.py <<'MEOF'
+#!/usr/bin/env python3
+import json, re, sys, urllib.request
+KEYS = ("spec_decode_num_drafts_total", "spec_decode_num_draft_tokens_total",
+        "spec_decode_num_accepted_tokens_total", "spec_decode_num_verified_tokens_total")
+out = {"all_spec_lines": [], "counters": {}}
+txt = urllib.request.urlopen(sys.argv[1].rstrip("/") + "/metrics", timeout=60).read().decode()
+for line in txt.splitlines():
+    if "spec_decode" in line:
+        out["all_spec_lines"].append(line)
+        for k in KEYS:
+            if line.startswith("vllm:" + k):
+                m = re.match(r'.*?(\{[^}]*\})?\s+([0-9.eE+-]+)$', line)
+                if m:
+                    out["counters"][k + (m.group(1) or "")] = float(m.group(2))
+json.dump(out, open(sys.argv[2], "w"), indent=1)
+c = out["counters"]
+s = lambda p: sum(v for k, v in c.items() if k.startswith(p))
+print(f"cumulative: drafts={s('vllm:spec_decode_num_drafts_total'):.0f} "
+      f"draft_tokens={s('vllm:spec_decode_num_draft_tokens_total'):.0f} "
+      f"accepted={s('vllm:spec_decode_num_accepted_tokens_total'):.0f}")
+MEOF
+
+echo "=== AIPERF"
+uv venv /work/av --python 3.12 --system-site-packages > /results/aiperf-install.log 2>&1
+VIRTUAL_ENV=/work/av uv pip install aiperf==0.14.0 >> /results/aiperf-install.log 2>&1
+/work/av/bin/aiperf --version || echo "AIPERF_UNAVAILABLE"
+
+export HSA_ENABLE_IPC_MODE_LEGACY=0
+export VLLM_ROCM_DENSE_GEMM_PATH_N=1
+export VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION=1
+export PYTHONDONTWRITEBYTECODE=1
+
+PROD_ARGS="--tensor-parallel-size 2 --trust-remote-code --served-model-name qwen4-speed \
+--port $PORT --max-num-seqs 128 --async-scheduling --enable-prefix-caching --seed 42 \
+--generation-config=auto --gpu-memory-utilization 0.95 --max-num-batched-tokens 4096 \
+--optimization-level 3 -cc.cudagraph_mode=FULL_DECODE_ONLY \
+--max-cudagraph-capture-size 256 -cc.pass_config.fuse_norm_quant=True"
+
+# A sampler for the whole session: a co-tenant's decode shows up here, and
+# without it a transient is indistinguishable from an effect.
+(
+  for i in $(seq 1 3000); do
+    echo "--- $(date -u +%FT%TZ)"
+    rocm-smi --showuse --showmeminfo vram --showtemp --showclocks 2>&1 | grep -E "GPU use|Vram|VRAM Total Used|sclk|mclk|Temperature|edge"
+    sleep 5
+  done
+) > /results/gpu-sample.txt 2>&1 &
+SAMPLER=$!
+echo "sampler pid=$SAMPLER"
+
+vram_released() {
+  rocm-smi --showmeminfo vram 2>/dev/null | python3 -c '
+import re, sys
+v = [int(m) for m in re.findall(r"VRAM Total Used Memory \(B\): (\d+)", sys.stdin.read())]
+sys.exit(0 if v and max(v) < 2 * 2**30 else 1)'
+}
+
+stop_serve() {
+  [ -n "${SERVE_PID:-}" ] || return 0
+  kill -TERM -"$SERVE_PID" 2>/dev/null
+  for i in $(seq 1 180); do kill -0 "$SERVE_PID" 2>/dev/null || break; sleep 1; done
+  kill -KILL -"$SERVE_PID" 2>/dev/null
+  wait "$SERVE_PID" 2>/dev/null
+  SERVE_PID=
+  for i in $(seq 1 120); do vram_released && { echo "VRAM_RELEASED"; return 0; }; sleep 10; done
+  echo "FATAL: VRAM not released"; return 1
+}
+
+wait_health() {
+  local ok=0
+  for i in $(seq 1 900); do
+    if curl -sf "$URL/health" >/dev/null 2>&1; then ok=1; break; fi
+    if ! kill -0 "$SERVE_PID" 2>/dev/null; then echo "SERVE_DIED_EARLY"; break; fi
+    sleep 2
+  done
+  echo "SERVE_HEALTH_OK=$ok"
+  [ "$ok" = 1 ] || { echo "FATAL: serve never healthy"; tail -80 "$LOG"; return 1; }
+  grep -nE "GPU KV cache size|Maximum concurrency|speculative|n_predict" "$LOG" | cut -c1-200 | head -6
+}
+
+start_serve() {
+  local tag="$1" spec="$2"
+  TAG="$tag"; LOG="/results/serve-$tag.log"
+  echo "=== vllm serve tag=$tag spec=${spec:-<none>} ==="
+  if [ -n "$spec" ]; then
+    setsid vllm serve "$MODEL" $PROD_ARGS --speculative-config "$spec" > "$LOG" 2>&1 &
+  else
+    setsid vllm serve "$MODEL" $PROD_ARGS > "$LOG" 2>&1 &
+  fi
+  SERVE_PID=$!
+  sleep 5
+  kill -0 "$SERVE_PID" 2>/dev/null || { echo "SERVE_PID_DEAD tag=$tag"; tail -40 "$LOG"; return 1; }
+  wait_health
+}
+
+form() {  # form <tag> <conc> <pass>
+  local tag="$1" c="$2" pass="$3"
+  local req warm
+  case "$c" in
+    1) req=4; warm=2 ;; 2) req=8; warm=2 ;; 4) req=16; warm=4 ;;
+    8) req=32; warm=8 ;; 16) req=32; warm=8 ;;
+  esac
+  echo "=== form c=$c pass=$pass arm=$tag $(date -u +%FT%TZ) ==="
+  python3 /work/metrics.py "$URL" "/results/m-before-$tag-c$c-p$pass.json" >/dev/null 2>&1
+  timeout -k 30 2400 /work/av/bin/aiperf profile --model qwen4-speed --streaming \
+    --endpoint-type completions --tokenizer "$MODEL" --tokenizer-trust-remote-code \
+    --url "$URL" --use-server-token-count --random-seed 1234 --ui none --export-level summary \
+    --concurrency "$c" --request-count "$req" --isl 1024 --osl 256 \
+    --warmup-request-count "$warm" --shared-system-prompt-length 256 \
+    --extra-inputs min_tokens:256 --output-artifact-dir "/results/$tag-c$c-p$pass" \
+    > "/results/$tag-c$c-p$pass.log" 2>&1
+  echo "FORM_${tag}_c${c}_p${pass}_RC=$?"
+  python3 /work/metrics.py "$URL" "/results/m-after-$tag-c$c-p$pass.json" >/dev/null 2>&1
+}
+
+arm() {
+  local tag="$1" spec="$2"
+  echo "############ ARM $tag ############"
+  start_serve "$tag" "$spec" || { echo "ARM_LOAD_FAILED=$tag"; stop_serve; return 1; }
+  for c in 1 2 4 8 16; do for p in 1 2; do form "$tag" "$c" "$p"; done; done
+  stop_serve
+  return 0
+}
+
+arm ctl ""
+arm k1 '{"method":"mtp","num_speculative_tokens":1}'
+arm k2 '{"method":"mtp","num_speculative_tokens":2}'
+arm k3 '{"method":"mtp","num_speculative_tokens":3}'
+
+kill "$SAMPLER" 2>/dev/null
+echo "=== SUMMARY ==="
+for f in /results/serve-*.log; do echo "-- $f"; grep -iE "speculat|n_predict" "$f" | cut -c1-160 | head -3; done
+'''

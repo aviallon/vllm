@@ -262,3 +262,8 @@ csrc/cpu/cpu_attn_dispatch_generated.h
 /.rocm-version/
 /.rocm-wheel/
 /.rocm-kernel-map/
+
+# MTP campaign: aiperf artifacts and raw traces stay on disk / on the node, the
+# numbers they produce are committed beside the report.
+/research/mtp/evidence-*/
+/research/mtp/*.log
