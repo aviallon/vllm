@@ -120,6 +120,31 @@ for m in host_mounts:
         die("host_mounts entries need both path and mount_path")
     if not str(m["path"]).startswith("/") or not str(m["mount_path"]).startswith("/"):
         die("host_mounts paths must be absolute")
+# numa: épingler le claim DRA sur UN NUMA explicite (0 ou 1). Sans cette clé,
+# le claim ne dit que « les N cartes sur le MÊME NUMA, lequel qu'il soit » — le
+# scheduler est libre, et deux sessions peuvent se retrouver sur la même hive
+# sans que rien ne le dise. Avec elle, le run est isolé par construction :
+# deux jobs sur deux NUMA différentes ne partagent ni L3 ni contrôleur mémoire.
+#
+# Pourquoi un `deviceSelector` CEL et non la DeviceClass épinglée
+# `gpu.amd.com-numa1` (qui existe) : Kueue compte les devices à travers
+# `resources.deviceClassMappings`, qui ne mappe QUE `gpu.amd.com-test`
+# (helmfile/values/kueue.yaml). Nommer une autre classe rend le workload
+# inadmissible (« DeviceClass … is not mapped in DRA configuration »). Le
+# sélecteur CEL est le mécanisme DRA natif pour épingler une valeur
+# d'attribut, et Kueue ne voit que `count` — il ne s'en aperçoit pas.
+numa = s.get("numa", None)
+numa_pin = ""
+if numa is not None:
+    if int(numa) not in (0, 1):
+        die("'numa' doit être 0 ou 1")
+    numa_pin = (
+        "            selectors:\n"
+        "              - cel:\n"
+        "                  expression: \"device.attributes['gpu.amd.com']."
+        f"numaNode == {int(numa)}\"\n"
+    )
+
 # Capacités à AJOUTER au conteneur de session (ex. IPC_LOCK pour départager
 # RLIMIT_MEMLOCK d'une vraie limite du runtime — sans elle, l'expérience ne
 # discrimine rien). Le set par défaut du runtime ne contient pas IPC_LOCK.
@@ -266,6 +291,7 @@ out = (tpl
     .replace("__OWNER__", esc(owner))
     .replace("__IMAGE__", esc(image))
     .replace("__GPUS__", str(gpus))
+    .replace("__NUMA_PIN__", numa_pin)
     .replace("__CPU__", esc(cpu))
     .replace("__MEMORY__", esc(memory))
     .replace("__TTL__", str(ttl))

@@ -293,12 +293,22 @@ read_arm() {  # read_arm <rowgate 0|1> <alias 0|1> <tag> <profile>
 # an OOMKill on the serve that followed), so nothing may start after one.
 if [ "${CENSUS_ONLY:-0}" = "1" ]; then
   if [ -n "$RPROF" ]; then
-    echo "=== CENSUS-ONLY: one traced serve, both switches on ==="
+    # BOTH arms, control first: a census is a two-way claim (the new kernel on
+    # the wire AND the old ones gone), and the copyBuffer count is only a
+    # comparison against its own control.
+    echo "=== CENSUS-ONLY: traced control ==="
+    read_arm 0 0 pa0 1 || echo "ARM_FAILED=pa0"
+    echo "=== CENSUS-ONLY: traced both switches on ==="
     read_arm 1 1 pa12 1 || echo "ARM_FAILED=pa12"
   else
     echo "no rocprofv3"
   fi
   kill "$SAMPLER" 2>/dev/null
+  for t in pa0 pa12; do
+    echo "--- census $t: the gate's kernels"
+    grep -E 'copyBuffer|rowgate|sigmoid_kernel_cuda|nocast<MulFunctor|cross_device_reduce|hc_combine_norm' \
+      "/results/census-$t.txt" 2>/dev/null || echo "   (absent)"
+  done
   echo "=== SESSION END tag=@TAG@ (census-only) ==="
   exit 0
 fi
@@ -348,11 +358,17 @@ TEMPLATE = """\
 owner = "aviallon"
 gpus = 2
 lock_clocks = true
+numa = @NUMA@
 image = "@IMAGE@"
 active_deadline_seconds = 7200
 results = true
 cpu = "14"
-memory = "160Gi"
+# 96Gi, not 160Gi: this is the measurement pod, not the whole node. The traced
+# serve's rocprofv3 buffers (~270 MB a rank) fit with room to spare, and the
+# Kueue gpu-test memory quota is 256Gi -- 160Gi guaranteed no second session
+# could ever fit beside it, which is an accident waiting to be blamed on the
+# cluster.
+memory = "96Gi"
 shm_size = "16Gi"
 ttl_seconds_after_finished = 86400
 
@@ -373,6 +389,7 @@ def main() -> int:
     ap.add_argument("--tag", default="c8harvab")
     ap.add_argument("--out", required=True)
     ap.add_argument("--census-only", action="store_true")
+    ap.add_argument("--numa", type=int, default=None, choices=(0, 1))
     a = ap.parse_args()
 
     repo = "y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a"
@@ -393,6 +410,7 @@ def main() -> int:
         TEMPLATE.replace("@IMAGE@", image)
         .replace("@SCRIPT@", body.strip("\n"))
         .replace("@CENSUS@", "1" if a.census_only else "0")
+        .replace("@NUMA@", str(a.numa) if a.numa is not None else "")
     )
     pathlib.Path(a.out).write_text(out)
     print(f"wrote {a.out} ({len(out)} bytes)")

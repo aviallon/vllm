@@ -63,6 +63,7 @@ spec:
             deviceClassName: gpu.amd.com-test
             allocationMode: ExactCount
             count: __GPUS__
+__NUMA_PIN__
       constraints:
         # Tous les devices alloués pour la requête `gpus` doivent partager la
         # MÊME valeur de gpu.amd.com/numaNode (attribut publié par le driver

@@ -477,7 +477,15 @@ def main() -> int:
     ap.add_argument("--out", default="/results/probe")
     ap.add_argument("--ref", default="base")
     ap.add_argument("--arms", nargs="*", default=["base"])
+    # The same battery against a DEPLOYED service: the URL and the served name
+    # are the only things a remote target changes. Defaults are the in-pod form.
+    ap.add_argument("--base-url", default=None)
+    ap.add_argument("--model", default=None)
     a = ap.parse_args()
+    if a.base_url:
+        globals()["URL"] = a.base_url
+    if a.model:
+        globals()["MODEL"] = a.model
     if a.mode != "compare":
         a.ns = [int(x) for x in a.ns.split(",")]
     return {
