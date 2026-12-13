@@ -1,0 +1,77 @@
+{
+ "src": "/srv/models/Qwen4-35B-A3B",
+ "cand": "/srv/models/Qwen4-35B-A3B-W4A8-V2",
+ "tensors": [
+  {
+   "tensor": "mtp.layers.0.mlp.experts.down_proj",
+   "src_dtype": "BF16",
+   "cand_dtype": "I8",
+   "src_shape": [
+    256,
+    2048,
+    512
+   ],
+   "cand_shape": [
+    256,
+    2048,
+    512
+   ],
+   "shape_equal": true,
+   "codes_total": 268435456,
+   "codes_differing": 232854493,
+   "codes_identical": false,
+   "scale_max_abs_rel_diff": 0.0,
+   "scales_identical": true,
+   "cand_codes_range": [
+    -7,
+    7
+   ],
+   "src_codes_range": [
+    -7,
+    7
+   ],
+   "dequant_max_abs_diff": 1.9765625,
+   "dequant_rel_rms": 1.4499510092823804
+  },
+  {
+   "tensor": "mtp.layers.0.mlp.experts.gate_up_proj",
+   "src_dtype": "BF16",
+   "cand_dtype": "I8",
+   "src_shape": [
+    256,
+    1024,
+    2048
+   ],
+   "cand_shape": [
+    256,
+    1024,
+    2048
+   ],
+   "shape_equal": true,
+   "codes_total": 536870912,
+   "codes_differing": 466478888,
+   "codes_identical": false,
+   "scale_max_abs_rel_diff": 0.0,
+   "scales_identical": true,
+   "cand_codes_range": [
+    -7,
+    7
+   ],
+   "src_codes_range": [
+    -7,
+    7
+   ],
+   "dequant_max_abs_diff": 3.953125,
+   "dequant_rel_rms": 1.4973567907198955
+  }
+ ],
+ "verdict": {
+  "tensors_checked": 2,
+  "tensors_identical": 0,
+  "all_identical": false,
+  "differing": [
+   "mtp.layers.0.mlp.experts.down_proj",
+   "mtp.layers.0.mlp.experts.gate_up_proj"
+  ]
+ }
+}
