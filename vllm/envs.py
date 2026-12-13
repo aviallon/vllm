@@ -155,7 +155,7 @@ if TYPE_CHECKING:
     VLLM_ROCM_AITER_MOE_DISPATCH_POLICY: int = 0
     VLLM_ROCM_USE_AITER_MOE_A4W4_DSV4: bool | None = None
     VLLM_MHC_FUSED_SEAM: str = ""
-    VLLM_HC_AR_FUSION: bool = True
+    VLLM_HC_AR_FUSION: bool = False
     VLLM_ROCM_USE_AITER_MOE_SITUV2: Literal["auto", "a4w4", "a8w4", "a16w4"] = "auto"
     VLLM_ROCM_USE_AITER_RMSNORM: bool = True
     VLLM_ROCM_USE_AITER_MLA: bool = True
@@ -1404,11 +1404,14 @@ environment_variables: dict[str, Callable[[], Any]] = {
     "VLLM_MHC_FUSED_SEAM": lambda: os.getenv("VLLM_MHC_FUSED_SEAM", ""),
     # Fuse a row-parallel projection's all-reduce with the Qwen4Exp HC
     # combine + grouped Gemma RMSNorm that consumes it: one launch instead of
-    # two per layer, and the reduced tensor never round-trips HBM. Default ON
-    # once measured; 0 restores the two-launch chain for the A/B (the AR then
-    # stays inside the projection).
+    # two per layer, and the reduced tensor never round-trips HBM.
+    # Default OFF, and that is a measurement, not caution: the fused kernel is
+    # bit-identical to the chain but costs +0.028 ms a step at c=1 (+0.28 %),
+    # because fusing does not remove the combine's WORK -- only the launch
+    # boundary, which is worth less than the cross-rank spin the kernel now pays
+    # itself (research/w4a8-c8-harvest/REPORT-ITEM2.md). 1 turns it on.
     "VLLM_HC_AR_FUSION": lambda: bool(
-        int(os.getenv("VLLM_HC_AR_FUSION", "1") or 0)
+        int(os.getenv("VLLM_HC_AR_FUSION", "0") or 0)
     ),
     # MoE sorting dispatch policy for AITER fused MoE kernels.
     #   0 = auto (default): single-pass for small batches, multi-pass
