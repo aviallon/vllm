@@ -144,27 +144,32 @@ def _hc_combine_norm_ar_kernel(
         pub_off = (stride_flags + slot * stride_flags + cell) * FLAG_STRIDE
         tl.store(slot_p + ring_off + offs, block, mask=m)
         tl.atomic_xchg(flag_p + pub_off, seq, sem="release", scope="sys")
-        # Spin on a plain volatile LOAD (the shipped C++ barrier's
-        # `ld_flag_volatile`), then take ONE acquire RMW to order the peer's
-        # data stores before our reads. Measured 2026-12-13: an atomic RMW per
-        # spin iteration took this site from 12.2 us (the chain) to ~21 us,
-        # because each iteration re-takes the line over GMI.
+        # An atomic RMW spins, a plain load does not: `tl.load(volatile=True)`
+        # inside the loop was measured 2026-12-13 to hang the engine at the
+        # first in-regime site (the PYNCCL watchdog fired 10 min later), i.e.
+        # exactly the hoist-out-of-the-loop hazard `ar_norm_quant.py` records --
+        # "an atomic RMW is effects-bearing, so neither Triton's LICM nor LLVM
+        # may hoist it". The RMW costs a GMI round trip per poll, and that price
+        # is part of what this seam measures.
         # `!= seq` (fail loud) rather than `< seq` (fail silent): a peer ahead
         # by a multiple of NP maps onto this same slot carrying a different
         # sequence, and `!=` then hangs both ranks instead of reading another
         # call's data.
-        v = tl.load(pflag0_p + pub_off, volatile=True)
+        v = tl.atomic_add(pflag0_p + pub_off, 0, sem="acquire", scope="sys")
         while v != seq:
-            v = tl.load(pflag0_p + pub_off, volatile=True)
+            v = tl.atomic_add(pflag0_p + pub_off, 0, sem="acquire", scope="sys")
         if NP > 1:
-            v = tl.load(pflag1_p + pub_off, volatile=True)
+            v = tl.atomic_add(pflag1_p + pub_off, 0, sem="acquire", scope="sys")
             while v != seq:
-                v = tl.load(pflag1_p + pub_off, volatile=True)
+                v = tl.atomic_add(
+                    pflag1_p + pub_off, 0, sem="acquire", scope="sys"
+                )
         if NP > 2:
-            v = tl.load(pflag2_p + pub_off, volatile=True)
+            v = tl.atomic_add(pflag2_p + pub_off, 0, sem="acquire", scope="sys")
             while v != seq:
-                v = tl.load(pflag2_p + pub_off, volatile=True)
-        tl.atomic_add(pflag0_p + pub_off, 0, sem="acquire", scope="sys")
+                v = tl.atomic_add(
+                    pflag2_p + pub_off, 0, sem="acquire", scope="sys"
+                )
         # commit my monotone counter LAST: only I read it, and the next launch
         # sees it through kernel completion, not through a fence.
         tl.store(flag_p + f_off, seq)
