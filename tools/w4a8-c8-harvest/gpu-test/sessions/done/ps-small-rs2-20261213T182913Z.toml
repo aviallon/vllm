@@ -1,0 +1,1202 @@
+# Prefill TP=1 / small-request frontend A/B -- arm = w4a8, kind = small,
+# frontend = rust.
+#
+# ONE session per (arm, kind, frontend): its own serve on production's flag set,
+# two passes per cell with a different seed per pass, then the coherence
+# battery. NUMA is pinned because two sessions on one hive interfere on the
+# load-to-first-pass transition (measured in the three-image benchmark).
+owner = "aviallon"
+gpus = 2
+lock_clocks = true
+numa = 1
+image = "y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-75ab820b7c-justai149-rust@sha256:d73c155b7c18ab960e3e34faa2d5ecab1abff3d543a994b9790f9fce4ee2e429"
+active_deadline_seconds = 7200
+results = true
+cpu = "10"
+memory = "96Gi"
+shm_size = "16Gi"
+ttl_seconds_after_finished = 86400
+
+host_mounts = [
+  { path = "/srv/models", mount_path = "/srv/models", read_only = true },
+]
+
+env = { VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS = "0" }
+
+script = '''
+set -uo pipefail
+export HSA_ENABLE_IPC_MODE_LEGACY=0
+export VLLM_WORKER_MULTIPROC_METHOD=spawn
+export PYTHONDONTWRITEBYTECODE=1
+export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False
+export HF_HUB_OFFLINE=1
+export TRANSFORMERS_OFFLINE=1
+export VLLM_ROCM_DENSE_GEMM_PATH_N=1
+export VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION=1
+export VLLM_USE_RUST_FRONTEND=1
+ARM="w4a8"; KIND="small"; TAG=justai149; FRONTEND=rust
+MODEL="/srv/models/Qwen4-35B-A3B-W4A8"
+PORT=8123
+mkdir -p /work /results/probe
+[ -f "$MODEL/config.json" ] || { echo "FATAL: $MODEL/config.json absent (host_mounts)"; exit 1; }
+
+echo "=== identity ==="
+date -u +%FT%TZ
+echo "arm=$ARM kind=$KIND frontend=$FRONTEND tag=$TAG"
+echo "image: y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-75ab820b7c-justai149-rust@sha256:d73c155b7c18ab960e3e34faa2d5ecab1abff3d543a994b9790f9fce4ee2e429"
+echo "model: $MODEL"
+python3 -c 'import importlib.metadata as m; print("vllm", m.version("vllm"))' 2>&1 | tail -1
+python3 -c 'import torch; print("torch", torch.__version__, "devices", torch.cuda.device_count(), [
+  (i, torch.cuda.get_device_properties(i).name, getattr(torch.cuda.get_device_properties(i),"gcnArchName","?"),
+   round(torch.cuda.get_device_properties(i).total_memory/2**30,1)) for i in range(torch.cuda.device_count())])' 2>&1 | tail -1
+# The frontend mechanism, read where the code reads it: the binary next to the
+# package, and the env var that selects it. A missing binary is the finding.
+python3 - "$MODEL" <<'IDEOF' 2>&1 | tail -20
+import hashlib
+import importlib.util
+import json
+import os
+import sys
+
+d = sys.argv[1]
+c = json.load(open(d + "/config.json"))
+t = c.get("text_config", {})
+print("arch", c.get("architectures"), "model_type", c.get("model_type"),
+      "dtype", t.get("dtype", c.get("torch_dtype")),
+      "quant", json.dumps(c.get("quantization_config"))[:160] if c.get("quantization_config") else None)
+print("config_sha256", hashlib.sha256(open(d + "/config.json", "rb").read()).hexdigest())
+PKG = os.path.dirname(importlib.util.find_spec("vllm").origin) + "/"
+print("pkg", PKG)
+for f in ("envs.py", "kernels/triton/fused_sigmoid_gate_mul.py",
+          "model_executor/models/qwen3_moe.py",
+          "model_executor/layers/fused_moe/modular_kernel.py",
+          "models/qwen4_exp/amd/model.py",
+          "models/qwen4_exp/amd/hyperconnection.py",
+          "models/qwen4_exp/amd/ops/hc_ar.py"):
+    p = PKG + f
+    print("sha256" if os.path.exists(p) else "absent", f,
+          hashlib.sha256(open(p, "rb").read()).hexdigest() if os.path.exists(p) else "")
+rs = PKG + "vllm-rs"
+print("rust_binary", "present" if os.path.isfile(rs) else "ABSENT", rs,
+      hashlib.sha256(open(rs, "rb").read()).hexdigest()[:16] if os.path.isfile(rs) else "")
+print("VLLM_USE_RUST_FRONTEND=", os.environ.get("VLLM_USE_RUST_FRONTEND", "<unset>"))
+IDEOF
+sha256sum "$MODEL"/config.json
+
+cat > /work/decprobe.py <<'DECPROBE'
+#!/usr/bin/env python3
+"""Ask the SERVED engine one question per arm: is the batched decode forward
+pass the same function as the single-sequence one?
+
+Every request in a batch carries the SAME prompt and greedy sampling, so all of
+them must return the SAME top-k (token, logprob) at every step. Any difference
+inside a batch, or against the n = 1 reference of the same arm, is the corruption
+itself and not a sampling artefact — the numbers, not the text.
+
+Modes:
+  sweep    --tag T --ns 1,2,4,5,6,7,8    one batch per n, records the top-k
+                                         stream of every request
+  compare  --ref T --arms T T2 ...
+  text     --tag T                       the arithmetic/comprehension battery,
+                                         n = 1 and n = 8, greedy
+
+A logprob stream is the oracle because `temperature: 0.0` in the request does
+NOT necessarily make this engine greedy (the checkpoint's generation_config is
+in force), while the *distribution* is deterministic in any case.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import random
+import threading
+import urllib.request
+
+PORT = 8123
+URL = f"http://127.0.0.1:{PORT}/v1/completions"
+MODEL = "qwen4-speed"
+
+WORDS = (
+    "harbour ledger mustard cylinder province galaxy lantern fabric orchard "
+    "membrane tremor quilt compass brisket ventricle pasture thimble almanac "
+    "driftwood raffle spindle turbine vinegar cello mandate gravel palette "
+    "sonnet cavity lattice beacon parsnip trundle accordion fountain gantry "
+    "hollow inkwell juniper kettle lozenge marble nimbus obelisk pigment "
+    "quarry riddle saffron tundra umbrella vellum walnut yeast zephyr anvil "
+    "bracket cinder"
+).split()
+
+
+def varied_prompt(tokens: int = 640, seed: int = 11) -> str:
+    rng = random.Random(seed)
+    sents = []
+    while len(" ".join(sents).split()) < tokens:
+        sents.append(" ".join(rng.choice(WORDS) for _ in range(rng.randint(9, 16))) + ".")
+    return " ".join(sents) + "\nQuestion: What is 17 * 23? Answer with the number only."
+
+
+MAIN = varied_prompt()
+
+ARITH = [
+    ("What is 12 * 12? Answer with the number only.", "144"),
+    ("What is 17 * 23? Answer with the number only.", "391"),
+    ("What is 13 * 17? Answer with the number only.", "221"),
+    ("What is 19 * 21? Answer with the number only.", "399"),
+    ("What is 11 * 29? Answer with the number only.", "319"),
+    ("What is 23 * 29? Answer with the number only.", "667"),
+    ("What is 31 * 37? Answer with the number only.", "1147"),
+    ("What is 41 * 43? Answer with the number only.", "1763"),
+]
+
+TEXT_CASES = [
+    "What is 17 * 23? Answer with the number only.",
+    "Name the capital of France, then of Japan, one per line.",
+    "Write a Python one-liner that reverses a string s.",
+    "List the first five prime numbers, comma separated.",
+    "Translate to French: 'The cat is sleeping on the warm roof.'",
+    "Write one sentence about the ocean.",
+    "Complete this sentence: The three primary colours are",
+    "Explain in one short sentence why the sky is blue.",
+]
+
+
+def post(body: dict, timeout: float = 1800) -> dict:
+    req = urllib.request.Request(
+        URL, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}
+    )
+    return json.load(urllib.request.urlopen(req, timeout=timeout))
+
+
+def steps_of(ch: dict) -> list[dict]:
+    """(chosen token, its logprob, top-k [(token, logprob)]) per generated step."""
+    lp = ch.get("logprobs") or {}
+    toks = lp.get("tokens") or []
+    chosen = lp.get("token_logprobs") or []
+    tops = lp.get("top_logprobs") or []
+    out = []
+    for i, t in enumerate(toks):
+        top = tops[i] if i < len(tops) else None
+        pairs = []
+        if isinstance(top, dict):
+            pairs = sorted(((k, float(v)) for k, v in top.items()), key=lambda p: -p[1])
+        elif isinstance(top, list):
+            pairs = [(d.get("token"), float(d.get("logprob", 0.0))) for d in top]
+        out.append(
+            {
+                "tok": t,
+                "lp": float(chosen[i]) if i < len(chosen) and chosen[i] is not None else None,
+                "top": pairs,
+            }
+        )
+    return out
+
+
+def fingerprint(st: dict) -> list:
+    """What two identical contexts must agree on, bit for bit."""
+    return [st["tok"], None if st["lp"] is None else round(st["lp"], 6)] + [
+        [t, round(v, 6)] for t, v in st["top"]
+    ]
+
+
+def one(body: dict) -> dict:
+    r = post(body)
+    ch = r["choices"][0]
+    return {
+        "text": ch["text"],
+        "finish": ch.get("finish_reason"),
+        "usage": r.get("usage"),
+        "steps": steps_of(ch),
+    }
+
+
+def batch(n: int, max_tokens: int, topk: int | None, prompt: str = MAIN) -> list[dict]:
+    got: dict[int, dict] = {}
+    lock = threading.Lock()
+    barrier = threading.Barrier(n)
+
+    def run(i: int) -> None:
+        barrier.wait()
+        body = {
+            "model": MODEL,
+            "prompt": prompt,
+            "temperature": 0.0,
+            "max_tokens": max_tokens,
+            "seed": 42,
+        }
+        if topk:
+            body["logprobs"] = topk
+        try:
+            rec = one(body)
+        except Exception as e:  # noqa: BLE001 -- a dead request is a finding
+            rec = {"error": f"{type(e).__name__}: {e}", "steps": [], "text": ""}
+        with lock:
+            got[i] = rec
+
+    th = [threading.Thread(target=run, args=(i,)) for i in range(n)]
+    for t in th:
+        t.start()
+    for t in th:
+        t.join()
+    return [got[i] for i in sorted(got)]
+
+
+def divergences(reqs: list[dict], ref: list) -> dict:
+    """Where does a request's stream stop being the reference's?"""
+    fp = [fingerprint(s) for s in reqs["steps"]]
+    first = None
+    for i in range(min(len(fp), len(ref))):
+        if fp[i] != ref[i]:
+            first = i
+            break
+    same = sum(1 for i in range(min(len(fp), len(ref))) if fp[i] == ref[i])
+    return {"first_diff_step": first, "steps_identical": same, "steps": len(fp)}
+
+
+def mode_stats(a) -> int:
+    """The battery, repeated: the collapse is not deterministic, so one batch
+    per n is not a measurement. Every request asks a different checkable
+    product, so a row is scored on its own answer."""
+    os.makedirs(a.out, exist_ok=True)
+    out = {}
+    for n in a.ns:
+        reps = []
+        for rep in range(a.reps):
+            got: dict[int, dict] = {}
+            lock = threading.Lock()
+            barrier = threading.Barrier(n)
+
+            def go(i: int) -> None:
+                barrier.wait()
+                q, want = ARITH[i % len(ARITH)]
+                body = {
+                    "model": MODEL,
+                    "prompt": q,
+                    "temperature": 0.0,
+                    "max_tokens": a.max_tokens,
+                    "seed": 42,
+                }
+                try:
+                    txt = one(body)["text"]
+                except Exception as e:  # noqa: BLE001
+                    txt, want = f"ERROR {type(e).__name__}: {e}", None
+                with lock:
+                    got[i] = {"want": want, "text": txt}
+
+            th = [threading.Thread(target=go, args=(i,)) for i in range(n)]
+            for t in th:
+                t.start()
+            for t in th:
+                t.join()
+            rows = [got[i] for i in sorted(got)]
+            ok = sum(1 for r in rows if r["want"] and r["want"] in r["text"][:60])
+            reps.append({"ok": ok, "n": n, "rows": rows})
+            print(f"[{a.tag}] n={n} rep={rep} {ok}/{n}", flush=True)
+            for r in rows:
+                print(f"    want={r['want']} {r['text'][:70]!r}", flush=True)
+        total_ok = sum(r["ok"] for r in reps)
+        total = n * a.reps
+        out[str(n)] = {"n": n, "ok": total_ok, "total": total, "reps": reps}
+        print(f"[{a.tag}] STATS n={n}: {total_ok}/{total}", flush=True)
+    path = os.path.join(a.out, f"stats-{a.tag}.json")
+    json.dump({"mode": "stats", "tag": a.tag, "records": out}, open(path, "w"), indent=1)
+    print(f"WROTE {path}")
+    return 0
+
+
+def mode_load(a) -> int:
+    """A plain decode load: n requests in flight, no logprobs, nothing printed
+    but the count — the census arms only need the kernels on the wire."""
+    n = a.n
+    prompt = TEXT_CASES[0] if a.short else MAIN
+    reqs = batch(n, a.max_tokens, None, prompt=prompt)
+    ok = sum(1 for r in reqs if r.get("text"))
+    print(f"LOAD n={n} tokens={a.max_tokens}: {ok}/{n} answered")
+    for i, r in enumerate(reqs):
+        print(f"    [{i}] {r.get('text','')[:60]!r}")
+    return 0
+
+
+def mode_sweep(a) -> int:
+    os.makedirs(a.out, exist_ok=True)
+    ref_fp = None
+    recs = []
+    for n in a.ns:
+        reqs = batch(n, a.max_tokens, a.topk)
+        base = [fingerprint(s) for s in reqs[0]["steps"]]
+        if n == 1:
+            ref_fp = base
+            # determinism: the same request again, sequentially
+            again = batch(1, a.max_tokens, a.topk)[0]
+            recs.append(
+                {
+                    "tag": a.tag,
+                    "n": 1,
+                    "requests": [reqs[0], again],
+                    "det_identical": [fingerprint(s) for s in again["steps"]] == ref_fp,
+                    "vs_ref": [divergences(reqs[0], ref_fp)],
+                }
+            )
+            r0 = recs[-1]
+            print(
+                f"[{a.tag}] n=1 det_identical={r0['det_identical']} "
+                f"steps={len(reqs[0]['steps'])} text={reqs[0]['text'][:60]!r}"
+            )
+            continue
+        in_batch = [divergences(r, base) for r in reqs]
+        rec = {
+            "tag": a.tag,
+            "n": n,
+            "requests": reqs,
+            "vs_ref": in_batch,
+            "in_batch_identical": all(d["first_diff_step"] is None for d in in_batch),
+            "mean_first_diff_step": _mean([d["first_diff_step"] for d in in_batch]),
+        }
+        recs.append(rec)
+        print(
+            f"[{a.tag}] n={n} in_batch_identical={rec['in_batch_identical']} "
+            f"first_diff={[d['first_diff_step'] for d in in_batch]} "
+            f"step0_top1={[ (r['steps'][0]['top'][0][0] if r['steps'] and r['steps'][0]['top'] else None) for r in reqs ]}"
+        )
+        for i, r in enumerate(reqs):
+            print(f"    [{i}] {r['text'][:70]!r} finish={r['finish']}")
+    path = os.path.join(a.out, f"sweep-{a.tag}.json")
+    json.dump({"mode": "sweep", "tag": a.tag, "records": recs}, open(path, "w"), indent=1)
+    print(f"WROTE {path}")
+    return 0
+
+
+def _mean(xs):
+    xs = [x for x in xs if x is not None]
+    return round(sum(xs) / len(xs), 2) if xs else None
+
+
+def load(a, tag: str):
+    p = os.path.join(a.out, f"sweep-{tag}.json")
+    return json.load(open(p)) if os.path.exists(p) else None
+
+
+def mode_compare(a) -> int:
+    """Across arms: same n, same prompt, so the step-0 distribution must match."""
+    data = {t: load(a, t) for t in a.arms}
+    ref = data.get(a.ref)
+    if ref is None:
+        print(f"NO REF {a.ref}")
+        return 1
+    by_n = {r["n"]: r for r in ref["records"]}
+    print(f"reference {a.ref}")
+    for t in a.arms:
+        d = data.get(t)
+        if d is None:
+            print(f"{t}: MISSING")
+            continue
+        for r in d["records"]:
+            n = r["n"]
+            base = by_n.get(n)
+            if base is None:
+                continue
+            rf = [fingerprint(s) for s in base["requests"][0]["steps"]]
+            diffs = [divergences(q, rf) for q in r["requests"]]
+            print(
+                f"{t:>10} n={n:<2} vs {a.ref}: first_diff={[x['first_diff_step'] for x in diffs]} "
+                f"identical_steps={[x['steps_identical'] for x in diffs]}"
+            )
+    return 0
+
+
+ANSWER = "391"
+
+
+def positions_of(pl) -> list[list]:
+    """Prompt_logprobs -> per position, the candidates sorted by logprob."""
+    out = []
+    for p in pl or []:
+        pairs: list[tuple] = []
+        if isinstance(p, dict):
+            for tok, d in p.items():
+                lp = d.get("logprob") if isinstance(d, dict) else d
+                pairs.append((tok, round(float(lp), 6)))
+        elif isinstance(p, list):
+            pairs = [(d.get("token"), round(float(d.get("logprob", 0.0)), 6)) for d in p]
+        pairs.sort(key=lambda x: -x[1])
+        out.append(pairs)
+    return out
+
+
+def mode_ppl(a) -> int:
+    """Is the PREFILL already corrupted when several requests share one batch?
+
+    Prompt_logprobs of the SAME prompt returned by n requests prefilled
+    together: every one of them must be the same stream, and the same as the
+    n = 1 stream. A difference here means the corruption is in the batched
+    forward (or the batch composition), not in the decode step.
+    """
+
+    def fingerprints(n: int) -> list[list]:
+        got: dict[int, list] = {}
+        err: dict[int, str] = {}
+        lock = threading.Lock()
+        barrier = threading.Barrier(n)
+
+        def go(i: int) -> None:
+            barrier.wait()
+            body = {
+                "model": MODEL,
+                "prompt": MAIN,
+                "temperature": 0.0,
+                "max_tokens": 1,
+                "logprobs": 1,
+                "prompt_logprobs": a.topk,
+                "echo": True,
+                "seed": 42,
+            }
+            try:
+                r = post(body)
+                pl = (
+                    r.get("prompt_logprobs")
+                    or r["choices"][0].get("prompt_logprobs")
+                    or []
+                )
+                with lock:
+                    got[i] = positions_of(pl)
+            except Exception as e:  # noqa: BLE001
+                with lock:
+                    err[i] = f"{type(e).__name__}: {e}"
+
+        th = [threading.Thread(target=go, args=(i,)) for i in range(n)]
+        for t in th:
+            t.start()
+        for t in th:
+            t.join()
+        if err:
+            print(f"    [{n}] ERRORS {err}")
+        return [got.get(i, []) for i in range(n)]
+
+    ref = None
+    out = {}
+    for n in a.ns:
+        fps = fingerprints(n)
+        if not fps or not fps[0]:
+            print(f"[{a.tag}] ppl n={n}: NO prompt_logprobs")
+            out[n] = {"available": False}
+            continue
+        if ref is None:
+            ref = fps[0]
+        diffs = []
+        for fp in fps:
+            first = None
+            for i in range(min(len(fp), len(ref))):
+                if fp[i] != ref[i]:
+                    first = i
+                    break
+            diffs.append(first)
+        out[n] = {"available": True, "positions": len(ref), "first_diff_vs_n1": diffs}
+        print(
+            f"[{a.tag}] ppl n={n}: positions={len(ref)} "
+            f"first_diff_vs_n1={diffs} identical={all(d is None for d in diffs)}"
+        )
+    path = os.path.join(a.out, f"ppl-{a.tag}.json")
+    json.dump({"mode": "ppl", "tag": a.tag, "records": out}, open(path, "w"), indent=1)
+    print(f"WROTE {path}")
+    return 0
+
+
+def mode_text(a) -> int:
+    def run(n: int) -> tuple[int, list[str]]:
+        got: dict[int, str] = {}
+        lock = threading.Lock()
+        barrier = threading.Barrier(n)
+
+        def go(i: int) -> None:
+            barrier.wait()
+            body = {
+                "model": MODEL,
+                "prompt": TEXT_CASES[i % len(TEXT_CASES)],
+                "temperature": 0.0,
+                "max_tokens": a.max_tokens,
+                "seed": 42,
+            }
+            try:
+                txt = one(body)["text"]
+            except Exception as e:  # noqa: BLE001
+                txt = f"ERROR {e}"
+            with lock:
+                got[i] = txt
+
+        th = [threading.Thread(target=go, args=(i,)) for i in range(n)]
+        for x in th:
+            x.start()
+        for x in th:
+            x.join()
+        texts = [got[i] for i in sorted(got)]
+        ok = sum(1 for t in texts if ANSWER in t[:60])
+        return ok, texts
+
+    out = {}
+    for n in a.ns:
+        ok, texts = run(n)
+        out[n] = {"ok": ok, "n": n, "texts": texts}
+        print(f"[{a.tag}] text n={n}: {ok}/{n} answer {ANSWER}")
+        for i, t in enumerate(texts):
+            print(f"    [{i}] {t[:90]!r}")
+    path = os.path.join(a.out, f"text-{a.tag}.json")
+    json.dump({"mode": "text", "tag": a.tag, "records": out}, open(path, "w"), indent=1)
+    print(f"WROTE {path}")
+    return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument(
+        "--mode",
+        required=True,
+        choices=("sweep", "compare", "text", "ppl", "load", "stats"),
+    )
+    ap.add_argument("--reps", type=int, default=1)
+    ap.add_argument("--short", action="store_true")
+    ap.add_argument("--tag", default="base")
+    ap.add_argument("--ns", default="1,2,4,5,6,7,8")
+    ap.add_argument("--n", type=int, default=4)
+    ap.add_argument("--max-tokens", type=int, default=12)
+    ap.add_argument("--topk", type=int, default=5)
+    ap.add_argument("--out", default="/results/probe")
+    ap.add_argument("--ref", default="base")
+    ap.add_argument("--arms", nargs="*", default=["base"])
+    # The same battery against a DEPLOYED service: the URL and the served name
+    # are the only things a remote target changes. Defaults are the in-pod form.
+    ap.add_argument("--base-url", default=None)
+    ap.add_argument("--model", default=None)
+    a = ap.parse_args()
+    if a.base_url:
+        globals()["URL"] = a.base_url
+    if a.model:
+        globals()["MODEL"] = a.model
+    if a.mode != "compare":
+        a.ns = [int(x) for x in a.ns.split(",")]
+    return {
+        "sweep": mode_sweep,
+        "compare": mode_compare,
+        "text": mode_text,
+        "ppl": mode_ppl,
+        "load": mode_load,
+        "stats": mode_stats,
+    }[
+        a.mode
+    ](a)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+DECPROBE
+cat > /work/rust_preflight.py <<'RUSTPREFLIGHT'
+#!/usr/bin/env python3
+"""Print the exact `--args-json` the Python supervisor would hand the Rust
+frontend for a given `vllm serve` command line.
+
+`vllm/v1/utils.py::RustFrontendProcessManager` builds that JSON with
+`jsonify_non_default_args(args, exclude=...)` and passes it to
+`vllm-rs frontend --args-json`. Reproducing it here is what lets the dry-run
+below test the REAL contract instead of a guess: a value the Rust frontend does
+not accept is a startup error, and we want to know before a 30-minute session.
+
+Usage: rust_preflight.py <model> [serve flags...]     -> prints ARGS_JSON <json>
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+
+from vllm.entrypoints.common.cli_args import make_arg_parser
+from vllm.entrypoints.common.startup import jsonify_non_default_args
+from vllm.utils.argparse_utils import FlexibleArgumentParser
+
+# The exclusions the manager applies (vllm/v1/utils.py).
+EXCLUDE = {
+    "api_server_count",
+    "data_parallel_rank",
+    "data_parallel_external_lb",
+    "data_parallel_hybrid_lb",
+}
+
+
+def main() -> int:
+    model, flags = sys.argv[1], sys.argv[2:]
+    parser = make_arg_parser(FlexibleArgumentParser())
+    args = parser.parse_args([model, *flags])
+    payload = jsonify_non_default_args(args, exclude=EXCLUDE)
+    payload["model_tag"] = getattr(args, "model_tag", None) or model
+    print("ARGS_JSON " + json.dumps(payload))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+RUSTPREFLIGHT
+cat > /work/utf8probe.py <<'UTF8PROBE'
+#!/usr/bin/env python3
+"""Does bundling N tokens per SSE chunk cut a multi-octet character?
+
+Asks the SAME French question three times — stream_interval 1, 2 and 3 — over
+the real HTTP stream, and reports, per interval:
+
+  * the number of data frames and the number of bytes received;
+  * any frame whose `delta.content` carries U+FFFD (the replacement character a
+    client gets when it decodes a buffer that ends mid-character);
+  * whether the frame boundaries ever fall INSIDE a multi-octet UTF-8 sequence
+    (the same defect seen one layer lower, in the bytes rather than the text);
+  * the reassembled text, and whether it equals the interval-1 text — the
+    coalescing must change how tokens are grouped, never what is said.
+
+Greedy decoding (temperature 0), so the three runs must produce the same text.
+
+Usage: utf8probe.py [--url http://127.0.0.1:8123/v1/chat/completions]
+                    [--model qwen4-speed] [--max-tokens 120]
+"""
+
+from __future__ import annotations
+
+import argparse
+import http.client
+import json
+import sys
+import time
+from urllib.parse import urlparse
+
+# Two prompts. `default` is the one the Python-frontend arm ran, kept byte for
+# byte so the two arms answer the same question; `french` forces a dense
+# accented answer instead of a reasoning trace, which is what the blocker test
+# wants to see stream past a chunk boundary.
+PROMPTS = {
+    "default": (
+        "Explique en français, en une phrase, pourquoi les accents et les "
+        "cédilles rendent l'encodage des flux de texte délicat."
+    ),
+    "french": (
+        "Réponds uniquement en français, sans réfléchir à voix haute, en deux "
+        "phrases pleines d'accents et de cédilles. Sujet : une séquence UTF-8 "
+        "coupée par une frontière de tampon produit un caractère de "
+        "remplacement côté client."
+    ),
+}
+
+REPLACEMENT = "\ufffd"
+
+
+def one_stream(url: str, model: str, interval: int, max_tokens: int,
+               prompt: str) -> dict:
+    u = urlparse(url)
+    body = json.dumps(
+        {
+            "model": model,
+            "messages": [{"role": "user", "content": prompt}],
+            "stream": True,
+            "stream_interval": interval,
+            "temperature": 0,
+            "top_p": 1,
+            "max_tokens": max_tokens,
+        }
+    ).encode()
+    conn = http.client.HTTPConnection(u.hostname, u.port, timeout=300)
+    t0 = time.monotonic()
+    conn.request(
+        "POST",
+        u.path,
+        body=body,
+        headers={"Content-Type": "application/json", "Accept": "text/event-stream"},
+    )
+    resp = conn.getresponse()
+    if resp.status != 200:
+        raise SystemExit(f"interval {interval}: HTTP {resp.status} {resp.read()[:400]!r}")
+    frames = 0
+    raw_bytes = 0
+    texts: list[str] = []
+    ttft = None
+    utf8_split_bytes = 0
+    pending = b""
+    while True:
+        line = resp.readline()
+        if not line:
+            break
+        raw_bytes += len(line)
+        if not line.startswith(b"data: "):
+            continue
+        payload = line[len(b"data: ") :].strip()
+        if payload == b"[DONE]":
+            break
+        # Does THIS frame's byte stream end inside a multi-octet sequence?
+        chunk = pending + payload
+        try:
+            chunk.decode()
+            pending = b""
+        except UnicodeDecodeError as e:
+            # Only an "unexpected end of data" is a split character; a genuine
+            # decode error would be a different failure and is counted too.
+            if e.reason == "unexpected end of data":
+                utf8_split_bytes += 1
+                pending = chunk[e.start :]
+            else:
+                pending = b""
+                utf8_split_bytes += 1
+        try:
+            obj = json.loads(payload)
+            piece = obj.get("choices", [{}])[0].get("delta", {}).get("content") or ""
+        except json.JSONDecodeError:
+            continue
+        if not piece:
+            continue
+        if ttft is None:
+            ttft = time.monotonic() - t0
+        texts.append(piece)
+        frames += 1
+    elapsed = time.monotonic() - t0
+    conn.close()
+    text = "".join(texts)
+    return {
+        "interval": interval,
+        "frames": frames,
+        "bytes": raw_bytes,
+        "text": text,
+        "replacement_chars": text.count(REPLACEMENT),
+        "frames_with_replacement": sum(1 for t in texts if REPLACEMENT in t),
+        "split_utf8_frames": utf8_split_bytes,
+        "ttft_s": None if ttft is None else round(ttft, 3),
+        "elapsed_s": round(elapsed, 3),
+    }
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--url", default="http://127.0.0.1:8123/v1/chat/completions")
+    ap.add_argument("--model", default="qwen4-speed")
+    ap.add_argument("--max-tokens", type=int, default=120)
+    ap.add_argument("--intervals", default="1,2,3")
+    ap.add_argument("--prompt", default="default", choices=sorted(PROMPTS))
+    a = ap.parse_args()
+
+    results = []
+    for interval in [int(x) for x in a.intervals.split(",")]:
+        r = one_stream(a.url, a.model, interval, a.max_tokens, PROMPTS[a.prompt])
+        results.append(r)
+        print(
+            f"  utf8 interval={interval} frames={r['frames']} bytes={r['bytes']} "
+            f"U+FFFD={r['replacement_chars']} "
+            f"frames_with_U+FFFD={r['frames_with_replacement']} "
+            f"split_utf8_frames={r['split_utf8_frames']} "
+            f"ttft_s={r['ttft_s']} elapsed_s={r['elapsed_s']}"
+        )
+        print(f"  utf8 prompt={a.prompt} interval={interval} text={r['text']!r}")
+
+    base = results[0]["text"]
+    for r in results[1:]:
+        same = r["text"] == base
+        print(
+            f"  utf8 prompt={a.prompt} interval={r['interval']} "
+            f"text_identical_to_interval_1={same} "
+            f"len={len(r['text'])} vs {len(base)}"
+        )
+    bad = [r for r in results if r["replacement_chars"] or r["split_utf8_frames"]]
+    # The equality line above is an OBSERVATION, not the verdict: greedy decoding
+    # is not bit-reproducible on this stack across runs (different cache
+    # occupancy gives different reduction orders), so two runs disagreeing on a
+    # character is not evidence about chunking. The blocker test is U+FFFD and a
+    # frame ending mid-character.
+    print(f"UTF8_VERDICT[{a.prompt}]={'BLOCKER' if bad else 'CLEAN'}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+UTF8PROBE
+cat > /work/summarize.py <<'SUMMARIZE'
+#!/usr/bin/env python3
+"""aiperf artifact dir -> the numbers these two measurements compare, and a JSON.
+
+Same keys and JSON shape as the three-image benchmark's summarizer so the two
+campaigns are read by the same code, plus three things this campaign needs:
+
+  * the **per-request** TTFT list (one cold request of a first pass pays the
+    code path, and that has to be visible, not averaged away);
+  * `prompt_tokens / TTFT` for both p50 and avg (the prefill rate that matters
+    is one long COLD prompt, not aiperf's run-amortised input throughput);
+  * `wall_s`, the pass's own wall clock as aiperf measured it.
+
+Usage: summarize.py <artifact-dir> <tag>
+"""
+
+from __future__ import annotations
+
+import glob
+import json
+import os
+import sys
+
+KEYS = [
+    ("output_token_throughput_per_user", "tok/s/user"),
+    ("output_token_throughput", "out_tok/s"),
+    ("inter_token_latency", "ITL_ms"),
+    ("time_to_first_token", "TTFT_ms"),
+    ("request_latency", "req_ms"),
+    ("input_sequence_length", "ISL"),
+    ("output_sequence_length", "OSL"),
+    ("request_error_rate", "err_frac"),
+    ("benchmark_duration", "dur_s"),
+]
+
+STATS = ("avg", "p50", "p99", "min", "max", "std")
+
+
+def find(d: str, name: str) -> list[str]:
+    return glob.glob(os.path.join(d, "**", name), recursive=True)
+
+
+def stat_of(metric: dict | None, field: str) -> float | None:
+    if not isinstance(metric, dict):
+        return None
+    v = metric.get(field)
+    return float(v) if isinstance(v, (int, float)) else None
+
+
+def main() -> int:
+    d, tag = sys.argv[1], sys.argv[2]
+    js = find(d, "profile_export_aiperf.json")
+    if not js:
+        print(f"{tag}: NO SUMMARY EXPORT in {d}")
+        return 1
+    m = json.load(open(js[0]))
+    out: dict[str, object] = {"tag": tag, "dir": d}
+    for key, label in KEYS:
+        v = m.get(key)
+        if isinstance(v, dict):
+            out[key] = {k: v.get(k) for k in STATS}
+            print(
+                f"  {tag}: {label:>11} avg={v.get('avg')} p50={v.get('p50')} "
+                f"p99={v.get('p99')}"
+            )
+        elif v is not None:
+            out[key] = v
+            print(f"  {tag}: {label:>11} {v}")
+
+    # The prefill rate of ONE cold prompt. aiperf's own input throughput
+    # amortises over the run; this does not.
+    isl, ttft = out.get("input_sequence_length"), out.get("time_to_first_token")
+    if isinstance(isl, dict) and isinstance(ttft, dict):
+        tok = isl.get("avg") or isl.get("p50")
+        for field in ("p50", "avg"):
+            t = ttft.get(field)
+            if tok and t:
+                rate = float(tok) / (float(t) / 1000.0)
+                out[f"prefill_tok_s_{field}"] = rate
+                print(
+                    f"  {tag}: prompt_tokens/TTFT({field}) = {rate:.0f} tok/s "
+                    f"({tok} tok / {t} ms)"
+                )
+
+    # Per-request records: the cold-request detector, and the proof that every
+    # request really decoded its forced length.
+    rows: list[dict] = []
+    for p in find(d, "profile_export.jsonl"):
+        for line in open(p):
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                rows.append(json.loads(line))
+            except json.JSONDecodeError:
+                pass
+    if rows:
+        phases = sorted({str(r.get("metadata", {}).get("benchmark_phase")) for r in rows})
+        prof = [
+            r
+            for r in rows
+            if str(r.get("metadata", {}).get("benchmark_phase")) == "profiling"
+        ]
+        ttfts = [
+            round(float(r["metrics"]["time_to_first_token"]["value"]), 1)
+            for r in prof
+            if isinstance(r.get("metrics", {}).get("time_to_first_token"), dict)
+        ]
+        isls = sorted(
+            {
+                int(r["metrics"]["input_sequence_length"]["value"])
+                for r in prof
+                if isinstance(r.get("metrics", {}).get("input_sequence_length"), dict)
+            }
+        )
+        osls = sorted(
+            {
+                int(r["metrics"]["output_sequence_length"]["value"])
+                for r in prof
+                if isinstance(r.get("metrics", {}).get("output_sequence_length"), dict)
+            }
+        )
+        out["n_records"] = len(rows)
+        out["phases"] = phases
+        out["ttft_per_request_ms"] = ttfts
+        out["isl_per_request"] = isls
+        out["osl_per_request"] = osls
+        out["record_keys"] = sorted(rows[0].keys())[:12]
+        print(f"  {tag}: records={len(rows)} phases={phases}")
+        print(f"  {tag}: TTFT per request (ms) = {ttfts}")
+        print(f"  {tag}: ISL per request = {isls}  OSL per request = {osls}")
+        units = sorted(
+            {
+                float(r["metrics"]["output_sequence_length"]["value"])
+                for r in prof
+                if isinstance(r.get("metrics", {}).get("output_sequence_length"), dict)
+            }
+        )
+        if units:
+            out["osl_forced"] = units[0] == units[-1]
+    os.makedirs("/results", exist_ok=True)
+    with open(f"/results/summary-{tag}.json", "w") as fh:
+        json.dump(out, fh, indent=1)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+SUMMARIZE
+
+echo "=== aiperf (pinned 0.14.0, the campaign's instrument) ==="
+uv venv /work/av --python 3.12 --system-site-packages > /results/aiperf-install.log 2>&1
+VIRTUAL_ENV=/work/av uv pip install aiperf==0.14.0 xgrammar >> /results/aiperf-install.log 2>&1
+/work/av/bin/aiperf --version 2>&1 | tail -1
+
+echo "=== clocks BEFORE any GPU work ==="
+rocm-smi --showclocks --showtemp --showuse --showmeminfo vram > /results/clocks-before.txt 2>&1
+grep -E "sclk|mclk|Temperature|GPU use" /results/clocks-before.txt | head -12
+
+(
+  for i in $(seq 1 3000); do
+    echo "--- $(date -u +%FT%TZ)"
+    rocm-smi --showuse --showmeminfo vram --showtemp --showclocks 2>&1
+    sleep 5
+  done
+) > /results/gpu-sample.txt 2>&1 &
+SAMPLER=$!
+echo "SAMPLER_PID=$SAMPLER"
+
+vram_released() {
+  rocm-smi --showmeminfo vram 2>/dev/null | python3 -c '
+import re, sys
+v = [int(m) for m in re.findall(r"VRAM Total Used Memory \(B\): (\d+)", sys.stdin.read())]
+sys.exit(0 if v and max(v) < 2 * 2**30 else 1)'
+}
+
+set -m
+alive() { local s; s="$(ps -o stat= -p "$1" 2>/dev/null)"; s="${s// /}"; [ -n "$s" ] && [ "${s#Z}" = "$s" ]; }
+kill_serves() {
+  local p
+  for p in $(pgrep -f -- 'python3 /usr/local/bin/vllm serve' 2>/dev/null); do
+    [ "$p" = "$$" ] && continue
+    [ "$p" = "$BASHPID" ] && continue
+    kill -KILL "$p" 2>/dev/null
+  done
+}
+
+wait_health() {
+  local ok=0
+  for i in $(seq 1 900); do
+    if curl -sf "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then ok=1; break; fi
+    if ! kill -0 "$SERVE_PID" 2>/dev/null; then echo "SERVE_DIED_EARLY"; break; fi
+    sleep 2
+  done
+  echo "SERVE_HEALTH_OK=$ok"
+  [ "$ok" = 1 ] || return 1
+  grep -nE "GPU KV cache size|Maximum concurrency|Model loading took|Available KV cache|Initializing a V1 LLM engine" \
+    "$LOG" | cut -c1-220 | head -12
+  echo "SERVE_LOG_LINES=$(wc -l < "$LOG")"
+}
+
+# Which frontend is on the wire: the process table, not the flag we passed.
+frontend_proof() {
+  echo "--- frontend processes (proof of who serves HTTP):"
+  ps -eo pid,args 2>/dev/null | grep -E 'vllm-rs frontend|api_server|vllm serve' \
+    | grep -v grep | cut -c1-160 | head -8
+  echo "FRONTEND_RUST_BINARY=$(command -v vllm-rs 2>/dev/null || echo none)"
+}
+
+# `vllm-rs frontend --dry-run` runs the frontend's own startup checks on the
+# exact --args-json the Python supervisor would hand it, with no engine and no
+# sockets. It is the frontend's OWN verdict on our flag set, printed before a
+# serve is attempted, so a rejected flag is a finding rather than a lost session.
+preflight() {  # preflight <flags>
+  [ "$FRONTEND" = rust ] || return 0
+  local json rc
+  echo "=== rust frontend preflight: --dry-run on the exact args-json ==="
+  json=$(python3 /work/rust_preflight.py "$MODEL" $1 2>/results/rust-preflight.err \
+    | grep '^ARGS_JSON ' | cut -c11-)
+  if [ -z "$json" ]; then
+    echo "RUST_DRYRUN=NO_ARGS_JSON"; tail -4 /results/rust-preflight.err
+    return 1
+  fi
+  echo "ARGS_JSON_LEN=${#json}"
+  VLLM_USE_RUST_FRONTEND=1 vllm-rs frontend --args-json "$json" --dry-run \
+    > /results/rust-dryrun.json 2>&1
+  rc=$?
+  echo "RUST_DRYRUN_RC=$rc"
+  tail -c 700 /results/rust-dryrun.json
+  echo
+  return $rc
+}
+
+start_serve() {  # start_serve <flags>
+  local flags="$1"
+  LOG="/results/serve-$ARM-$KIND-$FRONTEND.log"
+  echo "=== vllm serve arm=$ARM kind=$KIND frontend=$FRONTEND bnb=2048 ==="
+  echo "SERVE_FLAGS $flags"
+  vllm serve "$MODEL" $flags > "$LOG" 2>&1 &
+  SERVE_PID=$!
+  echo "SERVE_PID=$SERVE_PID"
+  sleep 5
+  if ! kill -0 "$SERVE_PID" 2>/dev/null; then
+    echo "SERVE_PID_DEAD_IMMEDIATELY"; tail -40 "$LOG"; return 1
+  fi
+  wait_health || { tail -60 "$LOG"; return 1; }
+  rocm-smi --showclocks --showtemp --showuse --showmeminfo vram > "/results/clocks-loaded-$ARM-$KIND-$FRONTEND.txt" 2>&1
+  frontend_proof
+  for p in $(pgrep -f 'VLLM::Worker_TP' 2>/dev/null | head -1); do
+    echo "WORKER_ENV pid=$p $(tr '\0' '\n' < /proc/$p/environ 2>/dev/null \
+      | grep -E '^(VLLM_HC_AR_FUSION|VLLM_ROWGATE_FUSION|VLLM_MOE_OUTPUT_ALIAS|VLLM_ROCM_DENSE_GEMM_PATH_N|VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION|VLLM_USE_RUST_FRONTEND)=' \
+      | sort | tr '\n' ' ')"
+  done
+  grep -E "hc_combine_norm_ar|fallback_hc_ar|rowgate" "$LOG" | head -4 || true
+}
+
+stop_serve() {
+  local p
+  kill -TERM -- "-$SERVE_PID" 2>/dev/null
+  for i in $(seq 1 120); do alive "$SERVE_PID" || break; sleep 1; done
+  kill -KILL -- "-$SERVE_PID" 2>/dev/null
+  kill_serves
+  # The Rust frontend is a child of the serve process; make sure it is gone too.
+  pkill -KILL -f -- 'vllm-rs frontend' 2>/dev/null
+  for i in $(seq 1 30); do
+    [ -z "$(pgrep -f -- 'python3 /usr/local/bin/vllm serve' 2>/dev/null)" ] && break
+    sleep 1
+  done
+  wait "$SERVE_PID" 2>/dev/null
+  for i in $(seq 1 90); do
+    if vram_released; then echo "VRAM_RELEASED_AFTER=${i}0s"; return 0; fi
+    sleep 10
+  done
+  echo "FATAL: VRAM not released after 15 min"
+  return 1
+}
+
+cell_args() {
+  case "$1" in
+    c1i1) echo "--concurrency 1 --request-count 8 --warmup-request-count 2 --isl 2048 --isl-stddev 0 --osl 256 --extra-inputs min_tokens:256" ;;
+    c1i2) echo "--concurrency 1 --request-count 8 --warmup-request-count 2 --isl 2048 --isl-stddev 0 --osl 256 --extra-inputs min_tokens:256 stream_interval:2" ;;
+    c1i3) echo "--concurrency 1 --request-count 8 --warmup-request-count 2 --isl 2048 --isl-stddev 0 --osl 256 --extra-inputs min_tokens:256 stream_interval:3" ;;
+    c8i1) echo "--concurrency 8 --request-count 32 --warmup-request-count 8 --isl 2048 --isl-stddev 0 --osl 256 --extra-inputs min_tokens:256" ;;
+    c8i2) echo "--concurrency 8 --request-count 32 --warmup-request-count 8 --isl 2048 --isl-stddev 0 --osl 256 --extra-inputs min_tokens:256 stream_interval:2" ;;
+    c8i3) echo "--concurrency 8 --request-count 32 --warmup-request-count 8 --isl 2048 --isl-stddev 0 --osl 256 --extra-inputs min_tokens:256 stream_interval:3" ;;
+    c16i1) echo "--concurrency 16 --request-count 64 --warmup-request-count 16 --isl 2048 --isl-stddev 0 --osl 256 --extra-inputs min_tokens:256" ;;
+    c16i2) echo "--concurrency 16 --request-count 64 --warmup-request-count 16 --isl 2048 --isl-stddev 0 --osl 256 --extra-inputs min_tokens:256 stream_interval:2" ;;
+    c16i3) echo "--concurrency 16 --request-count 64 --warmup-request-count 16 --isl 2048 --isl-stddev 0 --osl 256 --extra-inputs min_tokens:256 stream_interval:3" ;;
+  esac
+}
+
+run_pass() {  # run_pass <cell> <pass> <seed>
+  local cell="$1" pass="$2" seed="$3"
+  local out="/results/$ARM-$KIND-$FRONTEND-$cell-p$pass"
+  local log="/results/$ARM-$KIND-$FRONTEND-$cell-p$pass.log"
+  local args
+  args="$(cell_args "$cell")"
+  [ -n "$args" ] || { echo "PASS_${cell}_${pass}_RC=2 UNKNOWN_CELL"; return 2; }
+  echo "=== PASS $cell/$pass arm=$ARM kind=$KIND frontend=$FRONTEND seed=$seed ($(date -u +%FT%TZ)) ==="
+  local t0 t1
+  t0=$(date +%s)
+  # shellcheck disable=SC2086
+  timeout -k 30 1800 /work/av/bin/aiperf profile --model qwen4-speed --streaming --endpoint-type chat --tokenizer "$MODEL" --tokenizer-trust-remote-code --url http://127.0.0.1:8123 --use-server-token-count --ui none --export-level records --random-seed "$seed" $args \
+    --output-artifact-dir "$out" > "$log" 2>&1
+  local rc=$?
+  t1=$(date +%s)
+  echo "PASS_${cell}_${pass}_RC=$rc WALL_S=$((t1 - t0))"
+  python3 /work/summarize.py "$out" "$ARM-$KIND-$FRONTEND-$cell-p$pass" 2>&1 | tail -16
+}
+
+coherence() {
+  echo "=== coherence: arithmetic/comprehension battery (greedy, n=1,8,16) ==="
+  timeout -k 30 2400 python3 /work/decprobe.py --mode stats --tag "$ARM-$FRONTEND" \
+    --ns 1,8,16 --reps 2 --max-tokens 12 --out /results/probe
+  echo "DEGEN_RC=$?"
+}
+
+utf8_check() {
+  echo "=== UTF-8 across chunk boundaries (French text, interval 1/2/3) ==="
+  # Two prompts: the Python-frontend arm ran `default` at 120 tokens, so the
+  # Rust arm repeats it byte for byte for comparability, then `french` forces
+  # an accent-dense answer (the model otherwise streams an English reasoning
+  # trace and only quotes accented characters).
+  timeout -k 30 300 python3 /work/utf8probe.py --prompt default --max-tokens 120
+  echo "UTF8_RC_default=$?"
+  timeout -k 30 300 python3 /work/utf8probe.py --prompt french --max-tokens 300
+  echo "UTF8_RC_french=$?"
+}
+
+report_failure() {
+  cp "$LOG" /results/serve-failed.log 2>/dev/null
+  echo "--- failure root cause (first 40 lines mentioning an error):"
+  grep -nE "ERROR |Error|error:|ValueError|AssertionError|RuntimeError|MemoryError" "$LOG" \
+    | cut -c1-400 | head -20
+  echo "--- end of the failing serve log:"
+  tail -40 "$LOG"
+}
+
+SERVE_OK=0
+FLAGSET=prod
+if [ "$FRONTEND" = rust ] && ! preflight "--tensor-parallel-size 2 --trust-remote-code --served-model-name qwen4-speed --port 8123 --max-num-seqs 128 --async-scheduling --enable-prefix-caching --seed 42 --generation-config=auto --gpu-memory-utilization 0.95 --max-num-batched-tokens 2048 --optimization-level 3 -cc.cudagraph_mode=FULL_DECODE_ONLY --max-cudagraph-capture-size 256 -cc.pass_config.fuse_norm_quant=True --enable-auto-tool-choice --tool-call-parser qwen4"; then
+  echo "PROD_FLAGSET_REJECTED_BY_RUST_FRONTEND"
+  FLAGSET=no-tool-flags
+  preflight "--tensor-parallel-size 2 --trust-remote-code --served-model-name qwen4-speed --port 8123 --max-num-seqs 128 --async-scheduling --enable-prefix-caching --seed 42 --generation-config=auto --gpu-memory-utilization 0.95 --max-num-batched-tokens 2048 --optimization-level 3 -cc.cudagraph_mode=FULL_DECODE_ONLY --max-cudagraph-capture-size 256 -cc.pass_config.fuse_norm_quant=True" || echo "RUST_DRYRUN_ALSO_FAILED_ON_NO_TOOL_FLAGSET"
+  start_serve "--tensor-parallel-size 2 --trust-remote-code --served-model-name qwen4-speed --port 8123 --max-num-seqs 128 --async-scheduling --enable-prefix-caching --seed 42 --generation-config=auto --gpu-memory-utilization 0.95 --max-num-batched-tokens 2048 --optimization-level 3 -cc.cudagraph_mode=FULL_DECODE_ONLY --max-cudagraph-capture-size 256 -cc.pass_config.fuse_norm_quant=True" || { report_failure; echo "FATAL: rust serve never healthy"; kill "$SAMPLER" 2>/dev/null; exit 1; }
+fi
+if [ "$FLAGSET" != prod ]; then
+  :
+elif ! start_serve "--tensor-parallel-size 2 --trust-remote-code --served-model-name qwen4-speed --port 8123 --max-num-seqs 128 --async-scheduling --enable-prefix-caching --seed 42 --generation-config=auto --gpu-memory-utilization 0.95 --max-num-batched-tokens 2048 --optimization-level 3 -cc.cudagraph_mode=FULL_DECODE_ONLY --max-cudagraph-capture-size 256 -cc.pass_config.fuse_norm_quant=True --enable-auto-tool-choice --tool-call-parser qwen4"; then
+  report_failure
+  # One retry with ONLY the tool-parser pair dropped, and it is reported: a
+  # frontend that cannot take production's flag set is a finding, not a reason
+  # to hide the flag difference.
+  echo "RETRY_WITHOUT_TOOL_FLAGS"
+  stop_serve >/dev/null 2>&1 || true
+  FLAGSET=no-tool-flags
+  start_serve "--tensor-parallel-size 2 --trust-remote-code --served-model-name qwen4-speed --port 8123 --max-num-seqs 128 --async-scheduling --enable-prefix-caching --seed 42 --generation-config=auto --gpu-memory-utilization 0.95 --max-num-batched-tokens 2048 --optimization-level 3 -cc.cudagraph_mode=FULL_DECODE_ONLY --max-cudagraph-capture-size 256 -cc.pass_config.fuse_norm_quant=True" || { report_failure; echo "FATAL: serve never healthy on either flag set"; kill "$SAMPLER" 2>/dev/null; exit 1; }
+fi
+SERVE_OK=1
+echo "SERVE_FLAGSET=$FLAGSET"
+
+run_pass "c1i1" 1 101
+run_pass "c1i1" 2 102
+run_pass "c1i2" 1 201
+run_pass "c1i2" 2 202
+run_pass "c1i3" 1 301
+run_pass "c1i3" 2 302
+run_pass "c8i1" 1 401
+run_pass "c8i1" 2 402
+run_pass "c8i2" 1 501
+run_pass "c8i2" 2 502
+run_pass "c8i3" 1 601
+run_pass "c8i3" 2 602
+run_pass "c16i1" 1 701
+run_pass "c16i1" 2 702
+run_pass "c16i2" 1 801
+run_pass "c16i2" 2 802
+run_pass "c16i3" 1 901
+run_pass "c16i3" 2 902
+
+if [ "small" = "small" ]; then utf8_check; fi
+coherence
+stop_serve || true
+kill "$SAMPLER" 2>/dev/null
+echo "=== clocks AFTER ==="
+rocm-smi --showclocks --showtemp --showuse --showmeminfo vram > /results/clocks-after.txt 2>&1
+echo "=== results tree ==="
+ls -la /results
+echo "=== SESSION END arm=$ARM kind=$KIND frontend=$FRONTEND flagset=$FLAGSET ==="
+exit 0
+'''

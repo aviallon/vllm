@@ -1,0 +1,44 @@
+-- 1541_kernel_trace.csv: 924885 dispatches, 268 kernels
+   --- gate kernels (median is the per-call cost):
+      45471 med=    3.68us mean=     4.68us p99=    27.36us  __amd_rocclr_copyBuffer
+      22600 med=    3.36us mean=     3.48us p99=     3.84us  _fused_rowgate_sigmoid_mul_kernel
+      44635 med=    4.16us mean=     5.65us p99=     7.36us  _hc_combine_norm_kernel
+      42475 med=    7.36us mean=    74.78us p99=  1539.05us  void vllm::cross_device_reduce_1stage<__hip_bfloat16, 2>(vllm::RankDat
+   --- busiest by count:
+     125496 med=    9.12us mean=     9.57us p99=    23.04us  void wvSplitK_hf_sml_<__hip_bfloat16, 64, 2, 16, 8, 2, 1>(int, int, in
+      95118 med=    5.12us mean=     5.63us p99=     7.68us  void wvSplitK_hf_sml_<__hip_bfloat16, 64, 1, 16, 8, 4, 1>(int, int, in
+      53828 med=  187.52us mean=   142.05us p99=   193.44us  void at::native::vectorized_elementwise_kernel<4, at::native::FillFunc
+      45765 med=    4.16us mean=     3.96us p99=     4.64us  _hc_silu_kernel
+      45765 med=    4.00us mean=     4.66us p99=     6.72us  _hc_gate_mix_kernel
+      45471 med=    3.68us mean=     4.68us p99=    27.36us  __amd_rocclr_copyBuffer
+      44635 med=    4.16us mean=     5.65us p99=     7.36us  _hc_combine_norm_kernel
+      42475 med=    7.36us mean=    74.78us p99=  1539.05us  void vllm::cross_device_reduce_1stage<__hip_bfloat16, 2>(vllm::RankDat
+      23554 med=    4.48us mean=     4.86us p99=    14.56us  triton_poi_fused_mul_silu_slice_0
+      22600 med=    3.36us mean=     3.48us p99=     3.84us  _fused_rowgate_sigmoid_mul_kernel
+      22600 med=   11.04us mean=    10.90us p99=    13.60us  void vllm::moe::topkGating<8, 256, 4, 16, 64, int, __hip_bfloat16, (vl
+      20280 med=   12.16us mean=    12.07us p99=    13.60us  void moe_prep_decode_kernel<__hip_bfloat16>(__hip_bfloat16 const*, sig
+-- 1542_kernel_trace.csv: 925948 dispatches, 268 kernels
+   --- gate kernels (median is the per-call cost):
+      45471 med=    3.68us mean=     4.74us p99=    27.68us  __amd_rocclr_copyBuffer
+      22600 med=    3.52us mean=     3.49us p99=     3.84us  _fused_rowgate_sigmoid_mul_kernel
+      44635 med=    4.16us mean=     5.65us p99=     7.68us  _hc_combine_norm_kernel
+      42475 med=    7.68us mean=    65.20us p99=  1802.90us  void vllm::cross_device_reduce_1stage<__hip_bfloat16, 2>(vllm::RankDat
+   --- busiest by count:
+     125496 med=    9.12us mean=     9.63us p99=    23.20us  void wvSplitK_hf_sml_<__hip_bfloat16, 64, 2, 16, 8, 2, 1>(int, int, in
+      95118 med=    5.12us mean=     5.69us p99=     7.84us  void wvSplitK_hf_sml_<__hip_bfloat16, 64, 1, 16, 8, 4, 1>(int, int, in
+      54302 med=  188.32us mean=   143.26us p99=   195.52us  void at::native::vectorized_elementwise_kernel<4, at::native::FillFunc
+      45765 med=    4.16us mean=     4.04us p99=     4.80us  _hc_silu_kernel
+      45765 med=    4.00us mean=     4.68us p99=     6.72us  _hc_gate_mix_kernel
+      45471 med=    3.68us mean=     4.74us p99=    27.68us  __amd_rocclr_copyBuffer
+      44635 med=    4.16us mean=     5.65us p99=     7.68us  _hc_combine_norm_kernel
+      42475 med=    7.68us mean=    65.20us p99=  1802.90us  void vllm::cross_device_reduce_1stage<__hip_bfloat16, 2>(vllm::RankDat
+      23554 med=    4.64us mean=     5.50us p99=    16.16us  triton_poi_fused_mul_silu_slice_0
+      22600 med=    3.52us mean=     3.49us p99=     3.84us  _fused_rowgate_sigmoid_mul_kernel
+      22600 med=   10.88us mean=    10.94us p99=    13.60us  void vllm::moe::topkGating<8, 256, 4, 16, 64, int, __hip_bfloat16, (vl
+      20280 med=   12.32us mean=    12.30us p99=    13.60us  void moe_prep_decode_kernel<__hip_bfloat16>(__hip_bfloat16 const*, sig
+
+== per-rank counts of the gate kernels (a census is two-way: both ranks must agree) ==
+   [45471, 45471]                                               __amd_rocclr_copyBuffer
+   [22600, 22600]                                               _fused_rowgate_sigmoid_mul_kernel
+   [44635, 44635]                                               _hc_combine_norm_kernel
+   [42475, 42475]                                               void vllm::cross_device_reduce_1stage<__hip_bfloat16, 2>(v

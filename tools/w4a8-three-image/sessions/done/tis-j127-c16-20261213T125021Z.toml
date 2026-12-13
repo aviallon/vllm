@@ -1,0 +1,993 @@
+# Three-image benchmark -- arm = first-prod, form = c16.
+#
+# ONE session per (arm, form): its own serve with the production flag set, two
+# passes of its form, then the coherence battery. Kueue admits what the
+# gpu-test quota allows and queues the rest, so these are submitted all at once
+# and land as capacity frees.
+owner = "aviallon"
+gpus = 2
+lock_clocks = true
+numa = 1
+image = "y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-42b3d6bea7-justai127@sha256:b82e22547031546555d39397948b29b725f4ab9f17143a3646576384ad4f265c"
+active_deadline_seconds = 10800
+results = true
+cpu = "10"
+memory = "96Gi"
+shm_size = "16Gi"
+ttl_seconds_after_finished = 86400
+
+host_mounts = [
+  { path = "/srv/models", mount_path = "/srv/models", read_only = true },
+]
+
+env = { VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS = "0" }
+
+script = '''
+set -uo pipefail
+export HSA_ENABLE_IPC_MODE_LEGACY=0
+export VLLM_WORKER_MULTIPROC_METHOD=spawn
+export PYTHONDONTWRITEBYTECODE=1
+export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False
+export HF_HUB_OFFLINE=1
+export TRANSFORMERS_OFFLINE=1
+# Production's two dense-linear switches (on in every W4A8 release since
+# justai127; unknown to the upstream image, where an unused env var is inert).
+export VLLM_ROCM_DENSE_GEMM_PATH_N=1
+export VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION=1
+ARM="first-prod"; FORM="c16"; TAG=justai127
+MODEL="/srv/models/Qwen4-35B-A3B-W4A8"
+PORT=8123
+mkdir -p /work /results/probe
+[ -f "$MODEL/config.json" ] || { echo "FATAL: $MODEL/config.json absent (host_mounts)"; exit 1; }
+
+echo "=== identity ==="
+date -u +%FT%TZ
+echo "arm=$ARM form=$FORM tag=$TAG"
+echo "image: y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-42b3d6bea7-justai127@sha256:b82e22547031546555d39397948b29b725f4ab9f17143a3646576384ad4f265c"
+echo "model: $MODEL"
+python3 -c 'import importlib.metadata as m; print("vllm", m.version("vllm"))' 2>&1 | tail -1
+python3 -c 'import torch; print("torch", torch.__version__, "devices", torch.cuda.device_count(), [
+  (i, torch.cuda.get_device_properties(i).name, getattr(torch.cuda.get_device_properties(i),"gcnArchName","?"),
+   round(torch.cuda.get_device_properties(i).total_memory/2**30,1)) for i in range(torch.cuda.device_count())])' 2>&1 | tail -1
+python3 - "$MODEL" <<'IDEOF'
+import hashlib
+import json
+import sys
+
+d = sys.argv[1]
+c = json.load(open(d + "/config.json"))
+t = c.get("text_config", {})
+print("arch", c.get("architectures"), "model_type", c.get("model_type"),
+      "dtype", t.get("dtype", c.get("torch_dtype")),
+      "quant", json.dumps(c.get("quantization_config"))[:160] if c.get("quantization_config") else None)
+print("config_sha256", hashlib.sha256(open(d + "/config.json", "rb").read()).hexdigest())
+# The files an overlay release replaces. Their digests are the release's
+# identity: the version string carries the BASE commit for overlays, so it cannot
+# tell justai127 from justai149 -- these can. Resolved from the import, not a
+# hardcoded path: the images are not all the same Python.
+import importlib.util
+import os
+
+PKG = os.path.dirname(importlib.util.find_spec("vllm").origin) + "/"
+print("pkg", PKG)
+for f in ("envs.py", "kernels/triton/fused_sigmoid_gate_mul.py",
+          "model_executor/models/qwen3_moe.py",
+          "model_executor/layers/fused_moe/modular_kernel.py",
+          "models/qwen4_exp/amd/model.py",
+          "models/qwen4_exp/amd/hyperconnection.py",
+          "models/qwen4_exp/amd/ops/hc_ar.py"):
+    p = PKG + f
+    if os.path.exists(p):
+        print("sha256", f, hashlib.sha256(open(p, "rb").read()).hexdigest())
+    else:
+        print("absent", f)
+IDEOF
+sha256sum "$MODEL"/config.json
+echo "--- tokenizer identity (same tokenization across arms) ---"
+sha256sum "$MODEL"/tokenizer_config.json "$MODEL"/tokenization_qwen4.py 2>/dev/null
+
+cat > /work/decprobe.py <<'DECPROBE'
+#!/usr/bin/env python3
+"""Ask the SERVED engine one question per arm: is the batched decode forward
+pass the same function as the single-sequence one?
+
+Every request in a batch carries the SAME prompt and greedy sampling, so all of
+them must return the SAME top-k (token, logprob) at every step. Any difference
+inside a batch, or against the n = 1 reference of the same arm, is the corruption
+itself and not a sampling artefact — the numbers, not the text.
+
+Modes:
+  sweep    --tag T --ns 1,2,4,5,6,7,8    one batch per n, records the top-k
+                                         stream of every request
+  compare  --ref T --arms T T2 ...
+  text     --tag T                       the arithmetic/comprehension battery,
+                                         n = 1 and n = 8, greedy
+
+A logprob stream is the oracle because `temperature: 0.0` in the request does
+NOT necessarily make this engine greedy (the checkpoint's generation_config is
+in force), while the *distribution* is deterministic in any case.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import random
+import threading
+import urllib.request
+
+PORT = 8123
+URL = f"http://127.0.0.1:{PORT}/v1/completions"
+MODEL = "qwen4-speed"
+
+WORDS = (
+    "harbour ledger mustard cylinder province galaxy lantern fabric orchard "
+    "membrane tremor quilt compass brisket ventricle pasture thimble almanac "
+    "driftwood raffle spindle turbine vinegar cello mandate gravel palette "
+    "sonnet cavity lattice beacon parsnip trundle accordion fountain gantry "
+    "hollow inkwell juniper kettle lozenge marble nimbus obelisk pigment "
+    "quarry riddle saffron tundra umbrella vellum walnut yeast zephyr anvil "
+    "bracket cinder"
+).split()
+
+
+def varied_prompt(tokens: int = 640, seed: int = 11) -> str:
+    rng = random.Random(seed)
+    sents = []
+    while len(" ".join(sents).split()) < tokens:
+        sents.append(" ".join(rng.choice(WORDS) for _ in range(rng.randint(9, 16))) + ".")
+    return " ".join(sents) + "\nQuestion: What is 17 * 23? Answer with the number only."
+
+
+MAIN = varied_prompt()
+
+ARITH = [
+    ("What is 12 * 12? Answer with the number only.", "144"),
+    ("What is 17 * 23? Answer with the number only.", "391"),
+    ("What is 13 * 17? Answer with the number only.", "221"),
+    ("What is 19 * 21? Answer with the number only.", "399"),
+    ("What is 11 * 29? Answer with the number only.", "319"),
+    ("What is 23 * 29? Answer with the number only.", "667"),
+    ("What is 31 * 37? Answer with the number only.", "1147"),
+    ("What is 41 * 43? Answer with the number only.", "1763"),
+]
+
+TEXT_CASES = [
+    "What is 17 * 23? Answer with the number only.",
+    "Name the capital of France, then of Japan, one per line.",
+    "Write a Python one-liner that reverses a string s.",
+    "List the first five prime numbers, comma separated.",
+    "Translate to French: 'The cat is sleeping on the warm roof.'",
+    "Write one sentence about the ocean.",
+    "Complete this sentence: The three primary colours are",
+    "Explain in one short sentence why the sky is blue.",
+]
+
+
+def post(body: dict, timeout: float = 1800) -> dict:
+    req = urllib.request.Request(
+        URL, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}
+    )
+    return json.load(urllib.request.urlopen(req, timeout=timeout))
+
+
+def steps_of(ch: dict) -> list[dict]:
+    """(chosen token, its logprob, top-k [(token, logprob)]) per generated step."""
+    lp = ch.get("logprobs") or {}
+    toks = lp.get("tokens") or []
+    chosen = lp.get("token_logprobs") or []
+    tops = lp.get("top_logprobs") or []
+    out = []
+    for i, t in enumerate(toks):
+        top = tops[i] if i < len(tops) else None
+        pairs = []
+        if isinstance(top, dict):
+            pairs = sorted(((k, float(v)) for k, v in top.items()), key=lambda p: -p[1])
+        elif isinstance(top, list):
+            pairs = [(d.get("token"), float(d.get("logprob", 0.0))) for d in top]
+        out.append(
+            {
+                "tok": t,
+                "lp": float(chosen[i]) if i < len(chosen) and chosen[i] is not None else None,
+                "top": pairs,
+            }
+        )
+    return out
+
+
+def fingerprint(st: dict) -> list:
+    """What two identical contexts must agree on, bit for bit."""
+    return [st["tok"], None if st["lp"] is None else round(st["lp"], 6)] + [
+        [t, round(v, 6)] for t, v in st["top"]
+    ]
+
+
+def one(body: dict) -> dict:
+    r = post(body)
+    ch = r["choices"][0]
+    return {
+        "text": ch["text"],
+        "finish": ch.get("finish_reason"),
+        "usage": r.get("usage"),
+        "steps": steps_of(ch),
+    }
+
+
+def batch(n: int, max_tokens: int, topk: int | None, prompt: str = MAIN) -> list[dict]:
+    got: dict[int, dict] = {}
+    lock = threading.Lock()
+    barrier = threading.Barrier(n)
+
+    def run(i: int) -> None:
+        barrier.wait()
+        body = {
+            "model": MODEL,
+            "prompt": prompt,
+            "temperature": 0.0,
+            "max_tokens": max_tokens,
+            "seed": 42,
+        }
+        if topk:
+            body["logprobs"] = topk
+        try:
+            rec = one(body)
+        except Exception as e:  # noqa: BLE001 -- a dead request is a finding
+            rec = {"error": f"{type(e).__name__}: {e}", "steps": [], "text": ""}
+        with lock:
+            got[i] = rec
+
+    th = [threading.Thread(target=run, args=(i,)) for i in range(n)]
+    for t in th:
+        t.start()
+    for t in th:
+        t.join()
+    return [got[i] for i in sorted(got)]
+
+
+def divergences(reqs: list[dict], ref: list) -> dict:
+    """Where does a request's stream stop being the reference's?"""
+    fp = [fingerprint(s) for s in reqs["steps"]]
+    first = None
+    for i in range(min(len(fp), len(ref))):
+        if fp[i] != ref[i]:
+            first = i
+            break
+    same = sum(1 for i in range(min(len(fp), len(ref))) if fp[i] == ref[i])
+    return {"first_diff_step": first, "steps_identical": same, "steps": len(fp)}
+
+
+def mode_stats(a) -> int:
+    """The battery, repeated: the collapse is not deterministic, so one batch
+    per n is not a measurement. Every request asks a different checkable
+    product, so a row is scored on its own answer."""
+    os.makedirs(a.out, exist_ok=True)
+    out = {}
+    for n in a.ns:
+        reps = []
+        for rep in range(a.reps):
+            got: dict[int, dict] = {}
+            lock = threading.Lock()
+            barrier = threading.Barrier(n)
+
+            def go(i: int) -> None:
+                barrier.wait()
+                q, want = ARITH[i % len(ARITH)]
+                body = {
+                    "model": MODEL,
+                    "prompt": q,
+                    "temperature": 0.0,
+                    "max_tokens": a.max_tokens,
+                    "seed": 42,
+                }
+                try:
+                    txt = one(body)["text"]
+                except Exception as e:  # noqa: BLE001
+                    txt, want = f"ERROR {type(e).__name__}: {e}", None
+                with lock:
+                    got[i] = {"want": want, "text": txt}
+
+            th = [threading.Thread(target=go, args=(i,)) for i in range(n)]
+            for t in th:
+                t.start()
+            for t in th:
+                t.join()
+            rows = [got[i] for i in sorted(got)]
+            ok = sum(1 for r in rows if r["want"] and r["want"] in r["text"][:60])
+            reps.append({"ok": ok, "n": n, "rows": rows})
+            print(f"[{a.tag}] n={n} rep={rep} {ok}/{n}", flush=True)
+            for r in rows:
+                print(f"    want={r['want']} {r['text'][:70]!r}", flush=True)
+        total_ok = sum(r["ok"] for r in reps)
+        total = n * a.reps
+        out[str(n)] = {"n": n, "ok": total_ok, "total": total, "reps": reps}
+        print(f"[{a.tag}] STATS n={n}: {total_ok}/{total}", flush=True)
+    path = os.path.join(a.out, f"stats-{a.tag}.json")
+    json.dump({"mode": "stats", "tag": a.tag, "records": out}, open(path, "w"), indent=1)
+    print(f"WROTE {path}")
+    return 0
+
+
+def mode_load(a) -> int:
+    """A plain decode load: n requests in flight, no logprobs, nothing printed
+    but the count — the census arms only need the kernels on the wire."""
+    n = a.n
+    prompt = TEXT_CASES[0] if a.short else MAIN
+    reqs = batch(n, a.max_tokens, None, prompt=prompt)
+    ok = sum(1 for r in reqs if r.get("text"))
+    print(f"LOAD n={n} tokens={a.max_tokens}: {ok}/{n} answered")
+    for i, r in enumerate(reqs):
+        print(f"    [{i}] {r.get('text','')[:60]!r}")
+    return 0
+
+
+def mode_sweep(a) -> int:
+    os.makedirs(a.out, exist_ok=True)
+    ref_fp = None
+    recs = []
+    for n in a.ns:
+        reqs = batch(n, a.max_tokens, a.topk)
+        base = [fingerprint(s) for s in reqs[0]["steps"]]
+        if n == 1:
+            ref_fp = base
+            # determinism: the same request again, sequentially
+            again = batch(1, a.max_tokens, a.topk)[0]
+            recs.append(
+                {
+                    "tag": a.tag,
+                    "n": 1,
+                    "requests": [reqs[0], again],
+                    "det_identical": [fingerprint(s) for s in again["steps"]] == ref_fp,
+                    "vs_ref": [divergences(reqs[0], ref_fp)],
+                }
+            )
+            r0 = recs[-1]
+            print(
+                f"[{a.tag}] n=1 det_identical={r0['det_identical']} "
+                f"steps={len(reqs[0]['steps'])} text={reqs[0]['text'][:60]!r}"
+            )
+            continue
+        in_batch = [divergences(r, base) for r in reqs]
+        rec = {
+            "tag": a.tag,
+            "n": n,
+            "requests": reqs,
+            "vs_ref": in_batch,
+            "in_batch_identical": all(d["first_diff_step"] is None for d in in_batch),
+            "mean_first_diff_step": _mean([d["first_diff_step"] for d in in_batch]),
+        }
+        recs.append(rec)
+        print(
+            f"[{a.tag}] n={n} in_batch_identical={rec['in_batch_identical']} "
+            f"first_diff={[d['first_diff_step'] for d in in_batch]} "
+            f"step0_top1={[ (r['steps'][0]['top'][0][0] if r['steps'] and r['steps'][0]['top'] else None) for r in reqs ]}"
+        )
+        for i, r in enumerate(reqs):
+            print(f"    [{i}] {r['text'][:70]!r} finish={r['finish']}")
+    path = os.path.join(a.out, f"sweep-{a.tag}.json")
+    json.dump({"mode": "sweep", "tag": a.tag, "records": recs}, open(path, "w"), indent=1)
+    print(f"WROTE {path}")
+    return 0
+
+
+def _mean(xs):
+    xs = [x for x in xs if x is not None]
+    return round(sum(xs) / len(xs), 2) if xs else None
+
+
+def load(a, tag: str):
+    p = os.path.join(a.out, f"sweep-{tag}.json")
+    return json.load(open(p)) if os.path.exists(p) else None
+
+
+def mode_compare(a) -> int:
+    """Across arms: same n, same prompt, so the step-0 distribution must match."""
+    data = {t: load(a, t) for t in a.arms}
+    ref = data.get(a.ref)
+    if ref is None:
+        print(f"NO REF {a.ref}")
+        return 1
+    by_n = {r["n"]: r for r in ref["records"]}
+    print(f"reference {a.ref}")
+    for t in a.arms:
+        d = data.get(t)
+        if d is None:
+            print(f"{t}: MISSING")
+            continue
+        for r in d["records"]:
+            n = r["n"]
+            base = by_n.get(n)
+            if base is None:
+                continue
+            rf = [fingerprint(s) for s in base["requests"][0]["steps"]]
+            diffs = [divergences(q, rf) for q in r["requests"]]
+            print(
+                f"{t:>10} n={n:<2} vs {a.ref}: first_diff={[x['first_diff_step'] for x in diffs]} "
+                f"identical_steps={[x['steps_identical'] for x in diffs]}"
+            )
+    return 0
+
+
+ANSWER = "391"
+
+
+def positions_of(pl) -> list[list]:
+    """Prompt_logprobs -> per position, the candidates sorted by logprob."""
+    out = []
+    for p in pl or []:
+        pairs: list[tuple] = []
+        if isinstance(p, dict):
+            for tok, d in p.items():
+                lp = d.get("logprob") if isinstance(d, dict) else d
+                pairs.append((tok, round(float(lp), 6)))
+        elif isinstance(p, list):
+            pairs = [(d.get("token"), round(float(d.get("logprob", 0.0)), 6)) for d in p]
+        pairs.sort(key=lambda x: -x[1])
+        out.append(pairs)
+    return out
+
+
+def mode_ppl(a) -> int:
+    """Is the PREFILL already corrupted when several requests share one batch?
+
+    Prompt_logprobs of the SAME prompt returned by n requests prefilled
+    together: every one of them must be the same stream, and the same as the
+    n = 1 stream. A difference here means the corruption is in the batched
+    forward (or the batch composition), not in the decode step.
+    """
+
+    def fingerprints(n: int) -> list[list]:
+        got: dict[int, list] = {}
+        err: dict[int, str] = {}
+        lock = threading.Lock()
+        barrier = threading.Barrier(n)
+
+        def go(i: int) -> None:
+            barrier.wait()
+            body = {
+                "model": MODEL,
+                "prompt": MAIN,
+                "temperature": 0.0,
+                "max_tokens": 1,
+                "logprobs": 1,
+                "prompt_logprobs": a.topk,
+                "echo": True,
+                "seed": 42,
+            }
+            try:
+                r = post(body)
+                pl = (
+                    r.get("prompt_logprobs")
+                    or r["choices"][0].get("prompt_logprobs")
+                    or []
+                )
+                with lock:
+                    got[i] = positions_of(pl)
+            except Exception as e:  # noqa: BLE001
+                with lock:
+                    err[i] = f"{type(e).__name__}: {e}"
+
+        th = [threading.Thread(target=go, args=(i,)) for i in range(n)]
+        for t in th:
+            t.start()
+        for t in th:
+            t.join()
+        if err:
+            print(f"    [{n}] ERRORS {err}")
+        return [got.get(i, []) for i in range(n)]
+
+    ref = None
+    out = {}
+    for n in a.ns:
+        fps = fingerprints(n)
+        if not fps or not fps[0]:
+            print(f"[{a.tag}] ppl n={n}: NO prompt_logprobs")
+            out[n] = {"available": False}
+            continue
+        if ref is None:
+            ref = fps[0]
+        diffs = []
+        for fp in fps:
+            first = None
+            for i in range(min(len(fp), len(ref))):
+                if fp[i] != ref[i]:
+                    first = i
+                    break
+            diffs.append(first)
+        out[n] = {"available": True, "positions": len(ref), "first_diff_vs_n1": diffs}
+        print(
+            f"[{a.tag}] ppl n={n}: positions={len(ref)} "
+            f"first_diff_vs_n1={diffs} identical={all(d is None for d in diffs)}"
+        )
+    path = os.path.join(a.out, f"ppl-{a.tag}.json")
+    json.dump({"mode": "ppl", "tag": a.tag, "records": out}, open(path, "w"), indent=1)
+    print(f"WROTE {path}")
+    return 0
+
+
+def mode_text(a) -> int:
+    def run(n: int) -> tuple[int, list[str]]:
+        got: dict[int, str] = {}
+        lock = threading.Lock()
+        barrier = threading.Barrier(n)
+
+        def go(i: int) -> None:
+            barrier.wait()
+            body = {
+                "model": MODEL,
+                "prompt": TEXT_CASES[i % len(TEXT_CASES)],
+                "temperature": 0.0,
+                "max_tokens": a.max_tokens,
+                "seed": 42,
+            }
+            try:
+                txt = one(body)["text"]
+            except Exception as e:  # noqa: BLE001
+                txt = f"ERROR {e}"
+            with lock:
+                got[i] = txt
+
+        th = [threading.Thread(target=go, args=(i,)) for i in range(n)]
+        for x in th:
+            x.start()
+        for x in th:
+            x.join()
+        texts = [got[i] for i in sorted(got)]
+        ok = sum(1 for t in texts if ANSWER in t[:60])
+        return ok, texts
+
+    out = {}
+    for n in a.ns:
+        ok, texts = run(n)
+        out[n] = {"ok": ok, "n": n, "texts": texts}
+        print(f"[{a.tag}] text n={n}: {ok}/{n} answer {ANSWER}")
+        for i, t in enumerate(texts):
+            print(f"    [{i}] {t[:90]!r}")
+    path = os.path.join(a.out, f"text-{a.tag}.json")
+    json.dump({"mode": "text", "tag": a.tag, "records": out}, open(path, "w"), indent=1)
+    print(f"WROTE {path}")
+    return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument(
+        "--mode",
+        required=True,
+        choices=("sweep", "compare", "text", "ppl", "load", "stats"),
+    )
+    ap.add_argument("--reps", type=int, default=1)
+    ap.add_argument("--short", action="store_true")
+    ap.add_argument("--tag", default="base")
+    ap.add_argument("--ns", default="1,2,4,5,6,7,8")
+    ap.add_argument("--n", type=int, default=4)
+    ap.add_argument("--max-tokens", type=int, default=12)
+    ap.add_argument("--topk", type=int, default=5)
+    ap.add_argument("--out", default="/results/probe")
+    ap.add_argument("--ref", default="base")
+    ap.add_argument("--arms", nargs="*", default=["base"])
+    # The same battery against a DEPLOYED service: the URL and the served name
+    # are the only things a remote target changes. Defaults are the in-pod form.
+    ap.add_argument("--base-url", default=None)
+    ap.add_argument("--model", default=None)
+    a = ap.parse_args()
+    if a.base_url:
+        globals()["URL"] = a.base_url
+    if a.model:
+        globals()["MODEL"] = a.model
+    if a.mode != "compare":
+        a.ns = [int(x) for x in a.ns.split(",")]
+    return {
+        "sweep": mode_sweep,
+        "compare": mode_compare,
+        "text": mode_text,
+        "ppl": mode_ppl,
+        "load": mode_load,
+        "stats": mode_stats,
+    }[
+        a.mode
+    ](a)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+DECPROBE
+cat > /work/longgen.py <<'LONGGEN'
+#!/usr/bin/env python3
+"""Is a long generation non-degenerate? Three questions, three numbers.
+
+  * loop      -- does a long suffix repeat verbatim? The cheapest degenerate
+                mode of a broken decode is a cycle, and a cycle shows up as a
+                repeated tail far longer than any natural ref
+  * distinct  -- the fraction of distinct 4-grams; natural prose sits near 0.9,
+                a loop collapses towards 0
+  * content   -- did the arithmetic it was asked for come out right, and did the
+                prose stay prose (mean word length, non-ASCII ratio)
+
+Usage: longgen.py --base-url URL --model NAME [--max-tokens 900]
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+import urllib.request
+
+
+def post(url: str, body: dict, timeout: float = 1800) -> dict:
+    req = urllib.request.Request(
+        url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}
+    )
+    return json.load(urllib.request.urlopen(req, timeout=timeout))
+
+
+def longest_repeat_tail(text: str) -> tuple[int, str]:
+    """Length and content of the longest suffix that also occurs earlier."""
+    best, best_s = 0, ""
+    n = len(text)
+    for size in range(24, n // 2 + 1, 8):
+        tail = text[-size:]
+        if tail in text[:-size]:
+            best, best_s = size, tail
+    return best, best_s
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--base-url", required=True)
+    ap.add_argument("--model", required=True)
+    ap.add_argument("--max-tokens", type=int, default=900)
+    a = ap.parse_args()
+
+    # A prose task the model can finish inside the budget: the first version
+    # asked for an explanation AND a bare number at the end, the model argued
+    # with the instruction, hit the length cap and restarted its own answer --
+    # a prompt fight, not a decode fault, and it made the "repeat" criterion
+    # fire on something that is not a cycle.
+    prompt = (
+        "Write five paragraphs about a lighthouse keeper who finds a message "
+        "in a bottle, describing the weather, what the message says, and what "
+        "he does next. Be specific and keep the prose plain."
+    )
+    body = {
+        "model": a.model,
+        "prompt": prompt,
+        "max_tokens": a.max_tokens,
+        "temperature": 0.0,
+        "seed": 42,
+    }
+    r = post(a.base_url, body)
+    r2 = post(a.base_url, body)
+    text = r["choices"][0]["text"]
+    finish = r["choices"][0].get("finish_reason")
+    words = text.split()
+    grams = [tuple(words[i : i + 4]) for i in range(max(0, len(words) - 3))]
+    distinct = len(set(grams)) / len(grams) if grams else 0.0
+    rep_len, rep = longest_repeat_tail(text)
+    non_ascii = sum(1 for c in text if ord(c) > 127) / max(1, len(text))
+    mean_word = sum(len(w) for w in words) / max(1, len(words))
+    has_product = "667" in text
+
+    print(f"finish={finish} chars={len(text)} words={len(words)}")
+    print(f"distinct_4grams={distinct:.3f}")
+    print(f"longest_repeated_tail={rep_len} chars")
+    if rep_len:
+        print(f"  repeated: {rep!r}")
+    print(f"mean_word_len={mean_word:.2f} non_ascii_ratio={non_ascii:.4f}")
+    print(f"asked_product_667_present={has_product}")
+    # Determinism: greedy at temperature 0 should be reproducible; two calls
+    # that diverge name where, and that is the decode's own accumulations, not
+    # the sampler.
+    t2 = r2["choices"][0]["text"]
+    same = t2 == text
+    first_diff = next(
+        (i for i, (x, y) in enumerate(zip(text, t2)) if x != y), min(len(text), len(t2))
+    )
+    print(f"determinism: two identical requests -> same={same} first_diff_char={first_diff}")
+
+    # Local collapse: a global distinct ratio hides a loop that starts late, so
+    # each 150-word window gets its own ratio.
+    win = 150
+    ratios = []
+    for i in range(0, max(1, len(words) - win + 1), win):
+        chunk = [tuple(words[j : j + 4]) for j in range(i, min(len(words) - 3, i + win))]
+        if chunk:
+            ratios.append(round(len(set(chunk)) / len(chunk), 3))
+    print(f"per-{win}-word-window distinct_4grams: {ratios}")
+    print("---- first 400 chars ----")
+    print(text[:400])
+    print("---- last 400 chars ----")
+    print(text[-400:])
+
+    # The distinct-4-gram ratio over WORDS is ~0.6-0.9 for ordinary English
+    # (four-word phrases repeat), so the first version's 0.82 floor called a
+    # perfectly coherent 733-word answer DEGENERATE. The floor is now far below
+    # any natural text and the hard criterion is the cycle. Both are proved to
+    # discriminate on a synthetic loop built from this very output.
+    loop_bad = rep_len > 120
+    flat_bad = distinct < 0.30
+    charabia = non_ascii > 0.01
+    shape_bad = not (3.0 <= mean_word <= 8.0)
+    words_list = text.split()
+    head = " ".join(words_list[len(words_list) // 3 : len(words_list) // 3 + 120])
+    looping = (head + " ") * 4
+    lw = looping.split()
+    lg = [tuple(lw[i : i + 4]) for i in range(max(0, len(lw) - 3))]
+    loop_distinct = len(set(lg)) / len(lg) if lg else 0.0
+    loop_rep, _ = longest_repeat_tail(looping)
+    print(
+        f"discrimination: a synthetic loop of this text -> "
+        f"distinct_4grams={loop_distinct:.3f} (flagged={loop_distinct < 0.30}), "
+        f"repeated_tail={loop_rep} (flagged={loop_rep > 120})"
+    )
+    if not (loop_distinct < 0.30 or loop_rep > 120):
+        print("FAIL: the metric does not flag a loop -- it cannot prove anything")
+        return 2
+    verdict = (
+        "DEGENERATE" if (loop_bad or flat_bad or charabia or shape_bad)
+        else "COHERENT"
+    )
+    print(
+        f"LONGGEN_VERDICT {verdict} (loop={loop_bad} flat={flat_bad} "
+        f"charabia={charabia} shape={shape_bad})"
+    )
+    return 0 if verdict == "COHERENT" and has_product else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+LONGGEN
+cat > /work/summarize.py <<'SUMMARIZE'
+#!/usr/bin/env python3
+"""aiperf artifact dir -> the six numbers this campaign compares, and a JSON.
+
+Prints, per pass:
+  tok/s/user (output_token_throughput_per_user), out_tok/s (aggregate),
+  ITL avg/p50/p99, TTFT avg/p50/p99, request latency, error rate, ISL/OSL,
+  and (for a prefill pass) prompt_tokens / TTFT_p50 = the prefill rate.
+
+Writes /results/summary-<tag>.json so the local table is built from the pod's
+own export, not from a logged string.
+
+Usage: summarize.py <artifact-dir> <tag>
+"""
+
+from __future__ import annotations
+
+import glob
+import json
+import os
+import sys
+
+KEYS = [
+    ("output_token_throughput_per_user", "tok/s/user"),
+    ("output_token_throughput", "out_tok/s"),
+    ("inter_token_latency", "ITL_ms"),
+    ("time_to_first_token", "TTFT_ms"),
+    ("request_latency", "req_ms"),
+    ("input_sequence_length", "ISL"),
+    ("output_sequence_length", "OSL"),
+    ("request_error_rate", "err_frac"),
+    ("benchmark_duration", "dur_s"),
+]
+
+
+def find(d: str, name: str) -> list[str]:
+    return glob.glob(os.path.join(d, "**", name), recursive=True)
+
+
+def main() -> int:
+    d, tag = sys.argv[1], sys.argv[2]
+    js = find(d, "profile_export_aiperf.json")
+    if not js:
+        print(f"{tag}: NO SUMMARY EXPORT in {d}")
+        return 1
+    m = json.load(open(js[0]))
+    out: dict[str, object] = {"tag": tag, "dir": d}
+    for key, label in KEYS:
+        v = m.get(key)
+        if isinstance(v, dict):
+            out[key] = {k: v.get(k) for k in ("avg", "p50", "p99", "min", "max", "std")}
+            print(
+                f"  {tag}: {label:>11} avg={v.get('avg')} p50={v.get('p50')} p99={v.get('p99')}"
+            )
+        elif v is not None:
+            out[key] = v
+            print(f"  {tag}: {label:>11} {v}")
+    # Prefill rate: the metric that matters for ONE long cold prompt. aiperf's
+    # own input-throughput amortises over the whole run; this does not.
+    isl = out.get("input_sequence_length")
+    ttft = out.get("time_to_first_token")
+    if isinstance(isl, dict) and isinstance(ttft, dict):
+        tok = isl.get("avg") or isl.get("p50")
+        for field in ("p50", "avg"):
+            t = ttft.get(field)
+            if tok and t:
+                rate = float(tok) / (float(t) / 1000.0)
+                out[f"prefill_tok_s_{field}"] = rate
+                print(f"  {tag}: prompt_tokens/TTFT({field}) = {rate:.0f} tok/s "
+                      f"({tok} tok / {t} ms)")
+    # Per-request TTFT, when records were exported: the cache-hit detector.
+    rows = []
+    for p in find(d, "profile_export.jsonl"):
+        for line in open(p):
+            line = line.strip()
+            if line:
+                try:
+                    rows.append(json.loads(line))
+                except json.JSONDecodeError:
+                    pass
+    if rows:
+        out["n_records"] = len(rows)
+        out["record_keys"] = sorted(rows[0].keys())[:12]
+        print(f"  {tag}: records={len(rows)} first_keys={out['record_keys']}")
+    os.makedirs("/results", exist_ok=True)
+    with open(f"/results/summary-{tag}.json", "w") as fh:
+        json.dump(out, fh, indent=1)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+SUMMARIZE
+
+# The prefill form needs the kernel's chunked-prefill bound, which is the whole
+# point of that form on this stack (prod chunks at 4 096).
+
+
+echo "=== aiperf (pinned 0.14.0) ==="
+uv venv /work/av --python 3.12 --system-site-packages > /results/aiperf-install.log 2>&1
+VIRTUAL_ENV=/work/av uv pip install aiperf==0.14.0 >> /results/aiperf-install.log 2>&1
+echo "AIPERF_INSTALL_RC=$?"
+/work/av/bin/aiperf --version 2>&1 | tail -1
+
+echo "=== clocks BEFORE any GPU work ==="
+rocm-smi --showclocks --showtemp --showuse --showmeminfo vram > /results/clocks-before.txt 2>&1
+grep -E "sclk|mclk|Temperature|GPU use" /results/clocks-before.txt | head -12
+
+(
+  for i in $(seq 1 3000); do
+    echo "--- $(date -u +%FT%TZ)"
+    rocm-smi --showuse --showmeminfo vram --showtemp --showclocks 2>&1
+    sleep 5
+  done
+) > /results/gpu-sample.txt 2>&1 &
+SAMPLER=$!
+echo "SAMPLER_PID=$SAMPLER"
+
+vram_released() {
+  rocm-smi --showmeminfo vram 2>/dev/null | python3 -c '
+import re, sys
+v = [int(m) for m in re.findall(r"VRAM Total Used Memory \(B\): (\d+)", sys.stdin.read())]
+sys.exit(0 if v and max(v) < 2 * 2**30 else 1)'
+}
+
+set -m
+alive() { local s; s="$(ps -o stat= -p "$1" 2>/dev/null)"; s="${s// /}"; [ -n "$s" ] && [ "${s#Z}" = "$s" ]; }
+kill_serves() {
+  local p
+  for p in $(pgrep -f -- 'python3 /usr/local/bin/vllm serve' 2>/dev/null); do
+    [ "$p" = "$$" ] && continue
+    [ "$p" = "$BASHPID" ] && continue
+    kill -KILL "$p" 2>/dev/null
+  done
+}
+
+wait_health() {
+  local ok=0
+  for i in $(seq 1 900); do
+    if curl -sf "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then ok=1; break; fi
+    if ! kill -0 "$SERVE_PID" 2>/dev/null; then echo "SERVE_DIED_EARLY"; break; fi
+    sleep 2
+  done
+  echo "SERVE_HEALTH_OK=$ok"
+  [ "$ok" = 1 ] || return 1
+  grep -nE "GPU KV cache size|Maximum concurrency|Performance mode set to|Initializing a V1 LLM engine" \
+    "$LOG" | cut -c1-220
+  echo "SERVE_LOG_LINES=$(wc -l < "$LOG")"
+}
+
+start_serve() {  # start_serve <flags>
+  local flags="$1"
+  LOG="/results/serve-$ARM-$FORM.log"
+  echo "=== vllm serve arm=$ARM form=$FORM bnb=4096 ==="
+  echo "SERVE_FLAGS $flags"
+  vllm serve "$MODEL" $flags > "$LOG" 2>&1 &
+  SERVE_PID=$!
+  echo "SERVE_PID=$SERVE_PID"
+  sleep 5
+  if ! kill -0 "$SERVE_PID" 2>/dev/null; then
+    echo "SERVE_PID_DEAD_IMMEDIATELY"; tail -40 "$LOG"; return 1
+  fi
+  wait_health || { tail -60 "$LOG"; return 1; }
+  rocm-smi --showclocks --showtemp --showuse --showmeminfo vram > "/results/clocks-loaded-$ARM-$FORM.txt" 2>&1
+  # Which release is on the wire, from the process environment, not the version
+  # string (an overlay keeps the base's version).
+  for p in $(pgrep -f 'VLLM::Worker_TP' 2>/dev/null | head -1); do
+    echo "WORKER_ENV pid=$p $(tr '\0' '\n' < /proc/$p/environ 2>/dev/null \
+      | grep -E '^(VLLM_HC_AR_FUSION|VLLM_ROWGATE_FUSION|VLLM_MOE_OUTPUT_ALIAS|VLLM_ROCM_DENSE_GEMM_PATH_N|VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION|VLLM_W4A8_WEIGHT_LAYOUT)=' \
+      | sort | tr '\n' ' ')"
+  done
+  echo "--- branch proof lines (hc_ar path / rowgate), if the release has them:"
+  grep -E "hc_combine_norm_ar|fallback_hc_ar|rowgate" "$LOG" | head -4 || true
+}
+
+stop_serve() {
+  local p
+  kill -TERM -- "-$SERVE_PID" 2>/dev/null
+  for i in $(seq 1 120); do alive "$SERVE_PID" || break; sleep 1; done
+  kill -KILL -- "-$SERVE_PID" 2>/dev/null
+  kill_serves
+  for i in $(seq 1 30); do
+    [ -z "$(pgrep -f -- 'python3 /usr/local/bin/vllm serve' 2>/dev/null)" ] && break
+    sleep 1
+  done
+  wait "$SERVE_PID" 2>/dev/null
+  for i in $(seq 1 90); do
+    if vram_released; then echo "VRAM_RELEASED_AFTER=${i}0s"; return 0; fi
+    sleep 10
+  done
+  echo "FATAL: VRAM not released after 15 min"
+  return 1
+}
+
+run_pass() {  # run_pass <pass> [seed]
+  local pass="$1" seed="${2:-1234}"
+  local out="/results/$ARM-$FORM-p$pass"
+  local log="/results/$ARM-$FORM-p$pass.log"
+  echo "=== PASS $pass arm=$ARM form=$FORM ($(date -u +%FT%TZ)) ==="
+  # shellcheck disable=SC2086
+  timeout -k 30 3600 /work/av/bin/aiperf profile --model qwen4-speed --streaming --endpoint-type chat --tokenizer "$MODEL" --tokenizer-trust-remote-code --url http://127.0.0.1:8123 --use-server-token-count --ui none --export-level records --random-seed "$seed" --concurrency 16 --request-count 64 --warmup-request-count 16 --isl 1 --osl 2048 --shared-system-prompt-length 256 --extra-inputs min_tokens:2048 --itl-sla-ms 20 \
+    --output-artifact-dir "$out" > "$log" 2>&1
+  echo "PASS_${pass}_RC=$?"
+  python3 /work/summarize.py "$out" "$ARM-$FORM-p$pass" 2>&1 | tail -14
+}
+
+coherence() {
+  echo "=== coherence: arithmetic/comprehension battery (greedy, n=1,4,8,16) ==="
+  timeout -k 30 2400 python3 /work/decprobe.py --mode stats --tag "$ARM" \
+    --ns 1,4,8,16 --reps 2 --max-tokens 12 --out /results/probe
+  echo "DEGEN_RC=$?"
+  echo "=== coherence: long generation (700 tokens, loop/distinct/content) ==="
+  timeout -k 30 1200 python3 /work/longgen.py --base-url http://127.0.0.1:8123 \
+    --model qwen4-speed --max-tokens 700 2>&1 | tail -20
+  echo "LONGGEN_RC=$?"
+}
+
+SERVE_OK=0
+FLAGSET=prod
+start_serve "--tensor-parallel-size 2 --trust-remote-code --served-model-name qwen4-speed --port 8123 --max-num-seqs 128 --async-scheduling --enable-prefix-caching --seed 42 --generation-config=auto --gpu-memory-utilization 0.95 --max-num-batched-tokens 4096 --optimization-level 3 -cc.cudagraph_mode=FULL_DECODE_ONLY --max-cudagraph-capture-size 256 -cc.pass_config.fuse_norm_quant=True --enable-auto-tool-choice --tool-call-parser qwen4" || {
+  # One retry with ONLY the tool-parser flags dropped, and it is reported: a
+  # reference arm that cannot start on the production flag set is a finding, not
+  # a reason to hide the flag difference.
+  echo "RETRY_WITHOUT_TOOL_FLAGS"
+  stop_serve >/dev/null 2>&1 || true
+  FLAGSET=no-tool-flags
+  start_serve "--tensor-parallel-size 2 --trust-remote-code --served-model-name qwen4-speed --port 8123 --max-num-seqs 128 --async-scheduling --enable-prefix-caching --seed 42 --generation-config=auto --gpu-memory-utilization 0.95 --max-num-batched-tokens 4096 --optimization-level 3 -cc.cudagraph_mode=FULL_DECODE_ONLY --max-cudagraph-capture-size 256 -cc.pass_config.fuse_norm_quant=True" || { echo "FATAL: serve never healthy on either flag set"; kill "$SAMPLER" 2>/dev/null; exit 1; }
+}
+SERVE_OK=1
+echo "SERVE_FLAGSET=$FLAGSET"
+
+if [ "$FORM" = "prefill" ]; then
+  # Different seed per pass: with prefix caching on (prod's flag), an identical
+  # prompt would be a cache hit and its TTFT would measure the cache, not the
+  # prefill. Two seeds, six distinct prompts.
+  run_pass 1 1234
+  run_pass 2 7741
+else
+  run_pass 1
+  run_pass 2
+fi
+
+coherence
+stop_serve || true
+kill "$SAMPLER" 2>/dev/null
+echo "=== clocks AFTER ==="
+rocm-smi --showclocks --showtemp --showuse --showmeminfo vram > /results/clocks-after.txt 2>&1
+echo "=== results tree ==="
+ls -la /results
+echo "=== SESSION END arm=$ARM form=$FORM flagset=$FLAGSET ==="
+exit 0
+'''

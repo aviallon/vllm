@@ -1,0 +1,37 @@
+{
+  "phases": [
+    {
+      "end_ns": 1797161566587276772,
+      "error_request_count": 0,
+      "error_summary": [],
+      "metrics_csv": "phases/warmup/profile_export_aiperf.csv",
+      "metrics_json": "phases/warmup/profile_export_aiperf.json",
+      "phase_index": 0,
+      "phase_kind": "warmup",
+      "phase_name": "warmup",
+      "profiling_index": null,
+      "server_metrics_json": "phases/warmup/server_metrics.json",
+      "start_ns": 1797161561258269180,
+      "successful_request_count": 2,
+      "total_request_count": 2,
+      "was_cancelled": false
+    },
+    {
+      "end_ns": 1797161579220909771,
+      "error_request_count": 0,
+      "error_summary": [],
+      "metrics_csv": "phases/profiling/profile_export_aiperf.csv",
+      "metrics_json": "phases/profiling/profile_export_aiperf.json",
+      "phase_index": 1,
+      "phase_kind": "profiling",
+      "phase_name": "profiling",
+      "profiling_index": 0,
+      "server_metrics_json": "phases/profiling/server_metrics.json",
+      "start_ns": 1797161568633744198,
+      "successful_request_count": 4,
+      "total_request_count": 4,
+      "was_cancelled": false
+    }
+  ],
+  "schema_version": 1
+}
