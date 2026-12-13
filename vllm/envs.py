@@ -112,6 +112,7 @@ if TYPE_CHECKING:
     VLLM_ROCM_INT8_SKINNY_N_TILES: bool = False
     VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION: bool = False
     VLLM_ROCM_DENSE_GEMM_PATH_N: bool = False
+    VLLM_ROWGATE_FUSION: bool = True
     VLLM_ROCM_FLA_PACKED_DECODE_NUM_WARPS: int = 1
     VLLM_GPU_SYNC_CHECK: Literal["warn", "error"] | None = None
     MAX_JOBS: str | None = None
@@ -799,6 +800,14 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # mixer.down); see layers/utils.py and DENSE-MFMA-NOPAD-REPORT.md §6.
     "VLLM_ROCM_DENSE_GEMM_PATH_N": lambda: bool(
         int(os.getenv("VLLM_ROCM_DENSE_GEMM_PATH_N", "0") or 0)
+    ),
+    # Fuse the Qwen3-family shared-expert gate into one Triton kernel instead of
+    # the eager `sigmoid(gate) * out` pair. Default ON: the fused kernel is
+    # bit-identical to the pair by construction and one launch cheaper, so this
+    # switch exists for the A/B, not for shipping (VLLM_ROWGATE_FUSION=0 is the
+    # unfused arm).
+    "VLLM_ROWGATE_FUSION": lambda: bool(
+        int(os.getenv("VLLM_ROWGATE_FUSION", "1") or 0)
     ),
     # num_warps of the FLA packed-decode GDN kernel (fused_recurrent.py:443).
     # Default 1 = shipped value; 2 doubles the in-flight loads (register
