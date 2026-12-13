@@ -256,3 +256,23 @@ deux *parcours de parsing* sur le **même** texte. C'est la méthode utilisée e
 - <https://docs.vllm.ai/en/latest/features/automatic_prefix_caching/> (rien sur les structured outputs ; **NON VÉRIFIÉ**)
 - <https://github.com/vllm-project/vllm/pull/48922>
 - <https://xgrammar.mlc.ai/docs/latest/structural_tag/structural_tag.html> (formats `token`, `triggered_tags`, style `qwen_xml`) — **NON VÉRIFIÉ** dans cette session : URL fournie par une recherche déléguée, non re-fetchée ici.
+
+## 6. Défauts de l'arbre trouvés en chemin (non corrigés, hors périmètre)
+
+1. **`tests/parser` n'est exécuté par aucune étape CI vivante.** Le seul
+   `pytest ... parser` du fichier est dans un bloc commenté
+   (`.buildkite/test_areas/misc.yaml:817`), et l'étape vivante qui *dépend* de
+   `tests/parser` (`.buildkite/test_areas/misc.yaml:820`, « Multimodal +
+   Config ») ne le lance pas. Le guide `tests/AGENTS.md` demande explicitement
+   de vérifier ce point (« Make sure CI runs it »).
+2. **Cette suite ne collecte même pas.** `tests/parser/engine/test_replay.py` et
+   `test_delegating_replay.py` lèvent à l'import :
+   `RuntimeError: Engine parsers in registered_adapters have no test builder in
+   trace_builder._BUILDERS: ErgoParser (config.name='ergo'), Qwen4Parser
+   (config.name='qwen4')`. Reproduit sur le code **non modifié** de l'image
+   (`tests/parser/engine/test_replay.py:117`). Conséquence : les nouveaux tests
+   du parseur `qwen4` ont été vérifiés hors CI, contre le code de l'image
+   déployée tournant dans le pod (voir `evidence/README.md`).
+3. **`tests/parser/test_abstract_parser.py::…::test_auto_with_lark_grammar`
+   échoue à l'identique avant et après ce travail** (donc pré-existant :
+   vraisemblablement une dérive de version xgrammar dans l'image).
