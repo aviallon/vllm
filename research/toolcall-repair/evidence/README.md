@@ -31,3 +31,28 @@ tools/repro-parser/probe_shapes.py                 # non-streaming vs streaming 
 `run_parser_tests.sh` copie `tests/parser/engine` dans le pod et remplace
 `parser_engine.py` / `abstract_parser.py` dans une **copie** de `vllm` sous
 `/tmp` (jamais dans l'image) ; `VLLM_SRC=image` rejoue le code non corrigé.
+
+## Preuve de bout en bout en attente de la file GPU
+
+`tools/toolcall-repro/gpu-test/` porte une session Kueue (`gpu-test`, namespace
+`microbench`, 2 GPU **pinnés numaNode=1** par un sélecteur CEL, la prod tenant
+numa0) qui sert l'image `justai149` avec `--tool-call-parser qwen4
+--reasoning-parser qwen4`, les deux fichiers corrigés superposés à
+`site-packages`, et sonde les cinq formes. Elle était encore en file au moment
+de rendre ce travail (deux sessions d'autres agents tenaient les GPU).
+
+Déposer / relire :
+
+```
+cd tools/toolcall-repro/gpu-test
+python3 make_session.py <nom>                 # spec dans specs/<nom>.toml
+KUBECONFIG=~/.kube/aragorn-16443.yaml ./gpu-test-session.sh submit specs/<nom>.toml
+KUBECONFIG=~/.kube/aragorn-16443.yaml ./gpu-test-session.sh logs <nom>
+KUBECONFIG=~/.kube/aragorn-16443.yaml ./gpu-test-session.sh fetch <nom>
+KUBECONFIG=~/.kube/aragorn-16443.yaml ./gpu-test-session.sh done <nom>
+```
+
+`--no-overlay` rejoue la même session avec le parseur **de l'image**, comme
+témoin du défaut. La sonde écrit `/results/report.json` et compte comme
+violation tout marqueur de contrôle dans `reasoning_content` ou `content`, et
+tout `arguments` qui n'est pas du JSON.
