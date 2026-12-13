@@ -1,0 +1,45 @@
+{
+  "namespace": "research",
+  "key": "w4a8-wave12-e2e-serving",
+  "value": {
+    "summary": "W4A8 wave-12 vLLM integration + Qwen4-35B-A3B serving E2E (2026-12-10). Branch w4a8-vendor-v1, 9 commits, merged FF into gfx90a and PUSHED to git@github.com:aviallon/vllm.git (gfx90a = 5fe9218583). Image: v0.31.1rc0-987685cbd8-justai124@sha256:1957b55fc0e9137c126e2b1d459fed3e6999f44aa7629f8176bcc9c4d8b7ab2b (use this). justai122 (c8af9ecc87) is superseded/broken: built before the orjson+tilelang pins, vllm serve cannot import.",
+    "integration": {
+      "kernel": "vendored wave-12 moe_w4a8.hip sha256 2168d5db... (9276edf8d9, transposed-layout-v1) into csrc/rocm/moe_w4a8_gfx90a_kernel.hip, verbatim",
+      "loader": "VLLM_W4A8_WEIGHT_LAYOUT=v1|v2|v5 (default v5, id 4, pad 512): _to_w4a8_tiled permute [E][rb][kt][r][b] + optional per-region pad; scales stay the shape source; VLLM_W4A8_WPAD",
+      "op": "moe_w4a8_moe_gfx90a gained (weight_layout, wpad); validates buffer numel per layout; ported the harness geometry rule (pf keyed on layout, 128-col down tile from 256 slots, 128-col gate_up from 512 slots); grid uses N/bn",
+      "tests": "CPU seam suite 17/17 (was 11): layout permutation checked against an INDEPENDENT restatement of FORMAT-V2 §2.1/V5 §1, v5 holes zero, numel, env validation, default v5; the permute bug was caught by it before the fix (mutation proof by accident, and the first run failed 4 tests)"
+    },
+    "e2e": {
+      "surface": "pod-local vllm serve on 127.0.0.1:8123 inside the gpu-test session pod (NOT the public gateway, no Service object)",
+      "flags": "operator approved set, no enforce_eager: -cc.cudagraph_mode=FULL_DECODE_ONLY --max-cudagraph-capture-size 256 -cc.pass_config.fuse_norm_quant=True --max-num-seqs 128 --async-scheduling --enable-prefix-caching --seed 42 --generation-config=auto --gpu-memory-utilization 0.95 --max-num-batched-tokens 4096 --optimization-level 3, perf mode interactivity F1/F2 + throughput F3, env VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS=0 HSA_ENABLE_IPC_MODE_LEGACY=0",
+      "ratios_p50": "F1 c=1 tok/s/user 0.811x (p2 0.813); F2 c=8 1.036x (p2 1.042); F2 c=32 1.018x (p2 1.012); F3 prefill (isl 734003) 0.927x (p2 0.969)",
+      "kv": "W4A8 3,678,065 KV tokens vs BF16 1,622,770 = 2.27x",
+      "wave5_anchor": "sub-360 speed-ab-1 (same flags, in-session A/B): F1 0.826, c8 0.876, c32 0.991, prefill(131072) 0.906 -> wave-12 moves c>=8 to parity-or-better",
+      "verdict": "the 1.47-1.71x kernel-level gain becomes +3.6..4.2% at c=8, +1.2..1.8% at c=32, prefill parity within noise; c=1 stays 0.81x (the wave-5 trade-off, unchanged, M=1 front owns it). NOT broken: 4 sessions, 8 serve launches, 0% errors, coherent greedy (Paris) and 6214-token deep probe (391.), 734003-token prefill OK. Open question named in the report: the MoE is a small share of the step at these batches and the op pays per-call overhead (x->fp32, workspace, out_f32->bf16) the kernel table never prices."
+    },
+    "method_findings": {
+      "host_mounts": "the shared gpu-test renderer cannot mount a host path, so session pods see no /srv/models; local copy tools/w4a8-wave12/gpu-test/ adds a host_mounts key (shared aragorn repo NOT edited - it carries other work)",
+      "kueue": "gpu-test ClusterQueue = 32 cpu / 128Gi for the whole cohort, every pod carries 50m/128Mi overhead -> a co-tenant session leaves ~22 cpu / ~94Gi; 24cpu/120Gi sits Suspended",
+      "aiperf": "aiperf==0.14.0 installed in-pod (sub-360 method), recipes untouched, no key displayed",
+      "defects_caught": "image 1 had no orjson (serve died at import) -> F6 pins + build-time import gate; first deep-smoke probe had a generator \\n bug (harness-side, not model-side)"
+    },
+    "evidence": "repo tools/w4a8-wave12/E2E-QWEN4-W4A8.md (report, 250 lines) + evidence-<sha>/ (build provenance) + gpu-test/sessions/ (specs); raw session artifacts in ~/.local/share/w4a8-e2e-evidence/wave12/ (4 sessions) and .../sub360-speed/ (wave-5 anchor sessions)",
+    "open": "justai122 registry tag left in place (deleting a tag is the operator's call); separate-pipeline numerics validated only through the integrated model (6k/734k prompts), not via the kernel repo's verify_numeric_bf16.py"
+  },
+  "tags": [
+    "w4a8",
+    "gfx90a",
+    "qwen4",
+    "e2e",
+    "aiperf",
+    "wave12",
+    "merge"
+  ],
+  "createdAt": 1796930345172,
+  "updatedAt": 1796930345172,
+  "provenance": {
+    "agent": "sub-380",
+    "name": "worker",
+    "mode": "subagent"
+  }
+}
