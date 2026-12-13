@@ -1,0 +1,184 @@
+{
+ "head_params_M": {
+  "packed_params": 842.0,
+  "active_params": 61.9,
+  "lm_head_params": 508.6,
+  "flop_per_token_head_train": 2405.4,
+  "flop_per_token_head_forward": 123.7
+ },
+ "cache_bytes_per_token": 16384,
+ "breakeven_grid_basis": [
+  {
+   "c": 1,
+   "T_step_ms": 9.78,
+   "alpha_min_draft_only": 0.716,
+   "T_step_ms_verify2": 9.78,
+   "alpha_min_2xdraft": 1.432,
+   "alpha_measured_T1": 0.285,
+   "ratio_need_over_have": 2.51,
+   "tps_with_measured_alpha": 76.6
+  },
+  {
+   "c": 2,
+   "T_step_ms": 15.85,
+   "alpha_min_draft_only": 0.442,
+   "T_step_ms_verify2": 15.85,
+   "alpha_min_2xdraft": 0.883,
+   "alpha_measured_T1": 0.255,
+   "ratio_need_over_have": 1.73,
+   "tps_with_measured_alpha": 54.9
+  },
+  {
+   "c": 4,
+   "T_step_ms": 20.66,
+   "alpha_min_draft_only": 0.339,
+   "T_step_ms_verify2": 20.66,
+   "alpha_min_2xdraft": 0.678,
+   "alpha_measured_T1": 0.285,
+   "ratio_need_over_have": 1.19,
+   "tps_with_measured_alpha": 46.5
+  },
+  {
+   "c": 8,
+   "T_step_ms": 18.94,
+   "alpha_min_draft_only": 0.37,
+   "T_step_ms_verify2": 18.94,
+   "alpha_min_2xdraft": 0.739,
+   "alpha_measured_T1": 0.279,
+   "ratio_need_over_have": 1.32,
+   "tps_with_measured_alpha": 49.3
+  },
+  {
+   "c": 16,
+   "T_step_ms": 30.86,
+   "alpha_min_draft_only": 0.227,
+   "T_step_ms_verify2": 30.86,
+   "alpha_min_2xdraft": 0.454,
+   "alpha_measured_T1": 0.278,
+   "ratio_need_over_have": 0.82,
+   "tps_with_measured_alpha": 33.8
+  }
+ ],
+ "alpha_min_at_c1_brief_step": 0.688,
+ "alpha_min_at_c1_report_step": 0.716,
+ "T_draft_max_for_measured_alpha_c1_ms": 2.9,
+ "draft_cost_sensitivity": [
+  {
+   "T_draft_ms": 7.0,
+   "a_min_c1": 0.688,
+   "a_min_c4": 0.339,
+   "a_min_c8": 0.37,
+   "tps_c1_at_0.43": 83.3,
+   "tps_c4_at_0.43": 51.7,
+   "tps_c8_at_0.43": 55.1,
+   "pct_c1_at_0.43": -15.3
+  },
+  {
+   "T_draft_ms": 4.0,
+   "a_min_c1": 0.393,
+   "a_min_c4": 0.194,
+   "a_min_c8": 0.211,
+   "tps_c1_at_0.43": 100.9,
+   "tps_c4_at_0.43": 58.0,
+   "tps_c8_at_0.43": 62.3,
+   "pct_c1_at_0.43": 2.6
+  },
+  {
+   "T_draft_ms": 3.0,
+   "a_min_c1": 0.295,
+   "a_min_c4": 0.145,
+   "a_min_c8": 0.158,
+   "tps_c1_at_0.43": 108.6,
+   "tps_c4_at_0.43": 60.4,
+   "tps_c8_at_0.43": 65.2,
+   "pct_c1_at_0.43": 10.4
+  },
+  {
+   "T_draft_ms": 2.5,
+   "a_min_c1": 0.246,
+   "a_min_c4": 0.121,
+   "a_min_c8": 0.132,
+   "tps_c1_at_0.43": 112.9,
+   "tps_c4_at_0.43": 61.7,
+   "tps_c8_at_0.43": 66.7,
+   "pct_c1_at_0.43": 14.8
+  },
+  {
+   "T_draft_ms": 2.0,
+   "a_min_c1": 0.197,
+   "a_min_c4": 0.097,
+   "a_min_c8": 0.106,
+   "tps_c1_at_0.43": 117.5,
+   "tps_c4_at_0.43": 63.1,
+   "tps_c8_at_0.43": 68.3,
+   "pct_c1_at_0.43": 19.5
+  },
+  {
+   "T_draft_ms": 1.0,
+   "a_min_c1": 0.098,
+   "a_min_c4": 0.048,
+   "a_min_c8": 0.053,
+   "tps_c1_at_0.43": 128.0,
+   "tps_c4_at_0.43": 66.0,
+   "tps_c8_at_0.43": 71.7,
+   "pct_c1_at_0.43": 30.2
+  }
+ ],
+ "gpu_hours_per_1B_token_passes": {
+  "a_head_only_per_epoch_H100": 8.1,
+  "a_cache_build_H100": 20.2,
+  "b_frozen_no_cache_per_epoch_H100": 28.3,
+  "c_joint_per_epoch_H100": 68.8,
+  "a_head_only_per_epoch_MI210": 44.3,
+  "a_cache_build_MI210": 110.5,
+  "b_frozen_no_cache_per_epoch_MI210": 154.8,
+  "c_joint_per_epoch_MI210": 375.8
+ },
+ "budgets": [
+  {
+   "tokens": 100000000.0,
+   "epochs": 3,
+   "cache_TB": 1.64,
+   "a_MI210_gpu_h": 24.3,
+   "b_MI210_gpu_h": 46.4,
+   "a_wall_h_on_2xMI210": 12.2,
+   "a_wall_h_on_8xMI210": 3.0
+  },
+  {
+   "tokens": 300000000.0,
+   "epochs": 3,
+   "cache_TB": 4.92,
+   "a_MI210_gpu_h": 73.0,
+   "b_MI210_gpu_h": 139.3,
+   "a_wall_h_on_2xMI210": 36.5,
+   "a_wall_h_on_8xMI210": 9.1
+  },
+  {
+   "tokens": 1000000000.0,
+   "epochs": 3,
+   "cache_TB": 16.38,
+   "a_MI210_gpu_h": 243.4,
+   "b_MI210_gpu_h": 464.4,
+   "a_wall_h_on_2xMI210": 121.7,
+   "a_wall_h_on_8xMI210": 30.4
+  },
+  {
+   "tokens": 20000000000.0,
+   "epochs": 1,
+   "cache_TB": 327.68,
+   "a_MI210_gpu_h": 3095.9,
+   "b_MI210_gpu_h": 3095.9,
+   "a_wall_h_on_2xMI210": 1548.0,
+   "a_wall_h_on_8xMI210": 387.0
+  },
+  {
+   "tokens": 20000000000.0,
+   "epochs": 3,
+   "cache_TB": 327.68,
+   "a_MI210_gpu_h": 4867.9,
+   "b_MI210_gpu_h": 9287.8,
+   "a_wall_h_on_2xMI210": 2433.9,
+   "a_wall_h_on_8xMI210": 608.5
+  }
+ ]
+}
