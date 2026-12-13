@@ -51,6 +51,7 @@ from .ops.hc import (
     hc_gate_mix,
     hc_silu,
 )
+from .ops.hc_ar import hc_combine_norm_ar
 
 logger = init_logger(__name__)
 
@@ -289,13 +290,23 @@ class GatedResidual(nn.Module):
         hidden_states: torch.Tensor,
         prev_block_output: torch.Tensor,
         prev_injection: torch.Tensor,
+        *,
+        block_output_is_rank_partial: bool = False,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
         """Consume a pending combine, then prepare the next block input.
 
         `hidden_states` is the multi-stream state from before the pending
         block's mix. Its combine with `block_output` is fused with this
         module's input RMSNorm.
+
+        `block_output_is_rank_partial` says the producer returned before its
+        row-parallel all-reduce: the reduce then runs INSIDE the combine+norm
+        (one launch for the pair, instead of two), rather than in the
+        projection that produced the tensor.
         """
+        assert not (self.hc_two_stage_max_tokens and block_output_is_rank_partial), (
+            "the two-stage op consumes an already-reduced block output"
+        )
         if (
             self.hc_two_stage_max_tokens
             # LoRA wraps the projections after __init__, and the op reads their
@@ -319,7 +330,10 @@ class GatedResidual(nn.Module):
                 self.hc_two_stage_max_tokens,
             )
 
-        hidden_states, xn = hc_combine_norm(
+        combine = (
+            hc_combine_norm_ar if block_output_is_rank_partial else hc_combine_norm
+        )
+        hidden_states, xn = combine(
             hidden_states,
             prev_block_output,
             prev_injection,
