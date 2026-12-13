@@ -149,7 +149,7 @@ plancher pur.
 
 | noyau | ms/step | n/step | où |
 |---|---:|---:|---|
-| `__amd_rocclr_copyBuffer` | 0,215 | 57,0 | **NON ATTRIBUÉ** (§4) |
+| `__amd_rocclr_copyBuffer` | 0,215 | 57,0 | le write-back du finalize MoE, 40 sur 57 (§4.1) |
 | `sigmoid_kernel_cuda` | 0,209 | 40,0 | `qwen3_moe.py:132`, la porte de l'expert partagé |
 | `bfloat16_copy_kernel_cuda` | 0,177 | 38,9 | `moe_w4a8_gfx90a.cu:641` `out.copy_(acc)` |
 | `elementwise_kernel_manual_unroll<nocast>` | 0,470 | 40,0 | `qwen3_moe.py:132`, le produit par la porte |
@@ -207,11 +207,57 @@ par `topkGating` et non par la taille de fenêtre.
 | `fillBufferUnAligned` | 80 → **0** | `moe_w4a8_gfx90a.cu:516` + `:590` (les deux `hipMemsetAsync` du prep **non fusionné**) | 2 × 40, mangés par le prep fusionné |
 | `bfloat16_copy_kernel_cuda` | 38,9 | `moe_w4a8_gfx90a.cu:641-642` `out.copy_(acc.view({M,K}))` | 1 × 40 |
 | `elementwise_kernel_manual_unroll<nocast>` | 40,0 | `qwen3_moe.py:132` `F.sigmoid(gate(x)[0]) * out` | 1 × 40 |
-| `__amd_rocclr_copyBuffer` | 57,0 | **NON ATTRIBUÉ** (~51 sur 57) | invariant à la concurrence (56,9 à c=1 / 57,0 à c=8) |
+| `__amd_rocclr_copyBuffer` | 57,0 | **le write-back du finalize MoE** (`topk_weight_and_reduce.py:74`), 40 sur 57 | 1 par appel MoE |
 
 La preuve que `fillBuffer` est mort à c=8 est double : dans la même trace la
 fenêtre c=1 montre `moe_prep_decode_kernel` **et zéro** `fillBuffer`, et le census
 du §2.1 le confirme à c=8.
+
+#### 4.1 `copyBuffer` : attribué, et mon raisonnement d'origine était faux
+
+Le site, confirmé par lecture (pas par un rapport) :
+
+* `vllm/model_executor/layers/fused_moe/topk_weight_and_reduce.py:74` —
+  `TopKWeightAndReduceNoOP.apply` fait `output.copy_(fused_expert_output,
+  non_blocking=True)` ;
+* `vllm/model_executor/layers/fused_moe/experts/w4a8_hip_gfx90a_moe.py:62` —
+  `class Gfx90aW4A8Int8Experts(TritonWNA16Experts)`, et
+  `experts/triton_moe.py:262` rend `finalize_weight_and_reduce_impl() →
+  TopKWeightAndReduceNoOP()` : **une copie par appel MoE, 40/pas**.
+
+**Ce que ma §4 disait — « le compte est invariant à c=1 et c=8, donc ce ne sont
+pas des copies d'activation » — ne tient pas** (le fait a été relevé par
+`sub-429`) : une copie **une par couche** a un compte invariant *même si sa
+taille suit M*. C'est le **compte** qui ne dépend pas de la concurrence, pas la
+**taille**. Le discriminant correct est le **prédécesseur immédiat** de la copie,
+et il est différent aux deux concurrences parce que `direct_out`
+(`csrc/rocm/moe_w4a8_gfx90a.cu:641`) replie le cast bf16 quand le GEMV down sert
+la forme :
+
+| concurrence | dernier noyau du MoE | puis | copies |
+|---|---|---|---:|
+| c=8 (GEMM down) | `moe_gemm_w4a8_kernel<16,2,…>` écrit fp32 | `bfloat16_copy` (le cast), puis la copie | 3 197 |
+| c≤4 (GEMV down) | `moe_gemv_down_out_kernel` (le cast est déjà fait) | la copie | 320 |
+
+Relevé **indépendamment** dans la trace de mon bras de contrôle
+(`pctl-6848.csv`, vie entière, `evidence/copy_predecessor.py` et
+`evidence/copy-attribution.txt`) : 3 197 + 320 = **3 520** copies dont le
+prédécesseur est un finaliseur de MoE, contre **3 240** appels MoE
+(`moe_gemm_w4a8_kernel<16,2>` 2 920 + `moe_gemv_down_out_kernel` 320) — la
+correspondance 1:1 que le raisonnement de `sub-429` prédit.
+
+**Le remède est upstream et débranché**, pas un contournement :
+`vllm/model_executor/layers/fused_moe/modular_kernel.py:1520-1531` aliase le
+buffer de sortie quand formes/dtype/contiguïté coincident — ce qui **supprime la
+copie** — mais sur ROCm la condition est
+`rocm_aiter_ops.is_fused_moe_enabled()`, c'est-à-dire **AITER, éteint sur
+gfx90a**, alors que la propriété qui rend la copie inutile est que **le finalize
+est NO-OP**. Le commentaire upstream le dit mot pour mot : « *This eliminates
+~94 % of `__amd_rocclr_copyBuffer` events (Copy 2 of the double-copy MoE
+write-back path)* ». Patch de 10 lignes, switch `VLLM_MOE_OUTPUT_ALIAS`
+(défaut ON), commit `056e421556` de `sub-429` dans `vllm-c8-harvest`, **0,203 ms
+attendus sans un seul nouveau noyau** — une trouvaille de la même famille que
+l'alias, pas de la fusion.
 
 **Verdicts.** `fillBuffer` : éliminé, déjà livré. `bfloat16_copy` : fusable dans
 l'épilogue EPI 2 de gemm2 — mais gemm2 est `moe_gemm_w4a8_kernel`, artefact
@@ -220,12 +266,13 @@ sha256 de la campagne, et l'épilogue qui arrondit n'est instantié que pour le
 une mesure de débit. `nocast` + `sigmoid` : fusables **dans l'épilogue de path N**
 de `shared_expert.down` (`(2048, 256)` est dans `_PATH_N_SHAPES`) — c'est la
 **même** modification que celle du §5, un point d'appel de plus, pas une seconde
-fusion. `copyBuffer` : non attribué ; la reconnaissance a éliminé les candidats
-un par un (chaque `.contiguous()` — un memcpy ne peut pas être un `contiguous` ;
-les paires `fill_`/`copy_` de QSA — c'est le builder Triton qui est sur le fil ;
-la voie QSA entière ; `rocm_unquantized_gemm_impl`). Il se ferme avec
-`rocprofv3 --hip-trace`, dont les enregistrements memcpy portent le nombre
-d'octets.
+fusion. `copyBuffer` : attribué au write-back du finalize MoE (§4.1) ; la reconnaissance
+avait éliminé les mauvais candidats un par un (chaque `.contiguous()`, les paires
+`fill_`/`copy_` de QSA, la voie QSA entière, `rocm_unquantized_gemm_impl`) et
+s'était arrêtée sur « non attribué » — c'est le site upstream qui le nomme, pas
+l'élimination. Ce qui reste non attribué dans cette famille : le groupe dominant
+de la trace, `FillFunctor<bf16> → copyBuffer` (31 408 événements sur la vie
+entière, 3,60 µs), qui est un **autre** groupe.
 
 ---
 
@@ -543,8 +590,8 @@ Sur ces 4,52 ms, ce qu'un **épilogue** peut avaler :
 | `nocast` + `sigmoid` | 0,679 | store de path N, forme `(2048,256)` déjà dans `_PATH_N_SHAPES` | même modification, un appel de plus | 
 | `bfloat16_copy` | 0,177 | épilogue EPI 2 de `moe_gemm_w4a8_kernel` | bloqué : noyau vendored, pas de variante « arrondi au dernier bloc » hors GEMV (M ≤ 4) |
 | `_hc_combine_norm` | 0,376 | épilogue d'all-reduce | bloqué : pas de noyau AR+combine+norm (§6) |
-| `copyBuffer` | 0,215 | **non attribué** | bloqué : instrument |
-| **total récupérable** | **1,81** | | |
+| `copyBuffer` | 0,215 | épilogue du finalize MoE | **attribué** (§4.1) ; le remède est l'alias upstream `VLLM_MOE_OUTPUT_ALIAS` de `sub-429`, pas une fusion |
+| **total récupérable** | **1,81** | | (+ l'alias `copyBuffer` ci-dessus, qui n'est pas de la fusion) |
 
 Ce qui **ne** se récupère pas :
 
@@ -592,8 +639,14 @@ owners séparés (attention 18,7 %, MoE gemm 17,3 %).
    `cpu_op` : kineto ne peut pas corréler. L'instrument exige la capture coupée
    (`-cc.cudagraph_mode=NONE`, qui n'est pas `--enforce-eager`) et **aucun chiffre
    de débit ne sort de ce bras**.
-6. **`copyBuffer` reste non attribué.** 57 launchs/step, invariant à la
-   concurrence, aucun site candidat ne survit à l'élimination.
+6. **Une inférence fausse de ma part, corrigée par un pair.** J'avais conclu du
+   §4 que `copyBuffer` n'était pas une copie d'activation *parce que son compte
+   est invariant entre c=1 et c=8* — c'est invalide : une copie **une par
+   couche** a un compte invariant même si sa **taille** suit M. Le discriminant
+   correct est le **prédécesseur immédiat**, et il change avec la concurrence
+   parce que `direct_out` replie le cast bf16 à M ≤ 4 (§4.1). La leçon vaut
+   au-delà de ce cas : un compte invariant à la concurrence ne dit rien de la
+   *taille* d'une copie, donc rien de sa nature.
 7. **Le noyau de path N n'a pas de gate d'octets.** Le Dockerfile de l'image
    épingle le sha256 du noyau MoE vendored mais **pas** celui de
    `dense_gemm_bf16_gfx90a_kernel.hip` : le « verbatim » de path N est un

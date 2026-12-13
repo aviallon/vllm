@@ -1,0 +1,20 @@
+# copyBuffer -> its immediate predecessor, and the MoE write-back it names
+# trace: hcab-2 arm control (c=8), rank 0, whole lifetime, 183860 events
+183860 events
+38432 copyBuffer events
+
+    n  us_total  us/call  predecessor of the copy
+31408  113080.4     3.60  void at::native::vectorized_elementwise_kernel<8, at::native::FillFunctor<c10::BFloat1
+ 3197   13585.1     4.25  void at::native::vectorized_elementwise_kernel<4, at::native::bfloat16_copy_kernel_cud
+  406    2652.4     6.53  void at::native::elementwise_kernel_manual_unroll<128, 4, at::native::gpu_kernel_impl<
+  384    1200.3     3.13  void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<long>, std::
+  357     825.3     2.31  void at::native::unrolled_elementwise_kernel<at::native::CUDAFunctor_add<int>, std::ar
+  320     938.7     2.93  moe_gemv_down_out_kernel(signed char const*, float const*, int, unsigned char const*, 
+  240     809.8     3.37  triton_poi_fused_add_all_reduce_2
+  144     602.9     4.19  get_aligned_state_indices_multi_group_kernel
+
+# the three finalizers, counted
+MoE calls (gemm2 2920 + gemv_down_out 320) = 3240
+copies after the bf16 cast          = 3197   (c=8: cast then copy)
+copies after moe_gemv_down_out     = 320    (c<=4: direct_out folds the cast)
+total = 3520 vs 3240 MoE calls -> one write-back copy per MoE call
