@@ -15,8 +15,9 @@ pays the cross-rank rendez-vous.
 ``block`` is ONE stream wide -- ``[rows, hc_dim]``, not the multi-stream state
 ``residual`` is (``[rows, hc_count * hc_dim]``): the reduced row is added to
 every stream, each scaled by its own injection gate. So the all-reduce is over
-``rows * hc_dim`` elements, and the kernel holds it in one register tile that
-the stream loop reuses.
+``rows * hc_dim`` elements, and the grid is one program per ``(row, stream)``
+cell -- the same shape the kernel it replaces used, which is what keeps the
+RMSNorm's reduction tree identical.
 
 The all-reduce half is NOT re-implemented: it is ``ar_norm_quant.py``'s
 one-shot publish/spin/peer-load protocol and its symmetric-buffer plumbing,
@@ -96,15 +97,19 @@ def _hc_combine_norm_ar_kernel(
     NP: tl.constexpr,
     FLAG_STRIDE: tl.constexpr,
 ) -> None:
-    """One program per row: publish the row, wait for the peer, then for each
-    HC stream sum the two ranks, combine, and run the grouped Gemma norm.
+    """One program per (row, HC stream): publish, wait for the peer, then sum
+    the two ranks, combine and run the stream's grouped Gemma norm.
 
-    The publish ring has ``NP`` slots per rank, ``slot = seq % NP``, and the
-    publish flags are per ``(slot, row)`` -- the reuse bound and its failure
-    mode (``!=`` spin, hang loudly) are ``ar_norm_quant.py``'s, unchanged.
+    The cell, not the row, is the unit: each program owns its own counter, its
+    own publish cell and its own flag, so the four streams of a row run in
+    parallel instead of one after another in a single block. The publish ring
+    has ``NP`` slots per rank, ``slot = seq % NP``, and the failure mode
+    (``!=`` spin, hang loudly) is ``ar_norm_quant.py``'s, unchanged.
     """
     row = tl.program_id(0)
+    stream = tl.program_id(1)
     HC_PAD: tl.constexpr = triton.next_power_of_2(HC_DIM)
+    cell = row * HC + stream
 
     # int64 scalar args -> pointers: the peer buffers arrive as raw addresses
     # opened from hipIpc handles. The explicit i64 promotion is load-bearing --
@@ -121,53 +126,54 @@ def _hc_combine_norm_ar_kernel(
 
     offs = tl.arange(0, HC_PAD)
     m = offs < HC_DIM
+    rel = stream * HC_DIM + offs
+    # One tile of the block row. Every stream consumes the SAME reduced row
+    # (scaled by its own gate), so each (row, stream) program publishes its own
+    # copy into its own ring cell: the four copies are the same bytes, and each
+    # program then owns its own flag, its own counter and its own read.
+    block = tl.load(block_ptr + row * stride_block + offs, mask=m, other=0.0)
+
     peer_off = 0
     if NP:
-        # ---- phase 0: publish my block row into MY ring slot, release the
-        # per-(slot,row) flag, then wait on every peer's flag for that same
-        # slot and sequence. Data stores strictly before the release xchg.
-        f_off = row * FLAG_STRIDE  # my monotone counter cell, one per row
+        # ---- publish, release, wait. Data stores strictly before the release.
+        f_off = cell * FLAG_STRIDE  # my monotone counter cell
         cur = tl.atomic_add(flag_p + f_off, 0, sem="acquire", scope="sys")
         seq = cur + 1
         slot = seq % NP
-        ring_off = slot * stride_ring + row * HC_DIM
-        pub_off = (stride_flags + slot * stride_flags + row) * FLAG_STRIDE
-        xv = tl.load(block_ptr + row * stride_block + offs, mask=m, other=0.0)
-        tl.store(slot_p + ring_off + offs, xv, mask=m)
+        ring_off = slot * stride_ring + cell * HC_DIM
+        pub_off = (stride_flags + slot * stride_flags + cell) * FLAG_STRIDE
+        tl.store(slot_p + ring_off + offs, block, mask=m)
         tl.atomic_xchg(flag_p + pub_off, seq, sem="release", scope="sys")
-        # Spin with an atomic RMW: effects-bearing, so neither Triton's LICM
-        # nor LLVM may hoist it out of the loop. `!= seq` (fail loud) rather
-        # than `<= seq` (fail silent): a peer ahead by a multiple of NP maps
-        # onto this same slot carrying a different sequence, and `!=` then
-        # hangs both ranks while `<` would silently read that other call.
-        v = tl.atomic_add(pflag0_p + pub_off, 0, sem="acquire", scope="sys")
+        # Spin on a plain volatile LOAD (the shipped C++ barrier's
+        # `ld_flag_volatile`), then take ONE acquire RMW to order the peer's
+        # data stores before our reads. Measured 2026-12-13: an atomic RMW per
+        # spin iteration took this site from 12.2 us (the chain) to ~21 us,
+        # because each iteration re-takes the line over GMI.
+        # `!= seq` (fail loud) rather than `< seq` (fail silent): a peer ahead
+        # by a multiple of NP maps onto this same slot carrying a different
+        # sequence, and `!=` then hangs both ranks instead of reading another
+        # call's data.
+        v = tl.load(pflag0_p + pub_off, volatile=True)
         while v != seq:
-            v = tl.atomic_add(pflag0_p + pub_off, 0, sem="acquire", scope="sys")
+            v = tl.load(pflag0_p + pub_off, volatile=True)
         if NP > 1:
-            v = tl.atomic_add(pflag1_p + pub_off, 0, sem="acquire", scope="sys")
+            v = tl.load(pflag1_p + pub_off, volatile=True)
             while v != seq:
-                v = tl.atomic_add(
-                    pflag1_p + pub_off, 0, sem="acquire", scope="sys"
-                )
+                v = tl.load(pflag1_p + pub_off, volatile=True)
         if NP > 2:
-            v = tl.atomic_add(pflag2_p + pub_off, 0, sem="acquire", scope="sys")
+            v = tl.load(pflag2_p + pub_off, volatile=True)
             while v != seq:
-                v = tl.atomic_add(
-                    pflag2_p + pub_off, 0, sem="acquire", scope="sys"
-                )
+                v = tl.load(pflag2_p + pub_off, volatile=True)
+        tl.atomic_add(pflag0_p + pub_off, 0, sem="acquire", scope="sys")
         # commit my monotone counter LAST: only I read it, and the next launch
         # sees it through kernel completion, not through a fence.
         tl.store(flag_p + f_off, seq)
         peer_off = ring_off
 
-    # x_f: my block row and the peer's summed in fp32 and rounded ONCE to
-    # bf16 -- exactly the value the one-stage AR kernel materialises. ONE tile:
-    # the block row is stream-independent (every stream is scaled by its own
-    # gate but adds the same reduced row).
+    # x_f: my block row and the peer's summed in fp32 and rounded ONCE to bf16
+    # -- exactly the value the one-stage AR kernel materialises.
     if NP:
-        acc = tl.load(
-            block_ptr + row * stride_block + offs, mask=m, other=0.0
-        ).to(tl.float32)
+        acc = block.to(tl.float32)
         acc += tl.load(peer0_p + peer_off + offs, mask=m, other=0.0).to(
             tl.float32
         )
@@ -181,31 +187,31 @@ def _hc_combine_norm_ar_kernel(
             )
         xf = acc.to(tl.bfloat16)
     else:
-        xf = tl.load(block_ptr + row * stride_block + offs, mask=m, other=0.0)
-    xf32 = xf.to(tl.float32)
+        xf = block
 
-    for stream in tl.static_range(HC):
-        rel = stream * HC_DIM + offs
-        inj = tl.load(inj_ptr + row * stride_inj + stream).to(tl.float32)
-        inj = 2.0 * tl.sigmoid(inj / HC)
-        res = tl.load(res_ptr + row * stride_res + rel, mask=m, other=0.0)
-        # Round the materialized combine result before normalization. This is
-        # the unfused combine -> RMSNorm boundary.
-        out = (res.to(tl.float32) + xf32 * inj).to(out_ptr.dtype.element_ty)
-        tl.store(out_ptr + row * stride_out + rel, out, mask=m)
+    inj = tl.load(inj_ptr + row * stride_inj + stream).to(tl.float32)
+    inj = 2.0 * tl.sigmoid(inj / HC)
+    res = tl.load(res_ptr + row * stride_res + rel, mask=m, other=0.0)
+    # Round the materialized combine result before normalization. This is the
+    # unfused combine -> RMSNorm boundary.
+    out = (res.to(tl.float32) + xf.to(tl.float32) * inj).to(
+        out_ptr.dtype.element_ty
+    )
+    tl.store(out_ptr + row * stride_out + rel, out, mask=m)
 
-        o32 = out.to(tl.float32)
-        rrms = tl.rsqrt(tl.sum(o32 * o32) / HC_DIM + EPS)
+    o32 = out.to(tl.float32)
+    rrms = tl.rsqrt(tl.sum(o32 * o32) / HC_DIM + EPS)
 
-        w = tl.load(w_ptr + (offs if W_SHARED else rel), mask=m, other=0.0)
-        y = o32 * rrms
-        y += y * w.to(tl.float32)
-        tl.store(y_ptr + row * stride_y + rel, y, mask=m)
+    w = tl.load(w_ptr + (offs if W_SHARED else rel), mask=m, other=0.0)
+    y = o32 * rrms
+    y += y * w.to(tl.float32)
+    tl.store(y_ptr + row * stride_y + rel, y, mask=m)
 
 
 class HcCombineNormArComm:
     """Symmetric buffers for the fused kernel: ``ar_norm_quant``'s one-shot
-    AR-rec comm, sized for this site's row width (``D = hc * hc_dim``)."""
+    AR-rec comm, sized in (row, stream) CELLS -- one program owns one cell, so
+    it needs its own ring slot, flag and counter."""
 
     def __init__(self, group: Any, rows: int, hidden: int) -> None:
         self._comm = ar_norm_quant.ArNormQuantComm(group, rows, hidden)
@@ -236,7 +242,7 @@ _lock = threading.Lock()
 _decision: dict[str, Any] | None = None
 
 
-def _get_decision(rows: int, hidden: int) -> tuple[bool, str, Any]:
+def _get_decision(cells: int, hidden: int, hc: int) -> tuple[bool, str, Any]:
     """The COLLECTIVE activation predicate, frozen at the first eager call.
 
     Both TP ranks must take the same branch at every site: one rank spinning on
@@ -251,7 +257,7 @@ def _get_decision(rows: int, hidden: int) -> tuple[bool, str, Any]:
         if _decision is not None:
             comm = _decision["comm"]
             if comm is not None:
-                ok, why = _bounds_ok(rows, hidden, comm)
+                ok, why = _bounds_ok(cells, hidden, comm)
                 if not ok:
                     return False, why, None
             return _decision["enabled"], _decision["reason"], comm
@@ -268,9 +274,10 @@ def _get_decision(rows: int, hidden: int) -> tuple[bool, str, Any]:
         comm = None
         if voted:
             try:
-                comm = HcCombineNormArComm(
-                    cpu_group, ar_norm_quant.MAX_ROWS, hidden
-                )
+                # Sized by the FUSED regime in (row, stream) cells, not by the
+                # whole decode universe: above it the op takes the two-launch
+                # chain, so a buffer for 256 rows would be dead weight.
+                comm = HcCombineNormArComm(cpu_group, FUSE_MAX_ROWS * hc, hidden)
             except Exception as e:  # noqa: BLE001
                 info = f"shared-buffer init failed: {e}"
         final = ar_norm_quant._collective_and(comm is not None, cpu_group)
@@ -284,22 +291,20 @@ def _get_decision(rows: int, hidden: int) -> tuple[bool, str, Any]:
             "comm": comm,
         }
         if comm is not None:
-            ok, why = _bounds_ok(rows, hidden, comm)
+            ok, why = _bounds_ok(cells, hidden, comm)
             if not ok:
                 return False, why, None
         return enabled, _decision["reason"], comm
 
 
-def _bounds_ok(rows: int, hidden: int, comm: Any) -> tuple[bool, str]:
+def _bounds_ok(cells: int, hidden: int, comm: Any) -> tuple[bool, str]:
     """Rank-symmetric by construction (TP ranks run the same shapes), like
     every per-call condition here. Never launch out of bounds into local AND
     peer memory."""
     if comm.hidden != hidden:
         return False, f"hidden {hidden} != comm hidden {comm.hidden}"
-    if rows > comm.rows:
-        return False, f"rows {rows} > comm rows {comm.rows}"
-    if rows > FUSE_MAX_ROWS:
-        return False, f"rows {rows} > {FUSE_MAX_ROWS} (measured fused regime)"
+    if cells > comm.rows:
+        return False, f"cells {cells} > comm cells {comm.rows} (fused regime)"
     return True, ""
 
 
@@ -363,7 +368,7 @@ def _launch(
         peer_ptrs, peer_flag_ptrs = a["peer_ptrs"], a["peer_flag_ptrs"]
         stride_ring, stride_flags = a["stride_ring"], a["stride_flags"]
         flag_stride, npeers = a["flag_stride"], a["npeers"]
-    _hc_combine_norm_ar_kernel[(rows,)](
+    _hc_combine_norm_ar_kernel[(rows, hc_count)](
         block,
         residual,
         injection,
@@ -407,7 +412,7 @@ def _hc_combine_norm_ar_impl(
     hc_dim = dim // hc_count
     comm = None
     if _contract_ok(block, residual, injection, weight):
-        use, reason, comm = _get_decision(rows, hc_dim)
+        use, reason, comm = _get_decision(rows * hc_count, hc_dim, hc_count)
         if not use:
             comm = None
             if rows <= FUSE_MAX_ROWS:
