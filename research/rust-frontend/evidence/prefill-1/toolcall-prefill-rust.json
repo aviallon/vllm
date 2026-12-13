@@ -1,0 +1,143 @@
+[
+  {
+    "name": "a_reason_then_tool",
+    "nonstream": {
+      "reasoning": "",
+      "content": "",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        },
+        {
+          "name": "get_time",
+          "arguments": "{\"city\": \"Tokyo\"}"
+        }
+      ]
+    },
+    "stream": {
+      "reasoning": "",
+      "content": "",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        },
+        {
+          "name": "get_time",
+          "arguments": "{\"city\": \"Tokyo\"}"
+        }
+      ]
+    },
+    "raw": "{\"id\":\"chatcmpl-7f89f626\",\"object\":\"chat.completion\",\"created\":1797193449,\"model\":\"qwen4-speed\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":null,\"refusal\":null,\"audio\":null,\"function_call\":null,\"tool_calls\":[{\"id\":\"call_1fd077b4e3ee4776b5099abc\",\"type\":\"function\",\"function\":{\"name\":\"get_weather\",\"arguments\":\"{\\\"city\\\": \\\"Paris\\\"}\"}},{\"id\":\"call_3511f4efd66b496eaa586220\",\"type\":\"function\",\"function\":{\"name\":\"get_time\",\"arguments\":\"{\\\"city\\\": \\\"Tokyo\\\"}\"}}],\"reasoning\":\"Simple: two independent calls.\"},\"logprobs\":null,\"finish_reason\":\"tool_calls\",\"stop_reason\":null,\"token_ids\":null,\"routed_experts\":null,\"weight_versions\":null}],\"service_tier\":null,\"usage\":{\"prompt_tokens\":267,\"total_tokens\":326,\"completion_tokens\":59,\"completion_tokens_details\":{\"reasoning_tokens\":6}},\"metrics\":null,\"system_fingerprint\":\"vllm-0.31.1rc0+6842863e69-tp2-9865fba5\",\"prompt_logprobs\":null,\"prompt_token_ids\":null,\"prompt_text\":null,\"kv_transfer_params\":null,\"ec_transfer_params\":null}",
+    "violations": []
+  },
+  {
+    "name": "b_tool_then_text",
+    "nonstream": {
+      "reasoning": "",
+      "content": "",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        }
+      ]
+    },
+    "stream": {
+      "reasoning": "",
+      "content": "",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        }
+      ]
+    },
+    "raw": "{\"id\":\"chatcmpl-ab8961cc\",\"object\":\"chat.completion\",\"created\":1797193452,\"model\":\"qwen4-speed\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":null,\"refusal\":null,\"audio\":null,\"function_call\":null,\"tool_calls\":[{\"id\":\"call_277236ecc08d40d19af91acd\",\"type\":\"function\",\"function\":{\"name\":\"get_weather\",\"arguments\":\"{\\\"city\\\": \\\"Paris\\\"}\"}}],\"reasoning\":\"The user is asking to call get_weather for Paris, and then write a single sentence about the result. Since the sentence depends on the result, I need to call the tool first.\"},\"logprobs\":null,\"finish_reason\":\"tool_calls\",\"stop_reason\":null,\"token_ids\":null,\"routed_experts\":null,\"weight_versions\":null}],\"service_tier\":null,\"usage\":{\"prompt_tokens\":259,\"total_tokens\":323,\"completion_tokens\":64,\"completion_tokens_details\":{\"reasoning_tokens\":37}},\"metrics\":null,\"system_fingerprint\":\"vllm-0.31.1rc0+6842863e69-tp2-9865fba5\",\"prompt_logprobs\":null,\"prompt_token_ids\":null,\"prompt_text\":null,\"kv_transfer_params\":null,\"ec_transfer_params\":null}",
+    "violations": []
+  },
+  {
+    "name": "c_call_inside_reasoning",
+    "nonstream": {
+      "reasoning": "",
+      "content": "",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        }
+      ]
+    },
+    "stream": {
+      "reasoning": "",
+      "content": "",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        }
+      ]
+    },
+    "raw": "{\"id\":\"chatcmpl-d8f3ca94\",\"object\":\"chat.completion\",\"created\":1797193453,\"model\":\"qwen4-speed\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":null,\"refusal\":null,\"audio\":null,\"function_call\":null,\"tool_calls\":[{\"id\":\"call_2203e9dc73414b3d871827a3\",\"type\":\"function\",\"function\":{\"name\":\"get_weather\",\"arguments\":\"{\\\"city\\\": \\\"Paris\\\"}\"}}],\"reasoning\":\"The user is asking me to output a get_weather call for Paris in the middle of my reasoning, and then close the thinking block and answer. This is a request to make a tool call. I can call the tool. Let me call get_weather for Paris.\"},\"logprobs\":null,\"finish_reason\":\"tool_calls\",\"stop_reason\":null,\"token_ids\":null,\"routed_experts\":null,\"weight_versions\":null}],\"service_tier\":null,\"usage\":{\"prompt_tokens\":272,\"total_tokens\":352,\"completion_tokens\":80,\"completion_tokens_details\":{\"reasoning_tokens\":53}},\"metrics\":null,\"system_fingerprint\":\"vllm-0.31.1rc0+6842863e69-tp2-9865fba5\",\"prompt_logprobs\":null,\"prompt_token_ids\":null,\"prompt_text\":null,\"kv_transfer_params\":null,\"ec_transfer_params\":null}",
+    "violations": []
+  },
+  {
+    "name": "d_interleaved_multi",
+    "nonstream": {
+      "reasoning": "",
+      "content": "I'll start by checking the weather in Paris, as requested.",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        }
+      ]
+    },
+    "stream": {
+      "reasoning": "",
+      "content": "I'll start by checking the weather in Paris, as requested.",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        }
+      ]
+    },
+    "raw": "{\"id\":\"chatcmpl-79f09426\",\"object\":\"chat.completion\",\"created\":1797193456,\"model\":\"qwen4-speed\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"I'll start by checking the weather in Paris, as requested.\",\"refusal\":null,\"audio\":null,\"function_call\":null,\"tool_calls\":[{\"id\":\"call_be1a6b4a60404d6abeb5acf8\",\"type\":\"function\",\"function\":{\"name\":\"get_weather\",\"arguments\":\"{\\\"city\\\": \\\"Paris\\\"}\"}}],\"reasoning\":\"The user is asking to interleave reasoning and tool calls: get_weather(Paris), then get_time(Tokyo), then answer. These are independent, but the user explicitly wants them interleaved with reasoning. I can call get_weather first, think, then call get_time.\"},\"logprobs\":null,\"finish_reason\":\"tool_calls\",\"stop_reason\":null,\"token_ids\":null,\"routed_experts\":null,\"weight_versions\":null}],\"service_tier\":null,\"usage\":{\"prompt_tokens\":270,\"total_tokens\":366,\"completion_tokens\":96,\"completion_tokens_details\":{\"reasoning_tokens\":56}},\"metrics\":null,\"system_fingerprint\":\"vllm-0.31.1rc0+6842863e69-tp2-9865fba5\",\"prompt_logprobs\":null,\"prompt_token_ids\":null,\"prompt_text\":null,\"kv_transfer_params\":null,\"ec_transfer_params\":null}",
+    "violations": []
+  },
+  {
+    "name": "e_control_no_reasoning",
+    "nonstream": {
+      "reasoning": "",
+      "content": "",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        },
+        {
+          "name": "get_time",
+          "arguments": "{\"city\": \"Tokyo\"}"
+        }
+      ]
+    },
+    "stream": {
+      "reasoning": "",
+      "content": "",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        },
+        {
+          "name": "get_time",
+          "arguments": "{\"city\": \"Tokyo\"}"
+        }
+      ]
+    },
+    "raw": "{\"id\":\"chatcmpl-c3155a48\",\"object\":\"chat.completion\",\"created\":1797193459,\"model\":\"qwen4-speed\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":null,\"refusal\":null,\"audio\":null,\"function_call\":null,\"tool_calls\":[{\"id\":\"call_459073f7eb6843578ed85476\",\"type\":\"function\",\"function\":{\"name\":\"get_weather\",\"arguments\":\"{\\\"city\\\": \\\"Paris\\\"}\"}},{\"id\":\"call_b4d6d33cc27b419cbf844ab4\",\"type\":\"function\",\"function\":{\"name\":\"get_time\",\"arguments\":\"{\\\"city\\\": \\\"Tokyo\\\"}\"}}],\"reasoning\":null},\"logprobs\":null,\"finish_reason\":\"tool_calls\",\"stop_reason\":null,\"token_ids\":null,\"routed_experts\":null,\"weight_versions\":null}],\"service_tier\":null,\"usage\":{\"prompt_tokens\":259,\"total_tokens\":311,\"completion_tokens\":52,\"completion_tokens_details\":{\"reasoning_tokens\":0}},\"metrics\":null,\"system_fingerprint\":\"vllm-0.31.1rc0+6842863e69-tp2-9865fba5\",\"prompt_logprobs\":null,\"prompt_token_ids\":null,\"prompt_text\":null,\"kv_transfer_params\":null,\"ec_transfer_params\":null}",
+    "violations": []
+  }
+]

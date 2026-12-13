@@ -66,6 +66,13 @@ AIPERF = (
 )
 
 FORMS = {
+    # Probe-only: the survival/identity/tool-call battery, no aiperf passes.
+    "e2e": {
+        "bnb": "2048",
+        "isl": "2048",
+        "osl": "256",
+        "cells": [],
+    },
     "small": {
         "bnb": "2048",
         "isl": "2048",
@@ -80,7 +87,10 @@ FORMS = {
         "bnb": "16384",
         "isl": "16384",
         "osl": "64",
-        "cells": [("pf", "1", "3", "0")],
+        # aiperf refuses --warmup-request-count 0, so the warmup request is a
+        # fourth UNIQUE 16 K prompt: with --isl-stddev 0 every request is a
+        # distinct random 16 K prompt, so nothing in a pass is a cache hit.
+        "cells": [("pf", "1", "4", "1")],
     },
 }
 
@@ -235,6 +245,9 @@ e2e_probe() {
   echo "=== first request + greedy text probe ($FRONTEND) ==="
   timeout -k 30 900 python3 "$P/textprobe.py" run "/results/text-$KIND-$FRONTEND.json"
   echo "TEXTPROBE_RC=$?"
+  echo "=== same tokens? the chat route, with token ids ($FRONTEND) ==="
+  timeout -k 30 900 python3 "$P/chatprobe.py" run "/results/chat-$KIND-$FRONTEND.json"
+  echo "CHATPROBE_RC=$?"
   echo "=== tool calls / reasoning battery ($FRONTEND) ==="
   VLLM_BASE="http://127.0.0.1:$PORT" VLLM_MODEL=qwen4-speed \
     REPORT_PATH="/results/toolcall-$KIND-$FRONTEND.json" \
@@ -300,13 +313,17 @@ arm() {
     return 1
   fi
   e2e_probe
-  local i=0
-  for cell in @CELLS@; do
-    i=$((i + 1))
-    run_pass "$cell" 1 $((i * 100 + 1)) || break
-    run_pass "$cell" 2 $((i * 100 + 2)) || break
-  done
-  coherence
+  if [ -n "@CELLS@" ]; then
+    local i=0
+    for cell in @CELLS@; do
+      i=$((i + 1))
+      run_pass "$cell" 1 $((i * 100 + 1)) || break
+      run_pass "$cell" 2 $((i * 100 + 2)) || break
+    done
+    coherence
+  else
+    echo "no perf cells in this kind: probes only"
+  fi
   stop_serve
   return 0
 }
@@ -383,6 +400,13 @@ echo "=== CROSS-FRONTEND VERDICT ($KIND) ==="
 python3 "$P/textprobe.py" compare \
   "/results/text-$KIND-python.json" "/results/text-$KIND-rust.json"
 echo "SAME_TOKENS_RC=$?"
+if [ -s "/results/chat-$KIND-rust.json" ]; then
+  python3 "$P/chatprobe.py" compare \
+    "/results/chat-$KIND-python.json" "/results/chat-$KIND-rust.json"
+  echo "SAME_TOKEN_IDS_RC=$?"
+else
+  echo "SAME_TOKEN_IDS_RC=4 NO_RUST_CHAT_PROBE"
+fi
 if [ -s "/results/toolcall-$KIND-rust.json" ]; then
   python3 "$P/compare_toolcalls.py" \
     "/results/toolcall-$KIND-python.json" "/results/toolcall-$KIND-rust.json"

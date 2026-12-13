@@ -65,7 +65,15 @@ def one(prompt: str) -> dict:
         "logprobs": 1,
         "seed": 42,
     }
-    raw = post(dict(body, stream=False))
+    # The token id list is the oracle, but a frontend that does not serve
+    # logprobs on this route must still be measurable: fall back to the text and
+    # say so, instead of losing the whole arm to a 400.
+    logprobs_error = None
+    try:
+        raw = post(dict(body, stream=False))
+    except Exception as e:  # noqa: BLE001
+        logprobs_error = f"{type(e).__name__}: {e}"
+        raw = post(dict(body, stream=False, logprobs=None))
     choice = json.loads(raw)["choices"][0]
     logprobs = choice.get("logprobs") or {}
     return {
@@ -73,6 +81,7 @@ def one(prompt: str) -> dict:
         "finish_reason": choice.get("finish_reason"),
         "token_ids": logprobs.get("token_ids") or [],
         "tokens": logprobs.get("tokens") or [],
+        "logprobs_error": logprobs_error,
         "stream": one_stream(prompt),
     }
 
@@ -186,7 +195,15 @@ def compare(a_path: str, b_path: str) -> int:
     for name in sorted(set(a["prompts"]) & set(b["prompts"])):
         pa, pb = a["prompts"][name], b["prompts"][name]
         same_text = pa["text"] == pb["text"]
-        same_tokens = pa["token_ids"] == pb["token_ids"]
+        # Missing ids on both sides (a frontend that serves no logprobs) leaves
+        # the text as the oracle; ids on one side only is a difference.
+        ids_a, ids_b = pa["token_ids"], pb["token_ids"]
+        same_tokens = ids_a == ids_b
+        if not ids_a and not ids_b:
+            print(
+                f"  {name}: no token ids from either arm "
+                f"(py={pa.get('logprobs_error')} rs={pb.get('logprobs_error')})"
+            )
         sa, sb = pa.get("stream", {}), pb.get("stream", {})
         same_stream = sa.get("text") == sb.get("text")
         stream_is_ns = pa.get("text") == sa.get("text") and pb.get("text") == sb.get(

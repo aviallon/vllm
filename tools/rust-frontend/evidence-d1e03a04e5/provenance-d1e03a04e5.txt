@@ -1,0 +1,8 @@
+image:        y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:<tag>  (local vllm-gfx90a:rustfix-d1e03a04e5)
+vllm branch:  gfx90a-rust-frontend
+vllm commit:  d1e03a04e52e88cbda4b6a30aa0151bd3974d5ea
+base image:   y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-75ab820b7c-justai149@sha256:003c3e1a4c1090a873c296c3d4f7ccea65d90db2e0bc711cbdd62c7d1350c4e8
+overlay:      vllm/v1/engine/__init__.py (EngineCoreOutput, two fields
+              appended last) + vllm/vllm-rs built from d1e03a04e52e88cbda4b6a30aa0151bd3974d5ea
+vllm-rs:      1f7bd2bf4f42e3692e588bafbbc8713a2be8232a85b1b0f797734fe895fe8ddb
+built-at:     2026-12-13T20:14:26+01:00

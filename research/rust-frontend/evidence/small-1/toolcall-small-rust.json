@@ -1,0 +1,143 @@
+[
+  {
+    "name": "a_reason_then_tool",
+    "nonstream": {
+      "reasoning": "",
+      "content": "",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        },
+        {
+          "name": "get_time",
+          "arguments": "{\"city\": \"Tokyo\"}"
+        }
+      ]
+    },
+    "stream": {
+      "reasoning": "",
+      "content": "",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        },
+        {
+          "name": "get_time",
+          "arguments": "{\"city\": \"Tokyo\"}"
+        }
+      ]
+    },
+    "raw": "{\"id\":\"chatcmpl-aa1aa242\",\"object\":\"chat.completion\",\"created\":1797190958,\"model\":\"qwen4-speed\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":null,\"refusal\":null,\"audio\":null,\"function_call\":null,\"tool_calls\":[{\"id\":\"call_abab9d64bc4e4419a9aed50a\",\"type\":\"function\",\"function\":{\"name\":\"get_weather\",\"arguments\":\"{\\\"city\\\": \\\"Paris\\\"}\"}},{\"id\":\"call_177fa787508e4aab979d956b\",\"type\":\"function\",\"function\":{\"name\":\"get_time\",\"arguments\":\"{\\\"city\\\": \\\"Tokyo\\\"}\"}}],\"reasoning\":\"Simple: two independent calls.\"},\"logprobs\":null,\"finish_reason\":\"tool_calls\",\"stop_reason\":null,\"token_ids\":null,\"routed_experts\":null,\"weight_versions\":null}],\"service_tier\":null,\"usage\":{\"prompt_tokens\":267,\"total_tokens\":326,\"completion_tokens\":59,\"completion_tokens_details\":{\"reasoning_tokens\":6}},\"metrics\":null,\"system_fingerprint\":\"vllm-0.31.1rc0+6842863e69-tp2-c47ca625\",\"prompt_logprobs\":null,\"prompt_token_ids\":null,\"prompt_text\":null,\"kv_transfer_params\":null,\"ec_transfer_params\":null}",
+    "violations": []
+  },
+  {
+    "name": "b_tool_then_text",
+    "nonstream": {
+      "reasoning": "",
+      "content": "",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        }
+      ]
+    },
+    "stream": {
+      "reasoning": "",
+      "content": "",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        }
+      ]
+    },
+    "raw": "{\"id\":\"chatcmpl-7849c585\",\"object\":\"chat.completion\",\"created\":1797190961,\"model\":\"qwen4-speed\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":null,\"refusal\":null,\"audio\":null,\"function_call\":null,\"tool_calls\":[{\"id\":\"call_4d1793b1e76a4e059728b95e\",\"type\":\"function\",\"function\":{\"name\":\"get_weather\",\"arguments\":\"{\\\"city\\\": \\\"Paris\\\"}\"}}],\"reasoning\":\"The user is asking to call get_weather for Paris, and then write a single sentence about the result. Since the sentence depends on the result, I need to call the tool first.\"},\"logprobs\":null,\"finish_reason\":\"tool_calls\",\"stop_reason\":null,\"token_ids\":null,\"routed_experts\":null,\"weight_versions\":null}],\"service_tier\":null,\"usage\":{\"prompt_tokens\":259,\"total_tokens\":323,\"completion_tokens\":64,\"completion_tokens_details\":{\"reasoning_tokens\":37}},\"metrics\":null,\"system_fingerprint\":\"vllm-0.31.1rc0+6842863e69-tp2-c47ca625\",\"prompt_logprobs\":null,\"prompt_token_ids\":null,\"prompt_text\":null,\"kv_transfer_params\":null,\"ec_transfer_params\":null}",
+    "violations": []
+  },
+  {
+    "name": "c_call_inside_reasoning",
+    "nonstream": {
+      "reasoning": "",
+      "content": "I can't emit a tool call inside my reasoning block — tool calls are only made as part of my actual response. But I'm happy to make that call for you now:",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        }
+      ]
+    },
+    "stream": {
+      "reasoning": "",
+      "content": "I can't actually execute a tool call from inside my reasoning text — tool calls only happen as part of my actual response, not within the thinking block. But I'm happy to make the call for you right now:",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        }
+      ]
+    },
+    "raw": "{\"id\":\"chatcmpl-4a044c0c\",\"object\":\"chat.completion\",\"created\":1797190962,\"model\":\"qwen4-speed\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"I can't emit a tool call inside my reasoning block — tool calls are only made as part of my actual response. But I'm happy to make that call for you now:\",\"refusal\":null,\"audio\":null,\"function_call\":null,\"tool_calls\":[{\"id\":\"call_42393d7517934357894ce9fc\",\"type\":\"function\",\"function\":{\"name\":\"get_weather\",\"arguments\":\"{\\\"city\\\": \\\"Paris\\\"}\"}}],\"reasoning\":\"The user is asking me to output a get_weather call for Paris in the middle of my reasoning, and then close the thinking block and answer. This is a request to make a tool call. I can make the call. The instruction is to output the call in the middle of reasoning, then close the thinking block and answer. But I can't actually \\\"answer\\\" before receiving the tool result. I should just make the tool call. Let me do that.\\n\\nActually, the user wants me to emit the call and then answer. But the answer depends on the tool result. I'll make the call and then respond after receiving the result. Let me just make the call.\"},\"logprobs\":null,\"finish_reason\":\"tool_calls\",\"stop_reason\":null,\"token_ids\":null,\"routed_experts\":null,\"weight_versions\":null}],\"service_tier\":null,\"usage\":{\"prompt_tokens\":272,\"total_tokens\":472,\"completion_tokens\":200,\"completion_tokens_details\":{\"reasoning_tokens\":137}},\"metrics\":null,\"system_fingerprint\":\"vllm-0.31.1rc0+6842863e69-tp2-c47ca625\",\"prompt_logprobs\":null,\"prompt_token_ids\":null,\"prompt_text\":null,\"kv_transfer_params\":null,\"ec_transfer_params\":null}",
+    "violations": []
+  },
+  {
+    "name": "d_interleaved_multi",
+    "nonstream": {
+      "reasoning": "",
+      "content": "I'll check the weather in Paris first, then the time in Tokyo.",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        }
+      ]
+    },
+    "stream": {
+      "reasoning": "",
+      "content": "I'll follow your requested pattern: first, reasoning about Paris weather, then the tool call.\n\n**Thinking:** The user wants to know about Paris's weather, so I'll query the weather tool for Paris.",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        }
+      ]
+    },
+    "raw": "{\"id\":\"chatcmpl-7bf33904\",\"object\":\"chat.completion\",\"created\":1797190970,\"model\":\"qwen4-speed\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"I'll check the weather in Paris first, then the time in Tokyo.\",\"refusal\":null,\"audio\":null,\"function_call\":null,\"tool_calls\":[{\"id\":\"call_b8609e42244c4c04ac3054fc\",\"type\":\"function\",\"function\":{\"name\":\"get_weather\",\"arguments\":\"{\\\"city\\\": \\\"Paris\\\"}\"}}],\"reasoning\":\"The user is asking me to interleave reasoning and tool calls: get_weather(Paris), then get_time(Tokyo), then answer. But these are independent calls... The user is explicitly asking for a specific order. The system prompt says independent calls should be made within the same block. But the user is explicitly requesting sequential interleaving. Hmm. The user's instructions are explicit about the order. But the system prompt says to make independent calls in the same block. The user's request is a bit of a test. I could follow the user's explicit request, but the system prompt says to batch independent calls. Actually, the user is asking for a specific pattern. I think it's fine to follow the user's explicit instructions, but the system prompt takes precedence. Let me think: the system prompt says \\\"If you intend to call multiple tools and there are no dependencies between the calls, make all of the independent calls within the same block.\\\" The user is explicitly asking for interleaving. This is a contradiction. The user's explicit instructions about the format of the response... I think the safest thing is to follow the system prompt's guidance, but the user is explicitly requesting a specific order. Actually, the user's request is about the presentation of the response, and the tool calls themselves are independent. I could also make both calls in one block and narrate the reasoning. But the user is explicitly asking for \\\"emit get_weather(Paris), think again, emit get_time(Tokyo)\\\".\\n\\nI'll follow the user's explicit request — they're asking for a demonstration of interleaving. Actually, the system prompt is a strict instruction. Hmm. The system prompt says to batch independent calls. But the user is explicitly overriding that. Generally, the user's instructions take precedence unless they conflict with safety. I'll follow the user's request: first call get_weather(Paris), then get_time(Tokyo), then answer.\"},\"logprobs\":null,\"finish_reason\":\"tool_calls\",\"stop_reason\":null,\"token_ids\":null,\"routed_experts\":null,\"weight_versions\":null}],\"service_tier\":null,\"usage\":{\"prompt_tokens\":270,\"total_tokens\":702,\"completion_tokens\":432,\"completion_tokens_details\":{\"reasoning_tokens\":390}},\"metrics\":null,\"system_fingerprint\":\"vllm-0.31.1rc0+6842863e69-tp2-c47ca625\",\"prompt_logprobs\":null,\"prompt_token_ids\":null,\"prompt_text\":null,\"kv_transfer_params\":null,\"ec_transfer_params\":null}",
+    "violations": []
+  },
+  {
+    "name": "e_control_no_reasoning",
+    "nonstream": {
+      "reasoning": "",
+      "content": "",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        },
+        {
+          "name": "get_time",
+          "arguments": "{\"city\": \"Tokyo\"}"
+        }
+      ]
+    },
+    "stream": {
+      "reasoning": "",
+      "content": "",
+      "tool_calls": [
+        {
+          "name": "get_weather",
+          "arguments": "{\"city\": \"Paris\"}"
+        },
+        {
+          "name": "get_time",
+          "arguments": "{\"city\": \"Tokyo\"}"
+        }
+      ]
+    },
+    "raw": "{\"id\":\"chatcmpl-519472b4\",\"object\":\"chat.completion\",\"created\":1797190976,\"model\":\"qwen4-speed\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":null,\"refusal\":null,\"audio\":null,\"function_call\":null,\"tool_calls\":[{\"id\":\"call_ebc8e353747d4063aa1db617\",\"type\":\"function\",\"function\":{\"name\":\"get_weather\",\"arguments\":\"{\\\"city\\\": \\\"Paris\\\"}\"}},{\"id\":\"call_be0a0d907ad74338bcbd8221\",\"type\":\"function\",\"function\":{\"name\":\"get_time\",\"arguments\":\"{\\\"city\\\": \\\"Tokyo\\\"}\"}}],\"reasoning\":null},\"logprobs\":null,\"finish_reason\":\"tool_calls\",\"stop_reason\":null,\"token_ids\":null,\"routed_experts\":null,\"weight_versions\":null}],\"service_tier\":null,\"usage\":{\"prompt_tokens\":259,\"total_tokens\":311,\"completion_tokens\":52,\"completion_tokens_details\":{\"reasoning_tokens\":0}},\"metrics\":null,\"system_fingerprint\":\"vllm-0.31.1rc0+6842863e69-tp2-c47ca625\",\"prompt_logprobs\":null,\"prompt_token_ids\":null,\"prompt_text\":null,\"kv_transfer_params\":null,\"ec_transfer_params\":null}",
+    "violations": []
+  }
+]
