@@ -17,15 +17,20 @@ import json
 import re
 
 import pytest
+from pydantic import TypeAdapter
 
 from tests.parser.engine.replay_harness import (
     MockTokenizer,
     ParseOutput,
+    Sample,
     _test_request,
     assert_no_terminal_leakage,
     collect_output,
     parse_non_streaming,
     replay_streaming,
+)
+from vllm.entrypoints.openai.chat_completion.protocol import (
+    ChatCompletionToolsParam,
 )
 from vllm.parser.abstract_parser import DelegatingParser
 from vllm.parser.engine.registered_adapters import (
@@ -82,11 +87,7 @@ class _Qwen4Parser(DelegatingParser):
     tool_parser_cls = Qwen4ParserToolAdapter
 
 
-class _Sample:
-    """The one field `parse_non_streaming` reads from a harness `Sample`."""
-
-    def __init__(self, tokens: list[tuple[int, str]]) -> None:
-        self.tokens = tokens
+_TOOL_MODELS = TypeAdapter(list[ChatCompletionToolsParam]).validate_python(_TOOLS)
 
 
 def _tokenize(text: str) -> list[tuple[int, str]]:
@@ -115,7 +116,7 @@ def _tokenize(text: str) -> list[tuple[int, str]]:
 def _make_parser(tokens: list[tuple[int, str]], thinking: bool) -> _Qwen4Parser:
     tokenizer = MockTokenizer(vocab=dict(_VOCAB), tokens=tokens)
     return _Qwen4Parser(
-        tokenizer, tools=_TOOLS, chat_template_kwargs={"thinking": thinking}
+        tokenizer, tools=_TOOL_MODELS, chat_template_kwargs={"thinking": thinking}
     )
 
 
@@ -132,9 +133,18 @@ def _parse_both_ways(text: str, thinking: bool, chunk_size: int | None):
             finished_on_last=True,
         )
     )
-    non_streamed = parse_non_streaming(
-        _make_parser(tokens, thinking), _Sample(tokens), request
+    sample = Sample(
+        id="qwen4-shapes",
+        description=text,
+        source="test",
+        vocab=dict(_VOCAB),
+        tokens=tokens,
+        expected_reasoning=None,
+        expected_content=None,
+        expected_tool_calls=None,
+        tools=_TOOL_MODELS,
     )
+    non_streamed = parse_non_streaming(_make_parser(tokens, thinking), sample, request)
     return non_streamed, streamed
 
 
