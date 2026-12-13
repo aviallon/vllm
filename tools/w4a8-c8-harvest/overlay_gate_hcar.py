@@ -16,7 +16,8 @@ digest's vllm package, with these four files replaced". Gates:
           must not ride along);
   wired   the kernel is DEFINED, the layer CALLS it for a rank-partial block,
           the attention projections DEFER their reduce, and the switch defaults
-          to the fused arm. Read with `ast`, not by importing: importing `vllm`
+          to OFF -- the fused kernel is bit-identical but slower, so the default
+          is a measurement and the gate must refuse an image that ships it on. Read with `ast`, not by importing: importing `vllm`
           in a GPU-less build container initializes torch.cuda and dies
           (vllm/platforms/rocm.py:217), which is also why a grep would accept a
           call site in a comment or a dead branch.
@@ -225,18 +226,18 @@ def wired() -> int:
         )
         return 1
 
-    default_on = 'os.getenv("VLLM_HC_AR_FUSION", "1")' in envs_src
+    default_off = 'os.getenv("VLLM_HC_AR_FUSION", "0")' in envs_src
     declared = '"VLLM_HC_AR_FUSION": lambda: bool(' in envs_src
-    if not (default_on and declared):
+    if not (default_off and declared):
         print(
-            f"FAIL: switch declared={declared} default-on={default_on}",
+            f"FAIL: switch declared={declared} default-off={default_off}",
             file=sys.stderr,
         )
         return 1
     print(
         "wired OK: kernel defined, AR primitive reused, selector present once,"
         " 1 partial-flag site, 3 deferred projections, MoE untouched,"
-        " switch default ON"
+        " switch default OFF (the measurement is a regression)"
     )
     return 0
 

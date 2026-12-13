@@ -64,7 +64,7 @@ LOCAL="vllm-gfx90a:hcar-$SHA10"
   echo "overlay:      4 Python files (envs.py, models/qwen4_exp/amd/model.py,"
   echo "              models/qwen4_exp/amd/hyperconnection.py,"
   echo "              models/qwen4_exp/amd/ops/hc_ar.py NEW) -- no csrc"
-  echo "switches:     VLLM_HC_AR_FUSION default 1; 0 = the two-launch chain"
+  echo "switches:     VLLM_HC_AR_FUSION default 0 (measured +0.28%/step); 1 = fused"
   echo "built-at:     $(date -Is)"
 } | tee "$EVID/provenance-$SHA10.txt"
 
