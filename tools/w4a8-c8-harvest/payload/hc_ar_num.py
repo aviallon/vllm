@@ -23,9 +23,11 @@ import sys
 
 import torch
 
-DIM = 2048
+# hidden_size 512 with hc_count 4: the multi-stream state `residual` is
+# 4 x 512, and the block's own output is ONE 512-wide stream.
+HC_DIM = 512
 HC = 4
-HC_DIM = DIM // HC
+DIM = HC_DIM * HC
 
 
 def ulp_key(t: torch.Tensor) -> torch.Tensor:
@@ -41,7 +43,7 @@ def ulp_dist(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
 
 def make(seed: int, rows: int, device: str, shared_weight: bool):
     g = torch.Generator(device="cpu").manual_seed(seed)
-    block = (torch.randn(rows, DIM, generator=g) * 1.0).to(torch.bfloat16)
+    block = (torch.randn(rows, HC_DIM, generator=g) * 1.0).to(torch.bfloat16)
     residual = (torch.randn(rows, DIM, generator=g) * 1.0).to(torch.bfloat16)
     injection = (torch.randn(rows, HC, generator=g) * 2.0).to(torch.bfloat16)
     w_rows = HC_DIM if shared_weight else DIM

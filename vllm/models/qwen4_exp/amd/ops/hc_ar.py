@@ -12,6 +12,12 @@ Two launches on the same stream, and the reduce writes ``block`` to HBM for the
 combine to read it straight back. This runs both inside the launch that already
 pays the cross-rank rendez-vous.
 
+``block`` is ONE stream wide -- ``[rows, hc_dim]``, not the multi-stream state
+``residual`` is (``[rows, hc_count * hc_dim]``): the reduced row is added to
+every stream, each scaled by its own injection gate. So the all-reduce is over
+``rows * hc_dim`` elements, and the kernel holds it in one register tile that
+the stream loop reuses.
+
 The all-reduce half is NOT re-implemented: it is ``ar_norm_quant.py``'s
 one-shot publish/spin/peer-load protocol and its symmetric-buffer plumbing,
 reused verbatim (see that module's docstring for the gfx90a probe it comes
@@ -99,7 +105,6 @@ def _hc_combine_norm_ar_kernel(
     """
     row = tl.program_id(0)
     HC_PAD: tl.constexpr = triton.next_power_of_2(HC_DIM)
-    DIM: tl.constexpr = HC_DIM * HC
 
     # int64 scalar args -> pointers: the peer buffers arrive as raw addresses
     # opened from hipIpc handles. The explicit i64 promotion is load-bearing --
@@ -114,22 +119,21 @@ def _hc_combine_norm_ar_kernel(
     pflag1_p = tl.cast(pflag1_ptr.to(tl.int64), tl.pointer_type(tl.int32))
     pflag2_p = tl.cast(pflag2_ptr.to(tl.int64), tl.pointer_type(tl.int32))
 
+    offs = tl.arange(0, HC_PAD)
+    m = offs < HC_DIM
     peer_off = 0
     if NP:
-        # ---- phase 0: publish my row into MY ring slot, release the
+        # ---- phase 0: publish my block row into MY ring slot, release the
         # per-(slot,row) flag, then wait on every peer's flag for that same
         # slot and sequence. Data stores strictly before the release xchg.
         f_off = row * FLAG_STRIDE  # my monotone counter cell, one per row
         cur = tl.atomic_add(flag_p + f_off, 0, sem="acquire", scope="sys")
         seq = cur + 1
         slot = seq % NP
-        ring_off = slot * stride_ring + row * DIM
+        ring_off = slot * stride_ring + row * HC_DIM
         pub_off = (stride_flags + slot * stride_flags + row) * FLAG_STRIDE
-        for base in range(0, DIM, HC_PAD):
-            offs = base + tl.arange(0, HC_PAD)
-            m = offs < DIM
-            xv = tl.load(block_ptr + row * stride_block + offs, mask=m, other=0.0)
-            tl.store(slot_p + ring_off + offs, xv, mask=m)
+        xv = tl.load(block_ptr + row * stride_block + offs, mask=m, other=0.0)
+        tl.store(slot_p + ring_off + offs, xv, mask=m)
         tl.atomic_xchg(flag_p + pub_off, seq, sem="release", scope="sys")
         # Spin with an atomic RMW: effects-bearing, so neither Triton's LICM
         # nor LLVM may hoist it out of the loop. `!= seq` (fail loud) rather
@@ -156,45 +160,44 @@ def _hc_combine_norm_ar_kernel(
         tl.store(flag_p + f_off, seq)
         peer_off = ring_off
 
-    for stream in tl.static_range(HC):
-        offs = tl.arange(0, HC_PAD)
-        rel = stream * HC_DIM + offs
-        m = offs < HC_DIM
-        inj = tl.load(inj_ptr + row * stride_inj + stream).to(tl.float32)
-        inj = 2.0 * tl.sigmoid(inj / HC)
-
-        # x_f: my block and the peer's summed in fp32 and rounded ONCE to
-        # bf16 -- exactly the value the one-stage AR kernel materialises.
-        if NP:
-            acc = tl.load(
-                block_ptr + row * stride_block + rel, mask=m, other=0.0
-            ).to(tl.float32)
-            acc += tl.load(peer0_p + peer_off + rel, mask=m, other=0.0).to(
+    # x_f: my block row and the peer's summed in fp32 and rounded ONCE to
+    # bf16 -- exactly the value the one-stage AR kernel materialises. ONE tile:
+    # the block row is stream-independent (every stream is scaled by its own
+    # gate but adds the same reduced row).
+    if NP:
+        acc = tl.load(
+            block_ptr + row * stride_block + offs, mask=m, other=0.0
+        ).to(tl.float32)
+        acc += tl.load(peer0_p + peer_off + offs, mask=m, other=0.0).to(
+            tl.float32
+        )
+        if NP > 1:
+            acc += tl.load(peer1_p + peer_off + offs, mask=m, other=0.0).to(
                 tl.float32
             )
-            if NP > 1:
-                acc += tl.load(peer1_p + peer_off + rel, mask=m, other=0.0).to(
-                    tl.float32
-                )
-            if NP > 2:
-                acc += tl.load(peer2_p + peer_off + rel, mask=m, other=0.0).to(
-                    tl.float32
-                )
-            xf = acc.to(tl.bfloat16)
-        else:
-            xf = tl.load(block_ptr + row * stride_block + rel, mask=m, other=0.0)
+        if NP > 2:
+            acc += tl.load(peer2_p + peer_off + offs, mask=m, other=0.0).to(
+                tl.float32
+            )
+        xf = acc.to(tl.bfloat16)
+    else:
+        xf = tl.load(block_ptr + row * stride_block + offs, mask=m, other=0.0)
+    xf32 = xf.to(tl.float32)
+
+    for stream in tl.static_range(HC):
+        rel = stream * HC_DIM + offs
+        inj = tl.load(inj_ptr + row * stride_inj + stream).to(tl.float32)
+        inj = 2.0 * tl.sigmoid(inj / HC)
         res = tl.load(res_ptr + row * stride_res + rel, mask=m, other=0.0)
         # Round the materialized combine result before normalization. This is
         # the unfused combine -> RMSNorm boundary.
-        out = (res.to(tl.float32) + xf.to(tl.float32) * inj).to(
-            out_ptr.dtype.element_ty
-        )
+        out = (res.to(tl.float32) + xf32 * inj).to(out_ptr.dtype.element_ty)
         tl.store(out_ptr + row * stride_out + rel, out, mask=m)
 
         o32 = out.to(tl.float32)
         rrms = tl.rsqrt(tl.sum(o32 * o32) / HC_DIM + EPS)
 
-        w = tl.load(w_ptr + (rel if not W_SHARED else offs), mask=m, other=0.0)
+        w = tl.load(w_ptr + (offs if W_SHARED else rel), mask=m, other=0.0)
         y = o32 * rrms
         y += y * w.to(tl.float32)
         tl.store(y_ptr + row * stride_y + rel, y, mask=m)
@@ -342,8 +345,11 @@ def _launch(
     """Launch the fused kernel. ``comm is None`` takes the NP=0 form: the
     epilogue alone, on an already-reduced block. That is the shape the
     numerics gate drives it in, against ``hc_combine_norm`` as the oracle."""
-    rows, dim = block.shape
+    rows, dim = residual.shape
     hc_dim = dim // hc_count
+    assert block.shape == (rows, hc_dim), (
+        f"block {tuple(block.shape)} must be one {(rows, hc_dim)} stream"
+    )
     if comm is None:
         slot_ptr = flag_ptr = 0
         peer_ptrs = [0, 0, 0]
@@ -397,10 +403,11 @@ def _hc_combine_norm_ar_impl(
     eps: float,
     hc_count: int,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    rows, dim = block.shape
+    rows, dim = residual.shape
+    hc_dim = dim // hc_count
     comm = None
     if _contract_ok(block, residual, injection, weight):
-        use, reason, comm = _get_decision(rows, dim)
+        use, reason, comm = _get_decision(rows, hc_dim)
         if not use:
             comm = None
             if rows <= FUSE_MAX_ROWS:
