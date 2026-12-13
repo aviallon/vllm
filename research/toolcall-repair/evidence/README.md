@@ -38,8 +38,11 @@ tools/repro-parser/probe_shapes.py                 # non-streaming vs streaming 
 `microbench`, 2 GPU **pinnés numaNode=1** par un sélecteur CEL, la prod tenant
 numa0) qui sert l'image `justai149` avec `--tool-call-parser qwen4
 --reasoning-parser qwen4`, les deux fichiers corrigés superposés à
-`site-packages`, et sonde les cinq formes. Elle était encore en file au moment
-de rendre ce travail (deux sessions d'autres agents tenaient les GPU).
+`site-packages`, et sonde les cinq formes. Elle a demandé deux tentatives : la première (`parser-proof-1`) est morte en
+trois secondes, parce que le harnais indente le corps de session de 14 colonnes
+et qu'un terminateur de heredoc indenté casse le script — le payload voyage
+maintenant en **un seul tar.gz base64** dans une affectation shell, sans
+heredoc. `ttl_seconds_after_finished` garde le journal d'un run qui échoue.
 
 Déposer / relire :
 
