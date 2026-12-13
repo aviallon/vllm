@@ -1,0 +1,60 @@
+         n    us_total  kernel
+        27   4487550.9  void ck_tile::kentry<256, 2, ck_tile::FmhaFwdKernel<ck_tile::BlockFmhaPipelineQR
+     21880   2593464.5  _hc_combine_norm_ar_kernel
+    125496   1208346.5  void wvSplitK_hf_sml_<__hip_bfloat16, 64, 2, 16, 8, 2, 1>(int, int, int, int, in
+       828    643196.8  ncclDevKernel_Generic_4(ncclDevKernelArgsStorage<4096ul>)
+     21875    569175.6  void vllm::cross_device_reduce_1stage<__hip_bfloat16, 2>(vllm::RankData*, vllm::
+     95118    538114.4  void wvSplitK_hf_sml_<__hip_bfloat16, 64, 1, 16, 8, 4, 1>(int, int, int, int, in
+      5640    523907.6  _qsa_sparse_paged_gqa_splitk_kernel
+     20120    491860.9  moe_gemv_down_out_kernel(signed char const*, float const*, int, unsigned char co
+     20120    308480.2  void moe_gemv_up_kernel<8>(signed char const*, float const*, unsigned char const
+       240    267798.3  void moe_gemm_w4a8_kernel<64, 0, 8, 64, 2, 1, 64, 0>(signed char const*, float c
+     22600    244914.1  void vllm::moe::topkGating<8, 256, 4, 16, 64, int, __hip_bfloat16, (vllm::moe::S
+     20280    238471.6  void moe_prep_decode_kernel<__hip_bfloat16>(__hip_bfloat16 const*, signed char*,
+       117    226246.4  Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT128x96x64_MI32x32x1_SN_LDSB1_AFC1
+     16320    219696.6  fused_recurrent_gated_delta_rule_packed_decode_kernel
+     45765    216085.6  _hc_gate_mix_kernel
+       514    207393.0  void LLGemm1_kernel<c10::BFloat16, 4>(c10::BFloat16 const*, c10::BFloat16 const*
+     45765    184879.1  _hc_silu_kernel
+     43651    181643.5  __amd_rocclr_copyBuffer
+        80    172013.5  void at::native::vectorized_elementwise_kernel<4, at::native::(anonymous namespa
+     22755    164942.2  _hc_combine_norm_kernel
+      7270    160990.2  Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT64x16x64_MI16x16x1_SN_LDSB0_AFC1_
+      5750    126382.9  Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT32x32x64_MI16x16x1_SN_LDSB0_AFC1_
+       270    125402.4  Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT96x128x64_MI32x32x1_SN_LDSB1_AFC1
+     22600    118419.0  triton_poi_fused_mul_silu_slice_0
+   --- the gate's kernels, by name:
+     22600     78328.8  _fused_rowgate_sigmoid_mul_kernel
+     21880   2593464.5  _hc_combine_norm_ar_kernel
+     22755    164942.2  _hc_combine_norm_kernel
+     21875    569175.6  void vllm::cross_device_reduce_1stage<__hip_bfloat16, 2>(vllm::RankData*, vllm::
+         n    us_total  kernel
+        27   4476650.9  void ck_tile::kentry<256, 2, ck_tile::FmhaFwdKernel<ck_tile::BlockFmhaPipelineQR
+     21880   2232447.5  _hc_combine_norm_ar_kernel
+    125496   1200476.1  void wvSplitK_hf_sml_<__hip_bfloat16, 64, 2, 16, 8, 2, 1>(int, int, int, int, in
+     21875    965969.8  void vllm::cross_device_reduce_1stage<__hip_bfloat16, 2>(vllm::RankData*, vllm::
+     95118    533886.5  void wvSplitK_hf_sml_<__hip_bfloat16, 64, 1, 16, 8, 4, 1>(int, int, int, int, in
+      5640    517899.0  _qsa_sparse_paged_gqa_splitk_kernel
+       828    497197.0  ncclDevKernel_Generic_4(ncclDevKernelArgsStorage<4096ul>)
+     20120    493884.9  moe_gemv_down_out_kernel(signed char const*, float const*, int, unsigned char co
+     20120    307499.9  void moe_gemv_up_kernel<8>(signed char const*, float const*, unsigned char const
+       240    266723.3  void moe_gemm_w4a8_kernel<64, 0, 8, 64, 2, 1, 64, 0>(signed char const*, float c
+     22600    261223.0  void vllm::moe::topkGating<8, 256, 4, 16, 64, int, __hip_bfloat16, (vllm::moe::S
+     20280    242211.0  void moe_prep_decode_kernel<__hip_bfloat16>(__hip_bfloat16 const*, signed char*,
+       117    226458.8  Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT128x96x64_MI32x32x1_SN_LDSB1_AFC1
+     45765    210021.3  _hc_gate_mix_kernel
+       514    205327.5  void LLGemm1_kernel<c10::BFloat16, 4>(c10::BFloat16 const*, c10::BFloat16 const*
+     16320    185129.3  fused_recurrent_gated_delta_rule_packed_decode_kernel
+     45765    182701.1  _hc_silu_kernel
+     43651    181046.5  __amd_rocclr_copyBuffer
+        80    169362.0  void at::native::vectorized_elementwise_kernel<4, at::native::(anonymous namespa
+      7270    161732.3  Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT64x16x64_MI16x16x1_SN_LDSB0_AFC1_
+     22755    161153.9  _hc_combine_norm_kernel
+       270    125326.6  Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT96x128x64_MI32x32x1_SN_LDSB1_AFC1
+      5750    124737.8  Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT32x32x64_MI16x16x1_SN_LDSB0_AFC1_
+      5640    117041.2  _qsa_mqa_paged_kernel
+   --- the gate's kernels, by name:
+     22600     77546.4  _fused_rowgate_sigmoid_mul_kernel
+     21880   2232447.5  _hc_combine_norm_ar_kernel
+     22755    161153.9  _hc_combine_norm_kernel
+     21875    965969.8  void vllm::cross_device_reduce_1stage<__hip_bfloat16, 2>(vllm::RankData*, vllm::

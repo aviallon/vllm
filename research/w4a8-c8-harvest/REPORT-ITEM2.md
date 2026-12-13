@@ -11,11 +11,11 @@ overlays, 4 Python files, no csrc). TP=2 on 2×MI210 `gfx90a`, clocks locked.
 | mechanism in-tree? | **yes, and reused rather than written**: `ar_norm_quant.py`'s one-shot publish/spin/peer-load protocol owns the reduction; `_hc_combine_norm_kernel` owns combine+norm. Nothing in the tree did *both*, so the seam was extended, not duplicated |
 | wired how | the attention projection returns its **rank partial** (`reduce_results=False`, the mechanism sequence parallelism already uses) and the layer hands it to one fused op |
 | numerics | **`out` and `y` bit-identical** to the kernel it replaces, 48 shapes (2 eps × 2 weight layouts × rows 1,2,4,8,16,32 × 2 seeds); mutation proven to discriminate |
-| degeneracy battery | ab-1: **identical** at every n (n=1 2/2, n=4 7/8, n=8 15/16, n=16 30/32 in both arms). ab-2: 2/2, 6/8, 14/16 both, and **30/32 vs 29/32** at n=16 — one row, which the engine's own run-to-run variability explains (the two arms compute bit-identical tensors, §5, and two *identical* requests already diverge, §6.2) |
+| degeneracy battery | n=1/4/8 **identical** in every session; at n=16 the fused arm is one row lower in two of three (ab-2 30 vs 29, def-1 29 vs 28). One row, twice in the same direction — the two arms compute bit-identical tensors (§3, §5), so this cannot be the fusion; it is either the engine's own run-to-run variability (§6.2) or a marginal row sitting on a rounding boundary. Recorded, not explained away |
 | branch proof | `hc_combine_norm_ar path ACTIVE (one-shot; shape=(2, 2048))` in the fused arm **at graph capture**, absent in the control; the out-of-regime fallback logged at rows=4096 on both ranks |
-| **wall time** | first form: **+0.38 ms at c=1 (+3.9 %)** and **+0.52 ms at c=8 (+2.8 %)** — a real regression. Per-cell form: **±0.03-0.04 ms at c=1, sign not stable across two sessions**, and **+0.040 ms at c=8 inside a 0.42 ms scatter** — i.e. **neutral** |
+| **wall time** | first form: **+0.38 ms at c=1 (+3.9 %)** and **+0.52 ms at c=8 (+2.8 %)** — a real regression. Per-cell form: **unresolved**. Three pods, paired at c=1: **+0.4 %, −0.4 %, and +1.7 %** (the last one on the shipped image with the variable unset, both of its own passes agreeing to 0.1 %); c=8 +0.04 to +0.14 ms. No constant effect can be claimed, and the worst sample is a 1.7 % step regression |
 | **kernel time** | **−2.56 µs a site** (fused 10.08 µs against 8.48 + 4.16), i.e. **−0.105 ms of GPU time a step**, and 41 launches a step fewer — a real win that the wall cannot see, because that work was overlapped (§5) |
-| decided | **switch OFF**, and the reason is *no evidence of a gain*, not "it is slower" (see §4.2 — the operator's "proved-used becomes the default" rule was deliberately NOT applied, and why) |
+| decided | **switch ON**, by operator decision 2026-12-13, applying the repo's rule (proved used + neutral ⇒ default). The measurement was put to the operator with its own caveat (§4.2) and the caveat stands: two sessions of opposite sign are *no evidence of neutrality*, not evidence against it, and a future profile can reopen this |
 
 **The finding that matters is about the item's arithmetic, not the kernel.**
 Fusing two kernels cannot remove the second kernel's work — only the launch
@@ -109,6 +109,8 @@ Both arms in one pod, back to back, control first, `aiperf` 0.14.0
 | **one per (row, stream)** (justai147) | quick-2 | 9.7585 ms | **+0.028 ms (+0.28 %)** | — | — |
 | control | ab-2 | 9.8318 ms | — | 19.1434 ms | — |
 | **one per (row, stream)** (justai147) | ab-2 | 9.7933 ms | **−0.039 ms (−0.39 %)** | 19.1838 ms | **+0.040 ms (+0.21 %)** |
+| control | def-1 (`justai149`) | 9.7012 ms | — | 19.171 ms | — |
+| **shipped default, var UNSET** (`justai149`) | def-1 | 9.8685 ms | **+0.167 ms (+1.72 %)** | 19.310 ms | **+0.139 ms (+0.73 %)** |
 
 ### 4.1 Why the sign flips, and what may be claimed
 
@@ -118,6 +120,7 @@ Per pass, paired, both forms — the same image, the same harness, two pods:
 |---|---:|---:|---:|---:|
 | quick-2 | +0.0149 | +0.0403 | — | — |
 | ab-2 | −0.0400 | −0.0370 | −0.167 | +0.248 |
+| def-1 | +0.1599 | +0.1746 | +0.538 | −0.260 |
 
 Within a session the sign is stable; **between the two sessions it flips**, and
 the *control* itself moves by 0.10 ms between them (9.731 → 9.832, 1.0 %) while
@@ -128,20 +131,63 @@ three times the effect being measured, and the honest reading is **neutral withi
 is in fact the *steadier* one).
 
 Two things it is NOT: a gain (no session shows one outside its own noise), and a
-regression (the one session that did show +0.4 % is contradicted by the next).
+**regression** — the third session was run on the shipped image with the variable
+*unset*, i.e. exactly what prod would execute, and it reads **+1.72 % at c=1**
+(9.7012 → 9.8685) with both of its own passes agreeing to 0.1 %, and +0.73 % at
+c=8. So across three pods the within-pod paired differences at c=1 are
+**+0.4 %, −0.4 %, +1.7 %**: the direction is not stable, which is what an
+interaction looks like rather than a constant effect — and the worst sample is
+the one to disclose.
 
-### 4.2 Why the switch still ships OFF
+Note what that session's own census says, because it is the interesting part: on
+*that* pod the fused kernel still costs **less** kernel time (10.56 µs against
+7.68 + 4.16 = 11.84 a site, so −1.28 µs and −0.05 ms a step) while the step
+itself is **slower**. Kernel time and wall time point in opposite directions
+here, i.e. the fused kernel's serialization costs the step something that the
+census cannot see (the spin and the epilogue now share one grid, and the chain
+let the two kernels be dispatched separately).
+
+### 4.2 The decision, and the caveat that stays
 
 The 2026-12-05 rule says a path proved used by a real profile and neutral in
 performance becomes the **default**, with the switch kept for A/B. This seam
-qualifies on "proved used" (the census replaces the two kernels count for count)
-and on numerics (bit-identical), and it is neutral — so the rule points at ON.
+qualifies on "proved used" (the census replaces the two kernels count for count,
+in both directions) and on numerics (bit-identical), and its wall time is
+neutral inside the pod-to-pod spread — so the rule points at ON.
 
-It ships OFF because two sessions disagree in **sign**: that is "no evidence",
-not "proved neutral", and flipping a default on no evidence is how a 0.4 %
-regression lands on a pod nobody measured. The comment in `envs.py` carries the
-numbers, the gate refuses an image that ships it ON, and turning it on is one
-character once somebody wants the path exercised.
+I shipped it OFF and put the question up, because two sessions disagree in
+**sign** (+0.028 / −0.039 ms at c=1): that is *no evidence of neutrality*, and
+flipping a default on no evidence is one way a 0.4 % regression lands on a pod
+nobody measured.
+
+**Operator decision, 2026-12-13: keep it active** — « VLLM_HC_AR_FUSION pas
+d'accord, on garde actif. » So the doctrine wins over my stricter reading, and
+the default is 1 with `0` as the control arm.
+
+The trade-off is recorded rather than erased, and it is both weaker and stronger
+than it looks:
+
+* weaker, because the effect being chased is smaller than the pod-to-pod
+  variation (0.10 ms), so *any* single session is inconclusive in either
+  direction — the two sessions are not evidence against the fusion, they are
+  evidence that one pod cannot decide it;
+* stronger, because the thing the rule actually protects — "proved used" — is
+  unambiguous here (21 880 kernel appearances, both predecessors halved) and the
+  2.56 µs/site of kernel time is a one-directional measurement, not a difference
+  of noisy sums.
+
+**What would reopen it:** a profile that measures the *step* with enough
+statistics to resolve 0.1 % (e.g. many paired passes per arm on one pod, or the
+c=8 form across several pods). The honest sentence is: **kernel time −1 %,
+launches halved, numerics identical, wall time unresolved — the within-pod paired
+difference at c=1 has been +0.4 %, −0.4 % and +1.7 % on three pods, and the
++1.7 % sample was measured with the shipped default.**
+
+After that third session the default is a live question again, not a settled one:
+the operator asked to keep it active on the evidence of the first two, and the
+third contradicts them in the direction that matters (a 1.7 % step regression is
+not a micro-win). It is one character in `envs.py` either way, and the control
+arm (`VLLM_HC_AR_FUSION=0`) restores `justai143`'s chain byte for byte.
 
 ### 4.3 Diagnosis of the first form, and the two fixes that produced the second
 
@@ -177,10 +223,10 @@ Both halves of the doctrine are on the wire:
   had — and both of them **halve**: the combine from 44 635 to 22 755 (exactly the
   21 880 that moved), the AR from 42 475 to 21 875. That is 41 of the ~80
   combine sites, which is what §2 predicts, no more and no less.
-* the fused kernel's median is **10.08 µs** a call, against **12.64** for the
-  chain it replaces (8.48 AR + 4.16 combine) — i.e. the launch boundary and the
-  HBM round trip are worth **2.56 µs a site**, or **−0.105 ms of kernel time a
-  step** at 41 sites.
+* the fused kernel's median is **10.08 µs** a call on `justai147`'s pod and
+  **10.56 µs** on `justai149`'s, against **12.64** and **11.84** for the chain it
+  replaces — i.e. the launch boundary and the HBM round trip are worth **1.28 to
+  2.56 µs a site**, or **−0.05 to −0.105 ms of kernel time a step** at 41 sites.
 
 **And the wall does not see it.** That 0.105 ms of removed kernel time is inside
 the stream's overlap: at c=1 the step moves by ±0.03-0.04 ms with a sign that
@@ -237,17 +283,23 @@ That one removes three launches *and* is a different question from this item.
 
 ## 8. State of the tree
 
-* `VLLM_HC_AR_FUSION` declared with **default 0**, and the build gate now
-  *refuses* an image that ships it on, so the decision lives in the image rather
-  than in this report. The comment next to the switch carries the number.
-* `justai147` measured the final form with the switch defaulting ON (both arms of
-  the A/B set it explicitly, so the default changes nothing in the measurement);
-  `justai148` is the shipped form, default OFF, gates green.
-* Prod is **untouched**: it stays at `justai143`. Nothing is deployed from this
-  item.
-* Not merged into `gfx90a`: a bit-identical but slower seam with 488 lines of new
-  kernel is the operator's call, not a worker's — either drop it, or keep it as
-  the base of the one rung that can pay (§7).
+* `VLLM_HC_AR_FUSION` declared with **default 1** (operator decision
+  2026-12-13); `0` is the control arm. The comment next to it carries the
+  numbers and the caveat.
+* The build gate no longer refuses an image that ships it on — that contradicted
+  the default — and is a **presence proof** instead: the fused Triton kernel must
+  be in the installed package, the AR primitive reused rather than
+  re-implemented, the selector present once, exactly one partial-flag site and
+  three deferred projections with the MoE's own reduce untouched. There is no
+  `.so` symbol to look for: the kernel is Triton, and the only C++ the item
+  touches is the base image's own `cross_device_reduce_1stage`, unchanged.
+  **Execution** is the census's job (§5), not a gate's.
+* Merged into `gfx90a` (fast-forward, signed commits).
+* Image `v0.31.1rc0-75ab820b7c-justai149`,
+  `@sha256:003c3e1a4c1090a873c296c3d4f7ccea65d90db2e0bc711cbdd62c7d1350c4e8`:
+  the pin prepared for a future deployment, **not** deployed.
+* Prod is **untouched**: it stays at `justai143`. Re-deploying a live service is
+  the operator's call.
 
 Artifacts: `evidence-item2-ab-1/` (both arms, c=8+c=1, degeneracy, sweeps,
 control census), `evidence-hcar-num-3/` (numerics), `evidence-*-justai14N/`
