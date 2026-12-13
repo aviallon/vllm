@@ -1,0 +1,68 @@
+# GPU validation gate 3 (merged branch 3c66771cd6): Qwen4-35B-A3B bf16 smoke-load,
+# TP=2 (106 GB weights vs 2x64 GB MI210). REQUIRES the /srv/models hostPath mount
+# added to the rendered manifest by render_patch.py (labeled harness adjustment).
+owner = "aviallon"
+gpus = 2
+lock_clocks = false
+image = "y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-3c66771cd6-justai120@sha256:aa9fc508c8f065d2940d9d1617d052c8d26b41f23b484f140689c168c3377e7e"
+active_deadline_seconds = 5400
+results = true
+cpu = "16"
+memory = "128Gi"
+shm_size = "16Gi"
+
+script = '''
+set -uo pipefail
+echo "=== devices ==="
+python3 -c 'import torch; print("device_count", torch.cuda.device_count()); [print(i, torch.cuda.get_device_properties(i).name, getattr(torch.cuda.get_device_properties(i),"gcnArchName","?"), torch.cuda.get_device_properties(i).total_memory/2**30, "GiB") for i in range(torch.cuda.device_count())]'
+python3 -c 'import vllm; print("vllm", vllm.__version__)'
+df -h /dev/shm | tail -1
+ls /srv/models/Qwen4-35B-A3B/config.json
+# far-coop lesson (2026-12-07): the nightly sets HSA_ENABLE_IPC_MODE_LEGACY=1, which
+# breaks hipIpcGetMemHandle on ROCm 10 / gfx90a; TP=2 needs IPC.
+export HSA_ENABLE_IPC_MODE_LEGACY=0
+export VLLM_WORKER_MULTIPROC_METHOD=spawn
+export PYTHONDONTWRITEBYTECODE=1
+cat > /work/qwen4_smoke.py <<'PYEOF'
+import time
+
+from vllm import LLM, SamplingParams
+
+
+def main():
+    t0 = time.time()
+    llm = LLM(
+        model="/srv/models/Qwen4-35B-A3B",
+        tensor_parallel_size=2,
+        gpu_memory_utilization=0.92,
+        max_model_len=4096,
+        max_num_seqs=8,
+        enforce_eager=True,
+        # the checkpoint ships a custom tokenizer (int-gpu2 attempt 1 failed here):
+        trust_remote_code=True,
+    )
+    print("LOAD_SECONDS", round(time.time() - t0, 1))
+    prompts = [
+        "The capital of France is",
+        "Compute 17*23 step by step:",
+        "Write one sentence about the ocean:",
+    ]
+    outs = llm.generate(prompts, SamplingParams(temperature=0.0, max_tokens=64))
+    for p, o in zip(prompts, outs):
+        print("PROMPT:", p)
+        print("GENERATED:", o.outputs[0].text)
+        print("---")
+    assert all(o.outputs[0].text.strip() for o in outs), "empty generation"
+    print("QWEN4_SMOKE_OK")
+
+
+# spawn re-imports the main module in every child: the engine must only be
+# constructed under the __main__ guard (int-gpu2 attempt 2 died without it).
+if __name__ == "__main__":
+    main()
+PYEOF
+python3 /work/qwen4_smoke.py
+rc=$?
+echo "QWEN4_RC=$rc"
+exit $rc
+'''

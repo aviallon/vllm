@@ -1,0 +1,481 @@
+apiVersion: resource.k8s.io/v1
+kind: ResourceClaimTemplate
+metadata:
+  name: gpu-test-qwen4-prof-decode-2
+  namespace: microbench
+  labels:
+    app.kubernetes.io/name: gpu-test-session
+    app.kubernetes.io/instance: gpu-test-qwen4-prof-decode-2
+  annotations:
+    gpu-test.aragorn/session: qwen4-prof-decode-2
+    gpu-test.aragorn/owner: aviallon
+spec:
+  spec:
+    devices:
+      requests:
+      - name: gpus
+        exactly:
+          deviceClassName: gpu.amd.com-test
+          allocationMode: ExactCount
+          count: 2
+      constraints:
+      - matchAttribute: gpu.amd.com/numaNode
+        requests:
+        - gpus
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: gpu-test-qwen4-prof-decode-2
+  namespace: microbench
+  labels:
+    app.kubernetes.io/name: gpu-test-session
+    app.kubernetes.io/instance: gpu-test-qwen4-prof-decode-2
+    kueue.x-k8s.io/queue-name: gpu-test
+  annotations:
+    gpu-test.aragorn/session: qwen4-prof-decode-2
+    gpu-test.aragorn/owner: aviallon
+spec:
+  suspend: true
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 86400
+  activeDeadlineSeconds: 7200
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gpu-test-session
+        app.kubernetes.io/instance: gpu-test-qwen4-prof-decode-2
+    spec:
+      restartPolicy: Never
+      resourceClaims:
+      - name: gpus
+        resourceClaimTemplateName: gpu-test-qwen4-prof-decode-2
+      imagePullSecrets:
+      - name: regcred
+      containers:
+      - name: session
+        image: y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-05ebd35c43-justai121@sha256:649411d4e0de241baa44275be6bcfaa536d1d668ef5a33bb1730839918f9f9bf
+        imagePullPolicy: IfNotPresent
+        securityContext:
+          runAsUser: 0
+        command:
+        - /bin/bash
+        - -c
+        args:
+        - "set -uo pipefail\nmkdir -p /work\nmkdir -p /results\nexec > >(tee /results/session.log)\
+          \ 2>&1\necho \"=== gpu-test-session/gpu-test-qwen4-prof-decode-2 start $(date\
+          \ -u +%FT%TZ) ===\"\necho \"session=gpu-test-qwen4-prof-decode-2 gpus=2\
+          \ host=$(hostname)\"\necho \"granted BDFs (DRA claim, exclusive to this\
+          \ pod):\"\nfor r in /dev/dri/renderD*; do\n  printf '  %s\\n' \"$(basename\
+          \ \"$(readlink -f \"/sys/class/drm/$(basename \"$r\")/device\")\")\"\ndone\
+          \ | sort -u\n# Poign\xE9e de main avec le sidecar clock-lock (pattern moe-tune)\
+          \ :\n# publier les cartes que DRA a accord\xE9es \xE0 CE conteneur, attendre\
+          \ l'ack\n# du lock, et laisser le sidecar restaurer AUTO \xE0 la sortie.\n\
+          for r in /dev/dri/renderD*; do basename \"$(readlink -f /sys/class/drm/$(basename\
+          \ \"$r\")/device)\"; done | sort -u > /sync/bdfs\necho \"granted BDFs for\
+          \ clock lock: $(tr '\\n' ' ' < /sync/bdfs)\"\ntrap 'touch /sync/done' EXIT\n\
+          for i in $(seq 1 60); do [ -f /sync/locked ] && break; sleep 2; done\n[\
+          \ -f /sync/locked ] || { echo \"FATAL: clock lock sidecar never acked\"\
+          ; exit 1; }\necho \"clock lock acked: $(cat /sync/locked)\"\nset -uo pipefail\n\
+          mkdir -p /work /results\nBF16=\"/srv/models/Qwen4-35B-A3B\"\nW4A8=\"/srv/models/Qwen4-35B-A3B-W4A8\"\
+          \nfor M in \"$BF16\" \"$W4A8\"; do\n  [ -f \"$M/config.json\" ] || { echo\
+          \ \"FATAL: $M/config.json absent \u2014 /srv/models not mounted\"; exit\
+          \ 1; }\ndone\n\necho \"=== identity (seam-merged wheel 05ebd35c43) ===\"\
+          \npython3 -c 'import torch; print(\"device_count\", torch.cuda.device_count());\
+          \ [print(i, torch.cuda.get_device_properties(i).name, getattr(torch.cuda.get_device_properties(i),\"\
+          gcnArchName\",\"?\"), round(torch.cuda.get_device_properties(i).total_memory/2**30,1),\
+          \ \"GiB\") for i in range(torch.cuda.device_count())]'\npython3 - <<'IDEOF'\n\
+          import importlib.metadata as m\n\nimport torch\nimport vllm\nimport vllm._custom_ops\
+          \ as _cops  # loads libvllm_rocm_C: plain `import vllm` does NOT\n\nprint(\"\
+          vllm\", vllm.__version__)\nprint(\"dist:\", \"vllm\", m.version(\"vllm\"\
+          ))\ntry:\n    print(\"SEAM_OP_REGISTERED:\", torch.ops._rocm_C.moe_w4a8_moe_gfx90a)\n\
+          \    print(\"SEAM_OP_WRAPPER:\", _cops.moe_w4a8_moe_gfx90a)\nexcept AttributeError\
+          \ as e:\n    print(\"SEAM_OP_MISSING:\", e)\nprint(\"ROCm:\", getattr(torch.version,\
+          \ \"hip\", \"?\"))\nIDEOF\ndu -sh \"$BF16\" \"$W4A8\"\ndf -h /dev/shm |\
+          \ tail -1\n\necho \"=== rocprofv3 discovery ===\"\nRPROF=\"$(command -v\
+          \ rocprofv3 || true)\"\n[ -z \"$RPROF\" ] && RPROF=\"$(ls /usr/local/lib/python3.12/dist-packages/_rocm_sdk_devel/bin/rocprofv3\
+          \ 2>/dev/null || true)\"\necho \"ROCPROF=$RPROF\"\nif [ -n \"$RPROF\" ];\
+          \ then\n  \"$RPROF\" --version > /results/rocprof-version.txt 2>&1 || true\n\
+          \  \"$RPROF\" --help > /results/rocprof-help.txt 2>&1 || true\n  head -4\
+          \ /results/rocprof-version.txt\n  grep -nE \"output-file|output-format|kernel-trace|--pid|%p\"\
+          \ /results/rocprof-help.txt | head -20\nfi\n\n# A 5 s canary decides the\
+          \ exact invocation BEFORE a 5-minute model load is\n# spent on it: does\
+          \ -f csv + --kernel-trace work here, and does the %p output\n# specifier\
+          \ name the TP ranks apart or collide?\nPROF_PIDSPEC=\"\"\ncanary_try() {\n\
+          \  local spec=\"$1\"\n  local outdir=\"/tmp/canary$spec\"\n  rm -rf \"$outdir\"\
+          ; mkdir -p \"$outdir\"\n  \"$RPROF\" --kernel-trace -f csv -d \"$outdir\"\
+          \ -o \"c$spec\" -- python3 -c '\nimport torch\na = torch.randn(128, 128,\
+          \ device=\"cuda\")\nb = a @ a\ntorch.cuda.synchronize()\nprint(\"CANARY_OUT\"\
+          , float(b.sum()))' > \"/tmp/canary$spec.log\" 2>&1\n  local rc=$?\n  local\
+          \ n\n  n=$(ls \"$outdir\"/*.csv 2>/dev/null | wc -l)\n  echo \"CANARY spec='$spec'\
+          \ rc=$rc csv_files=$n\" | tee -a /results/rocprof-canary.txt\n  if [ \"\
+          $rc\" = 0 ] && [ \"$n\" -ge 1 ]; then PROF_PIDSPEC=\"$spec\"; return 0;\
+          \ fi\n  return 1\n}\n: > /results/rocprof-canary.txt\nif [ -n \"$RPROF\"\
+          \ ]; then\n  canary_try \"-%p\" || canary_try \"\" || echo \"FATAL: rocprofv3\
+          \ canary failed\"\nfi\necho \"PROF_PIDSPEC='$PROF_PIDSPEC'\" | tee -a /results/rocprof-canary.txt\n\
+          [ -n \"$PROF_PIDSPEC\" ] || true\n\n\n# ---- the session's own tools, inlined\
+          \ so the pod needs nothing from the repo\nmkdir -p /work\ncat > /work/profile_client.py\
+          \ <<'PROFILECLIENTEOF'\n#!/usr/bin/env python3\n\"\"\"Deterministic PHASED\
+          \ load for the Qwen4 W4A8/BF16 serving profile.\n\nRuns inside the gpu-test\
+          \ session pod, against the in-pod server on\n127.0.0.1:8123. It exists because\
+          \ aiperf cannot place a long idle gap between\nphases, and the gap is what\
+          \ lets the rocprofv3 kernel trace be sliced with NO\nclock calibration:\n\
+          \n    [load + cudagraph capture] ... GAP ... [warmup] ... GAP ... [A] ...\
+          \ GAP ... [B] end-of-run\n\nThe analyser therefore cuts the trace from its\
+          \ tail at every gap >= GAP_S:\nthe last segment is B, the one before it\
+          \ is A, the one before that warmup.\nNothing compares a wall clock to a\
+          \ GPU timestamp, so the slicing cannot drift.\n\nEvery request asks for\
+          \ an exact completion length (`min_tokens` + `ignore_eos`)\nand its REAL\
+          \ token counts are printed from the server's own `usage` block, so\nthe\
+          \ ISL/OSL in the report are the server's numbers, not the recipe's.\n\n\
+          Usage: profile_client.py --mode decode|prefill [--tag LABEL]\n\"\"\"\n\n\
+          from __future__ import annotations\n\nimport argparse\nimport concurrent.futures\n\
+          import json\nimport os\nimport sys\nimport time\nimport urllib.request\n\
+          \nURL = os.environ.get(\"PROFILE_URL\", \"http://127.0.0.1:8123/v1/completions\"\
+          )\nMODEL = os.environ.get(\"PROFILE_MODEL\", \"qwen4-speed\")\nGAP_S = float(os.environ.get(\"\
+          PROFILE_GAP_S\", \"12\"))\n\nSENTENCE = \"The quick brown fox jumps over\
+          \ the lazy dog. \"\n\n\ndef make_prompt(tag: str, approx_tokens: int) ->\
+          \ str:\n    \"\"\"A prompt of roughly `approx_tokens` tokens (real count\
+          \ comes from usage).\"\"\"\n    per = 14  # ~13-14 tokens per sentence on\
+          \ this tokenizer\n    reps = max(1, approx_tokens // per)\n    # tag in\
+          \ the first sentence makes every prompt distinct (no prefix reuse)\n   \
+          \ return f\"[{tag}] \" + SENTENCE * reps\n\n\ndef monotonic() -> float:\n\
+          \    return time.clock_gettime(time.CLOCK_MONOTONIC)\n\n\ndef mark(what:\
+          \ str) -> None:\n    print(f\"MARK {what} monotonic={monotonic():.3f} wall={time.time():.3f}\"\
+          , flush=True)\n\n\ndef one(tag: str, isl: int, osl: int) -> dict:\n    body\
+          \ = {\n        \"model\": MODEL,\n        \"prompt\": make_prompt(tag, isl),\n\
+          \        \"temperature\": 0.0,\n        \"max_tokens\": osl,\n        \"\
+          min_tokens\": osl,\n        \"ignore_eos\": True,\n        \"stream\": False,\n\
+          \    }\n    req = urllib.request.Request(\n        URL, data=json.dumps(body).encode(),\
+          \ headers={\"Content-Type\": \"application/json\"}\n    )\n    t0 = monotonic()\n\
+          \    with urllib.request.urlopen(req, timeout=3600) as r:\n        d = json.load(r)\n\
+          \    dt = monotonic() - t0\n    u = d.get(\"usage\", {})\n    out = {\n\
+          \        \"tag\": tag,\n        \"elapsed_s\": round(dt, 4),\n        \"\
+          prompt_tokens\": u.get(\"prompt_tokens\"),\n        \"completion_tokens\"\
+          : u.get(\"completion_tokens\"),\n        \"decode_tok_s\": (\n         \
+          \   round((u.get(\"completion_tokens\") or 0) / dt, 3) if dt > 0 else None\n\
+          \        ),\n    }\n    print(\"REQ \" + json.dumps(out), flush=True)\n\
+          \    return out\n\n\ndef phase(name: str, fns, concurrent: bool) -> None:\n\
+          \    mark(f\"PHASE_{name}_START\")\n    if not concurrent or len(fns) ==\
+          \ 1:\n        for f in fns:\n            f()\n    else:\n        with concurrent.futures.ThreadPoolExecutor(max_workers=len(fns))\
+          \ as ex:\n            for fut in [ex.submit(f) for f in fns]:\n        \
+          \        fut.result()\n    mark(f\"PHASE_{name}_END\")\n    print(f\"GAP_S={GAP_S}\
+          \ (the trace is sliced at this gap)\", flush=True)\n    time.sleep(GAP_S)\n\
+          \n\ndef main() -> int:\n    ap = argparse.ArgumentParser()\n    ap.add_argument(\"\
+          --mode\", default=\"decode\", choices=[\"decode\", \"prefill\"])\n    ap.add_argument(\"\
+          --tag\", default=\"p1\")\n    a = ap.parse_args()\n    mark(\"CLIENT_START\"\
+          )\n    time.sleep(3)\n    if a.mode == \"decode\":\n        # warmup: forces\
+          \ any lazy compile + first-touch allocations\n        phase(\"WARMUP\",\
+          \ [lambda: one(f\"{a.tag}-w\", 1024, 16)], concurrent=False)\n        #\
+          \ A: single stream, the F1 shape (isl 1024) \u2014 one request at a time\n\
+          \        phase(\n            \"A\",\n            [lambda i=i: one(f\"{a.tag}-a{i}\"\
+          , 1024, 128) for i in range(3)],\n            concurrent=False,\n      \
+          \  )\n        # B: c=8, the F2 shape \u2014 all eight in flight\n      \
+          \  phase(\n            \"B\",\n            [lambda i=i: one(f\"{a.tag}-b{i}\"\
+          , 1024, 96) for i in range(8)],\n            concurrent=True,\n        )\n\
+          \    else:\n        isl = int(os.environ.get(\"PROFILE_PREFILL_ISL\", \"\
+          131072\"))\n        phase(\"WARMUP\", [lambda: one(f\"{a.tag}-w\", 2048,\
+          \ 16)], concurrent=False)\n        phase(\"A\", [lambda i=i: one(f\"{a.tag}-a{i}\"\
+          , isl, 32) for i in range(1)],\n              concurrent=False)\n      \
+          \  phase(\"B\", [lambda i=i: one(f\"{a.tag}-b{i}\", isl, 32) for i in range(2)],\n\
+          \              concurrent=True)\n    mark(\"CLIENT_END\")\n    return 0\n\
+          \n\nif __name__ == \"__main__\":\n    sys.exit(main())\nPROFILECLIENTEOF\n\
+          cat > /work/op_microbench.py <<'OPBENCHEOF'\n#!/usr/bin/env python3\n\"\"\
+          \"Standalone timing of the seam's gfx90a W4A8 MoE op at the SERVING shapes.\n\
+          \nPurpose: answer \"is the kernel slower in serving than in the standalone\
+          \ bench\n(0.189 ms at M=1, PERF-P2B-REPORT \xA78.1)?\" without the serving\
+          \ confounders, by\ntiming the SAME op on the SAME wheel with three protocols:\n\
+          \n  amortized     M calls back-to-back, one sync at the end  -> what a captured\n\
+          \                serving step sees (launch queue never drains)\n  sync_per_rep\
+          \  event pair + synchronize around every call  -> what a\n             \
+          \   hipEvent-per-rep standalone harness measures\n  l2_flush      amortized,\
+          \ with a large memset between calls -> cold caches,\n                the\
+          \ other classic standalone-harness artifact\n\nThe dims are the TP=2 rank\
+          \ shard of Qwen4-35B-A3B, read from the checkpoint's\nown config.json: hidden\
+          \ 2048, moe_intermediate 512, 256 experts, topk 8,\ngroup 128 -> w13 [256,\
+          \ 2*512/2, 2048/2], w2 [256, 2048, (512/2)/2].\n\nA correctness floor is\
+          \ asserted (the output must be finite and non-zero), so a\ntiming cannot\
+          \ come from a kernel that silently did nothing.\n\"\"\"\n\nfrom __future__\
+          \ import annotations\n\nimport argparse\nimport json\nimport os\nimport\
+          \ sys\n\nimport torch\nimport vllm._custom_ops as ops  # loads libvllm_rocm_C\
+          \ (plain `import vllm` does not)\n\nGROUP = 128\nCODE_MAX = 7\n\n\ndef load_dims(model_dir:\
+          \ str) -> dict:\n    cfg = json.load(open(os.path.join(model_dir, \"config.json\"\
+          )))\n    t = cfg.get(\"text_config\", cfg)\n    return {\n        \"hidden\"\
+          : int(t[\"hidden_size\"]),\n        \"inter\": int(t[\"moe_intermediate_size\"\
+          ]),\n        \"experts\": int(t[\"num_experts\"]),\n        \"topk\": int(t[\"\
+          num_experts_per_tok\"]),\n    }\n\n\ndef build(d: dict, tp: int, dev: str):\n\
+          \    k = d[\"hidden\"]\n    i_local = d[\"inter\"] // tp\n    e = d[\"experts\"\
+          ]\n    torch.manual_seed(0)\n    w13 = torch.randint(0, 256, (e, 2 * i_local,\
+          \ k // 2), dtype=torch.uint8, device=dev)\n    w13_s = torch.rand((e, 2\
+          \ * i_local, k // GROUP), dtype=torch.float32, device=dev) * 0.02\n    w2\
+          \ = torch.randint(0, 256, (e, k, i_local // 2), dtype=torch.uint8, device=dev)\n\
+          \    w2_s = torch.rand((e, k, i_local // GROUP), dtype=torch.float32, device=dev)\
+          \ * 0.02\n    return w13, w13_s, w2, w2_s\n\n\ndef run_once(op, x, ids,\
+          \ wts, out, w13, w13_s, w2, w2_s, topk):\n    op(out, x, ids, wts, w13,\
+          \ w13_s, w2, w2_s, topk)\n\n\ndef bench(op, tensors, m: int, topk: int,\
+          \ protocol: str, reps: int, dev: str) -> dict:\n    w13, w13_s, w2, w2_s\
+          \ = tensors\n    hidden = w2.size(1)\n    # distinct experts per token,\
+          \ like the router's top-k (no duplicates)\n    ids = torch.stack(\n    \
+          \    [torch.randperm(w13.size(0), device=dev)[:topk] for _ in range(m)]\n\
+          \    ).to(torch.int32).contiguous()\n    wts = torch.rand((m, topk), dtype=torch.float32,\
+          \ device=dev)\n    wts = (wts / wts.sum(-1, keepdim=True)).contiguous()\n\
+          \    x = torch.randn((m, hidden), dtype=torch.bfloat16, device=dev)\n  \
+          \  out = torch.empty((m, hidden), dtype=torch.bfloat16, device=dev)\n  \
+          \  flush = torch.empty(256 * 1024 * 1024, dtype=torch.uint8, device=dev)\n\
+          \n    def call():\n        run_once(op, x, ids, wts, out, w13, w13_s, w2,\
+          \ w2_s, topk)\n\n    for _ in range(10):  # warmup: first-touch, lazy init\n\
+          \        call()\n    torch.cuda.synchronize()\n\n    if protocol == \"sync_per_rep\"\
+          :\n        ev0, ev1 = torch.cuda.Event(True), torch.cuda.Event(True)\n \
+          \       ts = []\n        for _ in range(reps):\n            ev0.record()\n\
+          \            call()\n            ev1.record()\n            torch.cuda.synchronize()\n\
+          \            ts.append(ev0.elapsed_time(ev1))\n        per_call_ms = sum(ts)\
+          \ / len(ts)\n        spread = (max(ts) - min(ts))\n    else:\n        f\
+          \ = flush.zero_ if protocol == \"l2_flush\" else None\n\n        torch.cuda.synchronize()\n\
+          \        t0 = torch.cuda.Event(True)\n        t1 = torch.cuda.Event(True)\n\
+          \        t0.record()\n        for _ in range(reps):\n            if f is\
+          \ not None:\n                f()\n            call()\n        t1.record()\n\
+          \        torch.cuda.synchronize()\n        per_call_ms = t0.elapsed_time(t1)\
+          \ / reps\n        spread = None\n\n    ok = bool(torch.isfinite(out).all()\
+          \ and out.abs().max() > 0)\n    return {\n        \"M\": m,\n        \"\
+          protocol\": protocol,\n        \"reps\": reps,\n        \"ms_per_call\"\
+          : round(per_call_ms, 4),\n        \"spread_ms\": None if spread is None\
+          \ else round(spread, 4),\n        \"output_nonzero_finite\": ok,\n    }\n\
+          \n\ndef main() -> int:\n    ap = argparse.ArgumentParser()\n    ap.add_argument(\"\
+          --model\", default=\"/srv/models/Qwen4-35B-A3B\")\n    ap.add_argument(\"\
+          --tp\", type=int, default=2)\n    ap.add_argument(\"--reps\", type=int,\
+          \ default=300)\n    ap.add_argument(\"--out\", default=\"/results/op_microbench.json\"\
+          )\n    a = ap.parse_args()\n\n    dev = \"cuda\"\n    d = load_dims(a.model)\n\
+          \    print(\"dims\", d, \"tp\", a.tp, flush=True)\n    p = torch.cuda.get_device_properties(0)\n\
+          \    print(\"device\", p.name, getattr(p, \"gcnArchName\", \"?\"), flush=True)\n\
+          \    op = ops.moe_w4a8_moe_gfx90a\n    print(\"op:\", torch.ops._rocm_C.moe_w4a8_moe_gfx90a,\
+          \ flush=True)\n    tensors = build(d, a.tp, dev)\n    print(\n        \"\
+          w13\", tuple(tensors[0].shape), \"w13_scale\", tuple(tensors[1].shape),\n\
+          \        \"w2\", tuple(tensors[2].shape), \"w2_scale\", tuple(tensors[3].shape),\
+          \ flush=True,\n    )\n    print(\"weight bytes GPU0 MiB\",\n          round(sum(t.numel()\
+          \ * t.element_size() for t in tensors) / 2**20, 1), flush=True)\n\n    rows\
+          \ = []\n    for m in (1, 8, 32):\n        for protocol in (\"amortized\"\
+          , \"sync_per_rep\", \"l2_flush\"):\n            r = bench(op, tensors, m,\
+          \ d[\"topk\"], protocol, a.reps, dev)\n            rows.append(r)\n    \
+          \        print(\"RESULT \" + json.dumps(r), flush=True)\n    json.dump({\"\
+          dims\": d, \"tp\": a.tp, \"rows\": rows}, open(a.out, \"w\"), indent=1)\n\
+          \    print(\"WROTE\", a.out, flush=True)\n    return 0 if all(r[\"output_nonzero_finite\"\
+          ] for r in rows) else 1\n\n\nif __name__ == \"__main__\":\n    sys.exit(main())\n\
+          OPBENCHEOF\npython3 -c \"import ast,sys; [ast.parse(open(p).read()) for\
+          \ p in ('/work/profile_client.py','/work/op_microbench.py')]\"   && echo\
+          \ \"INLINED_TOOLS_OK\"\n\n# ----------------------------------------------------------------\
+          \ env ----\nexport HSA_ENABLE_IPC_MODE_LEGACY=0\nexport VLLM_WORKER_MULTIPROC_METHOD=spawn\n\
+          export PYTHONDONTWRITEBYTECODE=1\nexport VLLM_USE_V2_MODEL_RUNNER=1\nexport\
+          \ VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS=0\nunset VLLM_LOGGING_LEVEL\n\
+          \necho \"=== clocks at session start (lock sidecar acked above) ===\"\n\
+          rocm-smi --showclocks | grep -E \"GPU\\[|sclk|mclk\" | head -20\n\n# ------------------------------------------------\
+          \ standalone microbench ----\necho \"=== standalone microbench: seam op\
+          \ at the TP=2 serving shapes ===\"\ntimeout -k 10 900 python3 /work/op_microbench.py\
+          \ --tp 2 --reps 300 \\\n  --out /results/op_microbench.json 2>&1 | tail\
+          \ -40\necho \"MICROBENCH_RC=$?\"\n\n# -------------------------------------------------------------\
+          \ aiperf ----\necho \"=== aiperf client (aiperf==0.14.0) ===\"\nuv venv\
+          \ /work/av --python 3.12 --system-site-packages > /results/aiperf-install.log\
+          \ 2>&1\nVIRTUAL_ENV=/work/av uv pip install aiperf==0.14.0 >> /results/aiperf-install.log\
+          \ 2>&1\necho \"AIPERF_INSTALL_RC=$?\"\n/work/av/bin/aiperf --version\n\n\
+          (\n  for i in $(seq 1 1700); do\n    echo \"--- $(date -u +%FT%TZ)\"\n \
+          \   rocm-smi --showuse --showmeminfo vram --showtemp --showclocks 2>&1\n\
+          \    sleep 5\n  done\n) > /results/gpu-sample.txt 2>&1 &\nSAMPLER=$!\necho\
+          \ \"SAMPLER_PID=$SAMPLER\"\n\nvram_released() {\n  rocm-smi --showmeminfo\
+          \ vram 2>/dev/null | python3 -c '\nimport re, sys\nv = [int(m) for m in\
+          \ re.findall(r\"VRAM Total Used Memory \\(B\\): (\\d+)\", sys.stdin.read())]\n\
+          sys.exit(0 if v and max(v) < 2 * 2**30 else 1)'\n}\n\nset -m   # background\
+          \ jobs get their own process group -> kill -TERM -PID works\n\nstop_serve()\
+          \ {\n  # SIGTERM to the whole group first: rocprofv3 flushes its trace on\
+          \ the way\n  # out, and a bare SIGKILL to it would truncate the CSV.\n \
+          \ kill -TERM -\"$SERVE_PID\" 2>/dev/null\n  for i in $(seq 1 150); do\n\
+          \    kill -0 \"$SERVE_PID\" 2>/dev/null || break\n    sleep 1\n  done\n\
+          \  kill -KILL -\"$SERVE_PID\" 2>/dev/null\n  wait \"$SERVE_PID\" 2>/dev/null\n\
+          \  for i in $(seq 1 120); do\n    if vram_released; then echo \"VRAM_RELEASED_AFTER=${i}0s\"\
+          ; return 0; fi\n    sleep 10\n  done\n  echo \"FATAL: VRAM not released\
+          \ after 20 min\"\n  rocm-smi --showmeminfo vram | tail -8\n  return 1\n\
+          }\n\nwait_health() {\n  ok=0\n  for i in $(seq 1 600); do\n    if curl -sf\
+          \ http://127.0.0.1:8123/health >/dev/null 2>&1; then ok=1; break; fi\n \
+          \   if ! kill -0 \"$SERVE_PID\" 2>/dev/null; then echo \"SERVE_DIED_EARLY\"\
+          ; break; fi\n    sleep 2\n  done\n  echo \"SERVE_HEALTH_OK=$ok\"\n  [ \"\
+          $ok\" = 1 ] || { echo \"FATAL: serve never healthy\"; tail -80 \"$LOG\"\
+          ; return 1; }\n  echo \"--- engine config / KV cache (from $LOG) ---\"\n\
+          \  grep -nE \"GPU KV cache size|Maximum concurrency|Memory after warmup|Performance\
+          \ mode set to\" \"$LOG\" | cut -c1-260\n  echo \"--- MoE dispatch ---\"\n\
+          \  grep -nE \"Gfx90aW4A8Int8Experts|TritonExperts|MoE backend|Capturing\
+          \ CUDA graphs\" \"$LOG\" | cut -c1-220 | head -6\n  echo \"--- serve.log\
+          \ line count: $(wc -l < \"$LOG\") ---\"\n}\n\nstart_serve() {   # start_serve\
+          \ <model> <arm> <mode> <profile?>\n  local model=\"$1\" arm=\"$2\" mode=\"\
+          $3\" prof=\"$4\"\n  LOG=\"/results/serve-$arm-$mode${prof:+-prof}.log\"\n\
+          \  echo \"=== vllm serve arm=$arm mode=$mode profile=${prof:-no} (log $LOG)\
+          \ ===\"\n  if [ -n \"$prof\" ]; then\n    mkdir -p \"/results/prof-$arm-$mode\"\
+          \n    \"$RPROF\" --kernel-trace -f csv -d \"/results/prof-$arm-$mode\" \\\
+          \n      -o \"serve-$arm-$mode$PROF_PIDSPEC\" -- \\\n      vllm serve \"\
+          $model\"   --tensor-parallel-size 2 --trust-remote-code \\\n  --served-model-name\
+          \ qwen4-speed --port 8123 \\\n  --max-num-seqs 128 --async-scheduling --enable-prefix-caching\
+          \ \\\n  --seed 42 --generation-config=auto \\\n  --gpu-memory-utilization\
+          \ 0.95 --max-num-batched-tokens 4096 \\\n  --optimization-level 3 \\\n \
+          \ -cc.cudagraph_mode=FULL_DECODE_ONLY \\\n  --max-cudagraph-capture-size\
+          \ 256 \\\n  -cc.pass_config.fuse_norm_quant=True --performance-mode \"$mode\"\
+          \ > \"$LOG\" 2>&1 &\n  else\n    vllm serve \"$model\"   --tensor-parallel-size\
+          \ 2 --trust-remote-code \\\n  --served-model-name qwen4-speed --port 8123\
+          \ \\\n  --max-num-seqs 128 --async-scheduling --enable-prefix-caching \\\
+          \n  --seed 42 --generation-config=auto \\\n  --gpu-memory-utilization 0.95\
+          \ --max-num-batched-tokens 4096 \\\n  --optimization-level 3 \\\n  -cc.cudagraph_mode=FULL_DECODE_ONLY\
+          \ \\\n  --max-cudagraph-capture-size 256 \\\n  -cc.pass_config.fuse_norm_quant=True\
+          \ --performance-mode \"$mode\" > \"$LOG\" 2>&1 &\n  fi\n  SERVE_PID=$!\n\
+          \  echo \"SERVE_PID=$SERVE_PID\"\n  wait_health || return 1\n  rocm-smi\
+          \ --showclocks --showtemp --showuse --showmeminfo vram > \"/results/clocks-$arm-$mode${prof:+-prof}-loaded.txt\"\
+          \ 2>&1\n}\n\nprobe_dispatch_gate() {  # which experts backend the engine\
+          \ resolved\n  grep -nE \"moe \\| .*\\| (Gfx90aW4A8Int8Experts|TritonExperts)\"\
+          \ \"$LOG\" | head -3\n}\n\nrun_arm() {\n  ARM=\"$1\"; MODEL=\"$2\"\n  echo\
+          \ \"########## ARM $ARM ($MODEL) ##########\"\n\n  # ---- 1. baseline forms,\
+          \ NO profiler (the reference the trace is checked against)\n  start_serve\
+          \ \"$MODEL\" \"$ARM\" interactivity \"\" || exit 1\n  probe_dispatch_gate\n\
+          \n  echo \"=== F1 single stream (c=1, isl 1024, osl 256) [no profiler] ===\"\
+          \n  timeout -k 30 1800 /work/av/bin/aiperf profile \\\n    --model qwen4-speed\
+          \ --streaming --endpoint-type completions \\\n  --tokenizer \"$MODEL\" --tokenizer-trust-remote-code\
+          \ --url http://127.0.0.1:8123 \\\n  --use-server-token-count --random-seed\
+          \ 1234 --ui none --export-level summary \\\n    --concurrency 1 --request-count\
+          \ 4 --isl 1024 --osl 256 --warmup-request-count 2 \\\n    --shared-system-prompt-length\
+          \ 256 --extra-inputs min_tokens:256 \\\n    --output-artifact-dir \"/results/aiperf-$ARM-f1-c1\"\
+          \ > \"/results/aiperf-$ARM-f1-c1.log\" 2>&1\n  echo \"F1_RC=$?\"\n  echo\
+          \ \"=== F2a concurrent (c=8, isl 1024, osl 128) [no profiler] ===\"\n  timeout\
+          \ -k 30 1800 /work/av/bin/aiperf profile \\\n    --model qwen4-speed --streaming\
+          \ --endpoint-type completions \\\n  --tokenizer \"$MODEL\" --tokenizer-trust-remote-code\
+          \ --url http://127.0.0.1:8123 \\\n  --use-server-token-count --random-seed\
+          \ 1234 --ui none --export-level summary \\\n    --concurrency 8 --request-count\
+          \ 16 --isl 1024 --osl 128 --warmup-request-count 8 \\\n    --shared-system-prompt-length\
+          \ 256 --extra-inputs min_tokens:128 \\\n    --output-artifact-dir \"/results/aiperf-$ARM-f2-c8\"\
+          \ > \"/results/aiperf-$ARM-f2-c8.log\" 2>&1\n  echo \"F2a_RC=$?\"\n\n  stop_serve\
+          \ || exit 1\n\n  # ---- 2. profiled serve + phased load\n  if [ -n \"$RPROF\"\
+          \ ]; then\n    start_serve \"$MODEL\" \"$ARM\" interactivity prof || exit\
+          \ 1\n    echo \"=== PHASED LOAD under rocprofv3 ===\"\n    PROFILE_GAP_S=12\
+          \ timeout -k 30 3600 python3 /work/profile_client.py --mode decode \\\n\
+          \      --tag \"$ARM\" 2>&1 | tee \"/results/client-$ARM.log\"\n    echo\
+          \ \"CLIENT_RC=$?\"\n    echo \"--- trace files before shutdown ---\"\n \
+          \   ls -la \"/results/prof-$ARM-interactivity\" || true\n    stop_serve\
+          \ || exit 1\n    echo \"--- trace files after shutdown ---\"\n    ls -la\
+          \ \"/results/prof-$ARM-interactivity\" || true\n    for f in \"/results/prof-$ARM-interactivity\"\
+          /*.csv; do\n      [ -f \"$f\" ] && echo \"TRACE $f lines=$(wc -l < \"$f\"\
+          )\"\n    done\n  else\n    echo \"FATAL: rocprofv3 not found \u2014 no trace\
+          \ for arm $ARM\"\n  fi\n  rocm-smi --showclocks --showtemp --showuse --showmeminfo\
+          \ vram > \"/results/clocks-$ARM-after.txt\" 2>&1\n  echo \"########## END\
+          \ ARM $ARM ##########\"\n}\n\nrun_arm bf16 \"$BF16\"\nrun_arm w4a8 \"$W4A8\"\
+          \n\necho \"=== SUMMARY (unprofiled forms, parsed from each aiperf JSON export)\
+          \ ===\"\npython3 - <<'SUMEOF'\nimport glob\nimport json\nimport os\n\nFIELDS\
+          \ = [\n    (\"output_token_throughput\", \"out_tok/s\"),\n    (\"output_token_throughput_per_user\"\
+          , \"tok/s/user\"),\n    (\"inter_token_latency\", \"ITL_ms\"),\n    (\"\
+          time_to_first_token\", \"TTFT_ms\"),\n    (\"input_sequence_length\", \"\
+          ISL\"),\n    (\"output_sequence_length\", \"OSL\"),\n    (\"prefill_throughput_per_user\"\
+          , \"prefill_tok/s/user\"),\n]\nfor d in sorted(glob.glob(\"/results/aiperf-*-f*\"\
+          )):\n    js = glob.glob(os.path.join(d, \"profile_export_aiperf.json\"))\n\
+          \    if not js:\n        print(f\"{os.path.basename(d)}: NO JSON EXPORT\"\
+          )\n        continue\n    m = json.load(open(js[0]))\n    print(f\"--- {os.path.basename(d)}\"\
+          )\n    for key, label in FIELDS:\n        v = m.get(key)\n        if isinstance(v,\
+          \ dict):\n            print(f\"    {label:>22} avg={v.get('avg')} p50={v.get('p50')}\
+          \ p99={v.get('p99')}\")\nSUMEOF\necho \"--- op microbench ---\"\ncat /results/op_microbench.json\
+          \ 2>/dev/null || echo \"NO MICROBENCH JSON\"\n\nkill \"$SAMPLER\" 2>/dev/null\n\
+          echo \"=== session files ===\"\nls -la /results\ndu -sh /results/prof-*\
+          \ 2>/dev/null\nexit 0\nrc=$?\necho \"=== gpu-test-session/gpu-test-qwen4-prof-decode-2\
+          \ end $(date -u +%FT%TZ) rc=$rc ===\"\nsleep 1\nexit $rc\n"
+        env:
+        - name: HOME
+          value: /work
+        - name: PYTHONUNBUFFERED
+          value: '1'
+        - name: SESSION_NAME
+          value: qwen4-prof-decode-2
+        - name: SESSION_GPUS
+          value: '2'
+        resources:
+          requests:
+            cpu: '30'
+            memory: 120Gi
+          limits:
+            cpu: '30'
+            memory: 120Gi
+          claims:
+          - name: gpus
+        volumeMounts:
+        - name: work
+          mountPath: /work
+        - name: results
+          mountPath: /results
+        - name: dshm
+          mountPath: /dev/shm
+        - name: sync
+          mountPath: /sync
+        - name: models
+          mountPath: /srv/models
+          readOnly: true
+      - name: clock-lock
+        image: y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-05ebd35c43-justai121@sha256:649411d4e0de241baa44275be6bcfaa536d1d668ef5a33bb1730839918f9f9bf
+        imagePullPolicy: IfNotPresent
+        securityContext:
+          privileged: true
+          runAsUser: 0
+        command:
+        - /bin/bash
+        - -c
+        args:
+        - 'set -uo pipefail
+
+          for i in $(seq 1 120); do [ -s /sync/bdfs ] && break; sleep 1; done
+
+          [ -s /sync/bdfs ] || { echo "no BDFs published"; exit 1; }
+
+          GPUS=$(python3 -c ''import json,subprocess
+
+          want={l.strip().lower() for l in open("/sync/bdfs") if l.strip()}
+
+          print(" ".join(str(g["gpu"]) for g in json.loads(subprocess.check_output(["amd-smi","list","--json"]))
+          if g["bdf"].lower() in want))'')
+
+          N=$(wc -l < /sync/bdfs)
+
+          [ "$(echo $GPUS | wc -w)" = "$N" ] || { echo "FATAL: BDF->index mismatch
+          ($GPUS vs $N)"; exit 1; }
+
+          restore() { for g in $GPUS; do amd-smi set -g $g -l AUTO >/dev/null 2>&1;
+          done; echo "restored AUTO on amd-smi idx: $GPUS"; }
+
+          trap restore EXIT TERM INT
+
+          for g in $GPUS; do amd-smi set -g $g -l STABLE_PEAK >/dev/null || exit 1;
+          done
+
+          for g in $GPUS; do echo "idx $g: $(amd-smi metric -g $g --clock | grep -m1
+          -A2 GFX_0 | tr -s '' \n'' '' '')"; done
+
+          echo "$GPUS" > /sync/locked
+
+          while [ ! -f /sync/done ]; do sleep 5; done
+
+          '
+        resources:
+          requests:
+            cpu: 50m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+        volumeMounts:
+        - name: sync
+          mountPath: /sync
+      volumes:
+      - name: work
+        emptyDir:
+          sizeLimit: 20Gi
+      - name: results
+        hostPath:
+          path: /srv/gpu-test-sessions/gpu-test-qwen4-prof-decode-2
+          type: DirectoryOrCreate
+      - name: dshm
+        emptyDir:
+          medium: Memory
+          sizeLimit: 16Gi
+      - name: sync
+        emptyDir: {}
+      - name: models
+        hostPath:
+          path: /srv/models
+          type: Directory

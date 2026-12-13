@@ -1,0 +1,172 @@
+apiVersion: resource.k8s.io/v1
+kind: ResourceClaimTemplate
+metadata:
+  name: gpu-test-qwen4-bf1-1
+  namespace: microbench
+  labels:
+    app.kubernetes.io/name: gpu-test-session
+    app.kubernetes.io/instance: gpu-test-qwen4-bf1-1
+  annotations:
+    gpu-test.aragorn/session: qwen4-bf1-1
+    gpu-test.aragorn/owner: aviallon
+spec:
+  spec:
+    devices:
+      requests:
+      - name: gpus
+        exactly:
+          deviceClassName: gpu.amd.com-test
+          allocationMode: ExactCount
+          count: 2
+      constraints:
+      - matchAttribute: gpu.amd.com/numaNode
+        requests:
+        - gpus
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: gpu-test-qwen4-bf1-1
+  namespace: microbench
+  labels:
+    app.kubernetes.io/name: gpu-test-session
+    app.kubernetes.io/instance: gpu-test-qwen4-bf1-1
+    kueue.x-k8s.io/queue-name: gpu-test
+  annotations:
+    gpu-test.aragorn/session: qwen4-bf1-1
+    gpu-test.aragorn/owner: aviallon
+spec:
+  suspend: true
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 0
+  activeDeadlineSeconds: 5400
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gpu-test-session
+        app.kubernetes.io/instance: gpu-test-qwen4-bf1-1
+    spec:
+      restartPolicy: Never
+      resourceClaims:
+      - name: gpus
+        resourceClaimTemplateName: gpu-test-qwen4-bf1-1
+      imagePullSecrets:
+      - name: regcred
+      containers:
+      - name: session
+        image: y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-05ebd35c43-justai121@sha256:649411d4e0de241baa44275be6bcfaa536d1d668ef5a33bb1730839918f9f9bf
+        imagePullPolicy: IfNotPresent
+        securityContext:
+          runAsUser: 0
+        command:
+        - /bin/bash
+        - -c
+        args:
+        - "set -uo pipefail\nmkdir -p /work\nmkdir -p /results\nexec > >(tee /results/session.log)\
+          \ 2>&1\necho \"=== gpu-test-session/gpu-test-qwen4-bf1-1 start $(date -u\
+          \ +%FT%TZ) ===\"\necho \"session=gpu-test-qwen4-bf1-1 gpus=2 host=$(hostname)\"\
+          \necho \"granted BDFs (DRA claim, exclusive to this pod):\"\nfor r in /dev/dri/renderD*;\
+          \ do\n  printf '  %s\\n' \"$(basename \"$(readlink -f \"/sys/class/drm/$(basename\
+          \ \"$r\")/device\")\")\"\ndone | sort -u\nset -uo pipefail\necho \"=== identity\
+          \ gates (FINAL seam-merged wheel 05ebd35c43) ===\"\npython3 -c 'import torch;\
+          \ print(\"device_count\", torch.cuda.device_count()); [print(i, torch.cuda.get_device_properties(i).name,\
+          \ getattr(torch.cuda.get_device_properties(i),\"gcnArchName\",\"?\"), torch.cuda.get_device_properties(i).total_memory/2**30,\
+          \ \"GiB\") for i in range(torch.cuda.device_count())]'\npython3 - <<'IDEOF'\n\
+          import importlib.metadata as m\n\nimport torch\nimport vllm\nfrom vllm.platforms\
+          \ import current_platform\n\nprint(\"vllm\", vllm.__version__)\nprint(\"\
+          dist:\", \"vllm\", m.version(\"vllm\"), \"| orjson\", m.version(\"orjson\"\
+          ),\n      \"| tilelang\", m.version(\"tilelang\"), \"| tvm-ffi\", m.version(\"\
+          apache-tvm-ffi\"))\nprint(\"platform\", current_platform.device_name, \"\
+          is_rocm\", current_platform.is_rocm())\nop = torch.ops._rocm_C.moe_w4a8_moe_gfx90a\n\
+          print(\"SEAM_OP_REGISTERED:\", op)\nimport orjson\nimport tilelang\nprint(\"\
+          IMPORT_OK orjson\", orjson.__version__, \"tilelang\", tilelang.__version__)\n\
+          IDEOF\ndf -h /dev/shm | tail -1\nls /srv/models/Qwen4-35B-A3B/config.json\n\
+          # far-coop lesson (2026-12-07): the nightly sets HSA_ENABLE_IPC_MODE_LEGACY=1,\
+          \ which\n# breaks hipIpcGetMemHandle on ROCm 10 / gfx90a; TP=2 needs IPC.\n\
+          export HSA_ENABLE_IPC_MODE_LEGACY=0\nexport VLLM_WORKER_MULTIPROC_METHOD=spawn\n\
+          export PYTHONDONTWRITEBYTECODE=1\n\necho \"=== BF16 offline smoke (harness\
+          \ identical to validation int-gpu2) ===\"\ncat > /work/qwen4_smoke.py <<'PYEOF'\n\
+          import time\n\nfrom vllm import LLM, SamplingParams\n\n\ndef main():\n \
+          \   t0 = time.time()\n    llm = LLM(\n        model=\"/srv/models/Qwen4-35B-A3B\"\
+          ,\n        tensor_parallel_size=2,\n        gpu_memory_utilization=0.92,\n\
+          \        max_model_len=4096,\n        max_num_seqs=8,\n        enforce_eager=True,\n\
+          \        # the checkpoint ships a custom tokenizer (int-gpu2 attempt 1 failed\
+          \ here):\n        trust_remote_code=True,\n    )\n    print(\"LOAD_SECONDS\"\
+          , round(time.time() - t0, 1))\n    prompts = [\n        \"The capital of\
+          \ France is\",\n        \"Compute 17*23 step by step:\",\n        \"Write\
+          \ one sentence about the ocean:\",\n    ]\n    outs = llm.generate(prompts,\
+          \ SamplingParams(temperature=0.0, max_tokens=64))\n    for p, o in zip(prompts,\
+          \ outs):\n        print(\"PROMPT:\", p)\n        print(\"GENERATED:\", o.outputs[0].text)\n\
+          \        print(\"---\")\n    assert all(o.outputs[0].text.strip() for o\
+          \ in outs), \"empty generation\"\n    print(\"QWEN4_SMOKE_OK\")\n\n\n# spawn\
+          \ re-imports the main module in every child: the engine must only be\n#\
+          \ constructed under the __main__ guard (int-gpu2 attempt 2 died without\
+          \ it).\nif __name__ == \"__main__\":\n    main()\nPYEOF\npython3 /work/qwen4_smoke.py\n\
+          rc=$?\necho \"QWEN4_RC=$rc\"\n[ \"$rc\" = 0 ] || exit $rc\n\necho \"===\
+          \ F5 serve check: vllm serve (production entrypoint) ===\"\nvllm serve /srv/models/Qwen4-35B-A3B\
+          \ \\\n  --tensor-parallel-size 2 --trust-remote-code --enforce-eager \\\n\
+          \  --gpu-memory-utilization 0.92 --max-model-len 4096 --max-num-seqs 8 \\\
+          \n  --port 8123 > /results/serve.log 2>&1 &\nSERVE_PID=$!\nok=0\nfor i in\
+          \ $(seq 1 300); do\n  if curl -sf http://127.0.0.1:8123/health >/dev/null\
+          \ 2>&1; then ok=1; break; fi\n  if ! kill -0 \"$SERVE_PID\" 2>/dev/null;\
+          \ then echo \"SERVE_DIED_EARLY (see /results/serve.log)\"; break; fi\n \
+          \ sleep 2\ndone\necho \"SERVE_HEALTH_OK=$ok\"\nsrc=1\nif [ \"$ok\" = 1 ];\
+          \ then\n  python3 - <<'SRVEOF'\nimport json\nimport urllib.request\n\nprompts\
+          \ = [\n    \"The capital of France is\",\n    \"Compute 17*23 step by step:\"\
+          ,\n    \"Write one sentence about the ocean:\",\n]\nfor p in prompts:\n\
+          \    body = json.dumps({\n        \"model\": \"/srv/models/Qwen4-35B-A3B\"\
+          ,\n        \"prompt\": p,\n        \"temperature\": 0.0,\n        \"max_tokens\"\
+          : 64,\n    }).encode()\n    req = urllib.request.Request(\n        \"http://127.0.0.1:8123/v1/completions\"\
+          ,\n        data=body,\n        headers={\"Content-Type\": \"application/json\"\
+          },\n    )\n    with urllib.request.urlopen(req, timeout=120) as r:\n   \
+          \     d = json.load(r)\n    t = d[\"choices\"][0][\"text\"]\n    print(\"\
+          SERVE_PROMPT:\", p)\n    print(\"SERVE_GENERATED:\", t)\n    print(\"---\"\
+          )\n    assert t.strip(), \"empty serve generation\"\nprint(\"SERVE_OK\"\
+          )\nSRVEOF\n  src=$?\nfi\nkill \"$SERVE_PID\" 2>/dev/null\nwait \"$SERVE_PID\"\
+          \ 2>/dev/null\necho \"serve stopped (pid $SERVE_PID)\"\necho \"SERVE_RC=$src\"\
+          \nexit $src\nrc=$?\necho \"=== gpu-test-session/gpu-test-qwen4-bf1-1 end\
+          \ $(date -u +%FT%TZ) rc=$rc ===\"\nsleep 1\nexit $rc\n"
+        env:
+        - name: HOME
+          value: /work
+        - name: PYTHONUNBUFFERED
+          value: '1'
+        - name: SESSION_NAME
+          value: qwen4-bf1-1
+        - name: SESSION_GPUS
+          value: '2'
+        resources:
+          requests:
+            cpu: '16'
+            memory: 128Gi
+          limits:
+            cpu: '16'
+            memory: 128Gi
+          claims:
+          - name: gpus
+        volumeMounts:
+        - name: work
+          mountPath: /work
+        - name: results
+          mountPath: /results
+        - name: dshm
+          mountPath: /dev/shm
+        - name: models
+          mountPath: /srv/models
+          readOnly: true
+      volumes:
+      - name: work
+        emptyDir:
+          sizeLimit: 20Gi
+      - name: results
+        hostPath:
+          path: /srv/gpu-test-sessions/gpu-test-qwen4-bf1-1
+          type: DirectoryOrCreate
+      - name: dshm
+        emptyDir:
+          medium: Memory
+          sizeLimit: 16Gi
+      - name: models
+        hostPath:
+          path: /srv/models
+          type: Directory

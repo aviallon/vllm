@@ -1,0 +1,61 @@
+# int-gpu3: fixed-harness reruns (dsv41/moe/hijack) + mhc tilelang A/B attribution
+# (control = installed upstream-adopted kernels; override = campaign-base kernels,
+# pod-only copy, sha256-proven; never a repo patch).
+owner = "aviallon"
+gpus = 1
+lock_clocks = false
+image = "y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-3c66771cd6-justai120@sha256:aa9fc508c8f065d2940d9d1617d052c8d26b41f23b484f140689c168c3377e7e"
+active_deadline_seconds = 7200
+ttl_seconds_after_finished = 3600
+results = true
+cpu = "8"
+memory = "32Gi"
+
+script = '''
+set -uo pipefail
+cd /work
+echo "=== device ==="
+python3 -c 'import torch; p=torch.cuda.get_device_properties(0); print(p.name, getattr(p,"gcnArchName","?")); assert "gfx90a" in str(getattr(p,"gcnArchName",""))'
+python3 -c 'import vllm; print("vllm", vllm.__version__); assert "3c66771cd6" in vllm.__version__'
+# Payload pre-staged in the session results dir (campaign pattern, dsv41-ipc-real):
+# a >128 KiB bash -c argument dies with E2BIG ("argument list too long", measured
+# on int-gpu1 attempt 1 and int-gpu3 attempt 1), so the body stays small.
+cp /results/mini.tar.gz /work/mini.tar.gz
+echo "c23e9b726d7a4f8690f07140728cfda1176d989366f0c1f71751f8629e08aaa2  /work/mini.tar.gz" | sha256sum -c -
+mkdir -p /work/mini && tar -xzf /work/mini.tar.gz -C /work/mini
+cd /work/mini
+export PYTHONDONTWRITEBYTECODE=1
+
+echo; echo "===== MHC A/B — CONTROL (installed upstream-adopted kernels, cold cache) ====="
+# Attempt 2 was VACUOUS: the override arm never recompiled (no TileLang compile
+# lines) — the JIT disk cache served the control's binaries. Clear it between arms.
+export TILELANG_CACHE_DIR=/work/tl-cache-control
+python3 -m pytest tests/kernels/mhc/test_mhc_kernels.py -q --no-header -p no:cacheprovider -k "test_mhc_pre_tilelang or test_mhc_fused_post_pre or supports_compile or (pre_delayed and carried)"
+rc_control=$?; echo "RC_mhc_control=$rc_control"
+
+echo; echo "===== MHC A/B — OVERRIDE (campaign-base tilelang_kernels.py ONLY, cold cache) ====="
+# The failing test BODIES are byte-identical across campaign/upstream/HEAD
+# (ast-verified); the numerics live in tilelang_kernels.py — override ONLY that
+# file; the upstream wrapper stays (the union test imports its symbols).
+PKG="$(python3 -c 'import importlib.util; print(importlib.util.find_spec("vllm").submodule_search_locations[0])')"
+cp /results/campaign-tilelang_kernels.py "$PKG/model_executor/kernels/mhc/tilelang_kernels.py"
+echo "61a384a091344d8207a04b2b7c74d30a81626eec4c068cf1dd034699cbfc34b5  $PKG/model_executor/kernels/mhc/tilelang_kernels.py" | sha256sum -c -
+export TILELANG_CACHE_DIR=/work/tl-cache-campaign
+python3 -m pytest tests/kernels/mhc/test_mhc_kernels.py -q --no-header -p no:cacheprovider -k "test_mhc_pre_tilelang or test_mhc_fused_post_pre or supports_compile or (pre_delayed and carried)"
+rc_campaign=$?; echo "RC_mhc_campaign=$rc_campaign"
+
+echo; echo "===== ARM 3 — tilelang 0.1.15 (the merged tree's pin), upstream kernels, cold cache ====="
+# HARNESS environment adjustment: the nightly ships tilelang 0.1.10 while
+# requirements/rocm.txt pins 0.1.15. Restore the installed kernel file first.
+cp /results/upstream-tilelang_kernels.py "$PKG/model_executor/kernels/mhc/tilelang_kernels.py"
+echo "400b32f5866239350d0dea7cb0c50cbf9a421d921b1d51edd28fb5e5383d1c09  $PKG/model_executor/kernels/mhc/tilelang_kernels.py" | sha256sum -c -
+python3 -m pip install --no-cache-dir 'tilelang==0.1.15' 2>&1 | tail -2
+python3 -c 'import tilelang; print("tilelang now", tilelang.__version__)'
+export TILELANG_CACHE_DIR=/work/tl-cache-tl15
+python3 -m pytest tests/kernels/mhc/test_mhc_kernels.py -q --no-header -p no:cacheprovider -k "test_mhc_pre_tilelang or test_mhc_fused_post_pre or supports_compile or (pre_delayed and carried)"
+rc_tl15=$?; echo "RC_mhc_tl15=$rc_tl15"
+
+echo; echo "===== SUMMARY ====="
+echo "mhc_control=$rc_control mhc_campaign=$rc_campaign mhc_tl15=$rc_tl15"
+exit 0
+'''

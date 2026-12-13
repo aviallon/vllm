@@ -1,0 +1,10 @@
+tag v0.31.1rc0-05ebd35c43-justai121
+  manifest digest (registry, and sha256 of the body): sha256:649411d4e0de241baa44275be6bcfaa536d1d668ef5a33bb1730839918f9f9bf
+  config digest (= local image id):                  sha256:3ab990a521675e576d950fd149fe0cb90b5733c6e8f2050e891758f0aa87b02d
+  layers/total bytes:                                46 16932140036
+tag seam-merged-final-05ebd35c43
+  manifest digest (registry, and sha256 of the body): sha256:649411d4e0de241baa44275be6bcfaa536d1d668ef5a33bb1730839918f9f9bf
+  config digest (= local image id):                  sha256:3ab990a521675e576d950fd149fe0cb90b5733c6e8f2050e891758f0aa87b02d
+  layers/total bytes:                                46 16932140036
+OK: every tag resolves to sha256:649411d4e0de241baa44275be6bcfaa536d1d668ef5a33bb1730839918f9f9bf, and that manifest is this image
+v0.31.1rc0-05ebd35c43-justai121

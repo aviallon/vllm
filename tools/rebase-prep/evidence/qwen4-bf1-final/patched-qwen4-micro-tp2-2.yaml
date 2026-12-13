@@ -1,0 +1,405 @@
+apiVersion: resource.k8s.io/v1
+kind: ResourceClaimTemplate
+metadata:
+  name: gpu-test-qwen4-micro-tp2-2
+  namespace: microbench
+  labels:
+    app.kubernetes.io/name: gpu-test-session
+    app.kubernetes.io/instance: gpu-test-qwen4-micro-tp2-2
+  annotations:
+    gpu-test.aragorn/session: qwen4-micro-tp2-2
+    gpu-test.aragorn/owner: aviallon
+spec:
+  spec:
+    devices:
+      requests:
+      - name: gpus
+        exactly:
+          deviceClassName: gpu.amd.com-test
+          allocationMode: ExactCount
+          count: 1
+      constraints:
+      - matchAttribute: gpu.amd.com/numaNode
+        requests:
+        - gpus
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: gpu-test-qwen4-micro-tp2-2
+  namespace: microbench
+  labels:
+    app.kubernetes.io/name: gpu-test-session
+    app.kubernetes.io/instance: gpu-test-qwen4-micro-tp2-2
+    kueue.x-k8s.io/queue-name: gpu-test
+  annotations:
+    gpu-test.aragorn/session: qwen4-micro-tp2-2
+    gpu-test.aragorn/owner: aviallon
+spec:
+  suspend: true
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 86400
+  activeDeadlineSeconds: 3600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gpu-test-session
+        app.kubernetes.io/instance: gpu-test-qwen4-micro-tp2-2
+    spec:
+      restartPolicy: Never
+      resourceClaims:
+      - name: gpus
+        resourceClaimTemplateName: gpu-test-qwen4-micro-tp2-2
+      imagePullSecrets:
+      - name: regcred
+      containers:
+      - name: session
+        image: y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-05ebd35c43-justai121@sha256:649411d4e0de241baa44275be6bcfaa536d1d668ef5a33bb1730839918f9f9bf
+        imagePullPolicy: IfNotPresent
+        securityContext:
+          runAsUser: 0
+        command:
+        - /bin/bash
+        - -c
+        args:
+        - "set -uo pipefail\nmkdir -p /work\nmkdir -p /results\nexec > >(tee /results/session.log)\
+          \ 2>&1\necho \"=== gpu-test-session/gpu-test-qwen4-micro-tp2-2 start $(date\
+          \ -u +%FT%TZ) ===\"\necho \"session=gpu-test-qwen4-micro-tp2-2 gpus=1 host=$(hostname)\"\
+          \necho \"granted BDFs (DRA claim, exclusive to this pod):\"\nfor r in /dev/dri/renderD*;\
+          \ do\n  printf '  %s\\n' \"$(basename \"$(readlink -f \"/sys/class/drm/$(basename\
+          \ \"$r\")/device\")\")\"\ndone | sort -u\n# Poign\xE9e de main avec le sidecar\
+          \ clock-lock (pattern moe-tune) :\n# publier les cartes que DRA a accord\xE9\
+          es \xE0 CE conteneur, attendre l'ack\n# du lock, et laisser le sidecar restaurer\
+          \ AUTO \xE0 la sortie.\nfor r in /dev/dri/renderD*; do basename \"$(readlink\
+          \ -f /sys/class/drm/$(basename \"$r\")/device)\"; done | sort -u > /sync/bdfs\n\
+          echo \"granted BDFs for clock lock: $(tr '\\n' ' ' < /sync/bdfs)\"\ntrap\
+          \ 'touch /sync/done' EXIT\nfor i in $(seq 1 60); do [ -f /sync/locked ]\
+          \ && break; sleep 2; done\n[ -f /sync/locked ] || { echo \"FATAL: clock\
+          \ lock sidecar never acked\"; exit 1; }\necho \"clock lock acked: $(cat\
+          \ /sync/locked)\"\nset -uo pipefail\nmkdir -p /work /results\nMODEL=\"/srv/models/Qwen4-35B-A3B\"\
+          \nif [ ! -f \"$MODEL/config.json\" ]; then echo \"FATAL: $MODEL/config.json\
+          \ absent \u2014 /srv/models not mounted\"; exit 1; fi\n\necho \"=== identity\
+          \ ===\"\npython3 -c 'import torch; [print(i, torch.cuda.get_device_properties(i).name,\
+          \ getattr(torch.cuda.get_device_properties(i),\"gcnArchName\",\"?\"), round(torch.cuda.get_device_properties(i).total_memory/2**30,1),\
+          \ \"GiB\") for i in range(torch.cuda.device_count())]'\npython3 - <<'IDEOF'\n\
+          import importlib.metadata as m\n\nimport torch\nimport vllm\nimport vllm._custom_ops\
+          \ as _cops\n\nprint(\"vllm\", vllm.__version__, \"dist\", m.version(\"vllm\"\
+          ))\ntry:\n    print(\"SEAM_OP_REGISTERED:\", torch.ops._rocm_C.moe_w4a8_moe_gfx90a)\n\
+          except AttributeError as e:\n    print(\"SEAM_OP_MISSING:\", e)\nprint(\"\
+          ROCm:\", getattr(torch.version, \"hip\", \"?\"), \"torch\", torch.__version__)\n\
+          IDEOF\necho \"=== clocks (lock sidecar acked) ===\"\nrocm-smi --showclocks\
+          \ | grep -E \"sclk|mclk\" | head -6\n\ncat > /work/moe_path_microbench.py\
+          \ <<'MBEOF'\n#!/usr/bin/env python3\n\"\"\"Isolated MoE timing at the SERVING\
+          \ shapes: the seam's W4A8 op vs the BF16\nTriton reference the BF16 serving\
+          \ arm actually runs.\n\nUnit of comparison, both sides identical: ONE MoE\
+          \ layer, from\n`(x, topk_ids, topk_weights)` to the output, **including**\
+          \ each side's own\nalignment, input quantisation, activation and top-k reduction,\
+          \ and **excluding**\nthe router (the router is the same kernel in both serving\
+          \ arms: 0.698 vs 0.689\nms/step in the c=1 trace). That is the fairness\
+          \ rule the campaign used for its\nW8A8 comparison, applied here to the reference\
+          \ that matters \u2014 BF16.\n\nShapes are the TP=2 serving shard of Qwen4-35B-A3B,\
+          \ read from the checkpoint's\nown config.json: hidden 2048, moe_intermediate\
+          \ 512, 256 experts, topk 8,\ngroup 128, TP 2 -> w13 [256, 2*512/2, 2048/2],\
+          \ w2 [256, 2048, (512/2)/2].\n`--tp 1` is kept because that is the geometry\
+          \ the standalone campaign measured\nat I=512; it isolates geometry from\
+          \ protocol.\n\nThree timing protocols, because a standalone harness's protocol\
+          \ is what makes a\nper-call number meaningful or not:\n\n  amortized   \
+          \  all calls queued back-to-back, one sync at the end   (a captured\n  \
+          \              serving step)\n  sync_per_rep  event pair + synchronize around\
+          \ EVERY call            (a\n                hipEvent-per-rep harness)\n\
+          \  l2_flush      amortized, with a 256 MB memset between calls         \
+          \ (cold\n                caches, the other classic harness artifact)\n\n\
+          Two floors are asserted so a timing cannot come from a kernel that did nothing:\n\
+          the output must be finite and non-zero, and both paths must produce the\
+          \ same\noutput SHAPE.\n\nUsage:\n  moe_path_microbench.py --path both --tp\
+          \ 2 --reps 300 --out /results/mb.json\n\"\"\"\n\nfrom __future__ import\
+          \ annotations\n\nimport argparse\nimport collections\nimport json\nimport\
+          \ os\nimport sys\nimport time\n\nimport torch\nimport vllm._custom_ops as\
+          \ ops  # loads libvllm_rocm_C (plain `import vllm` does not)\nfrom vllm.model_executor.layers.fused_moe.fused_moe\
+          \ import (\n    fused_experts_impl,\n    try_get_optimal_moe_config,\n)\n\
+          \nGROUP = 128\n\n\ndef load_dims(model_dir: str) -> dict:\n    cfg = json.load(open(os.path.join(model_dir,\
+          \ \"config.json\")))\n    t = cfg.get(\"text_config\", cfg)\n    return\
+          \ {\n        \"hidden\": int(t[\"hidden_size\"]),\n        \"inter\": int(t[\"\
+          moe_intermediate_size\"]),\n        \"experts\": int(t[\"num_experts\"]),\n\
+          \        \"topk\": int(t[\"num_experts_per_tok\"]),\n    }\n\n\ndef build_w4a8(d:\
+          \ dict, tp: int, dev: str):\n    \"\"\"The seam's packed layout: int4 nibbles\
+          \ as uint8 + fp32 group-128 scales.\"\"\"\n    k, e = d[\"hidden\"], d[\"\
+          experts\"]\n    i_local = d[\"inter\"] // tp\n    torch.manual_seed(0)\n\
+          \    w13 = torch.randint(0, 256, (e, 2 * i_local, k // 2), dtype=torch.uint8,\
+          \ device=dev)\n    w13_s = torch.rand((e, 2 * i_local, k // GROUP), dtype=torch.float32,\
+          \ device=dev) * 0.02\n    w2 = torch.randint(0, 256, (e, k, i_local // 2),\
+          \ dtype=torch.uint8, device=dev)\n    w2_s = torch.rand((e, k, i_local //\
+          \ GROUP), dtype=torch.float32, device=dev) * 0.02\n    return {\"w13\":\
+          \ w13, \"w13_s\": w13_s, \"w2\": w2, \"w2_s\": w2_s}\n\n\ndef build_bf16(d:\
+          \ dict, tp: int, dev: str):\n    \"\"\"The layout the BF16 serving arm holds:\
+          \ bf16 weights sharded by TP.\"\"\"\n    k, e = d[\"hidden\"], d[\"experts\"\
+          ]\n    i_local = d[\"inter\"] // tp\n    torch.manual_seed(1)\n    w1 =\
+          \ torch.randn((e, 2 * i_local, k), dtype=torch.bfloat16, device=dev) * 0.02\n\
+          \    w2 = torch.randn((e, k, i_local), dtype=torch.bfloat16, device=dev)\
+          \ * 0.02\n    return {\"w1\": w1, \"w2\": w2}\n\n\ndef make_inputs(d: dict,\
+          \ m: int, topk: int, dev: str):\n    \"\"\"Distinct experts per token, like\
+          \ the router's top-k (no duplicates).\"\"\"\n    e = d[\"experts\"]\n  \
+          \  ids = torch.stack(\n        [torch.randperm(e, device=dev)[:topk] for\
+          \ _ in range(m)]\n    ).to(torch.int32).contiguous()\n    wts = torch.rand((m,\
+          \ topk), dtype=torch.float32, device=dev)\n    wts = (wts / wts.sum(-1,\
+          \ keepdim=True)).contiguous()\n    x = torch.randn((m, d[\"hidden\"]), dtype=torch.bfloat16,\
+          \ device=dev)\n    return x, ids, wts\n\n\ndef run_w4a8(w, x, ids, wts,\
+          \ topk, out):\n    ops.moe_w4a8_moe_gfx90a(\n        out, x, ids, wts, w[\"\
+          w13\"], w[\"w13_s\"], w[\"w2\"], w[\"w2_s\"], topk\n    )\n    return out\n\
+          \n\ndef run_bf16(w, x, ids, wts, topk, out):\n    # The functional Triton\
+          \ entry of the same module the serving BF16 arm runs.\n    # It allocates\
+          \ and returns its own output (as the modular kernel does); no\n    # extra\
+          \ copy is added on top, which would be a tax the BF16 path does not\n  \
+          \  # pay in serving.\n    return fused_experts_impl(\n        x, w[\"w1\"\
+          ], w[\"w2\"], wts, ids, activation=\"silu\",\n        global_num_experts=w[\"\
+          w1\"].size(0),\n    )\n\n\ndef graph_per_call(call, m: int, reps: int, dev:\
+          \ str) -> dict:\n    \"\"\"Per-call cost of a CUDA-graph replay \u2014 the\
+          \ regime serving actually runs.\n\n    This is the only standalone measurement\
+          \ that is free of the host cost the\n    BF16 Triton path pays per call\
+          \ in a plain Python loop (tensor allocations,\n    config lookup, align),\
+          \ a cost a captured serving step does not pay.\n    \"\"\"\n    s = torch.cuda.Stream()\n\
+          \    s.wait_stream(torch.cuda.current_stream())\n    with torch.cuda.stream(s):\n\
+          \        for _ in range(5):\n            res = call()\n    torch.cuda.current_stream().wait_stream(s)\n\
+          \    torch.cuda.synchronize()\n    g = torch.cuda.CUDAGraph()\n    try:\n\
+          \        with torch.cuda.graph(g):\n            res = call()\n    except\
+          \ Exception as e:  # a path that cannot be captured is a finding\n     \
+          \   return {\"M\": m, \"protocol\": \"graph\", \"reps\": reps, \"ms_per_call\"\
+          : None,\n                \"graph_error\": f\"{type(e).__name__}: {e}\"}\n\
+          \    torch.cuda.synchronize()\n    t0, t1 = torch.cuda.Event(True), torch.cuda.Event(True)\n\
+          \    t0.record()\n    for _ in range(reps):\n        g.replay()\n    t1.record()\n\
+          \    torch.cuda.synchronize()\n    return {\"M\": m, \"protocol\": \"graph\"\
+          , \"reps\": reps,\n            \"ms_per_call\": round(t0.elapsed_time(t1)\
+          \ / reps, 4), \"spread_ms\": None}\n\n\ndef cpu_per_call(call, m: int, reps:\
+          \ int, dev: str) -> dict:\n    \"\"\"Host time per call: the CPU cost of\
+          \ issuing the call with nothing blocking.\n\n    Compared with the kernel\
+          \ time from the trace, this says whether a plain loop\n    measures the\
+          \ kernel or the host.\n    \"\"\"\n    for _ in range(10):\n        res\
+          \ = call()\n    torch.cuda.synchronize()\n    t0 = time.perf_counter()\n\
+          \    for _ in range(reps):\n        res = call()\n    t1 = time.perf_counter()\n\
+          \    torch.cuda.synchronize()\n    t2 = time.perf_counter()\n    return\
+          \ {\"M\": m, \"protocol\": \"cpu\", \"reps\": reps,\n            \"ms_per_call\"\
+          : round((t1 - t0) / reps * 1000, 4),\n            \"drain_ms\": round((t2\
+          \ - t1) * 1000, 3)}\n\n\ndef bench(call, m: int, protocol: str, reps: int,\
+          \ dev: str) -> tuple[dict, object]:\n    res = None\n    for _ in range(10):\
+          \  # warmup: first touch, lazy init, config lookup\n        res = call()\n\
+          \    torch.cuda.synchronize()\n\n    if protocol == \"sync_per_rep\":\n\
+          \        ev0, ev1 = torch.cuda.Event(True), torch.cuda.Event(True)\n   \
+          \     ts = []\n        for _ in range(reps):\n            ev0.record()\n\
+          \            res = call()\n            ev1.record()\n            torch.cuda.synchronize()\n\
+          \            ts.append(ev0.elapsed_time(ev1))\n        per_call_ms = sum(ts)\
+          \ / len(ts)\n        spread = max(ts) - min(ts)\n    else:\n        flush\
+          \ = torch.empty(256 * 1024 * 1024, dtype=torch.uint8, device=dev)\n    \
+          \    f = flush.zero_ if protocol == \"l2_flush\" else None\n        torch.cuda.synchronize()\n\
+          \        t0, t1 = torch.cuda.Event(True), torch.cuda.Event(True)\n     \
+          \   t0.record()\n        for _ in range(reps):\n            if f is not\
+          \ None:\n                f()\n            res = call()\n        t1.record()\n\
+          \        torch.cuda.synchronize()\n        per_call_ms = t0.elapsed_time(t1)\
+          \ / reps\n        spread = None\n    return ({\"M\": m, \"protocol\": protocol,\
+          \ \"reps\": reps,\n             \"ms_per_call\": round(per_call_ms, 4),\n\
+          \             \"spread_ms\": None if spread is None else round(spread, 4)},\
+          \ res)\n\n\ndef main() -> int:\n    ap = argparse.ArgumentParser()\n   \
+          \ ap.add_argument(\"--model\", default=\"/srv/models/Qwen4-35B-A3B\")\n\
+          \    ap.add_argument(\"--path\", default=\"both\", choices=[\"w4a8\", \"\
+          bf16\", \"both\"])\n    ap.add_argument(\"--tp\", type=int, default=2)\n\
+          \    ap.add_argument(\"--reps\", type=int, default=300)\n    ap.add_argument(\"\
+          --ms\", default=\"1,8,32\")\n    ap.add_argument(\"--protocols\",\n    \
+          \                default=\"amortized,sync_per_rep,l2_flush,graph,cpu\")\n\
+          \    ap.add_argument(\"--out\", default=\"/results/moe_path_microbench.json\"\
+          )\n    a = ap.parse_args()\n\n    dev = \"cuda\"\n    d = load_dims(a.model)\n\
+          \    ms = [int(v) for v in a.ms.split(\",\")]\n    p = torch.cuda.get_device_properties(0)\n\
+          \    print(\"dims\", d, \"tp\", a.tp, \"ms\", ms, flush=True)\n    print(\"\
+          device\", p.name, getattr(p, \"gcnArchName\", \"?\"),\n          round(p.total_memory\
+          \ / 2**30, 1), \"GiB\", flush=True)\n    print(\"w4a8 op:\", torch.ops._rocm_C.moe_w4a8_moe_gfx90a,\
+          \ flush=True)\n    print(\"bf16 ref: fused_experts_impl(\", fused_experts_impl.__module__,\
+          \ \")\",\n          flush=True)\n\n    paths = []\n    if a.path in (\"\
+          w4a8\", \"both\"):\n        w = build_w4a8(d, a.tp, dev)\n        print(\"\
+          w4a8 shapes: w13\", tuple(w[\"w13\"].shape), \"w13_scale\",\n          \
+          \    tuple(w[\"w13_s\"].shape), \"w2\", tuple(w[\"w2\"].shape),\n      \
+          \        \"w2_scale\", tuple(w[\"w2_s\"].shape), flush=True)\n        print(\"\
+          w4a8 weight MiB\",\n              round(sum(t.numel() * t.element_size()\
+          \ for t in w.values()) / 2**20, 1),\n              flush=True)\n       \
+          \ paths.append((\"w4a8\", w, run_w4a8))\n    if a.path in (\"bf16\", \"\
+          both\"):\n        w = build_bf16(d, a.tp, dev)\n        print(\"bf16 shapes:\
+          \ w1\", tuple(w[\"w1\"].shape), \"w2\", tuple(w[\"w2\"].shape),\n      \
+          \        flush=True)\n        print(\"bf16 weight MiB\",\n             \
+          \ round(sum(t.numel() * t.element_size() for t in w.values()) / 2**20, 1),\n\
+          \              flush=True)\n        paths.append((\"bf16\", w, run_bf16))\n\
+          \n    # Fairness record: which Triton config the BF16 reference resolves\
+          \ for each\n    # M (a tuned MI210 file, or the default heuristic). Without\
+          \ this line a\n    # BF16 number could always be dismissed as \"untuned\"\
+          .\n    if any(n == \"bf16\" for n, _, _ in paths):\n        wb = next(w\
+          \ for n, w, _ in paths if n == \"bf16\")\n        for m in ms:\n       \
+          \     cfg = try_get_optimal_moe_config(\n                wb[\"w1\"].size(),\
+          \ wb[\"w2\"].size(), d[\"topk\"], None, m\n            )\n            print(f\"\
+          BF16_CONFIG M={m} {json.dumps(cfg, sort_keys=True)}\", flush=True)\n\n \
+          \   rows = []\n    for name, w, fn in paths:\n        for m in ms:\n   \
+          \         x, ids, wts = make_inputs(d, m, d[\"topk\"], dev)\n          \
+          \  out = torch.empty((m, d[\"hidden\"]), dtype=torch.bfloat16, device=dev)\n\
+          \n            def call(fn=fn, w=w, x=x, ids=ids, wts=wts, out=out):\n  \
+          \              return fn(w, x, ids, wts, d[\"topk\"], out)\n\n         \
+          \   for protocol in [p.strip() for p in a.protocols.split(\",\") if p.strip()]:\n\
+          \                if protocol == \"graph\":\n                    r, res =\
+          \ graph_per_call(call, m, a.reps, dev), None\n                elif protocol\
+          \ == \"cpu\":\n                    r, res = cpu_per_call(call, m, a.reps,\
+          \ dev), None\n                else:\n                    r, res = bench(call,\
+          \ m, protocol, a.reps, dev)\n                torch.cuda.synchronize()\n\
+          \                r[\"path\"] = name\n                if res is not None:\n\
+          \                    r[\"output_nonzero_finite\"] = bool(\n            \
+          \            torch.isfinite(res).all() and res.abs().max() > 0\n       \
+          \             )\n                    r[\"out_shape\"] = list(res.shape)\n\
+          \                rows.append(r)\n                print(\"RESULT \" + json.dumps(r),\
+          \ flush=True)\n    json.dump({\"dims\": d, \"tp\": a.tp, \"rows\": rows},\
+          \ open(a.out, \"w\"), indent=1)\n    print(\"WROTE\", a.out, flush=True)\n\
+          \    checked = [r for r in rows if \"output_nonzero_finite\" in r]\n   \
+          \ by_shape = collections.defaultdict(set)\n    for r in rows:\n        if\
+          \ \"out_shape\" in r:\n            by_shape[r[\"M\"]].add(tuple(r[\"out_shape\"\
+          ]))\n    floors_ok = (\n        bool(checked)\n        and all(r[\"output_nonzero_finite\"\
+          ] for r in checked)\n        and all(len(shapes) == 1 for shapes in by_shape.values())\n\
+          \    )\n    print(f\"FLOORS_{'OK' if floors_ok else 'FAILED'} \"\n     \
+          \     f\"(checked={len(checked)} shapes_per_M={dict(by_shape)})\", flush=True)\n\
+          \    return 0 if floors_ok else 1\n\n\nif __name__ == \"__main__\":\n  \
+          \  sys.exit(main())\nMBEOF\npython3 -c \"import ast; ast.parse(open('/work/moe_path_microbench.py').read())\"\
+          \ && echo \"INLINED_TOOL_OK\"\n\nRPROF=\"$(command -v rocprofv3 || true)\"\
+          \nif [ -z \"$RPROF\" ]; then RPROF=\"$(ls /usr/local/lib/python3.12/dist-packages/_rocm_sdk_devel/bin/rocprofv3\
+          \ 2>/dev/null || true)\"; fi\necho \"ROCPROF=$RPROF\"\n\n# ---- 1. the unprofiled\
+          \ comparison -------------------------------------\n# M = tokens in the\
+          \ step: 1/8/32 are the c=1/c=8/c=32 decode bands, 64 and 128\n# are beyond\
+          \ it and show where the int4 path crosses BF16. Protocols: the three\n#\
+          \ wall ones the campaign used, plus `graph` (captured replay = the serving\n\
+          # regime, free of the per-call host cost a plain loop pays for the Triton\
+          \ path)\n# and `cpu` (that host cost itself).\necho \"=== comparison: w4a8\
+          \ vs bf16, TP=2 shapes, M=1,8,32,64,128 ===\"\ntimeout -k 10 1800 python3\
+          \ /work/moe_path_microbench.py --path both --tp 2 \\\n  --ms 1,8,32,64,128\
+          \ --reps 300 \\\n  --out /results/moe_path_tp2.json 2>&1 | tee /results/microbench-tp2.log\n\
+          echo \"MICROBENCH_RC=${PIPESTATUS[0]}\"\ngrep -c '^RESULT' /results/microbench-tp2.log\
+          \ | sed 's/^/RESULT_LINES=/'\n\n# ---- 2. the \"same kernels as serving\"\
+          \ proof ---------------------------\n# A 20-rep run per path at M=1 and\
+          \ M=8 under rocprofv3: the CSV must contain the\n# kernel multiset the serving\
+          \ trace shows, and the per-call totals must land on\n# the serving per-layer\
+          \ cost.\nif [ -n \"$RPROF\" ]; then\n  for PATHNAME in w4a8 bf16; do\n \
+          \   for M in 1 8 32; do\n      d=\"/results/prof-$PATHNAME-M$M\"\n     \
+          \ mkdir -p \"$d\"\n      timeout -k 10 600 \"$RPROF\" --kernel-trace -f\
+          \ csv -d \"$d\" -o \"mb-$PATHNAME-M$M\" -- \\\n        python3 /work/moe_path_microbench.py\
+          \ --path \"$PATHNAME\" --tp 2 \\\n          --ms \"$M\" --reps 20 --out\
+          \ \"/results/mb-$PATHNAME-M$M.json\" \\\n          > \"/results/prof-$PATHNAME-M$M.log\"\
+          \ 2>&1\n      echo \"PROF $PATHNAME M=$M rc=$? csv=$(ls \"$d\"/*.csv 2>/dev/null\
+          \ | wc -l)\"\n      grep -E \"^RESULT\" \"/results/prof-$PATHNAME-M$M.log\"\
+          \ | head -3\n    done\n  done\nelse\n  echo \"WARN: rocprofv3 not found\
+          \ \u2014 no kernel-identity proof\"\nfi\n\necho \"=== kernel names seen\
+          \ in the profiled runs ===\"\npython3 - <<'PYEOF'\nimport collections\n\
+          import csv\nimport glob\nimport os\n\nfor d in sorted(glob.glob(\"/results/prof-*\"\
+          )):\n    files = glob.glob(os.path.join(d, \"*kernel_trace*.csv\"))\n  \
+          \  if not files:\n        print(f\"{os.path.basename(d)}: NO CSV\")\n  \
+          \      continue\n    c = collections.Counter()\n    for f in files:\n  \
+          \      with open(f, newline=\"\") as fh:\n            rd = csv.DictReader(fh)\n\
+          \            col = next((x for x in (rd.fieldnames or []) if \"Kernel_Name\"\
+          \ in x), None)\n            if not col:\n                continue\n    \
+          \        for row in rd:\n                c[row[col]] += 1\n    print(f\"\
+          --- {os.path.basename(d)} ({sum(c.values())} dispatches)\")\n    for name,\
+          \ n in c.most_common(10):\n        print(f\"    {n:6d}  {name[:110]}\")\n\
+          PYEOF\n\nrocm-smi --showclocks --showtemp --showuse --showmeminfo vram >\
+          \ /results/clocks-after.txt 2>&1\necho \"=== session files ===\"\nls -la\
+          \ /results\nexit 0\nrc=$?\necho \"=== gpu-test-session/gpu-test-qwen4-micro-tp2-2\
+          \ end $(date -u +%FT%TZ) rc=$rc ===\"\nsleep 1\nexit $rc\n"
+        env:
+        - name: HOME
+          value: /work
+        - name: PYTHONUNBUFFERED
+          value: '1'
+        - name: SESSION_NAME
+          value: qwen4-micro-tp2-2
+        - name: SESSION_GPUS
+          value: '1'
+        resources:
+          requests:
+            cpu: '30'
+            memory: 120Gi
+          limits:
+            cpu: '30'
+            memory: 120Gi
+          claims:
+          - name: gpus
+        volumeMounts:
+        - name: work
+          mountPath: /work
+        - name: results
+          mountPath: /results
+        - name: dshm
+          mountPath: /dev/shm
+        - name: sync
+          mountPath: /sync
+        - name: models
+          mountPath: /srv/models
+          readOnly: true
+      - name: clock-lock
+        image: y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-05ebd35c43-justai121@sha256:649411d4e0de241baa44275be6bcfaa536d1d668ef5a33bb1730839918f9f9bf
+        imagePullPolicy: IfNotPresent
+        securityContext:
+          privileged: true
+          runAsUser: 0
+        command:
+        - /bin/bash
+        - -c
+        args:
+        - 'set -uo pipefail
+
+          for i in $(seq 1 120); do [ -s /sync/bdfs ] && break; sleep 1; done
+
+          [ -s /sync/bdfs ] || { echo "no BDFs published"; exit 1; }
+
+          GPUS=$(python3 -c ''import json,subprocess
+
+          want={l.strip().lower() for l in open("/sync/bdfs") if l.strip()}
+
+          print(" ".join(str(g["gpu"]) for g in json.loads(subprocess.check_output(["amd-smi","list","--json"]))
+          if g["bdf"].lower() in want))'')
+
+          N=$(wc -l < /sync/bdfs)
+
+          [ "$(echo $GPUS | wc -w)" = "$N" ] || { echo "FATAL: BDF->index mismatch
+          ($GPUS vs $N)"; exit 1; }
+
+          restore() { for g in $GPUS; do amd-smi set -g $g -l AUTO >/dev/null 2>&1;
+          done; echo "restored AUTO on amd-smi idx: $GPUS"; }
+
+          trap restore EXIT TERM INT
+
+          for g in $GPUS; do amd-smi set -g $g -l STABLE_PEAK >/dev/null || exit 1;
+          done
+
+          for g in $GPUS; do echo "idx $g: $(amd-smi metric -g $g --clock | grep -m1
+          -A2 GFX_0 | tr -s '' \n'' '' '')"; done
+
+          echo "$GPUS" > /sync/locked
+
+          while [ ! -f /sync/done ]; do sleep 5; done
+
+          '
+        resources:
+          requests:
+            cpu: 50m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+        volumeMounts:
+        - name: sync
+          mountPath: /sync
+      volumes:
+      - name: work
+        emptyDir:
+          sizeLimit: 20Gi
+      - name: results
+        hostPath:
+          path: /srv/gpu-test-sessions/gpu-test-qwen4-micro-tp2-2
+          type: DirectoryOrCreate
+      - name: dshm
+        emptyDir:
+          medium: Memory
+          sizeLimit: 16Gi
+      - name: sync
+        emptyDir: {}
+      - name: models
+        hostPath:
+          path: /srv/models
+          type: Directory
