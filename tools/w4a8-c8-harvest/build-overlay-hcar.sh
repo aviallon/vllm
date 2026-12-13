@@ -111,5 +111,19 @@ if [ "$PUSH" = "1" ]; then
   [ "$LOCAL_ID" = "$REMOTE_ID" ] || die "digest mismatch: $LOCAL_ID vs $REMOTE_ID"
   echo "digest OK: $TAG_MAIN resolves to $REMOTE_ID (= the local image id)" \
     | tee "$EVID/registry-digest-$SHA10.txt"
+  # The image ID is NOT a reference: `repo@sha256:<id>` asks the registry for a
+  # manifest that does not exist, and the pull then fails with "unexpected
+  # media type application/octet-stream" -- measured on the first attempt to
+  # run justai144. The MANIFEST digest is the citable one, so record it and
+  # prove it resolves by reference.
+  MANIFEST_DIGEST="$($PODMAN inspect --format '{{.Digest}}' "$REPO:$TAG_MAIN")"
+  [ -n "$MANIFEST_DIGEST" ] || die "podman reports no manifest digest for $TAG_MAIN"
+  echo "manifest digest: $TAG_MAIN -> $MANIFEST_DIGEST" \
+    | tee -a "$EVID/registry-digest-$SHA10.txt"
+  $PODMAN rmi "$REPO:$TAG_MAIN" >/dev/null 2>&1 || true
+  timeout -k 5 3600 $PODMAN pull "$REPO@$MANIFEST_DIGEST" >/dev/null 2>&1 \
+    || die "the manifest digest $MANIFEST_DIGEST does not pull by reference"
+  echo "by-reference pull OK: $REPO@$MANIFEST_DIGEST" \
+    | tee -a "$EVID/registry-digest-$SHA10.txt"
 fi
 echo "# BUILD GATE DONE: $LOCAL${TAG_MAIN:+ -> $TAG_MAIN}"
