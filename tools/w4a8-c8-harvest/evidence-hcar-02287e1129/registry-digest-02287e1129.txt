@@ -1,0 +1,3 @@
+digest OK: v0.31.1rc0-02287e1129-justai145 resolves to a22212eb11210cbcd54c828588980d3f2939b2d718cefacf05395d81eea7d45d (= the local image id)
+manifest digest: v0.31.1rc0-02287e1129-justai145 -> sha256:30d346082ccb5d8f074e49524e02539f66ea20ced5123139bd1f9bba5a2e0766
+by-reference pull OK: y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a@sha256:30d346082ccb5d8f074e49524e02539f66ea20ced5123139bd1f9bba5a2e0766

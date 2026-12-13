@@ -1,0 +1,9 @@
+image:        y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:<tag>  (= w4a8-c8-harvest-eaf01b1fc2, local vllm-gfx90a:hcar-eaf01b1fc2)
+vllm branch:  c8-micro-win-harvest
+vllm commit:  eaf01b1fc265c334cc11a2dbdd2eee71498924d4
+base image:   y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-056e421556-justai143@sha256:6c86cbe73948ef5a26cd7fd5de0fe84203f2433efc8b8d687e41ea551eb29c52
+overlay:      4 Python files (envs.py, models/qwen4_exp/amd/model.py,
+              models/qwen4_exp/amd/hyperconnection.py,
+              models/qwen4_exp/amd/ops/hc_ar.py NEW) -- no csrc
+switches:     VLLM_HC_AR_FUSION default 1; 0 = the two-launch chain
+built-at:     2026-12-13T10:17:15+01:00
