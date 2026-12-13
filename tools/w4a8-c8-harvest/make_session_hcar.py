@@ -299,9 +299,13 @@ PYEOF
   done
 }
 
-read_arm() {  # read_arm <fusion 0|1> <tag> <profile>
+read_arm() {  # read_arm <fusion 0|1|default> <tag> <profile>
   local val="$1" tag="$2" prof="$3"
-  export VLLM_HC_AR_FUSION="$val"
+  # "default" UNSETS the variable, so this arm runs the IMAGE's default rather
+  # than an explicit 1. That is the arm the operator asked for: it answers "does
+  # the shipped default regress?", and an exported 1 would not.
+  if [ "$val" = "default" ]; then unset VLLM_HC_AR_FUSION
+  else export VLLM_HC_AR_FUSION="$val"; fi
   start_serve "$tag" "$prof" || return 1
   if [ "$prof" = 1 ]; then
     echo "=== the traced decode load ($tag) ==="
@@ -365,8 +369,8 @@ if [ "${CENSUS_ONLY:-0}" = "1" ]; then
     # against their own control.
     echo "=== CENSUS-ONLY: traced control ==="
     read_arm 0 pc0 1 || echo "ARM_FAILED=pc0"
-    echo "=== CENSUS-ONLY: traced fused ==="
-    read_arm 1 pc1 1 || echo "ARM_FAILED=pc1"
+    echo "=== CENSUS-ONLY: traced fused (image default) ==="
+    read_arm default pc1 1 || echo "ARM_FAILED=pc1"
   else
     echo "no rocprofv3"
   fi
@@ -386,14 +390,14 @@ fi
 # follows one was OOMKilled twice (measured 2026-12-13 01:18 and 01:59).
 echo "=== ARM ctl: two-launch chain (hc_ar_fusion 0) ==="
 read_arm 0 ctl 0 || echo "ARM_FAILED=ctl"
-echo "=== ARM fus: fused AR+combine+norm (hc_ar_fusion 1) ==="
-read_arm 1 fus 0 || echo "ARM_FAILED=fus"
+echo "=== ARM fus: fused (image default, var UNSET) ==="
+read_arm default fus 0 || echo "ARM_FAILED=fus"
 
 if [ -n "$RPROF" ]; then
   echo "=== TRACED ARM control ==="
   read_arm 0 pc0 1 || echo "ARM_FAILED=pc0"
-  echo "=== TRACED ARM fused ==="
-  read_arm 1 pc1 1 || echo "ARM_FAILED=pc1"
+  echo "=== TRACED ARM fused (image default, var UNSET) ==="
+  read_arm default pc1 1 || echo "ARM_FAILED=pc1"
 fi
 
 echo "=== CROSS-ARM: the same prompts, both arms ==="

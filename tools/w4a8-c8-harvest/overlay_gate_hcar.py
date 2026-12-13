@@ -14,10 +14,14 @@ digest's vllm package, with these four files replaced". Gates:
   verify  recompute the manifest and assert the set of changed paths is
           EXACTLY the four files (a stray edit or a stale .py from another wave
           must not ride along);
-  wired   the kernel is DEFINED, the layer CALLS it for a rank-partial block,
-          the attention projections DEFER their reduce, and the switch defaults
-          to OFF -- the fused kernel is bit-identical but slower, so the default
-          is a measurement and the gate must refuse an image that ships it on. Read with `ast`, not by importing: importing `vllm`
+  wired   the kernel is DEFINED and CALLED for a rank-partial block, the
+          attention projections DEFER their reduce, and the switch defaults ON
+          (operator decision 2026-12-13). A PRESENCE proof, not a prohibition:
+          the gate used to refuse an image that shipped the fusion on, which
+          contradicted the default once the default became "on". Execution is
+          proved by the census, not here, and the census is what a reader should
+          trust -- this only refuses an image whose payload does not match the
+          tree it claims to be. Read with `ast`, not by importing: importing `vllm`
           in a GPU-less build container initializes torch.cuda and dies
           (vllm/platforms/rocm.py:217), which is also why a grep would accept a
           call site in a comment or a dead branch.
@@ -226,18 +230,26 @@ def wired() -> int:
         )
         return 1
 
-    default_off = 'os.getenv("VLLM_HC_AR_FUSION", "0")' in envs_src
+    default_on = 'os.getenv("VLLM_HC_AR_FUSION", "1")' in envs_src
     declared = '"VLLM_HC_AR_FUSION": lambda: bool(' in envs_src
-    if not (default_off and declared):
+    if not (default_on and declared):
         print(
-            f"FAIL: switch declared={declared} default-off={default_off}",
+            f"FAIL: switch declared={declared} default-on={default_on}",
             file=sys.stderr,
         )
         return 1
+    # The fused kernel is TRITON, so its presence is in the package's source (a
+    # symbol in a .so would be the wrong test -- the only C++ this item touches
+    # is the base image's own cross_device_reduce_1stage, unchanged). Assert the
+    # payload the runtime will actually JIT from.
+    if f"_hc_combine_norm_ar_kernel" not in kernel_src:
+        print("FAIL: the fused kernel is not in the installed package", file=sys.stderr)
+        return 1
     print(
-        "wired OK: kernel defined, AR primitive reused, selector present once,"
-        " 1 partial-flag site, 3 deferred projections, MoE untouched,"
-        " switch default OFF (the measurement is a regression)"
+        "wired OK: fused Triton kernel present in the installed package, AR"
+        " primitive reused (not re-implemented), selector present once,"
+        " 1 partial-flag site, 3 deferred projections, MoE reduce untouched,"
+        " switch default ON"
     )
     return 0
 
