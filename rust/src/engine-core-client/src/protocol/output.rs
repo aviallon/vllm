@@ -160,6 +160,15 @@ pub struct EngineCoreOutput {
     /// set on its final output when `AuxOutputConfig.object_key_prefix` is set.
     #[serde(default)]
     pub aux_objects: Option<Vec<(String, u64, u64)>>,
+    /// Prefill progress of a request that asked for `return_progress`: prompt
+    /// tokens computed so far, and how many of those came from the prefix cache.
+    /// Only set on partial-prefill outputs; the frontend does not report
+    /// progress yet, but the slots must stay declared because the wire is
+    /// positional.
+    #[serde(default)]
+    pub num_computed_tokens: Option<u32>,
+    #[serde(default)]
+    pub num_cached_tokens: Option<u32>,
 }
 
 /// A request-level error that does not mark the engine as unhealthy.
@@ -574,6 +583,93 @@ mod tests {
         );
     }
 
+    /// The engine's positional output as Python's msgspec emits it once a
+    /// request asked for `return_progress`: 22 slots, the two progress fields
+    /// LAST. Every earlier slot keeps the index it has always had, which is the
+    /// whole reason they are appended and not inserted after `prefill_stats`
+    /// (where `102350d21b` put them, and where this decoder reads
+    /// `routed_experts` and `num_nans_in_logits`).
+    #[test]
+    fn engine_core_output_reads_progress_fields_appended_last() {
+        let wire_output = OpaqueValue::Array(vec![
+            "req-1".into(),                             // 0 request_id
+            OpaqueValue::Array(vec![7u32.into(), 8u32.into()]), // 1 new_token_ids
+            OpaqueValue::Nil,                           // 2 new_prompt_logprobs_tensors
+            OpaqueValue::Nil,                           // 3 pooling_output
+            (EngineCoreFinishReason::Length as i64).into(), // 4 finish_reason
+            OpaqueValue::Nil,                           // 5 stop_reason
+            OpaqueValue::Nil,                           // 6 events
+            OpaqueValue::Nil,                           // 7 kv_transfer_params
+            OpaqueValue::Nil,                           // 8 ec_transfer_params
+            OpaqueValue::Nil,                           // 9 trace_headers
+            OpaqueValue::Nil,                           // 10 prefill_stats
+            OpaqueValue::Nil,                           // 11 routed_experts
+            2u32.into(),                                // 12 num_nans_in_logits
+            OpaqueValue::Nil,                           // 13 mm_cache_miss_hashes
+            OpaqueValue::Nil,                           // 14 new_sampling_mask
+            OpaqueValue::Nil,                           // 15 spec_decode_metrics
+            OpaqueValue::Nil,                           // 16 prompt_token_id_logprobs
+            OpaqueValue::Nil,                           // 17 error
+            true.into(),                                // 18 watermarking
+            OpaqueValue::Array(vec![OpaqueValue::Array(vec![
+                "job/@none/ab".into(),
+                0u64.into(),
+                16u64.into(),
+            ])]),                                        // 19 aux_objects
+            2048u32.into(),                             // 20 num_computed_tokens
+            512u32.into(),                              // 21 num_cached_tokens
+        ]);
+        let wire = (0, vec![wire_output; 2]);
+        let frames = [Bytes::from(encode_msgpack(&wire).unwrap())];
+
+        let outputs = EngineCoreOutputs::from_frames(&frames)
+            .unwrap()
+            .as_request_batch()
+            .unwrap()
+            .outputs
+            .clone();
+        assert_eq!(outputs.len(), 2);
+        let output = &outputs[0];
+        assert_eq!(output.num_nans_in_logits, 2);
+        assert_eq!(output.watermarking, Some(true));
+        assert_eq!(output.aux_objects, Some(vec![("job/@none/ab".into(), 0, 16)]));
+        assert_eq!(output.num_computed_tokens, Some(2048));
+        assert_eq!(output.num_cached_tokens, Some(512));
+    }
+
+    /// An engine that predates the progress fields sends 21 slots; declaring
+    /// the two extra ones must not cost that engine's outputs.
+    #[test]
+    fn engine_core_output_decodes_a_payload_without_progress_fields() {
+        let output = EngineCoreOutput {
+            request_id: "req-1".into(),
+            new_token_ids: vec![42],
+            num_nans_in_logits: 3,
+            watermarking: Some(true),
+            ..Default::default()
+        };
+        let mut fields = crate::protocol::decode_value(&encode_msgpack(&output).unwrap())
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .clone();
+        let dropped = fields.split_off(fields.len() - 2);
+        assert!(
+            dropped == vec![OpaqueValue::Nil; 2],
+            "the last two slots must be the progress fields"
+        );
+        let wire = (0, vec![OpaqueValue::Array(fields)]);
+        let frames = [Bytes::from(encode_msgpack(&wire).unwrap())];
+
+        let decoded = EngineCoreOutputs::from_frames(&frames)
+            .unwrap()
+            .as_request_batch()
+            .unwrap()
+            .outputs
+            .clone();
+        assert_eq!(decoded, vec![output]);
+    }
+
     #[test]
     fn engine_core_outputs_ignore_appended_fields() {
         let output = EngineCoreOutput {
@@ -670,6 +766,8 @@ mod tests {
                             error: None,
                             watermarking: None,
                             aux_objects: None,
+                            num_computed_tokens: None,
+                            num_cached_tokens: None,
                         },
                     ],
                     scheduler_stats: None,

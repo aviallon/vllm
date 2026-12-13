@@ -69,6 +69,13 @@ include = ["vllm*"]
 "tools/w4a8-bm1/make_sessions.py" = ["E501"]
 "tools/w4a8-fuse-chain/gpu-test/make_sessions_w3.py" = ["E501"]
 "tools/w4a8-fuse-chain/gpu-test/make_sessions_repair.py" = ["E501"]
+"tools/rust-frontend/make_session.py" = ["E501"]
+# Probes copied verbatim from the campaigns that published them (the tool-call
+# battery and the aiperf summarizer), kept as published for attribution.
+"tools/rust-frontend/payload/decprobe.py" = ["ALL"]
+"tools/rust-frontend/payload/probe_service.py" = ["ALL"]
+"tools/rust-frontend/payload/rust_preflight.py" = ["ALL"]
+"tools/rust-frontend/payload/summarize.py" = ["ALL"]
 # Platform implementations and CUDA-specific weight transfer use torch.cuda directly.
 "vllm/platforms/**" = ["TID251"]
 "vllm/device_allocator/**" = ["TID251"]

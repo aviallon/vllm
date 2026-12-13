@@ -140,6 +140,8 @@ class EngineCoreOutput(
     error: RequestError | None = None
     watermarking: bool | None = None
     aux_objects: list[tuple[str, int, int]] | None = None
+    num_computed_tokens: int | None = None
+    num_cached_tokens: int | None = None
 
 
 class ExtendedEngineCoreOutput(EngineCoreOutput):
@@ -301,6 +303,10 @@ outputs = EngineCoreOutputs(
             error=RequestError("engine_paused", "Generation is paused.", True),
             watermarking=True,
             aux_objects=[("job/@none/ab", 0, 16)],
+            # Non-default prefill progress: a decoder that put these two slots
+            # anywhere but last misreads the fields after them.
+            num_computed_tokens=3,
+            num_cached_tokens=1,
             routed_experts=[
                 np.arange(4, dtype=np.uint8).reshape(2, 1, 2).dtype.str,
                 [2, 1, 2],

@@ -1,0 +1,54 @@
+# syntax=docker/dockerfile:1
+#
+# The campaign image WITH the repaired engine wire and a matching Rust frontend.
+#
+# What it adds, and nothing else:
+#
+#   * `vllm/v1/engine/__init__.py`, the EngineCoreOutput declaration, with the
+#     two prompt-progress fields (num_computed_tokens, num_cached_tokens) moved
+#     to the END of the positional schema. They had been inserted at positions
+#     11-12 by 102350d21b, which is where the Rust decoder still reads
+#     `routed_experts` and `num_nans_in_logits: u32` — so every engine output
+#     failed to decode ("invalid type: unit value, expected u32") and the Rust
+#     frontend died on the first request.
+#   * `vllm/vllm-rs`, built from the same tree in an Ubuntu 22.04 container
+#     (tools/rust-frontend/build-rust.sh). The image is glibc 2.35 and a binary
+#     built on a NixOS host links against 2.44, which is why the build happens in
+#     a container. The campaign image ships no frontend binary at all.
+#
+# Both changes are checked on the shipped bytes by overlay_check.py (field
+# order, and the binary's sha256), so "the fix is in the image" is a fact about
+# the image.
+ARG BASE
+FROM ${BASE}
+ARG RUST_SHA256=unknown
+
+COPY engine-init.py /opt/engine-init.py
+COPY vllm-rs /opt/vllm-rs
+COPY overlay_check.py /opt/overlay_check.py
+
+# Gate A -- this is the campaign image, and the file we are about to replace is
+# NOT already the one we ship (otherwise the overlay would be hiding nothing).
+RUN set -eux; \
+    PKG=$(python3 -c 'import importlib.util, os; print(os.path.dirname(importlib.util.find_spec("vllm").origin))'); \
+    sha256sum "$PKG/v1/engine/__init__.py" /opt/engine-init.py; \
+    test "$(sha256sum "$PKG/v1/engine/__init__.py" | cut -d' ' -f1)" \
+       != "$(sha256sum /opt/engine-init.py | cut -d' ' -f1)"
+
+# Gate B -- install both, drop the stale bytecode, then prove the shipped
+# `EngineCoreOutput` and the shipped binary are the ones built here, and that
+# the binary RUNS in this image (a glibc mismatch fails exactly at this step).
+RUN set -eux; \
+    PKG=$(python3 -c 'import importlib.util, os; print(os.path.dirname(importlib.util.find_spec("vllm").origin))'); \
+    cp /opt/engine-init.py "$PKG/v1/engine/__init__.py"; \
+    find "$PKG" -name __pycache__ -prune -exec rm -rf {} +; \
+    install -m 0755 /opt/vllm-rs "$PKG/vllm-rs"; \
+    ln -sf "$PKG/vllm-rs" /usr/local/bin/vllm-rs; \
+    "$PKG/vllm-rs" --version; \
+    python3 /opt/overlay_check.py "$PKG" "${RUST_SHA256}"
+
+# Gate C -- the env var resolves to that path through envs.py itself, not
+# through a path we typed.
+RUN VLLM_USE_RUST_FRONTEND=1 python3 -c "from vllm import envs; \
+p = envs.VLLM_RUST_FRONTEND_PATH; print('rust_frontend_path', p); \
+assert p and p.endswith('/vllm/vllm-rs'), p"
