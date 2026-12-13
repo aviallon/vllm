@@ -155,7 +155,7 @@ if TYPE_CHECKING:
     VLLM_ROCM_AITER_MOE_DISPATCH_POLICY: int = 0
     VLLM_ROCM_USE_AITER_MOE_A4W4_DSV4: bool | None = None
     VLLM_MHC_FUSED_SEAM: str = ""
-    VLLM_HC_AR_FUSION: bool = False
+    VLLM_HC_AR_FUSION: bool = True
     VLLM_ROCM_USE_AITER_MOE_SITUV2: Literal["auto", "a4w4", "a8w4", "a16w4"] = "auto"
     VLLM_ROCM_USE_AITER_RMSNORM: bool = True
     VLLM_ROCM_USE_AITER_MLA: bool = True
@@ -1405,16 +1405,17 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # Fuse a row-parallel projection's all-reduce with the Qwen4Exp HC
     # combine + grouped Gemma RMSNorm that consumes it: one launch instead of
     # two per layer, and the reduced tensor never round-trips HBM.
-    # Default OFF, and that is a measurement, not caution: the fused kernel is
-    # bit-identical to the chain and NEUTRAL in wall time -- +/-0.4 % at c=1 with
-    # the sign flipping between two sessions (the pod-to-pod spread is 1 %), and
-    # inside the scatter at c=8 -- because fusing does not remove the combine's
-    # WORK, only the launch boundary, which is worth about what the cross-rank
-    # spin now costs the kernel itself. "No evidence of a gain" is not "proved
-    # neutral", so the default waits for a pod that can measure it
-    # (research/w4a8-c8-harvest/REPORT-ITEM2.md section 4). 1 turns it on.
+    # Default ON (operator decision, 2026-12-13): the fused kernel is bit-
+    # identical to the chain it replaces, the census shows it takes over both
+    # launches count for count, and it removes 2.56 us of kernel time a site
+    # (10.08 against 8.48 + 4.16) and 41 launches a step. Wall time is neutral
+    # within the pod-to-pod spread (+/-0.4 % at c=1, sign unstable across
+    # sessions; inside the scatter at c=8), which is exactly the case the repo's
+    # rule names: a path proved used and neutral becomes the default, and the
+    # switch exists so the control arm stays one character away.
+    # (research/w4a8-c8-harvest/REPORT-ITEM2.md section 4)
     "VLLM_HC_AR_FUSION": lambda: bool(
-        int(os.getenv("VLLM_HC_AR_FUSION", "0") or 0)
+        int(os.getenv("VLLM_HC_AR_FUSION", "1") or 0)
     ),
     # MoE sorting dispatch policy for AITER fused MoE kernels.
     #   0 = auto (default): single-pass for small batches, multi-pass
