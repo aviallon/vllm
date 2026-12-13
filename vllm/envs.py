@@ -113,6 +113,7 @@ if TYPE_CHECKING:
     VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION: bool = False
     VLLM_ROCM_DENSE_GEMM_PATH_N: bool = False
     VLLM_ROWGATE_FUSION: bool = True
+    VLLM_MOE_OUTPUT_ALIAS: bool = True
     VLLM_ROCM_FLA_PACKED_DECODE_NUM_WARPS: int = 1
     VLLM_GPU_SYNC_CHECK: Literal["warn", "error"] | None = None
     MAX_JOBS: str | None = None
@@ -808,6 +809,14 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # unfused arm).
     "VLLM_ROWGATE_FUSION": lambda: bool(
         int(os.getenv("VLLM_ROWGATE_FUSION", "1") or 0)
+    ),
+    # Let a modular MoE whose finalize is a NO-OP write straight into the
+    # caller's output buffer instead of a workspace it has to be copied back
+    # from (the `output.copy_(fused_expert_output)` in
+    # topk_weight_and_reduce.py, i.e. one D2D blit a layer on ROCm). Default ON;
+    # 0 restores the write-back for the A/B.
+    "VLLM_MOE_OUTPUT_ALIAS": lambda: bool(
+        int(os.getenv("VLLM_MOE_OUTPUT_ALIAS", "1") or 0)
     ),
     # num_warps of the FLA packed-decode GDN kernel (fused_recurrent.py:443).
     # Default 1 = shipped value; 2 doubles the in-flight loads (register
