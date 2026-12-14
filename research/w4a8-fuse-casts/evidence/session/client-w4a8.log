@@ -1,0 +1,56 @@
+MARK CLIENT_START monotonic=735992.915 wall=1797013748.880
+MARK PHASE_WARMUP_START monotonic=735995.915 wall=1797013751.880
+MARK REQ_w4a8-w_DECODE_START monotonic=735998.655224
+MARK REQ_w4a8-w_DECODE_END monotonic=735998.882407
+REQ {"tag": "w4a8-w", "elapsed_s": 2.9675, "prompt_tokens": 737, "completion_tokens": 16, "decode_tok_s": 70.428, "chunks": 16, "t_start": 735995.915112, "t_first_token": 735998.655224, "t_last_token": 735998.882407}
+MARK PHASE_WARMUP_END monotonic=735998.883 wall=1797013754.848
+GAP_S=12.0 (the trace is sliced at this gap)
+MARK PHASE_A_START monotonic=736010.883 wall=1797013766.849
+MARK REQ_w4a8-a0_DECODE_START monotonic=736011.076677
+MARK REQ_w4a8-a0_DECODE_END monotonic=736013.439008
+REQ {"tag": "w4a8-a0", "elapsed_s": 2.5562, "prompt_tokens": 738, "completion_tokens": 128, "decode_tok_s": 54.184, "chunks": 128, "t_start": 736010.882982, "t_first_token": 736011.076677, "t_last_token": 736013.439008}
+MARK REQ_w4a8-a1_DECODE_START monotonic=736013.634036
+MARK REQ_w4a8-a1_DECODE_END monotonic=736015.815573
+REQ {"tag": "w4a8-a1", "elapsed_s": 2.3765, "prompt_tokens": 738, "completion_tokens": 128, "decode_tok_s": 58.674, "chunks": 128, "t_start": 736013.439303, "t_first_token": 736013.634036, "t_last_token": 736015.815573}
+MARK REQ_w4a8-a2_DECODE_START monotonic=736016.105299
+MARK REQ_w4a8-a2_DECODE_END monotonic=736018.332268
+REQ {"tag": "w4a8-a2", "elapsed_s": 2.5164, "prompt_tokens": 738, "completion_tokens": 128, "decode_tok_s": 57.477, "chunks": 128, "t_start": 736015.815958, "t_first_token": 736016.105299, "t_last_token": 736018.332268}
+MARK PHASE_A_END monotonic=736018.332 wall=1797013774.298
+GAP_S=12.0 (the trace is sliced at this gap)
+MARK PHASE_A2_START monotonic=736030.333 wall=1797013786.298
+MARK REQ_w4a8-x0_DECODE_START monotonic=736032.225265
+MARK REQ_w4a8-x0_DECODE_END monotonic=736037.23734
+REQ {"tag": "w4a8-x0", "elapsed_s": 6.9047, "prompt_tokens": 48, "completion_tokens": 256, "decode_tok_s": 51.077, "chunks": 256, "t_start": 736030.332726, "t_first_token": 736032.225265, "t_last_token": 736037.23734}
+MARK REQ_w4a8-x1_DECODE_START monotonic=736037.434835
+MARK REQ_w4a8-x1_DECODE_END monotonic=736042.218711
+REQ {"tag": "w4a8-x1", "elapsed_s": 4.9813, "prompt_tokens": 48, "completion_tokens": 256, "decode_tok_s": 53.513, "chunks": 256, "t_start": 736037.237575, "t_first_token": 736037.434835, "t_last_token": 736042.218711}
+MARK PHASE_A2_END monotonic=736042.219 wall=1797013798.185
+GAP_S=12.0 (the trace is sliced at this gap)
+MARK PHASE_B_START monotonic=736054.219 wall=1797013810.185
+MARK REQ_w4a8-b0_DECODE_START monotonic=736061.661999
+MARK REQ_w4a8-b0_DECODE_END monotonic=736064.300913
+REQ {"tag": "w4a8-b0", "elapsed_s": 10.0792, "prompt_tokens": 738, "completion_tokens": 96, "decode_tok_s": 36.379, "chunks": 96, "t_start": 736054.221876, "t_first_token": 736061.661999, "t_last_token": 736064.300913}
+MARK REQ_w4a8-b1_DECODE_START monotonic=736061.787645
+MARK REQ_w4a8-b1_DECODE_END monotonic=736064.311271
+REQ {"tag": "w4a8-b1", "elapsed_s": 10.0891, "prompt_tokens": 738, "completion_tokens": 96, "decode_tok_s": 37.248, "chunks": 94, "t_start": 736054.222271, "t_first_token": 736061.787645, "t_last_token": 736064.311271}
+MARK REQ_w4a8-b2_DECODE_START monotonic=736062.201421
+MARK REQ_w4a8-b2_DECODE_END monotonic=736064.32839
+REQ {"tag": "w4a8-b2", "elapsed_s": 10.106, "prompt_tokens": 738, "completion_tokens": 96, "decode_tok_s": 45.135, "chunks": 96, "t_start": 736054.222569, "t_first_token": 736062.201421, "t_last_token": 736064.32839}
+MARK REQ_w4a8-b4_DECODE_START monotonic=736062.201476
+MARK REQ_w4a8-b4_DECODE_END monotonic=736064.328728
+REQ {"tag": "w4a8-b4", "elapsed_s": 10.1056, "prompt_tokens": 738, "completion_tokens": 96, "decode_tok_s": 45.129, "chunks": 96, "t_start": 736054.223238, "t_first_token": 736062.201476, "t_last_token": 736064.328728}
+MARK REQ_w4a8-b3_DECODE_START monotonic=736062.201545
+MARK REQ_w4a8-b3_DECODE_END monotonic=736064.329024
+REQ {"tag": "w4a8-b3", "elapsed_s": 10.1062, "prompt_tokens": 738, "completion_tokens": 96, "decode_tok_s": 45.124, "chunks": 96, "t_start": 736054.222957, "t_first_token": 736062.201545, "t_last_token": 736064.329024}
+MARK REQ_w4a8-b5_DECODE_START monotonic=736062.201584
+MARK REQ_w4a8-b5_DECODE_END monotonic=736064.329324
+REQ {"tag": "w4a8-b5", "elapsed_s": 10.1059, "prompt_tokens": 738, "completion_tokens": 96, "decode_tok_s": 45.118, "chunks": 96, "t_start": 736054.223526, "t_first_token": 736062.201584, "t_last_token": 736064.329324}MARK REQ_w4a8-b6_DECODE_START monotonic=736062.201631
+
+MARK REQ_w4a8-b6_DECODE_END monotonic=736064.329393
+REQ {"tag": "w4a8-b6", "elapsed_s": 10.1058, "prompt_tokens": 738, "completion_tokens": 96, "decode_tok_s": 45.118, "chunks": 96, "t_start": 736054.223782, "t_first_token": 736062.201631, "t_last_token": 736064.329393}
+MARK REQ_w4a8-b7_DECODE_START monotonic=736062.309222
+MARK REQ_w4a8-b7_DECODE_END monotonic=736064.339452
+REQ {"tag": "w4a8-b7", "elapsed_s": 10.1154, "prompt_tokens": 738, "completion_tokens": 96, "decode_tok_s": 47.285, "chunks": 96, "t_start": 736054.224105, "t_first_token": 736062.309222, "t_last_token": 736064.339452}
+MARK PHASE_B_END monotonic=736064.340 wall=1797013820.306
+GAP_S=12.0 (the trace is sliced at this gap)
+MARK CLIENT_END monotonic=736076.341 wall=1797013832.306

@@ -1,0 +1,372 @@
+# Qwen4-35B-A3B **W4A8** — the c=1 DECODE fp32/wrapper accounting session
+# (research/w4a8-fuse-casts/). The question is not "is the release good" (that
+# gate already ran): it is WHERE the fp32 sits on the decode path, what each
+# piece costs per step, and what removing the two bf16<->fp32 casts per MoE layer
+# would return.
+#
+# Arm = the LIVE deployment, byte for byte: image justai127, checkpoint
+# /srv/models/Qwen4-35B-A3B-W4A8, TP=2 on 2x MI210, the approved serving flag
+# set, and the SAME five env vars the live Deployment carries (read from
+# `kubectl -n vllm get deploy qwen4-35b-a3b-w4a8-kserve`). Two variables listed
+# in the campaign brief are deliberately ABSENT: `VLLM_USE_V2_MODEL_RUNNER` was
+# removed upstream (this tree reads it nowhere — REBASE-PREP-REPORT.md:382) and
+# `VLLM_MEMORY_PROFILER_ESTIMATE_CUDGRAPHS` is not in vllm/envs.py, so both would
+# be silent no-ops that make the arm LOOK different from the one 87.9 tok/s was
+# measured on.
+#
+# The measured surface is the in-pod engine on http://127.0.0.1:8123.
+#
+# Measured surface: http://127.0.0.1:8123 INSIDE the pod (the pod's own engine).
+# lock_clocks=true: a kernel table is not readable otherwise.
+owner = "aviallon"
+gpus = 2
+lock_clocks = true
+image = "y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-42b3d6bea7-justai127@sha256:b82e22547031546555d39397948b29b725f4ab9f17143a3646576384ad4f265c"
+active_deadline_seconds = 7200
+results = true
+cpu = "30"   # the clock-lock sidecar adds ~50m; the queue quota is 32 in total
+memory = "120Gi"
+shm_size = "16Gi"
+# keep the Job readable after it finishes: a session that dies early must not
+# disappear before its log was pulled
+ttl_seconds_after_finished = 86400
+
+# The stock session renderer has no way to reach the node's model store (the
+# campaign's kernel sessions used synthetic weights); this one must read the real
+# 77 GB checkpoint.
+host_mounts = [
+  { path = "/srv/models", mount_path = "/srv/models", read_only = true },
+]
+
+script = '''
+
+set -uo pipefail
+mkdir -p /work /results
+MODEL="/srv/models/Qwen4-35B-A3B-W4A8"
+[ -f "$MODEL/config.json" ] || { echo "FATAL: $MODEL/config.json absent — /srv/models not mounted"; exit 1; }
+echo "MODEL=$MODEL"
+echo "RELEASE_ENV: HSA_ENABLE_IPC_MODE_LEGACY=$HSA_ENABLE_IPC_MODE_LEGACY VLLM_ROCM_DENSE_GEMM_PATH_N=$VLLM_ROCM_DENSE_GEMM_PATH_N VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION=$VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION VLLM_W4A8_WEIGHT_LAYOUT=${VLLM_W4A8_WEIGHT_LAYOUT:-<default v5>}"
+
+echo "=== identity ==="
+python3 -c 'import torch; print("device_count", torch.cuda.device_count()); [print(i, torch.cuda.get_device_properties(i).name, getattr(torch.cuda.get_device_properties(i),"gcnArchName","?"), round(torch.cuda.get_device_properties(i).total_memory/2**30,1), "GiB") for i in range(torch.cuda.device_count())]'
+python3 - <<'IDEOF'
+import importlib.metadata as m
+import json
+
+import torch
+import vllm
+import vllm._custom_ops as _cops  # loads libvllm_rocm_C
+
+print("vllm", vllm.__version__)
+print("dist vllm", m.version("vllm"), "| torch", torch.__version__)
+print("ROCm:", getattr(torch.version, "hip", "?"))
+try:
+    print("SEAM_OP_REGISTERED:", torch.ops._rocm_C.moe_w4a8_moe_gfx90a)
+    print("SEAM_OP_WRAPPER:", _cops.moe_w4a8_moe_gfx90a)
+except AttributeError as e:
+    print("SEAM_OP_MISSING:", e)
+for name in ("dense_gemm_bf16_gfx90a", "dense_gemm_bf16_gfx90a_stats"):
+    print(f"OP {name}:", getattr(torch.ops._rocm_C, name, "MISSING"))
+from vllm.model_executor.layers.fused_moe.oracle.w4a8_int8 import w4a8_weight_layout
+print("w4a8_weight_layout() =", w4a8_weight_layout())
+import vllm.envs as _ev  # module-level __getattr__ (envs.py:2741)
+print("env VLLM_ROCM_DENSE_GEMM_PATH_N =", _ev.VLLM_ROCM_DENSE_GEMM_PATH_N)
+print("env VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION =", _ev.VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION)
+cfg = json.load(open("/srv/models/Qwen4-35B-A3B-W4A8/config.json"))
+qc = cfg.get("quantization_config", {})
+print("checkpoint w4a8_weight_layout field =", qc.get("w4a8_weight_layout", "<absent = v1>"))
+print("checkpoint quant_method =", qc.get("quant_method"), "format", qc.get("format"))
+IDEOF
+du -sh "$MODEL" 2>/dev/null; df -h /dev/shm | tail -1
+
+# ------------------------------------------------------------------ tools
+mk_payload() {  # mk_payload <dest> <base64-xz>
+  local dest="$1" data="$2"
+  printf '%s' "$data" | base64 -d | xz -dc > "$dest" || { echo "FATAL: payload $dest did not decompress"; exit 1; }
+}
+mk_payload /work/profile_client.py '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'
+mk_payload /work/kernel_census.py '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'
+python3 -c "import ast; [ast.parse(open(p).read()) for p in ('/work/profile_client.py','/work/kernel_census.py')]" && echo "INLINED_TOOLS_OK"
+
+echo "=== rocprofv3 discovery ==="
+RPROF="$(command -v rocprofv3 || true)"
+[ -z "$RPROF" ] && RPROF="$(ls /usr/local/lib/python3.12/dist-packages/_rocm_sdk_devel/bin/rocprofv3 2>/dev/null || true)"
+echo "ROCPROF=$RPROF"
+"$RPROF" --version > /results/rocprof-version.txt 2>&1 || true
+cat /results/rocprof-version.txt | head -5
+"$RPROF" --help > /results/rocprof-help.txt 2>&1 || true
+grep -nE "output-file|output-format|kernel-trace|--pid|%p" /results/rocprof-help.txt | head -20 || true
+
+# A 5 s canary decides the exact invocation BEFORE a 5-minute model load is spent
+# on it: which output formats this image's rocprofv3 accepts, and whether the
+# %p output specifier names the TP ranks apart or collides.
+: > /results/rocprof-canary.txt
+fmt_probe() {  # fmt_probe <-f args...>
+  local tag="$1"; shift
+  local outdir="/tmp/fmt-$tag"
+  rm -rf "$outdir"; mkdir -p "$outdir"
+  "$RPROF" --kernel-trace "$@" -d "$outdir" -o "c-$tag" -- python3 -c '
+import torch
+a = torch.randn(128, 128, device="cuda")
+b = a @ a
+torch.cuda.synchronize()
+print("CANARY_OUT", float(b.sum()))' > "/tmp/fmt-$tag.log" 2>&1
+  local rc=$?
+  local n; n=$(ls "$outdir" | wc -l)
+  echo "FMT tag=$tag args='$*' rc=$rc files=$n $(ls "$outdir" | tr '\n' ' ')" | tee -a /results/rocprof-canary.txt
+  [ "$rc" = 0 ] && [ "$n" -ge 1 ]
+}
+PROF_FMT="-f csv"
+if [ -n "$RPROF" ]; then
+  fmt_probe rocpd -f rocpd && fmt_probe both -f csv rocpd && PROF_FMT="-f csv rocpd" || true
+  grep -q "tag=both" /results/rocprof-canary.txt || { grep -q "tag=rocpd" /results/rocprof-canary.txt && PROF_FMT="-f rocpd" || PROF_FMT="-f csv"; }
+fi
+echo "PROF_FMT='$PROF_FMT'" | tee -a /results/rocprof-canary.txt
+
+PROF_PIDSPEC=""
+pid_probe() {  # pid_probe <spec>
+  local spec="$1"
+  # ⚠ a second statement: with `set -u`, `local a="$1" b="…$a"` expands $a
+  # while it is already local-and-unset, and the shell dies on the binding.
+  local outdir="/tmp/canary$spec"
+  rm -rf "$outdir"; mkdir -p "$outdir"
+  "$RPROF" --kernel-trace -f csv -d "$outdir" -o "c$spec" -- python3 -c '
+import torch
+a = torch.randn(64, 64, device="cuda")
+b = a @ a
+torch.cuda.synchronize()
+print("OK", float(b.sum()))' > "/tmp/canary$spec.log" 2>&1
+  local rc=$? n; n=$(ls "$outdir"/*.csv 2>/dev/null | wc -l)
+  echo "CANARY spec='$spec' rc=$rc csv_files=$n" | tee -a /results/rocprof-canary.txt
+  [ "$rc" = 0 ] && [ "$n" -ge 1 ]
+}
+if [ -n "$RPROF" ]; then
+  pid_probe "-%p" || pid_probe "" || echo "FATAL: rocprofv3 canary failed"
+fi
+echo "PROF_PIDSPEC='$PROF_PIDSPEC'" | tee -a /results/rocprof-canary.txt
+[ -n "$RPROF" ] || echo "FATAL: rocprofv3 absent — no trace, the gate cannot pass"
+
+# ---------------------------------------------------------------- aiperf
+echo "=== aiperf client (aiperf==0.14.0) ==="
+uv venv /work/av --python 3.12 --system-site-packages > /results/aiperf-install.log 2>&1
+VIRTUAL_ENV=/work/av uv pip install aiperf==0.14.0 >> /results/aiperf-install.log 2>&1
+echo "AIPERF_INSTALL_RC=$?"
+/work/av/bin/aiperf --version || echo "AIPERF_UNAVAILABLE (the rocprofv3 gate does not depend on it)"
+
+echo "=== clocks at session start (lock sidecar acked above) ==="
+rocm-smi --showclocks 2>&1 | grep -E "GPU\[|sclk|mclk" | head -20
+
+(
+  for i in $(seq 1 1700); do
+    echo "--- $(date -u +%FT%TZ)"
+    rocm-smi --showuse --showmeminfo vram --showtemp --showclocks 2>&1
+    sleep 5
+  done
+) > /results/gpu-sample.txt 2>&1 &
+SAMPLER=$!
+echo "SAMPLER_PID=$SAMPLER"
+
+vram_released() {
+  rocm-smi --showmeminfo vram 2>/dev/null | python3 -c '
+import re, sys
+v = [int(m) for m in re.findall(r"VRAM Total Used Memory \(B\): (\d+)", sys.stdin.read())]
+sys.exit(0 if v and max(v) < 2 * 2**30 else 1)'
+}
+
+set -m   # background jobs get their own process group -> kill -TERM -PID works
+
+stop_serve() {
+  # SIGTERM to the whole group: rocprofv3 flushes its trace on the way out, and a
+  # bare SIGKILL would truncate it.
+  kill -TERM -"$SERVE_PID" 2>/dev/null
+  for i in $(seq 1 150); do
+    kill -0 "$SERVE_PID" 2>/dev/null || break
+    sleep 1
+  done
+  kill -KILL -"$SERVE_PID" 2>/dev/null
+  wait "$SERVE_PID" 2>/dev/null
+  for i in $(seq 1 120); do
+    if vram_released; then echo "VRAM_RELEASED_AFTER=${i}0s"; return 0; fi
+    sleep 10
+  done
+  echo "FATAL: VRAM not released after 20 min"
+  rocm-smi --showmeminfo vram | tail -8
+  return 1
+}
+
+wait_health() {
+  ok=0
+  for i in $(seq 1 900); do
+    if curl -sf http://127.0.0.1:8123/health >/dev/null 2>&1; then ok=1; break; fi
+    if ! kill -0 "$SERVE_PID" 2>/dev/null; then echo "SERVE_DIED_EARLY"; break; fi
+    sleep 2
+  done
+  echo "SERVE_HEALTH_OK=$ok"
+  [ "$ok" = 1 ] || { echo "FATAL: serve never healthy"; tail -60 "$LOG"; return 1; }
+  echo "--- engine config / KV cache ---"
+  grep -nE "GPU KV cache size|Maximum concurrency|Memory after warmup|Performance mode set to" "$LOG" | cut -c1-260
+  echo "--- MoE backend chosen ---"
+  grep -nE "Gfx90aW4A8Int8Experts|TritonExperts|MoE backend|moe-backend" "$LOG" | cut -c1-220 | head -6
+  echo "--- dense path N dispatch lines (count is the per-rank proof of routing) ---"
+  grep -c "dense GEMM path N ACTIVE" "$LOG" || true
+  grep -m3 "dense GEMM path N ACTIVE" "$LOG" | cut -c1-200
+  echo "--- serve.log lines: $(wc -l < "$LOG") ---"
+}
+
+start_serve() {   # start_serve <mode> <profile?>
+  local prof="$1"
+  LOG="/results/serve-w4a8-${prof:-plain}.log"
+  echo "=== vllm serve w4a8 profile=${prof:-no} (log $LOG) ==="
+  if [ -n "$prof" ]; then
+    mkdir -p "/results/prof-w4a8"
+    "$RPROF" --kernel-trace $PROF_FMT -d "/results/prof-w4a8" \
+      -o "serve-w4a8$PROF_PIDSPEC" -- \
+      vllm serve "$MODEL"   --tensor-parallel-size 2 --trust-remote-code \
+  --served-model-name qwen4-speed --port 8123 \
+  --max-num-seqs 128 --async-scheduling --enable-prefix-caching \
+  --seed 42 --generation-config=auto \
+  --gpu-memory-utilization 0.95 --max-num-batched-tokens 4096 \
+  --optimization-level 3 \
+  -cc.cudagraph_mode=FULL_DECODE_ONLY \
+  --max-cudagraph-capture-size 256 \
+  -cc.pass_config.fuse_norm_quant=True > "$LOG" 2>&1 &
+  else
+    vllm serve "$MODEL"   --tensor-parallel-size 2 --trust-remote-code \
+  --served-model-name qwen4-speed --port 8123 \
+  --max-num-seqs 128 --async-scheduling --enable-prefix-caching \
+  --seed 42 --generation-config=auto \
+  --gpu-memory-utilization 0.95 --max-num-batched-tokens 4096 \
+  --optimization-level 3 \
+  -cc.cudagraph_mode=FULL_DECODE_ONLY \
+  --max-cudagraph-capture-size 256 \
+  -cc.pass_config.fuse_norm_quant=True > "$LOG" 2>&1 &
+  fi
+  SERVE_PID=$!
+  echo "SERVE_PID=$SERVE_PID"
+  wait_health || return 1
+  rocm-smi --showclocks --showtemp --showuse --showmeminfo vram > "/results/clocks-${prof:-plain}-loaded.txt" 2>&1
+}
+
+greedy_battery() {
+  echo "=== greedy battery (temperature 0, 64 tokens, coherent text expected) ==="
+  python3 - <<'GREOF' 2>&1 | tee /results/greedy.txt
+import json
+import urllib.request
+
+PROMPTS = [
+    "What is 17 * 23? Answer with the number only, then one short sentence.",
+    "Name the capital of France, then of Japan, one per line.",
+    "Write a Python one-liner that reverses a string s.",
+    "Complete the sentence: The three primary colours are",
+    "List the first five prime numbers, comma separated.",
+    "Explain in one sentence why the sky is blue.",
+    "Translate to French: 'The cat is sleeping on the warm roof.'",
+    "Write one sentence about the ocean.",
+]
+out = []
+for p in PROMPTS:
+    body = json.dumps({"model": "qwen4-speed", "prompt": p, "temperature": 0.0,
+                       "max_tokens": 64}).encode()
+    req = urllib.request.Request("http://127.0.0.1:8123/v1/completions", data=body,
+                                 headers={"Content-Type": "application/json"})
+    r = json.load(urllib.request.urlopen(req, timeout=600))
+    txt = r["choices"][0]["text"]
+    out.append({"prompt": p, "completion": txt,
+                "usage": r.get("usage"), "finish_reason": r["choices"][0].get("finish_reason")})
+    print(f"--- {p}\n{txt!r}\n")
+json.dump(out, open("/results/greedy.json", "w"), indent=1)
+print("WROTE /results/greedy.json", sum(1 for o in out if o["completion"].strip()), "of", len(out), "non-empty")
+GREOF
+  echo "GREEDY_RC=$?"
+}
+
+forms() {
+  echo "=== F1 single stream (c=1, isl 1024, osl 256) [no profiler] ==="
+  timeout -k 30 1800 /work/av/bin/aiperf profile   --model qwen4-speed --streaming --endpoint-type completions \
+  --tokenizer "$MODEL" --tokenizer-trust-remote-code --url http://127.0.0.1:8123 \
+  --use-server-token-count --random-seed 1234 --ui none --export-level summary \
+    --concurrency 1 --request-count 4 --isl 1024 --osl 256 --warmup-request-count 2 \
+    --shared-system-prompt-length 256 --extra-inputs min_tokens:256 \
+    --output-artifact-dir "/results/aiperf-w4a8-f1-c1" > "/results/aiperf-w4a8-f1-c1.log" 2>&1
+  echo "F1_RC=$?"
+  echo "=== F2a concurrent (c=8, isl 1024, osl 128) [no profiler] ==="
+  timeout -k 30 1800 /work/av/bin/aiperf profile   --model qwen4-speed --streaming --endpoint-type completions \
+  --tokenizer "$MODEL" --tokenizer-trust-remote-code --url http://127.0.0.1:8123 \
+  --use-server-token-count --random-seed 1234 --ui none --export-level summary \
+    --concurrency 8 --request-count 16 --isl 1024 --osl 128 --warmup-request-count 8 \
+    --shared-system-prompt-length 256 --extra-inputs min_tokens:128 \
+    --output-artifact-dir "/results/aiperf-w4a8-f2-c8" > "/results/aiperf-w4a8-f2-c8.log" 2>&1
+  echo "F2a_RC=$?"
+  # F3 (isl 131072 prefill) is NOT run here: this session is the c=1 DECODE
+  # accounting, and a 131k prefill costs ~200 s of GPU time it cannot inform.
+}
+
+# ---- 1. unprofiled reference: coherence + numbers
+start_serve "" || exit 1
+greedy_battery
+forms
+stop_serve || exit 1
+
+# ---- 2. the traced serve (THE GATE)
+[ -n "$RPROF" ] || { echo "FATAL: no rocprofv3 — the deployment gate cannot pass"; exit 1; }
+start_serve prof || exit 1
+echo "=== PHASED LOAD under rocprofv3 $(echo $PROF_FMT) ==="
+PROFILE_GAP_S=12 timeout -k 30 3600 python3 /work/profile_client.py --mode decode \
+  --tag w4a8 2>&1 | tee /results/client-w4a8.log
+echo "CLIENT_RC=$?"
+echo "--- trace files before shutdown ---"
+ls -la /results/prof-w4a8 || true
+stop_serve || exit 1
+echo "--- trace files after shutdown ---"
+ls -la /results/prof-w4a8 || true
+for f in $(find /results/prof-w4a8 -name '*.csv'); do echo "TRACE $f lines=$(wc -l < "$f")"; done
+du -sh /results/prof-w4a8 2>/dev/null
+
+# ---- 3. the census (kernel names, per phase)
+echo "=== kernel census (the deployment gate) ==="
+python3 /work/kernel_census.py /results/prof-w4a8 --gap 10 --out /results --segment-csv 1 2>&1 | tee /results/census.txt
+echo "CENSUS_RC=$?"
+
+rocm-smi --showclocks --showtemp --showuse --showmeminfo vram > /results/clocks-after.txt 2>&1
+kill "$SAMPLER" 2>/dev/null
+
+echo "=== SUMMARY (unprofiled aiperf forms) ==="
+python3 - <<'SUMEOF'
+import glob
+import json
+import os
+
+FIELDS = [("output_token_throughput", "out_tok/s"),
+          ("output_token_throughput_per_user", "tok/s/user"),
+          ("inter_token_latency", "ITL_ms"),
+          ("time_to_first_token", "TTFT_ms"),
+          ("input_sequence_length", "ISL"),
+          ("output_sequence_length", "OSL")]
+for d in sorted(glob.glob("/results/aiperf-w4a8-f*")):
+    js = glob.glob(os.path.join(d, "profile_export_aiperf.json"))
+    if not js:
+        print(f"{os.path.basename(d)}: NO JSON EXPORT")
+        continue
+    m = json.load(open(js[0]))
+    print(f"--- {os.path.basename(d)}")
+    for key, label in FIELDS:
+        v = m.get(key)
+        if isinstance(v, dict):
+            print(f"    {label:>22} avg={v.get('avg')} p50={v.get('p50')} p99={v.get('p99')}")
+SUMEOF
+echo "=== session files ==="
+ls -la /results
+exit 0
+'''
+
+# The release's env, byte for byte: the three of the approved set plus the two
+# kernel switches the release turns ON. Nothing else — an extra variable would
+# make this a different arm than the one the chart describes.
+# ⚠ LAST in the file on purpose: in TOML every key after a table header belongs
+# to that table (a `script` written below `[env]` becomes `env.script`).
+[env]
+HSA_ENABLE_IPC_MODE_LEGACY = "0"
+VLLM_WORKER_MULTIPROC_METHOD = "spawn"
+PYTHONDONTWRITEBYTECODE = "1"
+VLLM_ROCM_DENSE_GEMM_PATH_N = "1"
+VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION = "1"

@@ -1,0 +1,145 @@
+{
+ "session": "qwen4-w4a8-c1f32-12",
+ "image": "justai127",
+ "steps": 510,
+ "profiled_itl_us": 19208.0,
+ "real_itl_us": 11162.0,
+ "profiler_inflation": 1.721,
+ "kernel_us_per_profiled_step": 15625.1,
+ "kernel_share_of_profiled_step": 0.813,
+ "rescale_to_real_step": 0.7144,
+ "families": {
+  "dense bf16 GEMM (wvSplitK)": {
+   "calls_per_step": 443.0,
+   "profiled_us_per_step": 3490.4,
+   "real_us_per_step": 2493.4,
+   "pct_of_real_step": 22.34
+  },
+  "all-reduce (wait-inclusive)": {
+   "calls_per_step": 123.48,
+   "profiled_us_per_step": 3167.8,
+   "real_us_per_step": 2263.0,
+   "pct_of_real_step": 20.27
+  },
+  "seam hc": {
+   "calls_per_step": 242.95,
+   "profiled_us_per_step": 981.0,
+   "real_us_per_step": 700.8,
+   "pct_of_real_step": 6.28
+  },
+  "MoE compute: gemv_down (GEMM2)": {
+   "calls_per_step": 40.0,
+   "profiled_us_per_step": 938.4,
+   "real_us_per_step": 670.3,
+   "pct_of_real_step": 6.01
+  },
+  "other": {
+   "calls_per_step": 150.02,
+   "profiled_us_per_step": 925.7,
+   "real_us_per_step": 661.3,
+   "pct_of_real_step": 5.92
+  },
+  "attention: QSA": {
+   "calls_per_step": 52.2,
+   "profiled_us_per_step": 913.1,
+   "real_us_per_step": 652.3,
+   "pct_of_real_step": 5.84
+  },
+  "MoE wrapper: router (topkGating)": {
+   "calls_per_step": 60.2,
+   "profiled_us_per_step": 780.3,
+   "real_us_per_step": 557.4,
+   "pct_of_real_step": 4.99
+  },
+  "MoE wrapper: act quant (x->int8)": {
+   "calls_per_step": 40.16,
+   "profiled_us_per_step": 743.6,
+   "real_us_per_step": 531.2,
+   "pct_of_real_step": 4.76
+  },
+  "MoE compute: gemv_up (GEMM1)": {
+   "calls_per_step": 40.0,
+   "profiled_us_per_step": 621.6,
+   "real_us_per_step": 444.0,
+   "pct_of_real_step": 3.98
+  },
+  "attention: GDN/conv": {
+   "calls_per_step": 60.24,
+   "profiled_us_per_step": 500.2,
+   "real_us_per_step": 357.4,
+   "pct_of_real_step": 3.2
+  },
+  "MoE wrapper: schedule scan": {
+   "calls_per_step": 40.16,
+   "profiled_us_per_step": 411.9,
+   "real_us_per_step": 294.2,
+   "pct_of_real_step": 2.64
+  },
+  "lm_head (LLGemm1)": {
+   "calls_per_step": 1.0,
+   "profiled_us_per_step": 399.0,
+   "real_us_per_step": 285.0,
+   "pct_of_real_step": 2.55
+  },
+  "MoE wrapper: memset (fillBuffer)": {
+   "calls_per_step": 80.31,
+   "profiled_us_per_step": 344.3,
+   "real_us_per_step": 246.0,
+   "pct_of_real_step": 2.2
+  },
+  "attention: other triton": {
+   "calls_per_step": 60.24,
+   "profiled_us_per_step": 267.8,
+   "real_us_per_step": 191.3,
+   "pct_of_real_step": 1.71
+  },
+  "MoE wrapper: other d2d copy": {
+   "calls_per_step": 57.65,
+   "profiled_us_per_step": 201.3,
+   "real_us_per_step": 143.8,
+   "pct_of_real_step": 1.29
+  },
+  "MoE shared-expert silu/mul": {
+   "calls_per_step": 40.16,
+   "profiled_us_per_step": 178.8,
+   "real_us_per_step": 127.7,
+   "pct_of_real_step": 1.14
+  },
+  "MoE wrapper: x cast bf16->fp32": {
+   "calls_per_step": 41.47,
+   "profiled_us_per_step": 177.4,
+   "real_us_per_step": 126.7,
+   "pct_of_real_step": 1.14
+  },
+  "MoE wrapper: out cast fp32->bf16": {
+   "calls_per_step": 40.31,
+   "profiled_us_per_step": 173.3,
+   "real_us_per_step": 123.8,
+   "pct_of_real_step": 1.11
+  },
+  "MoE wrapper: schedule hist": {
+   "calls_per_step": 40.16,
+   "profiled_us_per_step": 171.4,
+   "real_us_per_step": 122.4,
+   "pct_of_real_step": 1.1
+  },
+  "MoE wrapper: schedule scatter": {
+   "calls_per_step": 40.16,
+   "profiled_us_per_step": 168.2,
+   "real_us_per_step": 120.1,
+   "pct_of_real_step": 1.08
+  },
+  "Tensile (Cijk)": {
+   "calls_per_step": 1.9,
+   "profiled_us_per_step": 43.6,
+   "real_us_per_step": 31.1,
+   "pct_of_real_step": 0.28
+  },
+  "MoE compute: gemm (M>4)": {
+   "calls_per_step": 0.31,
+   "profiled_us_per_step": 26.1,
+   "real_us_per_step": 18.6,
+   "pct_of_real_step": 0.17
+  }
+ }
+}

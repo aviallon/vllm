@@ -1,0 +1,6 @@
+FMT tag=rocpd args='-f rocpd' rc=0 files=1 c-rocpd_results.db 
+FMT tag=both args='-f csv rocpd' rc=0 files=3 c-both_agent_info.csv c-both_kernel_trace.csv c-both_results.db 
+PROF_FMT='-f csv rocpd'
+CANARY spec='-%p' rc=0 csv_files=0
+CANARY spec='' rc=0 csv_files=2
+PROF_PIDSPEC=''
