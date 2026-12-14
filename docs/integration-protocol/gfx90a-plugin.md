@@ -28,9 +28,9 @@ subclass in the resolution path for a concern that is not a platform, and
 
 ## 3. Candidate ① has left the tree
 
-`git diff --stat upstream/main -- vllm/model_executor/layers/fused_moe/router/`
-is **empty**: `gate_linear.py` and `rocm_fp32_router_gemm.py` are upstream's
-again, and the probe that registered the custom op
+`gate_linear.py` and `rocm_fp32_router_gemm.py` are byte-identical to
+`upstream/main` (`git diff --stat upstream/main -- <those two files>` is empty),
+and the probe that registered the custom op
 (`rocm_fp32_gemv_router_dispatch`), its tests and their gfx90a cases went with
 them (+37/−682 over four files). The next merge has nothing to resolve there.
 
@@ -38,6 +38,12 @@ What that costs, said plainly: **the plugin is now required for the gfx90a
 router fast path.** Without it, `GateLinear` serves the router through its own
 `torch.mm` tier — same logits, one GEMM where our kernel was. Correctness does
 not depend on the plugin; the decode router's kernel does.
+
+Two **other** router files keep a gfx90a delta this candidate does not own:
+`fused_topk_router.py` and `aiter_shared_routed_fused_moe_router.py` pin gfx90a
+to vLLM's own `topk_softmax` instead of AITER's, because our routing kernel is
+the one tuned here. That is a function-level choice, not a class, so no
+`register_oot` covers it — it is the next candidate, not a leftover.
 
 The plugin's `Gfx90aGateLinear` reads upstream attributes only (`has_bias`,
 `is_unquantized`, `out_dtype`, `input_size`, `output_size`, `weight`), never an
