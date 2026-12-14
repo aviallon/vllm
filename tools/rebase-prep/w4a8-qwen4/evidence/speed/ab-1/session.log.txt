@@ -1,0 +1,370 @@
+=== gpu-test-session/gpu-test-qwen4-speed-ab-1 start 2026-12-09T15:41:46Z ===
+session=gpu-test-qwen4-speed-ab-1 gpus=2 host=gpu-test-qwen4-speed-ab-1-2hkvn
+granted BDFs (DRA claim, exclusive to this pod):
+  0000:43:00.0
+  0000:63:00.0
+=== identity (FINAL seam-merged wheel 05ebd35c43) ===
+device_count 2
+0 AMD Instinct MI210 gfx90a:sramecc+:xnack- 64.0 GiB
+1 AMD Instinct MI210 gfx90a:sramecc+:xnack- 64.0 GiB
+vllm 0.31.1rc0+05ebd35c43
+dist: vllm 0.31.1rc0+05ebd35c43 | orjson 3.13.0
+platform rocm is_rocm True on_gfx90a True
+SEAM_OP_REGISTERED: _rocm_C.moe_w4a8_moe_gfx90a
+--- checkpoints ---
+106G	/srv/models/Qwen4-35B-A3B
+77G	/srv/models/Qwen4-35B-A3B-W4A8
+--- tokenizer byte identity across arms ---
+905ca410d792e6ac350c8b3047f49ea51ab5e9a2e83f054226a68cf458112d15  /srv/models/Qwen4-35B-A3B/tokenizer_config.json
+ce4252e2cbc736892abbb28b20270c3aa72246c42699367d926de1128e6eaa18  /srv/models/Qwen4-35B-A3B/tokenization_qwen4.py
+0962a705e31bbe4a227efd28017240ad97378a5aeb16ea0fa0b818048dda7315  /srv/models/Qwen4-35B-A3B/tiktoken.model
+fd7aeda4b1c5c23c80381ab32a06bde66a1da9a0266a3ae75eff7395c83a09fc  /srv/models/Qwen4-35B-A3B/generation_config.json
+905ca410d792e6ac350c8b3047f49ea51ab5e9a2e83f054226a68cf458112d15  /srv/models/Qwen4-35B-A3B-W4A8/tokenizer_config.json
+ce4252e2cbc736892abbb28b20270c3aa72246c42699367d926de1128e6eaa18  /srv/models/Qwen4-35B-A3B-W4A8/tokenization_qwen4.py
+0962a705e31bbe4a227efd28017240ad97378a5aeb16ea0fa0b818048dda7315  /srv/models/Qwen4-35B-A3B-W4A8/tiktoken.model
+fd7aeda4b1c5c23c80381ab32a06bde66a1da9a0266a3ae75eff7395c83a09fc  /srv/models/Qwen4-35B-A3B-W4A8/generation_config.json
+--- max_position_embeddings (max-model-len is auto) ---
+/srv/models/Qwen4-35B-A3B 1048576
+/srv/models/Qwen4-35B-A3B-W4A8 1048576
+tmpfs            16G     0   16G   0% /dev/shm
+=== aiter / softmax top-k route (prep image vs the merge's gfx90a guard) ===
+AITER_ROCM_ARCH=gfx942;gfx950
+Optional module torchcodec.decoders is installed but failed to import: No module named 'torchcodec'
+VLLM_ROCM_USE_AITER = None
+is_fused_moe_enabled = False
+is_topk_gating_enabled = False
+SOFTMAX_TOPK_ROUTE = vllm.model_executor.layers.fused_moe.router.fused_topk_router vllm_topk_softmax
+=== engram default (must stay cpu_offload=True in both arms) ===
+EngramConfig.cpu_offload = True | disk_offload = False
+=== aiperf client (aiperf==0.14.0) ===
+AIPERF_INSTALL_RC=0
+ + zipp==4.1.2
+ + zstandard==0.26.0
+0.14.0
+SAMPLER_PID=552
+########## ARM bf16 (/srv/models/Qwen4-35B-A3B) ##########
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 46.0
+GPU[0]		: Temperature (Sensor junction) (C): 49.0
+GPU[0]		: Temperature (Sensor memory) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 56.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 57.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 56.0
+GPU[1]		: Temperature (Sensor edge) (C): 47.0
+GPU[1]		: Temperature (Sensor junction) (C): 47.0
+GPU[1]		: Temperature (Sensor memory) (C): 42.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 42.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 39.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 40.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 41.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (800Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (800Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3348216177
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 3373293463
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 10981376
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 10981376
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+=== vllm serve arm=bf16 mode=interactivity ===
+SERVE_ARGS   --tensor-parallel-size 2 --trust-remote-code   --served-model-name qwen4-speed --port 8123   --max-num-seqs 128 --async-scheduling --enable-prefix-caching   --seed 42 --generation-config=auto   --gpu-memory-utilization 0.95 --max-num-batched-tokens 4096   --optimization-level 3   -cc.cudagraph_mode=FULL_DECODE_ONLY   --max-cudagraph-capture-size 256   -cc.pass_config.fuse_norm_quant=True --performance-mode interactivity
+SERVE_HEALTH_OK=1
+--- engine config / max_model_len / KV cache (from /results/serve-bf16-interactivity.log) ---
+15:(APIServer pid=559) INFO 12-09 15:42:47 [vllm.py:1745] Performance mode set to 'interactivity'.
+28:(EngineCore pid=828) INFO 12-09 15:43:03 [core.py:162] Initializing a V1 LLM engine (v0.31.1rc0+05ebd35c43) with config: model='/srv/models/Qwen4-35B-A3B', speculative_config=None, tokenizer='/srv/models/Qwen4-35B-A3B', skip_tokenizer_init=False, tokenizer_mode=qwen4, revision=None, tokenizer_rev
+171:(Worker_TP1 pid=966) INFO 12-09 15:46:55 [extensible_kv_cache.py:736] Memory after warmup: 20.33 GiB free, 0.02 GiB committed to the KV cache, 1.68 GiB kept for transient activations (1.22 GiB allocated at peak, 1.68 GiB of torch reservation growth); 1512 KV cache blocks (16.67 GiB) fit within t
+172:(Worker_TP0 pid=965) INFO 12-09 15:46:55 [extensible_kv_cache.py:736] Memory after warmup: 20.33 GiB free, 0.02 GiB committed to the KV cache, 1.68 GiB kept for transient activations (1.22 GiB allocated at peak, 1.68 GiB of torch reservation growth); 1512 KV cache blocks (16.67 GiB) fit within t
+173:(EngineCore pid=828) INFO 12-09 15:46:55 [kv_cache_utils.py:1218] GPU KV cache size: 1,622,770 tokens, Maximum concurrency for 1,048,576 tokens per request: 1.55x
+181:(EngineCore pid=828) INFO 12-09 15:47:03 [vllm.py:1745] Performance mode set to 'interactivity'.
+--- engram offload (must be cpu_offload=True) ---
+16:(APIServer pid=559) INFO 12-09 15:42:47 [vllm.py:1682] Resolved Engram configuration: EngramConfig(cpu_offload=True, disk_offload=False, embedding_across_dp=False, dp_shared_memory=False, use_thp=False, peer_group_size=0, peer_group_transport='nvlink', peer_group_fetch='sync', peer_group_rdma_inf
+182:(EngineCore pid=828) INFO 12-09 15:47:03 [vllm.py:1682] Resolved Engram configuration: EngramConfig(cpu_offload=True, disk_offload=False, embedding_across_dp=False, dp_shared_memory=False, use_thp=False, peer_group_size=0, peer_group_transport='nvlink', peer_group_fetch='sync', peer_group_rdma_i
+--- MoE dispatch ---
+104:(Worker_TP0 pid=965) INFO 12-09 15:43:47 [utils.py:411]   moe       |    40 | TritonExperts            | language_model.model.layers.[0-39].mlp.experts.routed_experts
+--- cudagraph / model runner / env findings ---
+8:(APIServer pid=559) INFO 12-09 15:42:33 [startup.py:96] non-default args: {'model_tag': '/srv/models/Qwen4-35B-A3B', 'port': 8123, 'model': '/srv/models/Qwen4-35B-A3B', 'trust_remote_code': True, 'seed': 42, 'served_mo
+9:(APIServer pid=559) WARNING 12-09 15:42:33 [interface.py:1703] VLLM_USE_V2_MODEL_RUNNER=1 is redundant and can be unset: Model Runner V1 has been removed.
+28:(EngineCore pid=828) INFO 12-09 15:43:03 [core.py:162] Initializing a V1 LLM engine (v0.31.1rc0+05ebd35c43) with config: model='/srv/models/Qwen4-35B-A3B', speculative_config=None, tokenizer='/srv/models/Qwen4-35B-A3B
+--- serve.log line count: 230 ---
+=== smoke: one greedy completion through /v1/completions ===
+SMOKE_GENERATED:  Paris. The capital of France is not London. Therefore, the capital of France is not London.
+
+This is an example of a **valid** logical argument
+SMOKE_OK
+SMOKE_RC=0
+=== F1 single stream (c=1, isl 1024, osl 512) ===
+F1_RC=0
+=== F2a concurrent (c=8, isl 1024, osl 256) ===
+F2a_RC=0
+=== F2b concurrent (c=32, isl 1024, osl 256) ===
+F2b_RC=0
+VRAM_RELEASED_AFTER=10s
+=== vllm serve arm=bf16 mode=throughput ===
+SERVE_ARGS   --tensor-parallel-size 2 --trust-remote-code   --served-model-name qwen4-speed --port 8123   --max-num-seqs 128 --async-scheduling --enable-prefix-caching   --seed 42 --generation-config=auto   --gpu-memory-utilization 0.95 --max-num-batched-tokens 4096   --optimization-level 3   -cc.cudagraph_mode=FULL_DECODE_ONLY   --max-cudagraph-capture-size 256   -cc.pass_config.fuse_norm_quant=True --performance-mode throughput
+SERVE_HEALTH_OK=1
+--- engine config / max_model_len / KV cache (from /results/serve-bf16-throughput.log) ---
+15:(APIServer pid=2809) INFO 12-09 15:50:46 [vllm.py:1745] Performance mode set to 'throughput'.
+28:(EngineCore pid=2951) INFO 12-09 15:51:01 [core.py:162] Initializing a V1 LLM engine (v0.31.1rc0+05ebd35c43) with config: model='/srv/models/Qwen4-35B-A3B', speculative_config=None, tokenizer='/srv/models/Qwen4-35B-A3B', skip_tokenizer_init=False, tokenizer_mode=qwen4, revision=None, tokenizer_re
+171:(Worker_TP1 pid=3087) INFO 12-09 15:54:20 [extensible_kv_cache.py:736] Memory after warmup: 20.53 GiB free, 0.02 GiB committed to the KV cache, 1.68 GiB kept for transient activations (1.22 GiB allocated at peak, 1.68 GiB of torch reservation growth); 1530 KV cache blocks (16.87 GiB) fit within 
+172:(Worker_TP0 pid=3086) INFO 12-09 15:54:20 [extensible_kv_cache.py:736] Memory after warmup: 20.53 GiB free, 0.02 GiB committed to the KV cache, 1.68 GiB kept for transient activations (1.22 GiB allocated at peak, 1.68 GiB of torch reservation growth); 1530 KV cache blocks (16.87 GiB) fit within 
+173:(EngineCore pid=2951) INFO 12-09 15:54:20 [kv_cache_utils.py:1218] GPU KV cache size: 1,642,089 tokens, Maximum concurrency for 1,048,576 tokens per request: 1.57x
+181:(EngineCore pid=2951) INFO 12-09 15:54:28 [vllm.py:1745] Performance mode set to 'throughput'.
+--- engram offload (must be cpu_offload=True) ---
+16:(APIServer pid=2809) INFO 12-09 15:50:46 [vllm.py:1682] Resolved Engram configuration: EngramConfig(cpu_offload=True, disk_offload=False, embedding_across_dp=False, dp_shared_memory=False, use_thp=False, peer_group_size=0, peer_group_transport='nvlink', peer_group_fetch='sync', peer_group_rdma_in
+182:(EngineCore pid=2951) INFO 12-09 15:54:28 [vllm.py:1682] Resolved Engram configuration: EngramConfig(cpu_offload=True, disk_offload=False, embedding_across_dp=False, dp_shared_memory=False, use_thp=False, peer_group_size=0, peer_group_transport='nvlink', peer_group_fetch='sync', peer_group_rdma_
+--- MoE dispatch ---
+103:(Worker_TP0 pid=3086) INFO 12-09 15:51:47 [utils.py:411]   moe       |    40 | TritonExperts            | language_model.model.layers.[0-39].mlp.experts.routed_experts
+--- cudagraph / model runner / env findings ---
+8:(APIServer pid=2809) INFO 12-09 15:50:44 [startup.py:96] non-default args: {'model_tag': '/srv/models/Qwen4-35B-A3B', 'port': 8123, 'model': '/srv/models/Qwen4-35B-A3B', 'trust_remote_code': True, 'seed': 42, 'served_m
+9:(APIServer pid=2809) WARNING 12-09 15:50:44 [interface.py:1703] VLLM_USE_V2_MODEL_RUNNER=1 is redundant and can be unset: Model Runner V1 has been removed.
+28:(EngineCore pid=2951) INFO 12-09 15:51:01 [core.py:162] Initializing a V1 LLM engine (v0.31.1rc0+05ebd35c43) with config: model='/srv/models/Qwen4-35B-A3B', speculative_config=None, tokenizer='/srv/models/Qwen4-35B-A3
+--- serve.log line count: 230 ---
+=== F3 prefill (c=1, isl 131072, osl 32, cold, unique prompts) ===
+F3_RC=0
+VRAM_RELEASED_AFTER=10s
+########## END ARM bf16 ##########
+########## ARM w4a8 (/srv/models/Qwen4-35B-A3B-W4A8) ##########
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 57.0
+GPU[0]		: Temperature (Sensor junction) (C): 60.0
+GPU[0]		: Temperature (Sensor memory) (C): 66.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 64.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 65.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 66.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 65.0
+GPU[1]		: Temperature (Sensor edge) (C): 55.0
+GPU[1]		: Temperature (Sensor junction) (C): 55.0
+GPU[1]		: Temperature (Sensor memory) (C): 51.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 51.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 48.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 50.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 50.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (800Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (800Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3372117437
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 3397283690
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 10981376
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 10981376
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+=== vllm serve arm=w4a8 mode=interactivity ===
+SERVE_ARGS   --tensor-parallel-size 2 --trust-remote-code   --served-model-name qwen4-speed --port 8123   --max-num-seqs 128 --async-scheduling --enable-prefix-caching   --seed 42 --generation-config=auto   --gpu-memory-utilization 0.95 --max-num-batched-tokens 4096   --optimization-level 3   -cc.cudagraph_mode=FULL_DECODE_ONLY   --max-cudagraph-capture-size 256   -cc.pass_config.fuse_norm_quant=True --performance-mode interactivity
+SERVE_HEALTH_OK=1
+--- engine config / max_model_len / KV cache (from /results/serve-w4a8-interactivity.log) ---
+15:(APIServer pid=3965) INFO 12-09 15:56:08 [vllm.py:1745] Performance mode set to 'interactivity'.
+28:(EngineCore pid=4110) INFO 12-09 15:56:23 [core.py:162] Initializing a V1 LLM engine (v0.31.1rc0+05ebd35c43) with config: model='/srv/models/Qwen4-35B-A3B-W4A8', speculative_config=None, tokenizer='/srv/models/Qwen4-35B-A3B-W4A8', skip_tokenizer_init=False, tokenizer_mode=qwen4, revision=None, to
+169:(Worker_TP1 pid=4246) INFO 12-09 15:59:37 [extensible_kv_cache.py:736] Memory after warmup: 41.23 GiB free, 0.02 GiB committed to the KV cache, 1.64 GiB kept for transient activations (1.23 GiB allocated at peak, 1.64 GiB of torch reservation growth); 3412 KV cache blocks (37.62 GiB) fit within 
+170:(Worker_TP0 pid=4245) INFO 12-09 15:59:37 [extensible_kv_cache.py:736] Memory after warmup: 41.23 GiB free, 0.02 GiB committed to the KV cache, 1.64 GiB kept for transient activations (1.23 GiB allocated at peak, 1.64 GiB of torch reservation growth); 3412 KV cache blocks (37.62 GiB) fit within 
+171:(EngineCore pid=4110) INFO 12-09 15:59:37 [kv_cache_utils.py:1218] GPU KV cache size: 3,661,966 tokens, Maximum concurrency for 1,048,576 tokens per request: 3.49x
+179:(EngineCore pid=4110) INFO 12-09 15:59:45 [vllm.py:1745] Performance mode set to 'interactivity'.
+--- engram offload (must be cpu_offload=True) ---
+16:(APIServer pid=3965) INFO 12-09 15:56:08 [vllm.py:1682] Resolved Engram configuration: EngramConfig(cpu_offload=True, disk_offload=False, embedding_across_dp=False, dp_shared_memory=False, use_thp=False, peer_group_size=0, peer_group_transport='nvlink', peer_group_fetch='sync', peer_group_rdma_in
+180:(EngineCore pid=4110) INFO 12-09 15:59:45 [vllm.py:1682] Resolved Engram configuration: EngramConfig(cpu_offload=True, disk_offload=False, embedding_across_dp=False, dp_shared_memory=False, use_thp=False, peer_group_size=0, peer_group_transport='nvlink', peer_group_fetch='sync', peer_group_rdma_
+--- MoE dispatch ---
+103:(Worker_TP0 pid=4245) INFO 12-09 15:57:04 [utils.py:411]   moe       |    40 | Gfx90aW4A8Int8Experts [w=int4, a=none] | language_model.model.layers.[0-39].mlp.experts.routed_experts
+--- cudagraph / model runner / env findings ---
+8:(APIServer pid=3965) INFO 12-09 15:56:06 [startup.py:96] non-default args: {'model_tag': '/srv/models/Qwen4-35B-A3B-W4A8', 'port': 8123, 'model': '/srv/models/Qwen4-35B-A3B-W4A8', 'trust_remote_code': True, 'seed': 42,
+9:(APIServer pid=3965) WARNING 12-09 15:56:06 [interface.py:1703] VLLM_USE_V2_MODEL_RUNNER=1 is redundant and can be unset: Model Runner V1 has been removed.
+28:(EngineCore pid=4110) INFO 12-09 15:56:23 [core.py:162] Initializing a V1 LLM engine (v0.31.1rc0+05ebd35c43) with config: model='/srv/models/Qwen4-35B-A3B-W4A8', speculative_config=None, tokenizer='/srv/models/Qwen4-3
+--- serve.log line count: 228 ---
+=== smoke: one greedy completion through /v1/completions ===
+SMOKE_GENERATED:  Paris. The capital of Spain is Madrid. The capital of Germany is Berlin. The capital of Italy is Rome. The capital of the United Kingdom is London.
+SMOKE_OK
+SMOKE_RC=0
+=== F1 single stream (c=1, isl 1024, osl 512) ===
+F1_RC=0
+=== F2a concurrent (c=8, isl 1024, osl 256) ===
+F2a_RC=0
+=== F2b concurrent (c=32, isl 1024, osl 256) ===
+F2b_RC=0
+VRAM_RELEASED_AFTER=10s
+=== vllm serve arm=w4a8 mode=throughput ===
+SERVE_ARGS   --tensor-parallel-size 2 --trust-remote-code   --served-model-name qwen4-speed --port 8123   --max-num-seqs 128 --async-scheduling --enable-prefix-caching   --seed 42 --generation-config=auto   --gpu-memory-utilization 0.95 --max-num-batched-tokens 4096   --optimization-level 3   -cc.cudagraph_mode=FULL_DECODE_ONLY   --max-cudagraph-capture-size 256   -cc.pass_config.fuse_norm_quant=True --performance-mode throughput
+SERVE_HEALTH_OK=1
+--- engine config / max_model_len / KV cache (from /results/serve-w4a8-throughput.log) ---
+15:(APIServer pid=6032) INFO 12-09 16:03:52 [vllm.py:1745] Performance mode set to 'throughput'.
+28:(EngineCore pid=6177) INFO 12-09 16:04:07 [core.py:162] Initializing a V1 LLM engine (v0.31.1rc0+05ebd35c43) with config: model='/srv/models/Qwen4-35B-A3B-W4A8', speculative_config=None, tokenizer='/srv/models/Qwen4-35B-A3B-W4A8', skip_tokenizer_init=False, tokenizer_mode=qwen4, revision=None, to
+168:(Worker_TP1 pid=6313) INFO 12-09 16:07:22 [extensible_kv_cache.py:736] Memory after warmup: 41.41 GiB free, 0.02 GiB committed to the KV cache, 1.64 GiB kept for transient activations (1.23 GiB allocated at peak, 1.64 GiB of torch reservation growth); 3427 KV cache blocks (37.78 GiB) fit within 
+169:(Worker_TP0 pid=6312) INFO 12-09 16:07:22 [extensible_kv_cache.py:736] Memory after warmup: 41.41 GiB free, 0.02 GiB committed to the KV cache, 1.64 GiB kept for transient activations (1.23 GiB allocated at peak, 1.64 GiB of torch reservation growth); 3427 KV cache blocks (37.78 GiB) fit within 
+170:(EngineCore pid=6177) INFO 12-09 16:07:22 [kv_cache_utils.py:1218] GPU KV cache size: 3,678,065 tokens, Maximum concurrency for 1,048,576 tokens per request: 3.51x
+178:(EngineCore pid=6177) INFO 12-09 16:07:30 [vllm.py:1745] Performance mode set to 'throughput'.
+--- engram offload (must be cpu_offload=True) ---
+16:(APIServer pid=6032) INFO 12-09 16:03:52 [vllm.py:1682] Resolved Engram configuration: EngramConfig(cpu_offload=True, disk_offload=False, embedding_across_dp=False, dp_shared_memory=False, use_thp=False, peer_group_size=0, peer_group_transport='nvlink', peer_group_fetch='sync', peer_group_rdma_in
+179:(EngineCore pid=6177) INFO 12-09 16:07:30 [vllm.py:1682] Resolved Engram configuration: EngramConfig(cpu_offload=True, disk_offload=False, embedding_across_dp=False, dp_shared_memory=False, use_thp=False, peer_group_size=0, peer_group_transport='nvlink', peer_group_fetch='sync', peer_group_rdma_
+--- MoE dispatch ---
+102:(Worker_TP0 pid=6312) INFO 12-09 16:04:52 [utils.py:411]   moe       |    40 | Gfx90aW4A8Int8Experts [w=int4, a=none] | language_model.model.layers.[0-39].mlp.experts.routed_experts
+--- cudagraph / model runner / env findings ---
+8:(APIServer pid=6032) INFO 12-09 16:03:50 [startup.py:96] non-default args: {'model_tag': '/srv/models/Qwen4-35B-A3B-W4A8', 'port': 8123, 'model': '/srv/models/Qwen4-35B-A3B-W4A8', 'trust_remote_code': True, 'seed': 42,
+9:(APIServer pid=6032) WARNING 12-09 16:03:50 [interface.py:1703] VLLM_USE_V2_MODEL_RUNNER=1 is redundant and can be unset: Model Runner V1 has been removed.
+28:(EngineCore pid=6177) INFO 12-09 16:04:07 [core.py:162] Initializing a V1 LLM engine (v0.31.1rc0+05ebd35c43) with config: model='/srv/models/Qwen4-35B-A3B-W4A8', speculative_config=None, tokenizer='/srv/models/Qwen4-3
+--- serve.log line count: 227 ---
+=== F3 prefill (c=1, isl 131072, osl 32, cold, unique prompts) ===
+F3_RC=0
+VRAM_RELEASED_AFTER=10s
+########## END ARM w4a8 ##########
+=== SUMMARY (parsed from each form's aiperf JSON export) ===
+--- aiperf-bf16-f1-c1
+                 out_tok/s avg=96.50206265726904 p50=None p99=None
+                tok/s/user avg=100.07183121130336 p50=101.11314066478812 p99=101.27052831206552
+                    ITL_ms avg=9.996132566046965 p50=9.889911843444228 p99=10.319813019804304
+                   TTFT_ms avg=192.824893875 p50=185.658889 p99=237.91786308999997
+                    req_ms avg=5300.848635124999 p50=5242.3192725 p99=5510.767954939999
+                       ISL avg=1024.0 p50=1024.0 p99=1024.0
+                       OSL avg=512.0 p50=512.0 p99=512.0
+                     err_% avg=0.0 p50=None p99=None
+                     dur_s avg=42.440086784 p50=None p99=None
+        prefill_tok/s/user avg=5357.968084028339 p50=5518.064924233633 p99=5777.155367397419
+aiperf-bf16-f1-c1.log: NO JSON EXPORT
+--- aiperf-bf16-f2-c32
+                 out_tok/s avg=764.1916253154162 p50=None p99=None
+                tok/s/user avg=26.801760746133816 p50=26.400195811876127 p99=33.79487594709121
+                    ITL_ms avg=37.50279382827818 p50=37.87850693137255 p99=40.72038251149019
+                   TTFT_ms avg=1122.1821483515625 p50=909.291307 p99=3529.77335992
+                    req_ms avg=10685.394574562499 p50=10565.0382875 p99=13260.2286059
+                       ISL avg=1024.0 p50=1024.0 p99=1024.0
+                       OSL avg=256.0 p50=256.0 p99=256.0
+                     err_% avg=0.0 p50=None p99=None
+                     dur_s avg=42.875823872000005 p50=None p99=None
+        prefill_tok/s/user avg=1228.1629017078135 p50=1126.1517537060427 p99=4438.017612351243
+aiperf-bf16-f2-c32.log: NO JSON EXPORT
+--- aiperf-bf16-f2-c8
+                 out_tok/s avg=299.977680470476 p50=None p99=None
+                tok/s/user avg=40.82760427598332 p50=40.720289865593 p99=42.818061182461896
+                    ITL_ms avg=24.51066228247549 p50=24.558660856862744 p99=25.86126710380392
+                   TTFT_ms avg=564.7972055 p50=533.5412345 p99=919.4777737100001
+                    req_ms avg=6815.0160875312495 p50=6803.1798364999995 p99=7011.4973438100005
+                       ISL avg=1024.0 p50=1024.0 p99=1024.0
+                       OSL avg=256.0 p50=256.0 p99=256.0
+                     err_% avg=0.0 p50=None p99=None
+                     dur_s avg=27.305312768 p50=None p99=None
+        prefill_tok/s/user avg=2119.0079160578052 p50=1919.2518475355405 p99=5057.374077886355
+aiperf-bf16-f2-c8.log: NO JSON EXPORT
+--- aiperf-bf16-f3-prefill
+                 out_tok/s avg=2.158205040650338 p50=None p99=None
+                tok/s/user avg=92.55767536061373 p50=92.56997619573616 p99=92.67026188769313
+                    ITL_ms avg=10.80408735483871 p50=10.802644387096773 p99=10.819939201290323
+                   TTFT_ms avg=14489.494058499999 p50=13915.262005999999 p99=16159.080639529999
+                    req_ms avg=14824.4207665 p50=14250.53889 p99=16493.732633249998
+                       ISL avg=131072.0 p50=131072.0 p99=131072.0
+                       OSL avg=32.0 p50=32.0 p99=32.0
+                     err_% avg=0.0 p50=None p99=None
+                     dur_s avg=59.304265728000004 p50=None p99=None
+        prefill_tok/s/user avg=9086.395959044621 p50=9419.298390098407 p99=9430.004356508829
+aiperf-bf16-f3-prefill.log: NO JSON EXPORT
+--- aiperf-w4a8-f1-c1
+                 out_tok/s avg=80.38644249391375 p50=None p99=None
+                tok/s/user avg=82.58903674924267 p50=82.63224393950185 p99=82.67492979003352
+                    ITL_ms avg=12.108161013943247 p50=12.101814075342464 p99=12.133603049823874
+                   TTFT_ms avg=176.90563325 p50=174.4907845 p99=192.09593044999997
+                    req_ms avg=6364.1759113749995 p50=6361.552522999999 p99=6388.7291096
+                       ISL avg=1024.0 p50=1024.0 p99=1024.0
+                       OSL avg=512.0 p50=512.0 p99=512.0
+                     err_% avg=0.0 p50=None p99=None
+                     dur_s avg=50.949593088 p50=None p99=None
+        prefill_tok/s/user avg=5806.32166672664 p50=5868.55146211319 p99=6257.163803386099
+aiperf-w4a8-f1-c1.log: NO JSON EXPORT
+--- aiperf-w4a8-f2-c32
+                 out_tok/s avg=750.8173149473602 p50=None p99=None
+                tok/s/user avg=26.561149763197562 p50=26.160031069175716 p99=33.709879420908464
+                    ITL_ms avg=37.84553580474877 p50=38.226264950980394 p99=41.64227214168628
+                   TTFT_ms avg=1224.58329228125 p50=1008.0127705 p99=3826.1068334399997
+                    req_ms avg=10875.194922492186 p50=10755.2288785 p99=13564.080366049999
+                       ISL avg=1024.0 p50=1024.0 p99=1024.0
+                       OSL avg=256.0 p50=256.0 p99=256.0
+                     err_% avg=0.0 p50=None p99=None
+                     dur_s avg=43.639689728 p50=None p99=None
+        prefill_tok/s/user avg=1143.4481008531932 p50=1015.8601459954472 p99=4699.07581766641
+aiperf-w4a8-f2-c32.log: NO JSON EXPORT
+--- aiperf-w4a8-f2-c8
+                 out_tok/s avg=234.90717730448512 p50=None p99=None
+                tok/s/user avg=35.76826898467574 p50=41.00101700585765 p99=44.08986794068399
+                    ITL_ms avg=31.79612929987745 p50=24.389638917647055 p99=56.00702169462745
+                   TTFT_ms avg=599.38057528125 p50=577.436242 p99=961.6293414600001
+                    req_ms avg=8707.39354675 p50=6770.779547 p99=14644.13066337
+                       ISL avg=1024.0 p50=1024.0 p99=1024.0
+                       OSL avg=256.0 p50=256.0 p99=256.0
+                     err_% avg=0.0 p50=None p99=None
+                     dur_s avg=34.870188032 p50=None p99=None
+        prefill_tok/s/user avg=2062.202508362013 p50=1773.4145211107411 p99=5545.1386527489785
+aiperf-w4a8-f2-c8.log: NO JSON EXPORT
+--- aiperf-w4a8-f3-prefill
+                 out_tok/s avg=1.9544369862375606 p50=None p99=None
+                tok/s/user avg=77.5890936858791 p50=77.56176372097508 p99=77.68819111233324
+                    ITL_ms avg=12.888417346774194 p50=12.892951499999999 p99=12.89634055967742
+                   TTFT_ms avg=15970.235767999999 p50=15434.3180585 p99=17523.490796059996
+                    req_ms avg=16369.776705749999 p50=15834.004132499998 p99=17922.521863759997
+                       ISL avg=131072.0 p50=131072.0 p99=131072.0
+                       OSL avg=32.0 p50=32.0 p99=32.0
+                     err_% avg=0.0 p50=None p99=None
+                     dur_s avg=65.486726144 p50=None p99=None
+        prefill_tok/s/user avg=8233.647745105318 p50=8492.245610786018 p99=8497.646534723013
+aiperf-w4a8-f3-prefill.log: NO JSON EXPORT
+=== session files ===
+total 1324
+drwxr-xr-x 1 root root   1402 Dec  9 16:09 .
+drwxr-xr-x 1 root root     46 Dec  9 15:41 ..
+drwxr-xr-x 1 root root    388 Dec  9 15:48 aiperf-bf16-f1-c1
+-rw-r--r-- 1 root root  27560 Dec  9 15:48 aiperf-bf16-f1-c1.log
+drwxr-xr-x 1 root root    388 Dec  9 15:50 aiperf-bf16-f2-c32
+-rw-r--r-- 1 root root  40765 Dec  9 15:50 aiperf-bf16-f2-c32.log
+drwxr-xr-x 1 root root    388 Dec  9 15:49 aiperf-bf16-f2-c8
+-rw-r--r-- 1 root root  29698 Dec  9 15:49 aiperf-bf16-f2-c8.log
+drwxr-xr-x 1 root root    338 Dec  9 15:55 aiperf-bf16-f3-prefill
+-rw-r--r-- 1 root root  26918 Dec  9 15:55 aiperf-bf16-f3-prefill.log
+-rw-r--r-- 1 root root   4477 Dec  9 15:42 aiperf-install.log
+drwxr-xr-x 1 root root    388 Dec  9 16:01 aiperf-w4a8-f1-c1
+-rw-r--r-- 1 root root  27173 Dec  9 16:01 aiperf-w4a8-f1-c1.log
+drwxr-xr-x 1 root root    388 Dec  9 16:03 aiperf-w4a8-f2-c32
+-rw-r--r-- 1 root root  39742 Dec  9 16:03 aiperf-w4a8-f2-c32.log
+drwxr-xr-x 1 root root    388 Dec  9 16:02 aiperf-w4a8-f2-c8
+-rw-r--r-- 1 root root  30009 Dec  9 16:02 aiperf-w4a8-f2-c8.log
+drwxr-xr-x 1 root root    338 Dec  9 16:08 aiperf-w4a8-f3-prefill
+-rw-r--r-- 1 root root  27097 Dec  9 16:08 aiperf-w4a8-f3-prefill.log
+-rw-r--r-- 1 root root   2128 Dec  9 15:55 clocks-bf16-after.txt
+-rw-r--r-- 1 root root   2128 Dec  9 15:42 clocks-bf16-before.txt
+-rw-r--r-- 1 root root   2134 Dec  9 15:47 clocks-bf16-interactivity-loaded.txt
+-rw-r--r-- 1 root root   2134 Dec  9 15:54 clocks-bf16-throughput-loaded.txt
+-rw-r--r-- 1 root root   2128 Dec  9 16:09 clocks-w4a8-after.txt
+-rw-r--r-- 1 root root   2128 Dec  9 15:55 clocks-w4a8-before.txt
+-rw-r--r-- 1 root root   2134 Dec  9 15:59 clocks-w4a8-interactivity-loaded.txt
+-rw-r--r-- 1 root root   2134 Dec  9 16:07 clocks-w4a8-throughput-loaded.txt
+-rw-r--r-- 1 root root 671760 Dec  9 16:09 gpu-sample.txt
+-rw-r--r-- 1 root root 103069 Dec  9 15:50 serve-bf16-interactivity.log
+-rw-r--r-- 1 root root  63390 Dec  9 15:55 serve-bf16-throughput.log
+-rw-r--r-- 1 root root 108107 Dec  9 16:03 serve-w4a8-interactivity.log
+-rw-r--r-- 1 root root  64642 Dec  9 16:09 serve-w4a8-throughput.log
+-rw-r--r-- 1 root root  28192 Dec  9 16:09 session.log

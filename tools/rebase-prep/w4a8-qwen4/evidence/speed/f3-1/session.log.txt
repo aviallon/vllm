@@ -1,0 +1,230 @@
+=== gpu-test-session/gpu-test-qwen4-speed-f3-1 start 2026-12-09T16:13:46Z ===
+session=gpu-test-qwen4-speed-f3-1 gpus=2 host=gpu-test-qwen4-speed-f3-1-cs5zm
+granted BDFs (DRA claim, exclusive to this pod):
+  0000:43:00.0
+  0000:63:00.0
+=== identity (FINAL seam-merged wheel 05ebd35c43) ===
+device_count 2
+0 AMD Instinct MI210 gfx90a:sramecc+:xnack- 64.0 GiB
+1 AMD Instinct MI210 gfx90a:sramecc+:xnack- 64.0 GiB
+vllm 0.31.1rc0+05ebd35c43
+dist: vllm 0.31.1rc0+05ebd35c43 | orjson 3.13.0
+platform rocm is_rocm True on_gfx90a True
+SEAM_OP_REGISTERED: _rocm_C.moe_w4a8_moe_gfx90a
+--- checkpoints ---
+106G	/srv/models/Qwen4-35B-A3B
+77G	/srv/models/Qwen4-35B-A3B-W4A8
+--- tokenizer byte identity across arms ---
+905ca410d792e6ac350c8b3047f49ea51ab5e9a2e83f054226a68cf458112d15  /srv/models/Qwen4-35B-A3B/tokenizer_config.json
+ce4252e2cbc736892abbb28b20270c3aa72246c42699367d926de1128e6eaa18  /srv/models/Qwen4-35B-A3B/tokenization_qwen4.py
+0962a705e31bbe4a227efd28017240ad97378a5aeb16ea0fa0b818048dda7315  /srv/models/Qwen4-35B-A3B/tiktoken.model
+fd7aeda4b1c5c23c80381ab32a06bde66a1da9a0266a3ae75eff7395c83a09fc  /srv/models/Qwen4-35B-A3B/generation_config.json
+905ca410d792e6ac350c8b3047f49ea51ab5e9a2e83f054226a68cf458112d15  /srv/models/Qwen4-35B-A3B-W4A8/tokenizer_config.json
+ce4252e2cbc736892abbb28b20270c3aa72246c42699367d926de1128e6eaa18  /srv/models/Qwen4-35B-A3B-W4A8/tokenization_qwen4.py
+0962a705e31bbe4a227efd28017240ad97378a5aeb16ea0fa0b818048dda7315  /srv/models/Qwen4-35B-A3B-W4A8/tiktoken.model
+fd7aeda4b1c5c23c80381ab32a06bde66a1da9a0266a3ae75eff7395c83a09fc  /srv/models/Qwen4-35B-A3B-W4A8/generation_config.json
+--- max_position_embeddings (max-model-len is auto) ---
+/srv/models/Qwen4-35B-A3B 1048576
+/srv/models/Qwen4-35B-A3B-W4A8 1048576
+tmpfs            16G     0   16G   0% /dev/shm
+=== aiter / softmax top-k route (prep image vs the merge's gfx90a guard) ===
+AITER_ROCM_ARCH=gfx942;gfx950
+Optional module torchcodec.decoders is installed but failed to import: No module named 'torchcodec'
+VLLM_ROCM_USE_AITER = None
+is_fused_moe_enabled = False
+is_topk_gating_enabled = False
+SOFTMAX_TOPK_ROUTE = vllm.model_executor.layers.fused_moe.router.fused_topk_router vllm_topk_softmax
+=== engram default (must stay cpu_offload=True in both arms) ===
+EngramConfig.cpu_offload = True | disk_offload = False
+=== aiperf client (aiperf==0.14.0) ===
+AIPERF_INSTALL_RC=0
+ + zipp==4.1.2
+ + zstandard==0.26.0
+0.14.0
+SAMPLER_PID=552
+########## ARM bf16 (/srv/models/Qwen4-35B-A3B) ##########
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 48.0
+GPU[0]		: Temperature (Sensor junction) (C): 50.0
+GPU[0]		: Temperature (Sensor memory) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 57.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 58.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 58.0
+GPU[1]		: Temperature (Sensor edge) (C): 48.0
+GPU[1]		: Temperature (Sensor junction) (C): 48.0
+GPU[1]		: Temperature (Sensor memory) (C): 43.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 43.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 40.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 41.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 42.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (800Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (800Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3398214024
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 3422830968
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 10981376
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 10981376
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+=== vllm serve arm=bf16 mode=throughput ===
+SERVE_ARGS   --tensor-parallel-size 2 --trust-remote-code   --served-model-name qwen4-speed --port 8123   --max-num-seqs 128 --async-scheduling --enable-prefix-caching   --seed 42 --generation-config=auto   --gpu-memory-utilization 0.95 --max-num-batched-tokens 4096   --optimization-level 3   -cc.cudagraph_mode=FULL_DECODE_ONLY   --max-cudagraph-capture-size 256   -cc.pass_config.fuse_norm_quant=True --performance-mode throughput
+SERVE_HEALTH_OK=1
+--- engine config / max_model_len / KV cache (from /results/serve-bf16-throughput.log) ---
+15:(APIServer pid=559) INFO 12-09 16:14:47 [vllm.py:1745] Performance mode set to 'throughput'.
+28:(EngineCore pid=828) INFO 12-09 16:15:03 [core.py:162] Initializing a V1 LLM engine (v0.31.1rc0+05ebd35c43) with config: model='/srv/models/Qwen4-35B-A3B', speculative_config=None, tokenizer='/srv/models/Qwen4-35B-A3B', skip_tokenizer_init=False, tokenizer_mode=qwen4, revision=None, tokenizer_rev
+170:(Worker_TP1 pid=965) INFO 12-09 16:18:19 [extensible_kv_cache.py:736] Memory after warmup: 20.53 GiB free, 0.02 GiB committed to the KV cache, 1.68 GiB kept for transient activations (1.22 GiB allocated at peak, 1.68 GiB of torch reservation growth); 1530 KV cache blocks (16.87 GiB) fit within t
+171:(Worker_TP0 pid=966) INFO 12-09 16:18:19 [extensible_kv_cache.py:736] Memory after warmup: 20.53 GiB free, 0.02 GiB committed to the KV cache, 1.68 GiB kept for transient activations (1.22 GiB allocated at peak, 1.68 GiB of torch reservation growth); 1530 KV cache blocks (16.87 GiB) fit within t
+172:(EngineCore pid=828) INFO 12-09 16:18:19 [kv_cache_utils.py:1218] GPU KV cache size: 1,642,089 tokens, Maximum concurrency for 1,048,576 tokens per request: 1.57x
+180:(EngineCore pid=828) INFO 12-09 16:18:27 [vllm.py:1745] Performance mode set to 'throughput'.
+--- engram offload (must be cpu_offload=True) ---
+16:(APIServer pid=559) INFO 12-09 16:14:47 [vllm.py:1682] Resolved Engram configuration: EngramConfig(cpu_offload=True, disk_offload=False, embedding_across_dp=False, dp_shared_memory=False, use_thp=False, peer_group_size=0, peer_group_transport='nvlink', peer_group_fetch='sync', peer_group_rdma_inf
+181:(EngineCore pid=828) INFO 12-09 16:18:27 [vllm.py:1682] Resolved Engram configuration: EngramConfig(cpu_offload=True, disk_offload=False, embedding_across_dp=False, dp_shared_memory=False, use_thp=False, peer_group_size=0, peer_group_transport='nvlink', peer_group_fetch='sync', peer_group_rdma_i
+--- MoE dispatch ---
+102:(Worker_TP0 pid=966) INFO 12-09 16:15:47 [utils.py:411]   moe       |    40 | TritonExperts            | language_model.model.layers.[0-39].mlp.experts.routed_experts
+--- cudagraph / model runner / env findings ---
+8:(APIServer pid=559) INFO 12-09 16:14:33 [startup.py:96] non-default args: {'model_tag': '/srv/models/Qwen4-35B-A3B', 'port': 8123, 'model': '/srv/models/Qwen4-35B-A3B', 'trust_remote_code': True, 'seed': 42, 'served_mo
+9:(APIServer pid=559) WARNING 12-09 16:14:33 [interface.py:1703] VLLM_USE_V2_MODEL_RUNNER=1 is redundant and can be unset: Model Runner V1 has been removed.
+28:(EngineCore pid=828) INFO 12-09 16:15:03 [core.py:162] Initializing a V1 LLM engine (v0.31.1rc0+05ebd35c43) with config: model='/srv/models/Qwen4-35B-A3B', speculative_config=None, tokenizer='/srv/models/Qwen4-35B-A3B
+--- serve.log line count: 229 ---
+=== smoke: one greedy completion through /v1/completions ===
+SMOKE_GENERATED:  Paris. The capital of France is not London. Therefore, the capital of France is not London.
+
+This is an example of a **valid** logical argument
+SMOKE_OK
+SMOKE_RC=0
+=== F3 prefill (c=1, isl 734003, osl 32, cold, unique prompts) ===
+F3_RC=0
+F3_LEN_USED=734003
+VRAM_RELEASED_AFTER=10s
+########## END ARM bf16 ##########
+########## ARM w4a8 (/srv/models/Qwen4-35B-A3B-W4A8) ##########
+
+
+============================ ROCm System Management Interface ============================
+====================================== Temperature =======================================
+GPU[0]		: Temperature (Sensor edge) (C): 58.0
+GPU[0]		: Temperature (Sensor junction) (C): 61.0
+GPU[0]		: Temperature (Sensor memory) (C): 66.0
+GPU[0]		: Temperature (Sensor HBM 0) (C): 66.0
+GPU[0]		: Temperature (Sensor HBM 1) (C): 65.0
+GPU[0]		: Temperature (Sensor HBM 2) (C): 66.0
+GPU[0]		: Temperature (Sensor HBM 3) (C): 66.0
+GPU[1]		: Temperature (Sensor edge) (C): 57.0
+GPU[1]		: Temperature (Sensor junction) (C): 57.0
+GPU[1]		: Temperature (Sensor memory) (C): 52.0
+GPU[1]		: Temperature (Sensor HBM 0) (C): 52.0
+GPU[1]		: Temperature (Sensor HBM 1) (C): 49.0
+GPU[1]		: Temperature (Sensor HBM 2) (C): 50.0
+GPU[1]		: Temperature (Sensor HBM 3) (C): 51.0
+==========================================================================================
+=============================== Current clock frequencies ================================
+GPU[0]		: mclk clock level: 3: (1600Mhz)
+GPU[0]		: sclk clock level: 1: (800Mhz)
+GPU[0]		: socclk clock level: 3: (1090Mhz)
+GPU[1]		: mclk clock level: 3: (1600Mhz)
+GPU[1]		: sclk clock level: 1: (800Mhz)
+GPU[1]		: socclk clock level: 3: (1090Mhz)
+==========================================================================================
+=================================== % time GPU is busy ===================================
+GPU[0]		: GPU use (%): 0
+GPU[0]		: GFX Activity: 3428534836
+GPU[1]		: GPU use (%): 0
+GPU[1]		: GFX Activity: 3452979698
+==========================================================================================
+================================== Memory Usage (Bytes) ==================================
+GPU[0]		: VRAM Total Memory (B): 68702699520
+GPU[0]		: VRAM Total Used Memory (B): 10981376
+GPU[1]		: VRAM Total Memory (B): 68702699520
+GPU[1]		: VRAM Total Used Memory (B): 10981376
+==========================================================================================
+================================== End of ROCm SMI Log ===================================
+=== vllm serve arm=w4a8 mode=throughput ===
+SERVE_ARGS   --tensor-parallel-size 2 --trust-remote-code   --served-model-name qwen4-speed --port 8123   --max-num-seqs 128 --async-scheduling --enable-prefix-caching   --seed 42 --generation-config=auto   --gpu-memory-utilization 0.95 --max-num-batched-tokens 4096   --optimization-level 3   -cc.cudagraph_mode=FULL_DECODE_ONLY   --max-cudagraph-capture-size 256   -cc.pass_config.fuse_norm_quant=True --performance-mode throughput
+SERVE_HEALTH_OK=1
+--- engine config / max_model_len / KV cache (from /results/serve-w4a8-throughput.log) ---
+15:(APIServer pid=1982) INFO 12-09 16:24:12 [vllm.py:1745] Performance mode set to 'throughput'.
+28:(EngineCore pid=2140) INFO 12-09 16:24:27 [core.py:162] Initializing a V1 LLM engine (v0.31.1rc0+05ebd35c43) with config: model='/srv/models/Qwen4-35B-A3B-W4A8', speculative_config=None, tokenizer='/srv/models/Qwen4-35B-A3B-W4A8', skip_tokenizer_init=False, tokenizer_mode=qwen4, revision=None, to
+168:(Worker_TP1 pid=2278) INFO 12-09 16:27:37 [extensible_kv_cache.py:736] Memory after warmup: 41.41 GiB free, 0.02 GiB committed to the KV cache, 1.64 GiB kept for transient activations (1.23 GiB allocated at peak, 1.64 GiB of torch reservation growth); 3427 KV cache blocks (37.78 GiB) fit within 
+169:(Worker_TP0 pid=2277) INFO 12-09 16:27:37 [extensible_kv_cache.py:736] Memory after warmup: 41.41 GiB free, 0.02 GiB committed to the KV cache, 1.64 GiB kept for transient activations (1.23 GiB allocated at peak, 1.64 GiB of torch reservation growth); 3427 KV cache blocks (37.78 GiB) fit within 
+170:(EngineCore pid=2140) INFO 12-09 16:27:37 [kv_cache_utils.py:1218] GPU KV cache size: 3,678,065 tokens, Maximum concurrency for 1,048,576 tokens per request: 3.51x
+178:(EngineCore pid=2140) INFO 12-09 16:27:45 [vllm.py:1745] Performance mode set to 'throughput'.
+--- engram offload (must be cpu_offload=True) ---
+16:(APIServer pid=1982) INFO 12-09 16:24:12 [vllm.py:1682] Resolved Engram configuration: EngramConfig(cpu_offload=True, disk_offload=False, embedding_across_dp=False, dp_shared_memory=False, use_thp=False, peer_group_size=0, peer_group_transport='nvlink', peer_group_fetch='sync', peer_group_rdma_in
+179:(EngineCore pid=2140) INFO 12-09 16:27:45 [vllm.py:1682] Resolved Engram configuration: EngramConfig(cpu_offload=True, disk_offload=False, embedding_across_dp=False, dp_shared_memory=False, use_thp=False, peer_group_size=0, peer_group_transport='nvlink', peer_group_fetch='sync', peer_group_rdma_
+--- MoE dispatch ---
+101:(Worker_TP0 pid=2277) INFO 12-09 16:25:09 [utils.py:411]   moe       |    40 | Gfx90aW4A8Int8Experts [w=int4, a=none] | language_model.model.layers.[0-39].mlp.experts.routed_experts
+--- cudagraph / model runner / env findings ---
+8:(APIServer pid=1982) INFO 12-09 16:24:10 [startup.py:96] non-default args: {'model_tag': '/srv/models/Qwen4-35B-A3B-W4A8', 'port': 8123, 'model': '/srv/models/Qwen4-35B-A3B-W4A8', 'trust_remote_code': True, 'seed': 42,
+9:(APIServer pid=1982) WARNING 12-09 16:24:10 [interface.py:1703] VLLM_USE_V2_MODEL_RUNNER=1 is redundant and can be unset: Model Runner V1 has been removed.
+28:(EngineCore pid=2140) INFO 12-09 16:24:27 [core.py:162] Initializing a V1 LLM engine (v0.31.1rc0+05ebd35c43) with config: model='/srv/models/Qwen4-35B-A3B-W4A8', speculative_config=None, tokenizer='/srv/models/Qwen4-3
+--- serve.log line count: 227 ---
+=== smoke: one greedy completion through /v1/completions ===
+SMOKE_GENERATED:  Paris. The capital of Spain is Madrid. The capital of Germany is Berlin. The capital of Italy is Rome. The capital of the United Kingdom is London.
+SMOKE_OK
+SMOKE_RC=0
+=== F3 prefill (c=1, isl 734003, osl 32, cold, unique prompts) ===
+F3_RC=0
+F3_LEN_USED=734003
+VRAM_RELEASED_AFTER=10s
+########## END ARM w4a8 ##########
+=== SUMMARY (parsed from each form's aiperf JSON export) ===
+--- aiperf-bf16-f3-isl734003
+                 out_tok/s avg=0.3303784527621762 p50=None p99=None
+                tok/s/user avg=88.02633315117801 p50=88.31091440174619 p99=88.66447489161878
+                    ITL_ms avg=11.360905559139782 p50=11.323628645161289 p99=11.478373458709678
+                   TTFT_ms avg=96497.540495 p50=95302.26797 p99=99033.20961575999
+                    req_ms avg=96849.72856733332 p50=95653.300458 p99=99382.84243247999
+                       ISL avg=734003.0 p50=734003.0 p99=734003.0
+                       OSL avg=32.0 p50=32.0 p99=32.0
+                     err_% avg=0.0 p50=None p99=None
+                     dur_s avg=290.565178624 p50=None p99=None
+        prefill_tok/s/user avg=7609.199444061077 p50=7701.841893532432 p99=7719.40660792491
+aiperf-bf16-f3-isl734003.log: NO JSON EXPORT
+--- aiperf-w4a8-f3-isl734003
+                 out_tok/s avg=0.2902121838116629 p50=None p99=None
+                tok/s/user avg=73.93609975803264 p50=73.90251904436327 p99=74.07965875744001
+                    ITL_ms avg=13.525222161290323 p50=13.531338483870968 p99=13.545711132258065
+                   TTFT_ms avg=109836.136761 p50=111305.528035 p99=111790.26019003999
+                    req_ms avg=110255.41864799999 p50=111724.999528 p99=112210.17723514
+                       ISL avg=734003.0 p50=734003.0 p99=734003.0
+                       OSL avg=32.0 p50=32.0 p99=32.0
+                     err_% avg=0.0 p50=None p99=None
+                     dur_s avg=330.78115712000005 p50=None p99=None
+        prefill_tok/s/user avg=6686.049594516738 p50=6594.488278867811 p99=6892.270283452842
+aiperf-w4a8-f3-isl734003.log: NO JSON EXPORT
+=== session files ===
+total 804
+drwxr-xr-x 1 root root    698 Dec  9 16:33 .
+drwxr-xr-x 1 root root     46 Dec  9 16:13 ..
+drwxr-xr-x 1 root root    338 Dec  9 16:23 aiperf-bf16-f3-isl734003
+-rw-r--r-- 1 root root  28984 Dec  9 16:23 aiperf-bf16-f3-isl734003.log
+-rw-r--r-- 1 root root   4477 Dec  9 16:14 aiperf-install.log
+drwxr-xr-x 1 root root    338 Dec  9 16:33 aiperf-w4a8-f3-isl734003
+-rw-r--r-- 1 root root  29853 Dec  9 16:33 aiperf-w4a8-f3-isl734003.log
+-rw-r--r-- 1 root root   2128 Dec  9 16:23 clocks-bf16-after.txt
+-rw-r--r-- 1 root root   2128 Dec  9 16:14 clocks-bf16-before.txt
+-rw-r--r-- 1 root root   2134 Dec  9 16:18 clocks-bf16-throughput-loaded.txt
+-rw-r--r-- 1 root root   2128 Dec  9 16:33 clocks-w4a8-after.txt
+-rw-r--r-- 1 root root   2128 Dec  9 16:23 clocks-w4a8-before.txt
+-rw-r--r-- 1 root root   2134 Dec  9 16:27 clocks-w4a8-throughput-loaded.txt
+-rw-r--r-- 1 root root 486355 Dec  9 16:33 gpu-sample.txt
+-rw-r--r-- 1 root root 104570 Dec  9 16:23 serve-bf16-throughput.log
+-rw-r--r-- 1 root root 111798 Dec  9 16:33 serve-w4a8-throughput.log
+-rw-r--r-- 1 root root  16130 Dec  9 16:33 session.log

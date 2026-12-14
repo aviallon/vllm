@@ -1,0 +1,146 @@
+# BF16 Qwen4-35B-A3B on the FINAL seam-merged wheel (05ebd35c43, image
+# 3ab990a52167 pushed as v0.31.1rc0-05ebd35c43-justai121). Confirms the
+# merge+seam+F5(orjson)+F6(tilelang 0.1.15) did not break the BF16 serving path.
+# Gate 1: identity + seam op registration + orjson/tilelang imports.
+# Gate 2: offline BF16 smoke, harness IDENTICAL to validation int-gpu2 (TP=2,
+#         trust_remote_code, eager, 3 greedy prompts) for comparability.
+# Gate 3: F5 proof — `vllm serve` (production entrypoint) starts and serves
+#         greedy completions (the validation image could not even import it).
+# REQUIRES the /srv/models hostPath mount added by render_patch.py (labeled
+# harness adjustment, same as validation). lock_clocks=false: functional run.
+owner = "aviallon"
+gpus = 2
+lock_clocks = false
+image = "y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.31.1rc0-05ebd35c43-justai121@sha256:649411d4e0de241baa44275be6bcfaa536d1d668ef5a33bb1730839918f9f9bf"
+active_deadline_seconds = 5400
+results = true
+cpu = "16"
+memory = "128Gi"
+shm_size = "16Gi"
+
+script = '''
+set -uo pipefail
+echo "=== identity gates (FINAL seam-merged wheel 05ebd35c43) ==="
+python3 -c 'import torch; print("device_count", torch.cuda.device_count()); [print(i, torch.cuda.get_device_properties(i).name, getattr(torch.cuda.get_device_properties(i),"gcnArchName","?"), torch.cuda.get_device_properties(i).total_memory/2**30, "GiB") for i in range(torch.cuda.device_count())]'
+python3 - <<'IDEOF'
+import importlib.metadata as m
+
+import torch
+import vllm
+from vllm.platforms import current_platform
+
+print("vllm", vllm.__version__)
+print("dist:", "vllm", m.version("vllm"), "| orjson", m.version("orjson"),
+      "| tilelang", m.version("tilelang"), "| tvm-ffi", m.version("apache-tvm-ffi"))
+print("platform", current_platform.device_name, "is_rocm", current_platform.is_rocm())
+op = torch.ops._rocm_C.moe_w4a8_moe_gfx90a
+print("SEAM_OP_REGISTERED:", op)
+import orjson
+import tilelang
+print("IMPORT_OK orjson", orjson.__version__, "tilelang", tilelang.__version__)
+IDEOF
+df -h /dev/shm | tail -1
+ls /srv/models/Qwen4-35B-A3B/config.json
+# far-coop lesson (2026-12-07): the nightly sets HSA_ENABLE_IPC_MODE_LEGACY=1, which
+# breaks hipIpcGetMemHandle on ROCm 10 / gfx90a; TP=2 needs IPC.
+export HSA_ENABLE_IPC_MODE_LEGACY=0
+export VLLM_WORKER_MULTIPROC_METHOD=spawn
+export PYTHONDONTWRITEBYTECODE=1
+
+echo "=== BF16 offline smoke (harness identical to validation int-gpu2) ==="
+cat > /work/qwen4_smoke.py <<'PYEOF'
+import time
+
+from vllm import LLM, SamplingParams
+
+
+def main():
+    t0 = time.time()
+    llm = LLM(
+        model="/srv/models/Qwen4-35B-A3B",
+        tensor_parallel_size=2,
+        gpu_memory_utilization=0.92,
+        max_model_len=4096,
+        max_num_seqs=8,
+        enforce_eager=True,
+        # the checkpoint ships a custom tokenizer (int-gpu2 attempt 1 failed here):
+        trust_remote_code=True,
+    )
+    print("LOAD_SECONDS", round(time.time() - t0, 1))
+    prompts = [
+        "The capital of France is",
+        "Compute 17*23 step by step:",
+        "Write one sentence about the ocean:",
+    ]
+    outs = llm.generate(prompts, SamplingParams(temperature=0.0, max_tokens=64))
+    for p, o in zip(prompts, outs):
+        print("PROMPT:", p)
+        print("GENERATED:", o.outputs[0].text)
+        print("---")
+    assert all(o.outputs[0].text.strip() for o in outs), "empty generation"
+    print("QWEN4_SMOKE_OK")
+
+
+# spawn re-imports the main module in every child: the engine must only be
+# constructed under the __main__ guard (int-gpu2 attempt 2 died without it).
+if __name__ == "__main__":
+    main()
+PYEOF
+python3 /work/qwen4_smoke.py
+rc=$?
+echo "QWEN4_RC=$rc"
+[ "$rc" = 0 ] || exit $rc
+
+echo "=== F5 serve check: vllm serve (production entrypoint) ==="
+vllm serve /srv/models/Qwen4-35B-A3B \
+  --tensor-parallel-size 2 --trust-remote-code --enforce-eager \
+  --gpu-memory-utilization 0.92 --max-model-len 4096 --max-num-seqs 8 \
+  --port 8123 > /results/serve.log 2>&1 &
+SERVE_PID=$!
+ok=0
+for i in $(seq 1 300); do
+  if curl -sf http://127.0.0.1:8123/health >/dev/null 2>&1; then ok=1; break; fi
+  if ! kill -0 "$SERVE_PID" 2>/dev/null; then echo "SERVE_DIED_EARLY (see /results/serve.log)"; break; fi
+  sleep 2
+done
+echo "SERVE_HEALTH_OK=$ok"
+src=1
+if [ "$ok" = 1 ]; then
+  python3 - <<'SRVEOF'
+import json
+import urllib.request
+
+prompts = [
+    "The capital of France is",
+    "Compute 17*23 step by step:",
+    "Write one sentence about the ocean:",
+]
+for p in prompts:
+    body = json.dumps({
+        "model": "/srv/models/Qwen4-35B-A3B",
+        "prompt": p,
+        "temperature": 0.0,
+        "max_tokens": 64,
+    }).encode()
+    req = urllib.request.Request(
+        "http://127.0.0.1:8123/v1/completions",
+        data=body,
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=120) as r:
+        d = json.load(r)
+    t = d["choices"][0]["text"]
+    print("SERVE_PROMPT:", p)
+    print("SERVE_GENERATED:", t)
+    print("---")
+    assert t.strip(), "empty serve generation"
+print("SERVE_OK")
+SRVEOF
+  src=$?
+fi
+kill "$SERVE_PID" 2>/dev/null
+wait "$SERVE_PID" 2>/dev/null
+echo "serve stopped (pid $SERVE_PID)"
+echo "SERVE_RC=$src"
+exit $src
+'''

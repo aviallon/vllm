@@ -1,0 +1,9 @@
+derived from gpu-sample.txt (284 samples at 5 s, whole session, both arms)
+sclk (MHz) -> sample count per GPU: 800:353, 1300:1, 1315:1, 1550:1, 1560:1, 1565:1, 1585:1, 1590:1, 1605:1, 1645:1, 1670:1, 1700:205
+idle samples (800 MHz): 353/568, per GPU
+max VRAM used GPU0: 60.92 GiB
+max VRAM used GPU1: 60.92 GiB
+GPU0 use %: n=284 0%=188 mean(busy)=92.3
+GPU1 use %: n=284 0%=171 mean(busy)=89.4
+GPU0 HBM temp: min 57 C max 82 C
+GPU1 HBM temp: min 42 C max 74 C
