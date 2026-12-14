@@ -80,6 +80,8 @@ class W4A8Int8MoeBackend(Enum):
     # No compute backend: requantization sources only dequantize weights.
     NONE = "NONE"
     GFX90A_HIP = "GFX90A_HIP"
+    # Experts a plugin registered through `register_oot_moe_backend`.
+    OOT = "OOT"
 
 
 def _get_priority_backends(
@@ -151,6 +153,7 @@ class W4A8Int8MoEKernelOracle(MoEKernelOracle[W4A8Int8MoeBackend]):
 
     name = "W4A8 Int8"
     placeholder_backend = W4A8Int8MoeBackend.NONE
+    oot_backend = W4A8Int8MoeBackend.OOT
 
     def backend_to_kernel_cls(
         self, backend: W4A8Int8MoeBackend
@@ -182,13 +185,19 @@ def select_w4a8_int8_moe_backend(
 
     AVAILABLE_BACKENDS = _get_priority_backends(config)
 
+    oracle = W4A8Int8MoEKernelOracle(config, weight_key, activation_key)
+
+    # Ahead of the in-tree list, and ahead of its emptiness: a registered
+    # backend is the one thing that can serve a device no in-tree backend
+    # claims, so its absence must not be what turns the request down.
+    if (oot_selection := oracle.select_oot_backend()) is not None:
+        return oot_selection
+
     if not AVAILABLE_BACKENDS:
         raise NotImplementedError(
             "W4A8 Int8 MoE is only supported on CPU (KleidiAI) and "
             "gfx90a/MI210 (standalone HIP kernel) platforms"
         )
-
-    oracle = W4A8Int8MoEKernelOracle(config, weight_key, activation_key)
 
     # Handle explicit moe_backend from user.
     runner_backend = config.moe_backend
