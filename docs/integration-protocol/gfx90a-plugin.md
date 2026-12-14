@@ -23,6 +23,7 @@ subclass in the resolution path for a concern that is not a platform, and
 | # | candidate | mechanism (file:line) | tree lines it needs |
 |---|---|---|---|
 | 1 | low-M fp32 router GEMV (`GateLinear`) | `PluggableLayer.register_oot`, `vllm/model_executor/custom_op.py:83` on `GateLinear`, `vllm/model_executor/layers/fused_moe/router/gate_linear.py:25` | **none** — deleted |
+| 1b | AITER's routing top-k, kept off on gfx90a | `register_oot_aiter_gate` (`vllm/_aiter_ops.py:2559`), read by `rocm_aiter_ops.is_topk_routing_enabled` | the hook (~20 lines, no device named) |
 | 2 | W4A8 int8 MoE experts | `Platform.get_moe_backends` + the `register_oot_moe_backend` hook (`vllm/platforms/interface.py:45`) | the hook (merged on `gfx90a`); blocked by the quant method's weight contract |
 | 5 | Inductor fusion kit | `inductor_passes` (`vllm/config/compilation.py:753`) | none for the files, but it cannot order or veto a pass |
 
@@ -39,12 +40,6 @@ router fast path.** Without it, `GateLinear` serves the router through its own
 `torch.mm` tier — same logits, one GEMM where our kernel was. Correctness does
 not depend on the plugin; the decode router's kernel does.
 
-Two **other** router files keep a gfx90a delta this candidate does not own:
-`fused_topk_router.py` and `aiter_shared_routed_fused_moe_router.py` pin gfx90a
-to vLLM's own `topk_softmax` instead of AITER's, because our routing kernel is
-the one tuned here. That is a function-level choice, not a class, so no
-`register_oot` covers it — it is the next candidate, not a leftover.
-
 The plugin's `Gfx90aGateLinear` reads upstream attributes only (`has_bias`,
 `is_unquantized`, `out_dtype`, `input_size`, `output_size`, `weight`), never an
 attribute this tree used to add, which is what made the deletion possible
@@ -53,6 +48,23 @@ condition**: vLLM's `torch.compile` integration drops Dynamo guards, so a
 Python branch on `x.shape[0]` would freeze at the first trace and a prefill
 trace would leave the kernel unreachable for decode, silently. The token cap
 lives inside the custom op, where Dynamo cannot see it.
+
+## 3b. Candidate ①b has left the tree too
+
+The two **other** router files that pinned gfx90a to vLLM's own `topk_softmax`
+instead of AITER's — `fused_topk_router.py` and
+`aiter_shared_routed_fused_moe_router.py` — name no device any more. The choice
+is function-level, which `register_oot` (a class mechanism) cannot carry, so the
+tree grew one gate: `register_oot_aiter_gate` collects them, and
+`rocm_aiter_ops.is_topk_routing_enabled` composes the gate with the existing
+fused-MoE check. Both router files ask that one predicate; the plugin closes it
+for gfx90a and for nothing else. No gate registered, every launch unchanged.
+
+What that costs, said plainly: **without the plugin, gfx90a routing follows
+`upstream/main` — AITER takes the launch.** That is a behaviour change against
+this branch before ①b: `csrc/moe/topk_softmax_kernels.cu`'s `selectTopkRow` port
+(W3: −32 % router time, +3.2 % at c = 1, bit-identical) would stop running
+without a message.
 
 ## 4. Measured on MI210, 2026-12-14
 
