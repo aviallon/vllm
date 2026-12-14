@@ -85,7 +85,7 @@ class W4A8Int8MoeBackend(Enum):
 
 
 def _get_priority_backends(
-    moe_config: FusedMoEConfig,
+    moe_config: FusedMoEConfig | None,
 ) -> list[W4A8Int8MoeBackend]:
     """Get available backends in priority order based on platform and config.
 
@@ -106,12 +106,36 @@ def _get_priority_backends(
 def probe_w4a8_int8_backend() -> W4A8Int8MoeBackend | None:
     """Platform-only probe: the first backend this platform offers, or None.
 
-    Used by the CT method to decide the weight-scale dtype BEFORE building
-    the QuantKey that the real selection consumes (the gfx90a kernel contract
-    is fp32 group scales; the Kleidi path uses bf16 groupwise).
+    The W4A8-Int8 CT method does NOT use this any more: it reads the weight
+    contract off the experts class itself (`probe_w4a8_int8_experts_cls`), so a
+    registered out-of-tree kernel can impose one. Kept for the seam tests and
+    the campaign tooling, which ask "which backend does this platform offer".
     """
     available = _get_priority_backends(None)
     return available[0] if available else None
+
+
+def probe_w4a8_int8_experts_cls(
+    moe_config: FusedMoEConfig | None = None,
+) -> type[mk.FusedMoEExperts] | None:
+    """The experts class this deployment would select, WITHOUT a QuantKey.
+
+    Selection consumes the weight `QuantKey`, and the key is built from the
+    class's `weight_contract` (see `MoEExpertsWeightContract`), so a
+    quantization method has to ask who the kernel is before it can build the
+    key. The answer is a CLASS, not a backend enum: `register_oot_moe_backend`
+    registers one, and its platform may offer no in-tree backend at all. The
+    order therefore mirrors `select_w4a8_int8_moe_backend`: registrations
+    first, then the platform's own backends.
+    """
+    requested = "auto" if moe_config is None else moe_config.moe_backend
+    registrations = W4A8Int8MoEKernelOracle.get_oot_backends()
+    if requested != "auto":
+        return registrations.get(requested)
+    if registrations:
+        return next(iter(registrations.values()))
+    backends = _get_priority_backends(moe_config)
+    return backend_to_kernel_cls(backends[0])[0] if backends else None
 
 
 def backend_to_kernel_cls(

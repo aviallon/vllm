@@ -49,7 +49,9 @@ from vllm.v1.worker.ubatching import (
 from vllm.v1.worker.workspace import current_workspace_manager
 
 if TYPE_CHECKING:
-    pass
+    from vllm.model_executor.layers.fused_moe.weight_contract import (
+        MoEExpertsWeightContract,
+    )
 
 logger = init_logger(__name__)
 
@@ -614,6 +616,20 @@ class FusedMoEExperts(ABC):
     # `prepare_fp8_weights(layer, w13, w2, w13_scale, w2_scale, w13_input_scale,
     # w2_input_scale) -> (w13, w2, w13_scale, w2_scale)` as a static method.
     # It is optional: without it, the loaded weights are used as is.
+
+    # What this class requires of the weights it consumes (see
+    # `MoEExpertsWeightContract`): scale dtype, group size, bias support and
+    # whether the kernel reads the scales on their own. A quantization method
+    # that creates those weights reads it, so the contract travels with the
+    # kernel rather than with the platform that happens to select it, and an
+    # out-of-tree class brings its own. `None`: the method's own defaults.
+    weight_contract: "MoEExpertsWeightContract | None" = None
+
+    # Experts whose kernel needs the 4-bit weights in its own byte layout may
+    # define `pack_w4a8_weights(w13, w2, w13_scale, w2_scale, group_size,
+    # w13_bias=None, w2_bias=None) -> (w13, w2, w13_scale, w2_scale, w13_bias,
+    # w2_bias)` as a static method; the quantization method calls it instead of
+    # its own packing. Optional, as `prepare_fp8_weights` above.
 
     # Tensors this object allocates that its kernels read.
     kept_constants: tuple[str, ...] = ()
