@@ -45,9 +45,11 @@ Kueue session on `aragorn`, one GPU on NUMA 1, image
 `brio/vllm-gfx90a:v0.31.1rc0-d1e03a04e5-justai150@sha256:0904e22ba0…`
 (vLLM `0.31.1rc0+6842863e69`, which already carries the tree's tier 4b).
 
-* **numerics** — plugin vs the tree's path: bit-identical in **16/16** cells
-  (2 shapes × M=1..8); vs an exact fp32 reference, `rel` **1.49e-7 – 3.69e-7**;
-  top-k expert set equal in **16/16**.
+* **numerics** — plugin vs the tree's path: bit-identical in **18/18** cells
+  (2 shapes × M ∈ {1..8, 16}); vs an exact fp32 reference, `rel`
+  **1.49e-7 – 3.69e-7** at M≤8 and **1.17e-6 – 1.24e-6** at M=16; top-k expert
+  set equal in **18/18**. The M=16 cell is the one that would fail if the
+  token cap were a Python branch in `forward` instead of a guard inside the op.
 * **census** — plugin arm launches `_gfx90a_router_gemv_kernel.kd`, the tree's
   `_rocm_fp32_router_gemm_kernel` is absent; neutral arm the reverse.
 * **neutrality** — neutral arm instantiates `GateLinear`, launches the tree's
@@ -57,3 +59,9 @@ A plugin whose class silently stops matching an upstream refactor is not an
 error in vLLM (the parent would just be instantiated again), so the package
 keeps a **canary test** on the upstream surface it relies on: it fails there
 instead of going quiet here.
+
+One divergence found and not resolved here: this file's docstring says
+`VLLM_BATCH_INVARIANT` disables tiers 1-5, but tier 4b's eligibility
+(`_rocm_fp32_gemv_weight_eligible`) does not read the flag while tiers 1, 3, 4
+and 5 do. The plugin matches the code rather than the docstring, because "same
+served path" was the requirement; the tree has not been changed.
