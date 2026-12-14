@@ -22,15 +22,15 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Upstream tag to test against (default: the latest one)
+        description: "Upstream tag to test against (default: the latest one)"
         required: false
         default: ""
       strict:
-        description: Fail when a pushed feat/* branch is missing from branches.yaml
+        description: "Fail when a pushed feat/* branch is missing from branches.yaml"
         type: boolean
         default: false
       run_tests:
-        description: Run the pytest selections declared in the manifest
+        description: "Run the pytest selections declared in the manifest"
         type: boolean
         default: true
 
@@ -55,15 +55,18 @@ jobs:
     runs-on: ${{ vars.FUSION_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 90
     steps:
-      - name: Check out the release branch (it carries branches.yaml and this gate)
+      # The ref checked out here is the one that carries branches.yaml and this
+      # gate -- not necessarily the release branch. A release created from a tag
+      # contains nothing but that tag, so until the plumbing itself is squashed
+      # into the release, the manifest lives on the branch that adds it. Set the
+      # GATE_REF repository variable to move it (e.g. to the release branch).
+      - name: Check out the ref that carries the manifest and the gate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ vars.RELEASE_BRANCH || 'release/v0.35.0+justai1' }}
+          ref: ${{ vars.GATE_REF || 'feat/ci/branches-manifest' }}
           # merge-tree needs the history to find merge bases, and the tags it
           # compares against; a shallow clone cannot answer "does it still apply".
           fetch-depth: 0
-          # The gate reads blobs, so a partial clone would only add round trips.
-          filter: ""
 
       - name: Python env
         run: |

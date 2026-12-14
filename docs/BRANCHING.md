@@ -187,6 +187,14 @@ It uses `actions/checkout` (pinned by commit, as the other workflows in this
 repository do) and the runner's own `python3` in a throwaway venv. No third-party
 service, no SaaS, no secret: everything else is `git` and `pytest`.
 
+The ref it checks out is the one carrying `branches.yaml` and the gate, which is
+**not** the release branch while the release is still identical to its upstream
+tag: a release created from a tag contains nothing but that tag. That ref is the
+`GATE_REF` repository variable, defaulting to `feat/ci/branches-manifest`; once
+the plumbing is squashed into the release, set it to the release branch. Getting
+this wrong is not subtle — the run fails on a missing script — but it is the one
+piece of configuration the workflow has.
+
 Two limits, and they are structural rather than temporary:
 
 * `needs_gpu: true` selections need a ROCm device. They are reported as skipped
@@ -219,6 +227,12 @@ Never drop the workflow file to get the push through: the gate is the workflow.
 ### Known state
 
 `feat/ci/branches-manifest` is the first declared branch, and it carries this
-document, the manifest and the gate. The five `feat/*` branches already pushed
-to `origin` are **not** in the manifest yet: the gate prints them as a warning
-(`--strict` makes them fatal) and they enter it as they are ported.
+document, the manifest and the gate; it is therefore also the ref the workflow
+checks out (`GATE_REF`). The five `feat/*` branches already pushed to `origin`
+are **not** in the manifest yet: the gate prints them as a warning (`--strict`
+makes them fatal) and they enter it as they are ported.
+
+The release branch is exactly `v0.35.0`, with nothing added: it is the base, not
+a container for plumbing. The gate's output on the shipped manifest is one
+`clean` line for `feat/ci/branches-manifest`, and five warnings for the branches
+that still have to be declared.
