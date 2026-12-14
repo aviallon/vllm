@@ -275,12 +275,12 @@ class TestGfx90aCodegen:
                         lines = [ln.strip() for ln in asm.splitlines()]
                         first_dma = next(
                             (i for i, ln in enumerate(lines)
-                             if "global_load_dword" in ln and "lds" in ln),
+                             if "global_load_ushort" in ln and "lds" in ln),
                             None,
                         )
                         first_read = next(
                             (i for i, ln in enumerate(lines)
-                             if "ds_read_b32" in ln),
+                             if "ds_read_u16" in ln),
                             None,
                         )
                         assert first_dma is not None and first_read is not None
@@ -289,7 +289,7 @@ class TestGfx90aCodegen:
                         )
                         last_wait = -1
                         for i, ln in enumerate(lines):
-                            if "ds_read_b32" in ln:
+                            if "ds_read_u16" in ln:
                                 assert last_wait > first_dma, (
                                     f"ds_read without a preceding s_waitcnt "
                                     f"vmcnt at asm line {i} ({tag})"
@@ -493,7 +493,13 @@ class TestPipelineKernel:
         q_ref, scale_ref, res_ref = k.reference_norm_quant_int8(x, res, w, 1e-6)
         out, scale, res_out = self._run_mode(1, 0, x, res, w, 1e-6)
         assert torch.equal(res_out.cpu(), res_ref.cpu())
-        assert torch.equal(out.cpu(), q_ref.cpu())
+        # at hidden=8192 the SHIPPED kernel also sums var per 2048-chunk, so
+        # only the class-3 contract holds there (flips <= 1 LSB)
+        diff = (out.cpu().int() - q_ref.cpu().int()).abs()
+        assert (diff <= 1).all(), f"q off by >1 LSB: {diff.max()}"
+        assert torch.allclose(
+            scale.cpu(), scale_ref.cpu(), rtol=1e-4, atol=1e-8
+        )
 
 
 def _two_rank_worker(rank, world, port, outdir, mode=0, peer_lds=0):
