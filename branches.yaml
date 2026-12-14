@@ -1,0 +1,84 @@
+# branches.yaml — manifest of the fork's branches (aviallon/vllm).
+#
+# This file is the single source of truth for "which branch is what". It is read
+# by three things and by nothing else:
+#
+#   scripts/branches_machete.py   -> writes .git/machete (git-machete layout)
+#   scripts/check_branch_fusion.py -> the merge/test gate (local and in CI)
+#   .github/workflows/branch-fusion.yml -> runs that gate on an upstream tag
+#
+# A branch is never renamed to express order or status: both live here. Only the
+# domain is part of the name, because it is stable for the whole life of the
+# branch and it is the key the gate uses to pick tests.
+#
+# ---------------------------------------------------------------------------
+# TOP-LEVEL KEYS
+# ---------------------------------------------------------------------------
+#   version       (int)  schema version of this file; currently 1.
+#   release       (str)  the integration branch. Features land in it by
+#                        squash/cherry-pick, one commit per feature; it is the
+#                        root of the .git/machete tree and it is never deployed
+#                        from directly (the port image comes from a separate,
+#                        pinned branch).
+#   upstream_tag  (str)  the upstream tag `release` was created from. A new
+#                        upstream tag means a new release branch
+#                        (release/<tag>+justai1), never a rebase of this one.
+#   plugin_repo   (str)  where the gfx90a plugin lives, for `repo: plugin` tests.
+#
+# ---------------------------------------------------------------------------
+# BRANCH ENTRIES — every field is mandatory unless marked optional
+# ---------------------------------------------------------------------------
+#   name       (str)  feat/<domain>/<slug>, parking/<slug>
+#                     or parking/<domain>/<slug>. For feat/, <domain> must equal
+#                     the domain field (the name is checked, not guessed).
+#   domain     (str)  one of: moe quant ar attn build ci docs perf
+#   status     (str)  active   - under development, pushed, gate is FATAL
+#                     ready    - finished, waiting for integration, FATAL
+#                     merged   - already squashed into `release`, gate SKIPS it
+#                     parked   - abandoned, kept with an epitaph, gate SKIPS it
+#                     blocked  - known-broken, gate REPORTS it but does not fail
+#   order      (int)  integration order in `release`, ascending. Two features
+#                     that must land in a given sequence get increasing orders.
+#   depends_on (list) names of branches this one is stacked on: the gate tests
+#                     the pair, and .git/machete draws this branch under the
+#                     FIRST entry of the list (machete layouts are forests, so a
+#                     branch with two parents is drawn once and the remaining
+#                     parents are written in its annotation as `merge=...`).
+#   tests      (list) optional; empty means "no test declared for this branch".
+#                     Each entry is either a bare path (shorthand for
+#                     repo: fork) or a mapping:
+#                       repo       fork | plugin
+#                       path       a pytest path, relative to that repository
+#                       k          (optional) pytest -k expression
+#                       needs_gpu  (optional, default false) skipped in GitHub
+#                                  Actions; a self-hosted ROCm runner is needed
+#   notes      (str)  optional one-liner; .git/machete shows domain and status
+#                     only, so this is for humans reading the YAML.
+#   epitaph    (str)  required when status: parked — why it is dead, so the
+#                     parking branch is never mistaken for work in progress.
+#
+# ---------------------------------------------------------------------------
+# THE FILE ITSELF
+# ---------------------------------------------------------------------------
+# Lives at the repository root, on `release` (it is the release's manifest) and
+# on every branch of the fork: the gate reads it from the ref it was started on,
+# so a feature branch that adds a field can be tested before integration.
+# `.git/machete` is generated from it and is NOT versioned (git-machete accepts
+# no other path than <git-common-dir>/machete).
+# ---------------------------------------------------------------------------
+version: 1
+release: release/v0.35.0+justai1
+upstream_tag: v0.35.0
+plugin_repo: https://git.justai.co/Antoine-VIALLON/vllm-gfx90a-plugin
+
+branches:
+  - name: feat/ci/branches-manifest
+    domain: ci
+    status: merged
+    order: 10
+    depends_on: []
+    tests: []
+    notes: >-
+      Plumbing: this manifest, the .git/machete generator, the merge/test gate
+      and the single workflow that runs it. Squashed into the release first,
+      because everything else is tested by it.

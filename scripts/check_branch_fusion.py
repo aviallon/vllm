@@ -1,0 +1,567 @@
+#!/usr/bin/env python3
+"""Merge and test gate for the branches declared in `branches.yaml`.
+
+For every branch whose status is `active` or `ready` it answers three questions:
+
+1. does the branch still merge into the upstream tag the release is based on?
+2. does the whole stack still merge (parent and child landing together)?
+3. does the release stay linearizable — folding every branch in `order` gives a
+   sequence of clean merges, not a conflict between two independent features?
+
+Then it runs the pytest selections the manifest declares for each branch.
+
+The merge checks are `git merge-tree --write-tree --stdin`: no commit, no index,
+no working tree is touched, and N merges are answered by one process. Objects
+are read from the repository, so nothing here can corrupt the checkout.
+
+Exit status: 0 green, 1 red, 2 unusable manifest or repository.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+import time
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import branch_manifest
+from branch_manifest import Manifest, Test
+
+HEX40 = re.compile(rb"^[0-9a-f]{40}$")
+
+
+def git(
+    *args: str, stdin: str | None = None, check: bool = True
+) -> subprocess.CompletedProcess[str]:
+    """Run git, capturing output."""
+    return subprocess.run(
+        ("git", *args),
+        input=stdin,
+        capture_output=True,
+        text=True,
+        check=check,
+    )
+
+
+def git_out(*args: str) -> str:
+    """Run git and return stripped stdout."""
+    return str(git(*args).stdout.strip())
+
+
+class GateError(RuntimeError):
+    """The gate cannot run (repository or manifest problem)."""
+
+
+@dataclass
+class MergeResult:
+    """One merge-tree answer."""
+
+    label: str
+    conflicted: bool = False
+    tree: str = ""
+    files: tuple[str, ...] = ()
+    error: str = ""
+
+
+@dataclass
+class StepReport:
+    """What happened to one branch."""
+
+    name: str
+    domain: str
+    status: str
+    order: int
+    ref: str = ""
+    versus_tag: MergeResult | None = None
+    stack: list[MergeResult] = field(default_factory=list)
+    tests: list[dict[str, object]] = field(default_factory=list)
+
+    def failing(self) -> list[str]:
+        """Return the reasons this branch makes the gate red."""
+        out: list[str] = []
+        if self.versus_tag is None:
+            return ["declared but not pushed (no origin/ or local branch)"]
+        if self.versus_tag.conflicted:
+            out.append("conflicts with the tag")
+        if self.versus_tag and self.versus_tag.error:
+            out.append(self.versus_tag.error)
+        out.extend(m.label for m in self.stack if m.conflicted or m.error)
+        out.extend(str(t["why"]) for t in self.tests if t["outcome"] == "FAIL")
+        return out
+
+
+def resolve_ref(name: str) -> str | None:
+    """Return the ref that exists for a branch: the remote one first."""
+    for candidate in (f"refs/remotes/origin/{name}", f"refs/heads/{name}"):
+        if (
+            git("rev-parse", "--verify", "--quiet", candidate, check=False).returncode
+            == 0
+        ):
+            return candidate
+    return None
+
+
+def release_version(tag: str) -> tuple[int, int, int] | None:
+    """Return the (major, minor, patch) of a final release tag, or None."""
+    match = branch_manifest.FINAL_TAG.match(tag)
+    if match is None:
+        return None
+    major, minor, patch = match.groups()
+    return int(major), int(minor), int(patch)
+
+
+def sort_tags(tags: Iterable[str]) -> list[str]:
+    """Keep only final release tags, ordered by version."""
+    final = [t for t in tags if release_version(t) is not None]
+    return sorted(final, key=lambda t: release_version(t) or (0, 0, 0))
+
+
+def final_tags() -> list[str]:
+    """Return the local upstream tags that are real releases (no rc)."""
+    return sort_tags(git_out("tag", "--list", "v*").split())
+
+
+def remote_final_tags(remote: str) -> list[str]:
+    """List the final release tags of a remote without fetching any object."""
+    out = git_out("ls-remote", "--tags", remote)
+    names = {
+        line.split("refs/tags/", 1)[1].removesuffix("^{}")
+        for line in out.splitlines()
+        if "refs/tags/" in line
+    }
+    return sort_tags(names)
+
+
+def ensure_tag(tag: str, remote: str, fetch: bool) -> str:
+    """Return the commit a tag points at, fetching that single tag if needed."""
+    if git("cat-file", "-e", f"{tag}^{{commit}}", check=False).returncode != 0:
+        if not fetch:
+            raise GateError(f"{tag} is not in this repository and --no-fetch was given")
+        git("fetch", "--no-tags", remote, f"refs/tags/{tag}:refs/tags/{tag}")
+    return git_out("rev-parse", "--verify", f"{tag}^{{commit}}")
+
+
+def parse_batch(blob: bytes, expected: int) -> list[MergeResult]:
+    """Parse a `git merge-tree --stdin` output.
+
+    The layout with `--stdin` (which implies `-z`) is one record per input line:
+    `<status> NUL <tree oid> NUL <conflicted paths, NUL-separated> NUL
+    <informational messages> NUL`. The messages section is free-form, so records
+    are located by their head — a status byte followed by a 40-hex oid — and the
+    count is asserted: a misparse is a bug, never a silent "clean".
+
+    Args:
+        blob: raw stdout of `git merge-tree --write-tree --stdin`.
+        expected: how many merges were asked for.
+
+    Returns:
+        One result per merge, in input order.
+
+    Raises:
+        GateError: the output does not hold exactly `expected` records.
+
+    """
+    tokens = blob.split(b"\0")
+    heads = [
+        i
+        for i, token in enumerate(tokens[:-1])
+        if token in (b"0", b"1") and HEX40.match(tokens[i + 1])
+    ]
+    if len(heads) != expected:
+        raise GateError(
+            f"merge-tree batch returned {len(heads)} records for {expected} merges"
+        )
+    results: list[MergeResult] = []
+    for index, head in enumerate(heads):
+        end = heads[index + 1] if index + 1 < len(heads) else len(tokens)
+        files: list[str] = []
+        cursor = head + 2
+        while cursor < end and tokens[cursor]:
+            files.append(tokens[cursor].decode("utf-8", "surrogateescape"))
+            cursor += 1
+        results.append(
+            MergeResult(
+                label="",
+                conflicted=tokens[head] == b"0",
+                tree=tokens[head + 1].decode(),
+                files=tuple(files),
+            )
+        )
+    return results
+
+
+def merge_batch(pairs: list[tuple[str, str]]) -> list[MergeResult]:
+    """Ask merge-tree for N merges with natural merge bases, in one process."""
+    if not pairs:
+        return []
+    request = "".join(f"{left} {right}\n" for left, right in pairs)
+    done = git(
+        "merge-tree",
+        "--write-tree",
+        "--stdin",
+        "--name-only",
+        stdin=request,
+        check=False,
+    )
+    if done.returncode not in (0, 1):
+        raise GateError(f"merge-tree failed: {done.stderr.strip()}")
+    return parse_batch(done.stdout.encode(), len(pairs))
+
+
+def merge_one(left: str, right: str) -> MergeResult:
+    """Merge two commits and keep the conflicted file list, via the simple format.
+
+    Used for the release simulation, where each step depends on the previous
+    one, and as the fallback reader when a batch cannot be parsed.
+    """
+    done = git("merge-tree", "--write-tree", "--name-only", left, right, check=False)
+    if done.returncode not in (0, 1):
+        return MergeResult(label=f"{left} + {right}", error=done.stderr.strip())
+    lines = done.stdout.splitlines()
+    tree = lines[0].strip() if lines else ""
+    files: list[str] = []
+    for line in lines[1:]:
+        # A blank line ends the conflicted-file section; what follows is the
+        # informational messages, whose text is localized and free-form.
+        if not line.strip():
+            break
+        files.append(line)
+    return MergeResult(
+        label=f"{left} + {right}",
+        conflicted=done.returncode == 1,
+        tree=tree,
+        files=tuple(files),
+    )
+
+
+def commit_tree(tree: str, parents: list[str], message: str) -> str:
+    """Materialize a merge result as a commit object (no ref, no worktree).
+
+    The simulation needs a commit as the left side of the next merge; commit
+    objects written here are unreferenced and are dropped by the next gc.
+    """
+    args = ["-c", "user.name=branch-fusion", "-c", "user.email=branch-fusion@localhost"]
+    args += ["-c", "commit.gpgsign=false", "commit-tree", tree]
+    for parent in parents:
+        args += ["-p", parent]
+    args += ["-m", message]
+    return git_out(*args)
+
+
+def simulate(refs: list[tuple[str, str]], tag: str) -> list[MergeResult]:
+    """Fold the branches onto the tag in order, as the release will.
+
+    Args:
+        refs: (branch name, ref) pairs, already in integration order.
+        tag: the upstream tag the release is based on.
+
+    Returns:
+        One result per step, the last one being the first conflict.
+
+    """
+    steps: list[MergeResult] = []
+    previous = tag
+    for name, ref in refs:
+        result = merge_one(previous, ref)
+        result.label = f"fold {name}"
+        steps.append(result)
+        if result.conflicted or result.error:
+            break
+        previous = commit_tree(
+            result.tree, [previous, ref], f"fusion simulation: {name}"
+        )
+    return steps
+
+
+def run_tests(
+    test: Test,
+    branch: str,
+    repo: Path,
+    plugin_root: Path | None,
+    timeout: int,
+) -> dict[str, object]:
+    """Run one declared pytest selection."""
+    entry: dict[str, object] = {
+        "branch": branch,
+        "repo": test.repo,
+        "path": test.path,
+        "k": test.k,
+        "outcome": "PASS",
+        "why": "",
+        "seconds": 0.0,
+    }
+    if test.repo == "plugin" and plugin_root is None:
+        entry["outcome"] = "SKIP"
+        entry["why"] = f"plugin checkout absent ({test.describe()})"
+        return entry
+    cwd = repo if test.repo == "fork" else plugin_root
+    assert cwd is not None
+    command = [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", test.path]
+    if test.k:
+        command += ["-k", test.k]
+    started = time.monotonic()
+    try:
+        done = subprocess.run(
+            command,
+            cwd=str(cwd),
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+        entry["seconds"] = round(time.monotonic() - started, 1)
+        if done.returncode != 0:
+            entry["outcome"] = "FAIL"
+            entry["why"] = f"pytest exit {done.returncode}"
+            entry["tail"] = "\n".join((done.stdout + done.stderr).splitlines()[-25:])
+    except subprocess.TimeoutExpired:
+        entry["outcome"] = "FAIL"
+        entry["why"] = f"pytest timed out after {timeout}s"
+        entry["seconds"] = round(time.monotonic() - started, 1)
+    return entry
+
+
+def unlisted_branches(manifest: Manifest) -> list[str]:
+    """Return pushed feat/* and parking/* branches the manifest does not declare."""
+    out = git_out(
+        "for-each-ref", "--format=%(refname:lstrip=3)", "refs/remotes/origin/feat/"
+    )
+    out += "\n" + git_out(
+        "for-each-ref", "--format=%(refname:lstrip=3)", "refs/remotes/origin/parking/"
+    )
+    declared = set(manifest.by_name)
+    return sorted(n for n in out.split() if n and n not in declared)
+
+
+def markdown(reports: list[StepReport], summary: str, tag: str) -> str:
+    """Render the report as markdown, for a log or for $GITHUB_STEP_SUMMARY."""
+    lines = [f"## branch-fusion against `{tag}`", ""]
+    if not reports:
+        lines += ["Nothing to check: the manifest declares no active branch.", ""]
+    for report in reports:
+        head = (
+            f"`{report.name}` — {report.domain}, {report.status}, order {report.order}"
+        )
+        versus = report.versus_tag
+        if versus is None:
+            lines.append(f"- {head}: **not pushed**")
+            continue
+        state = (
+            "CONFLICT" if versus.conflicted else ("ERROR" if versus.error else "clean")
+        )
+        lines.append(f"- {head}: `{state}` vs the tag")
+        for path in versus.files:
+            lines.append(f"    - `{path}`")
+        if versus.error:
+            lines.append(f"    - {versus.error}")
+        for step in report.stack:
+            if step.conflicted or step.error:
+                lines.append(f"    - {step.label}: CONFLICT")
+                for path in step.files:
+                    lines.append(f"        - `{path}`")
+        for test in report.tests:
+            if test["outcome"] == "PASS":
+                continue
+            lines.append(
+                f"    - test {test['repo']}:{test['path']}: "
+                f"{test['outcome']} ({test['why']})"
+            )
+            for tail_line in str(test.get("tail", "")).splitlines()[-6:]:
+                lines.append(f"        {tail_line}")
+    inspected = [r for r in reports if r.tests]
+    if inspected:
+        passed = sum(1 for r in inspected for t in r.tests if t["outcome"] == "PASS")
+        total = sum(len(r.tests) for r in inspected)
+        lines.append("")
+        lines.append(f"pytest: {passed}/{total} passing selections")
+    lines += ["", summary, ""]
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Entry point."""
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--manifest", default="branches.yaml", type=Path)
+    parser.add_argument("--tag", default="", help="upstream tag; default: latest")
+    parser.add_argument(
+        "--remote", default="upstream", help="remote or URL of upstream"
+    )
+    parser.add_argument("--no-fetch", action="store_true", help="never go online")
+    parser.add_argument("--no-simulation", action="store_true")
+    parser.add_argument("--tests", action="store_true", help="run declared tests")
+    parser.add_argument("--skip-gpu", action="store_true", help="skip needs_gpu tests")
+    parser.add_argument("--plugin-root", type=Path, default=None)
+    parser.add_argument("--test-timeout", type=int, default=1800)
+    parser.add_argument("--strict", action="store_true", help="unlisted pushes fail")
+    parser.add_argument("--json", type=Path, default=None)
+    parser.add_argument("--summary-markdown", type=Path, default=None)
+    args = parser.parse_args(argv)
+
+    try:
+        manifest = branch_manifest.load(args.manifest)
+    except branch_manifest.ManifestError as exc:
+        print(f"branches.yaml: {exc}", file=sys.stderr)
+        return 2
+
+    try:
+        tag = args.tag
+        fetch = not args.no_fetch
+        if not tag:
+            candidates = remote_final_tags(args.remote) if fetch else final_tags()
+            if not candidates:
+                raise GateError(f"no upstream release tag found on {args.remote}")
+            tag = candidates[-1]
+        tag_commit = ensure_tag(tag, args.remote, fetch)
+    except (GateError, subprocess.CalledProcessError) as exc:
+        print(f"gate: {exc}", file=sys.stderr)
+        return 2
+    tag_title = f"{tag} ({tag_commit[:10]})"
+
+    checked = manifest.checked()
+    reports: list[StepReport] = []
+    by_name: dict[str, StepReport] = {}
+    branch_refs: dict[str, str] = {}
+    for branch in checked:
+        report = StepReport(
+            name=branch.name,
+            domain=branch.domain,
+            status=branch.status,
+            order=branch.order,
+        )
+        ref = resolve_ref(branch.name)
+        if ref is not None:
+            report.ref = ref
+            branch_refs[branch.name] = ref
+        reports.append(report)
+        by_name[branch.name] = report
+    present = [r for r in reports if r.ref]
+
+    tag_pairs = [(tag_commit, branch_refs[r.name]) for r in present]
+    edges = [
+        (parent, child)
+        for parent, child in branch_manifest.iter_ref_test_pairs(manifest)
+        if parent in branch_refs and child in branch_refs
+    ]
+    requests = tag_pairs + edges
+    try:
+        results = merge_batch(requests)
+    except GateError as exc:
+        print(f"{exc}; one merge-tree run per pair instead", file=sys.stderr)
+        results = [merge_one(left, right) for left, right in requests]
+
+    for report, result in zip(present, results[: len(tag_pairs)]):
+        result.label = f"vs {tag_title}"
+        report.versus_tag = result
+    for result, (parent, child) in zip(results[len(tag_pairs) :], edges):
+        result.label = f"stack {parent} with {child}"
+        by_name[child].stack.append(result)
+
+    simulation: list[MergeResult] = []
+    if len(branch_refs) > 1 and not args.no_simulation:
+        ordered = [(r.name, branch_refs[r.name]) for r in present]
+        simulation = simulate(ordered, tag_commit)
+        for (name, _ref), step in zip(ordered, simulation):
+            by_name[name].stack.append(step)
+
+    if args.tests:
+        repo_root = Path(git_out("rev-parse", "--show-toplevel"))
+        for branch in checked:
+            report = by_name[branch.name]
+            for test in branch.tests:
+                if test.needs_gpu and args.skip_gpu:
+                    report.tests.append(
+                        {
+                            "branch": branch.name,
+                            "repo": test.repo,
+                            "path": test.path,
+                            "k": test.k,
+                            "outcome": "SKIP",
+                            "why": "needs a ROCm runner",
+                            "seconds": 0.0,
+                        }
+                    )
+                    continue
+                report.tests.append(
+                    run_tests(
+                        test,
+                        branch.name,
+                        repo_root,
+                        args.plugin_root,
+                        args.test_timeout,
+                    )
+                )
+
+    failures: list[str] = []
+    for report in reports:
+        failures.extend(f"{report.name}: {reason}" for reason in report.failing())
+
+    unlisted = unlisted_branches(manifest)
+    if unlisted:
+        message = "pushed but not in branches.yaml: " + ", ".join(unlisted)
+        if args.strict:
+            failures.append(message)
+        else:
+            print(f"warning: {message}", file=sys.stderr)
+
+    clean = len(present) - len([r for r in present if r.failing() != []])
+    counted = (
+        f"{len(checked)} declared active, {len(present)} pushed, {clean} clean, "
+        f"{len(failures)} failure(s)"
+    )
+    text = markdown(reports, counted, tag_title)
+    print(text)
+    if args.summary_markdown:
+        args.summary_markdown.write_text(text, encoding="utf-8")
+    if args.json:
+        started = time.time()
+        args.json.write_text(
+            json.dumps(
+                {
+                    "generated_unix": int(started),
+                    "tag": tag,
+                    "tag_commit": tag_commit,
+                    "manifest": str(args.manifest),
+                    "release": manifest.release,
+                    "branches": [
+                        {
+                            "name": r.name,
+                            "domain": r.domain,
+                            "status": r.status,
+                            "order": r.order,
+                            "ref": r.ref,
+                            "versus_tag": _merge_dict(r.versus_tag),
+                            "stack": [_merge_dict(m) for m in r.stack],
+                            "tests": r.tests,
+                        }
+                        for r in reports
+                    ],
+                    "simulation": [_merge_dict(m) for m in simulation],
+                    "failures": failures,
+                },
+                indent=2,
+                default=str,
+            ),
+            encoding="utf-8",
+        )
+    return 1 if failures else 0
+
+
+def _merge_dict(result: MergeResult | None) -> dict[str, object] | None:
+    if result is None:
+        return None
+    return {
+        "label": result.label,
+        "conflicted": result.conflicted,
+        "tree": result.tree,
+        "files": list(result.files),
+        "error": result.error,
+    }
+
+
+if __name__ == "__main__":
+    sys.exit(main())

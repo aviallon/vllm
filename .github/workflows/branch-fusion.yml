@@ -1,0 +1,105 @@
+name: branch-fusion
+
+# One gate, no third-party service. A branch is "mergeable" only if it still
+# lands on the upstream tag the release is based on, if its stack lands with it,
+# and if the release can fold every declared branch in order. Declared pytest
+# selections run after the merge checks.
+#
+# Why a tag trigger: a new upstream release is exactly when our branches stop
+# applying cleanly, and that is the moment worth knowing about -- not the next
+# time someone happens to rebase.
+#
+# See docs/BRANCHING.md. The logic lives in scripts/check_branch_fusion.py, so
+# this file stays a shell: it can be (and is) reproduced locally.
+
+on:
+  push:
+    tags: ["v*"]
+  # Upstream drift also happens without a new tag (a force-push, a cherry-pick),
+  # and a fortnight of silence on the merge checks is not a signal.
+  schedule:
+    - cron: "0 5 * * 3"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Upstream tag to test against (default: the latest one)"
+        required: false
+        default: ""
+      strict:
+        description: "Fail when a pushed feat/* branch is missing from branches.yaml"
+        type: boolean
+        default: false
+      run_tests:
+        description: "Run the pytest selections declared in the manifest"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: branch-fusion-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UPSTREAM_URL: https://github.com/vllm-project/vllm.git
+  # Bumped by hand when the release branch changes (a new upstream tag is a new
+  # release branch). A repository variable wins, so it can be flipped without a
+  # commit if the branch has to be recreated.
+  TARGET_TAG: ${{ github.event.inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+
+jobs:
+  gate:
+    # A self-hosted ROCm runner is only needed for the tests that declare
+    # needs_gpu: true. Everything else, merge checks included, runs here.
+    runs-on: ${{ vars.FUSION_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 90
+    steps:
+      # The manifest and this gate live on the release branch, where the
+      # plumbing that adds them was squashed, so that is where they are read
+      # from. GATE_REF overrides that ref, which is how a branch changing the
+      # gate itself is tested before its integration.
+      - name: Check out the ref that carries the manifest and the gate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ vars.GATE_REF || 'release/v0.35.0+justai1' }}
+          # merge-tree needs the history to find merge bases, and the tags it
+          # compares against; a shallow clone cannot answer "does it still apply".
+          fetch-depth: 0
+
+      - name: Python env
+        run: |
+          python3 --version
+          python3 -m venv .gate-venv
+          .gate-venv/bin/python -m pip install --quiet --upgrade pip pyyaml pytest
+
+      - name: Merge and test gate
+        env:
+          PLUGIN_ROOT: ${{ vars.PLUGIN_PATH }}
+        run: |
+          set -o pipefail
+          args=(--remote "$UPSTREAM_URL" --summary-markdown "$GITHUB_STEP_SUMMARY")
+          if [ -n "$TARGET_TAG" ]; then args+=(--tag "$TARGET_TAG"); fi
+          if [ "${{ github.event.inputs.strict }}" = "true" ]; then args+=(--strict); fi
+          if [ "${{ github.event.inputs.run_tests }}" = "false" ]; then
+            echo "tests disabled by the dispatch input"
+          else
+            args+=(--tests --skip-gpu)
+            if [ -n "$PLUGIN_ROOT" ]; then args+=(--plugin-root "$PLUGIN_ROOT"); fi
+          fi
+          set -x
+          .gate-venv/bin/python scripts/check_branch_fusion.py "${args[@]}"
+
+      - name: Note what this run could not do
+        if: always()
+        run: |
+          {
+            echo "### Scope of this run"
+            echo ""
+            echo "- merge checks: complete, they only need git objects."
+            echo "- \`needs_gpu: true\` tests: skipped (no ROCm device on this runner)."
+            echo "- \`repo: plugin\` tests: skipped unless a runner declares the plugin"
+            echo "  checkout in the \`PLUGIN_PATH\` repository variable. The plugin"
+            echo "  lives on a private Forgejo instance, which this workflow does not"
+            echo "  clone; see docs/BRANCHING.md (\`plugin_repo\`)."
+          } >> "$GITHUB_STEP_SUMMARY"
