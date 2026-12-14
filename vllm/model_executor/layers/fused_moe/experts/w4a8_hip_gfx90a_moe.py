@@ -44,7 +44,11 @@ from vllm.model_executor.layers.fused_moe.experts.triton_moe import (
     TritonWNA16Experts,
 )
 from vllm.model_executor.layers.fused_moe.oracle.w4a8_int8 import (
+    convert_to_w4a8_int8_moe_format_gfx90a,
     w4a8_weight_layout,
+)
+from vllm.model_executor.layers.fused_moe.weight_contract import (
+    MoEExpertsWeightContract,
 )
 from vllm.model_executor.layers.quantization.utils.quant_utils import (
     GroupShape,
@@ -61,6 +65,35 @@ _W4A8_GFX90A_GROUP_K = 128
 
 class Gfx90aW4A8Int8Experts(TritonWNA16Experts):
     """W4A8-Int8 MoE experts for gfx90a: the vendored HIP kernel for all M."""
+
+    weight_contract = MoEExpertsWeightContract(
+        weight_dtype=torch.int8,
+        group_size=_W4A8_GFX90A_GROUP_K,
+        scale_dtype=torch.float32,
+        supports_bias=False,
+        separate_weight_scales=True,
+    )
+
+    @staticmethod
+    def pack_w4a8_weights(
+        w13_weight: torch.Tensor,
+        w2_weight: torch.Tensor,
+        w13_weight_scale: torch.Tensor,
+        w2_weight_scale: torch.Tensor,
+        group_size: int,
+        w13_bias: torch.Tensor | None = None,
+        w2_bias: torch.Tensor | None = None,
+    ):
+        """Pack the W4A8-Int8 checkpoint's weights into the kernel's layout.
+
+        The byte order (kernel nibble convention, the w13 row interleave, the
+        packed-buffer layout) is this kernel's, not the checkpoint's; see
+        `convert_to_w4a8_int8_moe_format_gfx90a`. This kernel has no bias.
+        """
+        w13, w2, w13_scale, w2_scale = convert_to_w4a8_int8_moe_format_gfx90a(
+            w13_weight, w2_weight, w13_weight_scale, w2_weight_scale, group_size
+        )
+        return w13, w2, w13_scale, w2_scale, None, None
 
     @staticmethod
     def _supports_current_device() -> bool:
