@@ -79,6 +79,7 @@ def _gfx90a_aiter_e2e_moe_config(num_tokens: int) -> dict[str, int]:
         "GROUP_SIZE_M": 2,
     }
 
+
 # fp8_dtype is not cached.
 # on ROCm the fp8_dtype always calls is_fp8_fnuz
 # which is a host op, so we cache it once here.
@@ -503,6 +504,7 @@ def _rocm_aiter_fused_moe_impl(
         and bias2 is None
     ):
         from aiter.ops.triton.moe.moe_op_e2e import e2e_moe
+
         from vllm.model_executor.layers.fused_moe.moe_align_block_size import (
             moe_align_block_size,
         )
@@ -519,26 +521,30 @@ def _rocm_aiter_fused_moe_impl(
             dtype=out_dtype,
             device=hidden_states.device,
         )
-        return e2e_moe(
-            hidden_states,
-            w1,
-            w2,
-            None,
-            per_route_output,
-            None,
-            None,
-            None,
-            topk_weight.to(torch.float32),
-            sorted_token_ids,
-            topk_ids.to(torch.int32),
-            expert_ids,
-            num_tokens_post_padded,
-            True,
-            top_k,
-            False,
-            False,
-            config,
-        ).sum(dim=1).to(out_dtype)
+        return (
+            e2e_moe(
+                hidden_states,
+                w1,
+                w2,
+                None,
+                per_route_output,
+                None,
+                None,
+                None,
+                topk_weight.to(torch.float32),
+                sorted_token_ids,
+                topk_ids.to(torch.int32),
+                expert_ids,
+                num_tokens_post_padded,
+                True,
+                top_k,
+                False,
+                False,
+                config,
+            )
+            .sum(dim=1)
+            .to(out_dtype)
+        )
 
     return fused_moe(
         hidden_states,
@@ -2546,6 +2552,21 @@ def _flat_sigmoid_bias_topk_is_profitable(
     )
 
 
+# Built by `register_oot_aiter_gate`, below.
+_oot_aiter_gates: dict[str, Callable[[], bool]] = {}
+
+
+def register_oot_aiter_gate(name: str, gate: Callable[[], bool]) -> None:
+    """Let a plugin veto an AITER sub-op for the device it knows.
+
+    Every `is_*_enabled` gate below is a static arch/capability check written in
+    the tree, so a device that keeps a tuned kernel of its own has no way to say
+    that AITER must not take over. A gate returning False pins `name` to the
+    in-tree implementation; a sub-op with no gate registered is unaffected.
+    """
+    _oot_aiter_gates[name] = gate
+
+
 class rocm_aiter_ops:
     """ROCm AITER operations wrapper for AMD GPU acceleration in vLLM.
 
@@ -2783,6 +2804,23 @@ class rocm_aiter_ops:
         from vllm.platforms.rocm import get_cdna_version
 
         return cls.is_fused_moe_enabled() and get_cdna_version() in (3, 4)
+
+    @classmethod
+    def _oot_gate_is_open(cls, name: str) -> bool:
+        gate = _oot_aiter_gates.get(name)
+        return gate is None or gate()
+
+    @classmethod
+    @if_aiter_supported
+    def is_topk_routing_enabled(cls) -> bool:
+        """Whether AITER's top-k launchers may serve the routing top-k.
+
+        `is_topk_gating_enabled` limits `topk_gating` to the archs it was
+        measured on, but the legacy `topk_softmax` launcher serves every AITER
+        target. A device whose in-tree top-k is the tuned one closes the
+        `"topk_routing"` gate through `register_oot_aiter_gate`.
+        """
+        return cls.is_fused_moe_enabled() and cls._oot_gate_is_open("topk_routing")
 
     @classmethod
     @if_aiter_supported

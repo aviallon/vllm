@@ -13,7 +13,6 @@ from vllm.model_executor.layers.fused_moe.router.base_router import BaseRouter
 from vllm.model_executor.layers.fused_moe.router.fused_topk_router import (
     dispatch_topk_softmax_func,
 )
-from vllm.platforms.rocm import on_gfx90a
 
 
 class AiterSharedRoutedFusedMoERouter(BaseRouter):
@@ -89,7 +88,9 @@ class AiterSharedRoutedFusedMoERouter(BaseRouter):
             M, topk, dtype=torch.int32, device=hidden_states.device
         )
 
-        if (not on_gfx90a()) and (
+        # The pre-allocated buffer is only correct when an AITER top-k kernel
+        # writes it: that kernel is the one that fills the shared-expert slots.
+        if rocm_aiter_ops.is_topk_routing_enabled() and (
             not self.has_shared_expert_gate
             or rocm_aiter_ops.fuse_sigmoid_in_kernel(aiter_topK_meta_data)
         ):
