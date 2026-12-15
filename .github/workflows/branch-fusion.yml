@@ -103,3 +103,64 @@ jobs:
             echo "  lives on a private Forgejo instance, which this workflow does not"
             echo "  clone; see docs/BRANCHING.md (\`plugin_repo\`)."
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # What the next release would actually be. The gate above asks whether each
+  # branch still merges; this asks whether the fold of all of them works, and
+  # proves it by running the declared selections on the *candidate* tree in a
+  # throwaway worktree.
+  #
+  # Dry run only: nothing is pushed and the release does not move. Advancing a
+  # release is a human act on a checkout the maintainer owns, so this workflow
+  # reports the candidate (`would apply ... -> <sha>`) and stops there. There is
+  # no `apply` dispatch input on purpose: applying needs a push credential this
+  # workflow does not have, and a release ref rewritten by CI is exactly the
+  # kind of automated change nobody reviews.
+  candidate:
+    needs: gate
+    runs-on: ${{ vars.FUSION_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 90
+    steps:
+      - name: Check out the ref that carries the manifest and the tool
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ vars.GATE_REF || 'release/v0.35.0+justai1' }}
+          # The fold needs the branch commits and the merge bases behind them.
+          fetch-depth: 0
+
+      - name: Python env
+        run: |
+          python3 --version
+          python3 -m venv .gate-venv
+          .gate-venv/bin/python -m pip install --quiet --upgrade pip pyyaml pytest
+
+      - name: Build the release candidate and prove it
+        env:
+          PLUGIN_ROOT: ${{ vars.PLUGIN_PATH }}
+        run: |
+          set -o pipefail
+          args=(--remote "$UPSTREAM_URL" --venv .gate-venv --json candidate.json
+                --summary-markdown "$GITHUB_STEP_SUMMARY")
+          if [ -n "$TARGET_TAG" ]; then args+=(--base "$TARGET_TAG"); fi
+          if [ "${{ github.event.inputs.run_tests }}" = "false" ]; then
+            echo "tests disabled by the dispatch input"
+            args+=(--no-tests)
+          fi
+          if [ -n "$PLUGIN_ROOT" ]; then args+=(--plugin-root "$PLUGIN_ROOT"); fi
+          set -x
+          .gate-venv/bin/python scripts/integrate_release.py "${args[@]}"
+
+      - name: Note what this run could not do
+        if: always()
+        run: |
+          {
+            echo "### Scope of the candidate"
+            echo ""
+            echo "- the fold and the merge checks need only git objects: complete."
+            echo "- the candidate is built and tested in a throwaway worktree, which"
+            echo "  the run removes; the log line \`cleanup:\` states what is left."
+            echo "- \`needs_gpu: true\` selections: skipped (no ROCm device here)."
+            echo "- a declared selection that imports vllm fails here rather than in"
+            echo "  a maintainer's environment: this runner has no torch. The"
+            echo "  \`proven by\` line of the report says what actually passed."
+            echo "- nothing was applied: this job never moves the release."
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -142,7 +142,8 @@ nix shell nixpkgs#git-machete -c git machete traverse -y --no-push
 One script, `scripts/check_branch_fusion.py`, and one workflow,
 `.github/workflows/branch-fusion.yml`, which is a shell around that script —
 nothing in the workflow is logic, so a red or green run can be reproduced on a
-laptop, which is the only way to trust it:
+laptop, which is the only way to trust it. (The same workflow's second job
+builds the release candidate; see "Building a release" at the end.)
 
 ```sh
 NP='let p = (builtins.getFlake "nixpkgs").legacyPackages.${builtins.currentSystem};
@@ -237,3 +238,90 @@ and they enter it as they are ported.
 
 The release branch is `v0.35.0` plus that one squash. On the shipped manifest
 the gate reports nothing to check, and those five warnings.
+
+## Building a release (procedural)
+
+The gate asks "is each branch still mergeable?". A release asks the next
+question: **what exactly would the next release be, and does that thing work?**
+`scripts/integrate_release.py` answers both in one pass:
+
+```text
+branches.yaml -> fold in `order` -> candidate (linear squashes)
+              -> its declared selections, on the candidate tree
+              -> fast-forward, or nothing
+```
+
+1. **Fold.** Every `active`/`ready` branch is folded in `order` onto the
+   release's tip: `git merge-tree` decides each step and `git commit-tree`
+   materialises it as a commit with **one** parent, message
+   `squash <name>: <notes>` (a note longer than a subject line goes in the body
+   instead of being mangled into one). That is the linear history `git merge
+   --squash` + `git commit` leaves behind, written with no index and no working
+   tree, so building a candidate cannot disturb the checkout you are in.
+2. **Test, on the candidate.** The declared `tests:` run in a throwaway worktree
+   detached at the candidate commit (`git worktree add --detach`), with a
+   throwaway interpreter — a venv under `<git-common-dir>/integration-venv`,
+   created once and reused. This is the point of the whole thing: a selection
+   that passes on the release proves nothing about the candidate, and a
+   candidate proven as a tree is not proven as a checkout. The run removes the
+   worktree and reports what it measured (`cleanup:` line).
+3. **Decide.** Every step clean and every selection green -> the release
+   fast-forwards to the candidate. A conflict, a failing selection, or a
+   non-fast-forward -> the release does not move, the conflicted paths and the
+   failing selections are printed, and the candidate ref is left behind for
+   inspection.
+
+The three commands:
+
+```sh
+NP='let p = (builtins.getFlake "nixpkgs").legacyPackages.${builtins.currentSystem};
+    in [ (p.python3.withPackages (ps: [ ps.pyyaml ps.pytest ])) ]'
+
+# 1. what would the next release be?  (default is --dry-run: nothing is written)
+nix shell --impure --expr "$NP" -c python3 scripts/integrate_release.py --no-fetch
+
+# 2. prove it and advance the release (no --force; a non-FF is refused)
+nix shell --impure --expr "$NP" -c python3 scripts/integrate_release.py --apply --no-push
+
+# 3. one validated feature, before it is written into branches.yaml
+nix shell --impure --expr "$NP" -c python3 scripts/integrate_release.py \
+    --branch feat/moe/<slug> --apply
+```
+
+Rules that are not obvious:
+
+* **The fold starts from the release's tip, not from the upstream tag.** A
+  release is the tag *plus* the squashes already accepted into it; folding only
+  the still-active branches onto the tag would rebuild a history that diverges
+  from the release and could never fast-forward. `--base` names the tag and the
+  tool checks it: when the tag is an ancestor of the release the fold starts at
+  the release tip (the report says so: `fold base: <sha> (the release tip, which
+  <tag> is an ancestor of)`), and when it is not — a base given by hand, a
+  release that was rebuilt — the fold starts at the base and the advance is
+  refused as a non-fast-forward instead of rewriting the release.
+* **`--dry-run` writes no ref.** It builds the fold, runs the selections in the
+  worktree, then prints `would apply <release> <old> -> <new>`. No
+  `integration/` ref is created and the release sha is untouched, which is the
+  property to check (`git for-each-ref refs/heads/release/` before and after).
+* **`--apply` creates `integration/<release>-<utc>` first**, so a red candidate
+  has a name to look at, and moves the release only on green, only by
+  fast-forward (`git update-ref` with the old value, so a concurrent move is
+  refused), then pushes with `git push origin <ref>` — never `--force`;
+  `--no-push` keeps it local. If the release is the branch checked out where you
+  run it, the working tree is now behind the moved ref: `git reset --keep
+  <old-sha>` puts it back.
+* **`needs_gpu: true` selections are skipped** unless `--gpu` is given, and the
+  report says so. The smoke is graded too: `import vllm` in a venv that carries
+  only pytest and pyyaml fails on `torch`, and that is reported as SKIP naming
+  the missing module, not as a candidate defect. A green whose smoke was skipped
+  prints `proven by 0/1 declared selections ... nothing else was proven`, which
+  is a far weaker claim than a green with a real import — read that line.
+* A `--branch` proposal the manifest does not declare is folded last (highest
+  order + 10) and declares no tests until it is written into `branches.yaml`.
+* The tool needs `pyyaml` for the manifest, like the gate: run it from the same
+  `nix shell` expression, or from a venv that has it.
+
+In CI the workflow's second job (`candidate`) runs this in **dry run** only,
+after the gate, on the tag that was pushed. The release never moves from a
+workflow, on purpose: advancing it is a maintainer's act on a checkout with a
+push credential, and a release ref rewritten by CI is a change nobody reviewed.

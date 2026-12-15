@@ -1,11 +1,12 @@
 # branches.yaml — manifest of the fork's branches (aviallon/vllm).
 #
 # This file is the single source of truth for "which branch is what". It is read
-# by three things and by nothing else:
+# by four things and by nothing else:
 #
 #   scripts/branches_machete.py   -> writes .git/machete (git-machete layout)
 #   scripts/check_branch_fusion.py -> the merge/test gate (local and in CI)
-#   .github/workflows/branch-fusion.yml -> runs that gate on an upstream tag
+#   scripts/integrate_release.py  -> folds the active branches into a candidate
+#   .github/workflows/branch-fusion.yml -> runs both on an upstream tag
 #
 # A branch is never renamed to express order or status: both live here. Only the
 # domain is part of the name, because it is stable for the whole life of the

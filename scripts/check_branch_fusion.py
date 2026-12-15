@@ -239,14 +239,38 @@ def merge_one(left: str, right: str) -> MergeResult:
     )
 
 
-def commit_tree(tree: str, parents: list[str], message: str) -> str:
+#: Identity of the commits this module writes: a machine built them, not a person.
+BOT_IDENT = ("branch-fusion", "branch-fusion@localhost")
+
+
+def commit_tree(
+    tree: str,
+    parents: list[str],
+    message: str,
+    *,
+    ident: tuple[str, str] = BOT_IDENT,
+    sign: bool = False,
+) -> str:
     """Materialize a merge result as a commit object (no ref, no worktree).
 
     The simulation needs a commit as the left side of the next merge; commit
     objects written here are unreferenced and are dropped by the next gc.
+
+    Args:
+        tree: the tree the commit points at.
+        parents: parents of the commit, in order.
+        message: full commit message.
+        ident: (name, email) of author and committer.
+        sign: sign the commit. Off by default: a chain of candidates is written
+            before anything is decided, and a pinentry prompt cannot be
+            answered from a script.
+
     """
-    args = ["-c", "user.name=branch-fusion", "-c", "user.email=branch-fusion@localhost"]
-    args += ["-c", "commit.gpgsign=false", "commit-tree", tree]
+    args = ["-c", f"user.name={ident[0]}", "-c", f"user.email={ident[1]}"]
+    args += ["-c", f"commit.gpgsign={'true' if sign else 'false'}", "commit-tree"]
+    if sign:
+        args += ["-S"]
+    args += [tree]
     for parent in parents:
         args += ["-p", parent]
     args += ["-m", message]
@@ -284,8 +308,21 @@ def run_tests(
     repo: Path,
     plugin_root: Path | None,
     timeout: int,
+    *,
+    python: str = sys.executable,
 ) -> dict[str, object]:
-    """Run one declared pytest selection."""
+    """Run one declared pytest selection.
+
+    Args:
+        test: the declared selection.
+        branch: branch it belongs to, for the report.
+        repo: root of this checkout, where `repo: fork` selections run.
+        plugin_root: plugin checkout, where `repo: plugin` selections run.
+        timeout: seconds before a selection is a failure.
+        python: interpreter to run pytest with; the gate uses its own, the
+            integration tool passes the throwaway venv it tests a candidate in.
+
+    """
     entry: dict[str, object] = {
         "branch": branch,
         "repo": test.repo,
@@ -301,7 +338,7 @@ def run_tests(
         return entry
     cwd = repo if test.repo == "fork" else plugin_root
     assert cwd is not None
-    command = [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", test.path]
+    command = [python, "-m", "pytest", "-p", "no:cacheprovider", test.path]
     if test.k:
         command += ["-k", test.k]
     started = time.monotonic()
