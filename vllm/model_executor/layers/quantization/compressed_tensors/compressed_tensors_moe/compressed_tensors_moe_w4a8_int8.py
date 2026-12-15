@@ -15,11 +15,13 @@ from vllm.model_executor.layers.fused_moe import (
 from vllm.model_executor.layers.fused_moe.config import (
     FusedMoEConfig,
     FusedMoEQuantConfig,
+    int4_w4a16_moe_quant_config,
 )
 from vllm.model_executor.layers.fused_moe.oracle.w4a8_int8 import (
     convert_to_w4a8_int8_moe_format,
     make_w4a8_int8_moe_kernel,
     make_w4a8_int8_moe_quant_config,
+    probe_w4a8_int8_experts_cls,
     select_w4a8_int8_moe_backend,
 )
 from vllm.model_executor.layers.quantization.compressed_tensors.compressed_tensors_moe import (  # noqa E501
@@ -41,10 +43,20 @@ logger = init_logger(__name__)
 
 
 class CompressedTensorsW4A8Int8MoEMethod(CompressedTensorsMoEMethod):
-    """CPU-only MoE method using dynamic 4-bit matmul kernels on Arm Platform
+    """W4A8-Int8 MoE method: int4 group weights x dynamic per-token int8 A.
+
+    The weight dtype, the scale dtype, the group size, bias support and the
+    packing come from the selected experts class's `weight_contract` (see
+    `MoEExpertsWeightContract`), not from this method: a kernel that reads
+    nothing but fp32 group-128 scales says so itself, and its `pack_w4a8_weights`
+    lays the weights out for it. The in-tree backends are the platform's own
+    (oracle/w4a8_int8.py: KleidiAI on CPU, the standalone gfx90a HIP kernel),
+    and a plugin may register another one.
+
     - Weights: int4 (stored as int8 values in [-8,7], packed to uint8 nibbles)
-    - Scales: Fp32 for Channelwise , bf16 for groupwise quantization
-    - Bias: Same data type as original weights
+    - Scales: Fp32 for Channelwise, bf16 groupwise unless the contract asks
+      otherwise
+    - Bias: whatever the contract supports (same dtype as the original weights)
     - Activations: FP32/Bf16 dynamic per-token (A8 Int),
       quantized inside the kernel
     """
@@ -77,19 +89,45 @@ class CompressedTensorsW4A8Int8MoEMethod(CompressedTensorsMoEMethod):
                 f"partition ({moe.intermediate_size_per_partition})."
             )
 
-        # Construct QuantKey for weights from QuantizationArgs
-        # W4A8 INT4: 4-bit weights (stored as int8), static quantization
-        if self.group_size == -1:
-            # Channel-wise quantization
-            group_shape = GroupShape(-1, 1)
-            scale_dtype = torch.float32
-        else:
-            # Group-wise quantization
-            group_shape = GroupShape(1, self.group_size)
-            scale_dtype = torch.bfloat16
+        # The experts class owns the weight contract, and it must be read
+        # BEFORE the QuantKey that selection consumes is built: the key carries
+        # the kernel's scale dtype and group shape. `None` means the class
+        # requires nothing beyond this method's own defaults.
+        probed_cls = probe_w4a8_int8_experts_cls(moe)
+        contract = None if probed_cls is None else probed_cls.weight_contract
+        self._contract = contract
+        self._contract_cls = probed_cls
+        if probed_cls is not None and contract is not None:
+            required = contract.group_size
+            if required is not None and self.group_size != required:
+                raise ValueError(
+                    f"{probed_cls.__name__} requires group_size={required} "
+                    f"weights, got {self.group_size}."
+                )
+            if not contract.supports_bias and moe.has_bias:
+                raise ValueError(
+                    f"{probed_cls.__name__} does not support expert biases."
+                )
 
-        weight_scale_desc = ScaleDesc(scale_dtype, static=True, group_shape=group_shape)
-        weight_key = QuantKey(torch.int8, weight_scale_desc, symmetric=True)
+        # Construct QuantKey for weights from QuantizationArgs
+        # W4A8 INT4: 4-bit weights, static quantization
+        if self.group_size == -1:
+            # Channel-wise quantization: one scale per output row, fp32.
+            group_shape = GroupShape(-1, 1)
+            self._scale_dtype = torch.float32
+        else:
+            group_shape = GroupShape(1, self.group_size)
+            self._scale_dtype = (
+                contract.scale_dtype
+                if contract is not None and contract.scale_dtype is not None
+                else torch.bfloat16
+            )
+
+        weight_dtype = contract.weight_dtype if contract is not None else torch.int8
+        weight_scale_desc = ScaleDesc(
+            self._scale_dtype, static=True, group_shape=group_shape
+        )
+        weight_key = QuantKey(weight_dtype, weight_scale_desc, symmetric=True)
 
         self.backend, self.experts_cls = select_w4a8_int8_moe_backend(
             moe,
@@ -137,10 +175,9 @@ class CompressedTensorsW4A8Int8MoEMethod(CompressedTensorsMoEMethod):
         set_weight_attrs(w2, extra_weight_attrs)
         layer.register_parameter("w2_weight", w2)
 
-        # Register scales
-        # KleidiAI groupwise kernels accepts float32 scales
-        # KleidiAI groupwise kernels accepts bfloat16 scales
-        scale_dtype = torch.float32 if g == -1 else torch.bfloat16
+        # Register scales, in the dtype the experts class reads them in (see
+        # __init__): channel-wise stays fp32, group-wise follows the contract.
+        scale_dtype = self._scale_dtype
 
         w13_s = torch.nn.Parameter(
             torch.ones(E, 2 * IN, _n_scale_cols(H), dtype=scale_dtype),
@@ -193,19 +230,34 @@ class CompressedTensorsW4A8Int8MoEMethod(CompressedTensorsMoEMethod):
         layer.w2_out_features = H
         layer.group_size = g
 
-    # post-load packing to dyn-4bit KleidiAI kernel's format
+    # post-load packing to the selected backend's kernel format
     def process_weights_after_loading(self, layer: torch.nn.Module) -> None:
-        # Use oracle to pack weights.
-        w13_packed, w2_packed, w13_weight_scale, w2_weight_scale, w13_bias, w2_bias = (
-            convert_to_w4a8_int8_moe_format(
-                w13_weight=layer.w13_weight,
-                w2_weight=layer.w2_weight,
-                w13_weight_scale=layer.w13_weight_scale,
-                w2_weight_scale=layer.w2_weight_scale,
-                group_size=self.group_size,
-                w13_bias=layer.w13_bias if self.has_bias else None,
-                w2_bias=layer.w2_bias if self.has_bias else None,
-            )
+        # The kernel's byte layout is the experts class's business: a class
+        # that needs its own packing provides `pack_w4a8_weights`, everything
+        # else gets this method's packing for KleidiAI. The packer is looked up
+        # on the class the CONTRACT came from: selection may substitute a class
+        # that never reads these buffers (e.g. the requantization-source
+        # placeholder, which is never instantiated) while the contract's kernel
+        # is still the one the method was configured for.
+        pack_cls = self._contract_cls or self.experts_cls
+        pack = getattr(pack_cls, "pack_w4a8_weights", None)
+        if pack is None:
+            pack = convert_to_w4a8_int8_moe_format
+        (
+            w13_packed,
+            w2_packed,
+            w13_weight_scale,
+            w2_weight_scale,
+            w13_bias,
+            w2_bias,
+        ) = pack(
+            w13_weight=layer.w13_weight,
+            w2_weight=layer.w2_weight,
+            w13_weight_scale=layer.w13_weight_scale,
+            w2_weight_scale=layer.w2_weight_scale,
+            group_size=self.group_size,
+            w13_bias=layer.w13_bias if self.has_bias else None,
+            w2_bias=layer.w2_bias if self.has_bias else None,
         )
 
         # The packed weights (with scales and biases folded in) go into the loaded
@@ -216,6 +268,11 @@ class CompressedTensorsW4A8Int8MoEMethod(CompressedTensorsMoEMethod):
             move_parameter(layer, f"{name}_weight", f"{name}_weight_packed")
         for name in ("w13_weight_scale", "w2_weight_scale"):
             retire_parameter(layer, name)
+        if self._contract is not None and self._contract.separate_weight_scales:
+            # The contract says this kernel reads the scales on their own, in
+            # the row order its packing produced (not folded into the weights).
+            set_kernel_parameter(layer, "w13_weight_scale", w13_weight_scale)
+            set_kernel_parameter(layer, "w2_weight_scale", w2_weight_scale)
         if self.has_bias:
             retire_parameter(layer, "w13_bias")
             retire_parameter(layer, "w2_bias")
@@ -233,6 +290,15 @@ class CompressedTensorsW4A8Int8MoEMethod(CompressedTensorsMoEMethod):
     def get_fused_moe_quant_config(
         self, layer: torch.nn.Module
     ) -> FusedMoEQuantConfig | None:
+        if self._contract is not None and self._contract.separate_weight_scales:
+            # The kernel reads its weight scales as tensors of their own (they
+            # arrive through the experts class, e.g. self.w1_scale); the int4/
+            # block_shape fields are vestigial for such a backend but harmless.
+            return int4_w4a16_moe_quant_config(
+                w1_scale=layer.w13_weight_scale,
+                w2_scale=layer.w2_weight_scale,
+                block_shape=[0, self.group_size],
+            )
         # Determine block shape from group_size
         # group_size=-1 means channel-wise: (-1, 1)
         # group_size=N means group-wise: (1, N)

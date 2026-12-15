@@ -257,10 +257,58 @@ def test_guard_no_op_where_it_must_be(monkeypatch, shape, n, expect_skinny):
         torch.testing.assert_close(out, ref, rtol=2e-2, atol=2e-1)
 
 
-def test_n1_big_weight_dispatch_unchanged(monkeypatch):
-    """n=1 must keep the stock wvSplitK skinny kernel under the guard
-    (default ON) -- the carve-out keeps n=1 bit-identical to stock."""
-    w = _weight(BIG_SHAPE)
-    x = _x(1, BIG_SHAPE[1])
-    skinny, _ = _skinny_dispatch(monkeypatch, x, w)
-    assert skinny, "n=1 was redirected by the guard; the carve-out is missing"
+def _llmm1_dispatch(monkeypatch, x, w):
+    """Whether rocm_unquantized_gemm_impl took the LLMM1 path, and its output."""
+    calls = 0
+    llmm1 = ops.LLMM1
+
+    def spy(*args):
+        nonlocal calls
+        calls += 1
+        return llmm1(*args)
+
+    with monkeypatch.context() as m:
+        m.setattr(ops, "LLMM1", spy)
+        out = rocm_unquantized_gemm_impl(x, w, None)
+    return calls == 1, out
+
+
+@pytest.mark.parametrize(
+    "shape,n,expect_llmm1",
+    [
+        # A single row against a weight over the cap is the one case where
+        # LLMM1 streams faster than wvSplitK (1295 against 1005 GB/s on
+        # gfx90a), so it takes the call the cap would otherwise leave on the
+        # skinny kernel.
+        (BIG_SHAPE, 1, True),
+        # Below the cap wvSplitK wins every shape at n=1; LLMM1 must not
+        # touch those.
+        (SMALL_SHAPE, 1, False),
+        # LLMM1 needs m % 4 == 0; an over-cap weight without it keeps
+        # wvSplitK.
+        ((32321, 5120), 1, False),
+        # n >= 2 has one weight pass per row: LLMM1 is n==1 only, so the
+        # guard and the cap alone decide.
+        (BIG_SHAPE, 4, False),
+    ],
+)
+def test_n1_over_cap_takes_llmm1(monkeypatch, shape, n, expect_llmm1):
+    """One row against an over-cap weight goes to LLMM1; everything else
+    keeps the skinny decision the guard already made.
+
+    The tolerance is stated against the output's own magnitude: these are
+    random N(0,1) weights, so some logits cancel to near zero and a plain
+    per-element rtol rejects them for it. Measured on lm_head's shape,
+    LLMM1's error against an fp32 reference is 3.4e-3 of max|y| (wvSplitK's
+    is 2.9e-3), so 1e-2 of max|y| is a bf16-GEMM tolerance with margin.
+    """
+    w = _weight(shape)
+    x = _x(n, shape[1])
+    ref = torch.nn.functional.linear(x, w)
+    took, out = _llmm1_dispatch(monkeypatch, x, w)
+    assert took == expect_llmm1
+    err = (out.float() - ref.float()).abs().max().item()
+    assert err <= 1e-2 * ref.abs().max().item(), (
+        f"max abs error {err:.3e} over 1e-2 of max|y|="
+        f"{ref.abs().max().item():.3e}"
+    )
