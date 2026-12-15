@@ -218,3 +218,35 @@ branches:
       imports the modules and proves nothing else: the numerics against the
       four-kernel reference, the two-launch census, the bit-identical `out` and
       the one-ULP `y` still need gfx90a.
+
+  - name: feat/perf/moe-triton-chain
+    domain: perf
+    status: ready
+    order: 80
+    depends_on: [feat/moe/w4a8-hip-gfx90a]
+    tests:
+      - path: tests/kernels/core/test_fused_sigmoid_gate_mul.py
+        needs_gpu: true
+      - path: tests/model_executor/layers/test_oot_aiter_topk_gate.py
+    notes: >-
+      The Triton MoE chain around the kernel: the row-wise router top-k
+      (`csrc/moe/topk_softmax_kernels.cu` `selectTopkRow` — the router's top-k
+      takes 32 % less time, the step 3.2 % faster at c=1, bit-identical) and the
+      shared-expert row gate (`fused_rowgate_sigmoid_mul` over upstream's
+      `fused_sigmoid_gate_mul`, `VLLM_ROWGATE_FUSION` default on). 3 of the
+      port-map's 7 commits land, 9 files, +474/-44. The router-GEMM trio
+      (`93319f98c6`, `39afa76f4b`, `e9c823779c`) nets to zero: it adds the
+      gfx90a low-M fp32 GEMV in this tree and removes it again in favour of the
+      plugin, so `git diff v0.35.0 e9c823779c` over `gate_linear.py` and
+      `rocm_fp32_router_gemm.py` is empty; its one leftover test loads that
+      module from its file, and on v0.35.0 the module imports
+      `vllm.platforms.rocm` at module level, so it cannot run without a device
+      and stays out. `c372553ea5` (the batch-8 MoE prep) already rode order 40.
+      What lands beyond the two kernels is the AITER veto hook
+      (`register_oot_aiter_gate`, `is_topk_routing_enabled`): without it the
+      legacy `topk_softmax` launcher takes the routing top-k on any AITER
+      fused-MoE target and the row-wise kernel never reaches gfx90a. The gate
+      itself lives in the gfx90a plugin, so this branch ships the hook and puts
+      no device test back in the router. W3 is C++: the CPU container cannot
+      build `csrc/`, so the row gate's selection is `needs_gpu` and the dispatch
+      test is the only thing the container proves.
