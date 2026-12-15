@@ -1,0 +1,1 @@
+/bin/bash: line 1283: rocm-smi: command not found

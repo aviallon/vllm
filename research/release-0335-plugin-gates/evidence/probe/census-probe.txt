@@ -1,0 +1,43 @@
+-- 632_kernel_trace.csv: 15978 matched dispatches of the census set
+-- 633_kernel_trace.csv: 15978 matched dispatches of the census set
+
+=== census probe: 2 rank(s), 13 expected kernels ===
+verdict      wanted           count  kernel (reason)
+OK           >=1               1920  _gfx90a_router_gemv_kernel  -- the plugin's bf16 router GEMV -- the only proof the plugin is on the wire
+OK           >=1               1920  topkGating  -- the MoE top-k gate: one per layer per forward, prefill included
+FINDING      1..6645          12090  wvSplitK_hf_sml_  -- the rocBLAS bf16 small-M GEMM the router left: remains, must not grow
+                              -5445  (moved off the family vs 6645: justai3 probe (bnb=8 eager), per rank, both ranks agree)
+OK           >=1               1920  _hc_combine_norm_ar_kernel  -- the hc-ar fused seam (rows <= FUSE_MAX_ROWS = 32, so decode is in regime)
+OK           >=1               1920  _fused_rowgate_sigmoid_mul_kernel  -- the fused row gate (VLLM_ROWGATE_FUSION defaults to 1)
+FINDING      ==0               7198  dense_gemm_n_kernel  -- dense path N, routed at n = 6..8 only
+OK           >=1               1440  moe_gemm_w4a8_kernel  -- the W4A8 MoE gfx90a kernel
+FINDING      >=1                  0  moe_silu_mul_quant_kernel  -- the W4A8 MoE activation
+FINDING      >=1                  0  moe_reduce_kernel  -- the W4A8 MoE row reduction
+OK           >=1               1676  cross_device_reduce  -- the custom all-reduce (TP=2)
+OK           1..44635          1872  _hc_combine_norm_kernel  -- the two-launch chain: still used off the AR sites, so it must REMAIN but drop once the AR sites move to the fused kernel
+                              42763  (moved off the family vs 44635: justai3 probe (bnb=8 eager), per rank, both ranks agree)
+OK           ==0                  0  sigmoid_kernel_cuda  -- the eager row gate's sigmoid, replaced by the fused op
+OK           ==0                  0  nocast<MulFunctor  -- the eager row gate's mul, replaced by the fused op
+
+plugin pairing (one router GEMV per MoE layer per decode forward, 40 layers):
+   _gfx90a_router_gemv_kernel      1920  = 48.0 x 40
+   topkGating                      1920  = 48.0 x 40
+   -> router/40 = 48.00, topkGating/40 = 48.00 implied forward(s)
+   wvSplitK_hf_sml_ 6645 (justai3) -> 12090 (+5445); the router's own calls that left it: 1920
+
+per-rank counts (each rank must have seen them; equality is not required):
+   [960, 960]  seen  _gfx90a_router_gemv_kernel
+   [960, 960]  seen  topkGating
+   [6045, 6045]  seen  wvSplitK_hf_sml_
+   [960, 960]  seen  _hc_combine_norm_ar_kernel
+   [960, 960]  seen  _fused_rowgate_sigmoid_mul_kernel
+   [3599, 3599]  MISSING ON A RANK  dense_gemm_n_kernel
+   [720, 720]  seen  moe_gemm_w4a8_kernel
+   [0, 0]  MISSING ON A RANK  moe_silu_mul_quant_kernel
+   [0, 0]  MISSING ON A RANK  moe_reduce_kernel
+   [838, 838]  seen  cross_device_reduce
+   [936, 936]  seen  _hc_combine_norm_kernel
+   [0, 0]  seen  sigmoid_kernel_cuda
+   [0, 0]  seen  nocast<MulFunctor
+
+CENSUS probe: 7 FINDING(s) -- every rank captured

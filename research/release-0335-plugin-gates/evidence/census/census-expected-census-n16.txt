@@ -1,0 +1,44 @@
+-- 2317_kernel_trace.csv: 3591 matched dispatches of the census set
+-- 2318_kernel_trace.csv: 0 matched dispatches of the census set
+
+=== census n16: 2 rank(s), 13 expected kernels ===
+verdict      wanted           count  kernel (reason)
+OK           >=1                120  _gfx90a_router_gemv_kernel  -- the plugin's bf16 router GEMV -- the only proof the plugin is on the wire
+OK           >=1                344  topkGating  -- the MoE top-k gate: one per layer per forward, the router's pair
+OK           1..1329           1209  wvSplitK_hf_sml_  -- the rocBLAS bf16 small-M GEMM the router left: remains, must not grow
+                                120  (moved off the family vs 1329: justai3 n=16, rank 0, same client.py load)
+OK           >=1                120  _hc_combine_norm_ar_kernel  -- the hc-ar fused seam (rows <= FUSE_MAX_ROWS = 32, so decode is in regime)
+OK           >=1                344  _fused_rowgate_sigmoid_mul_kernel  -- the fused row gate (VLLM_ROWGATE_FUSION defaults to 1)
+OK           ==0                  0  dense_gemm_n_kernel  -- dense path N, routed at n = 6..8 only
+OK           >=1                446  moe_gemm_w4a8_kernel  -- the W4A8 MoE gfx90a kernel
+OK           >=1                 80  moe_silu_mul_quant_kernel  -- the W4A8 MoE activation
+OK           >=1                 80  moe_reduce_kernel  -- the W4A8 MoE row reduction
+OK           >=1                290  cross_device_reduce  -- the custom all-reduce (TP=2)
+OK           1..44635           558  _hc_combine_norm_kernel  -- the two-launch chain: still used off the AR sites, so it must REMAIN but drop once the AR sites move to the fused kernel
+                              44077  (moved off the family vs 44635: justai3 n=16, rank 0, same client.py load)
+OK           ==0                  0  sigmoid_kernel_cuda  -- the eager row gate's sigmoid, replaced by the fused op
+OK           ==0                  0  nocast<MulFunctor  -- the eager row gate's mul, replaced by the fused op
+
+plugin pairing (one router GEMV per MoE layer per forward, exactly as topkGating):
+   _gfx90a_router_gemv_kernel       120
+   topkGating                       344
+   -> PARTIAL (ratio 0.349)
+   wvSplitK_hf_sml_ 1329 (justai3) -> 1209 (-120); expected drop 120, observed 120
+
+per-rank counts (per-rank agreement holds only when both ranks captured):
+   [120, 0]  DISAGREE  _gfx90a_router_gemv_kernel
+   [344, 0]  DISAGREE  topkGating
+   [1209, 0]  DISAGREE  wvSplitK_hf_sml_
+   [120, 0]  DISAGREE  _hc_combine_norm_ar_kernel
+   [344, 0]  DISAGREE  _fused_rowgate_sigmoid_mul_kernel
+   [0, 0]  agree  dense_gemm_n_kernel
+   [446, 0]  DISAGREE  moe_gemm_w4a8_kernel
+   [80, 0]  DISAGREE  moe_silu_mul_quant_kernel
+   [80, 0]  DISAGREE  moe_reduce_kernel
+   [290, 0]  DISAGREE  cross_device_reduce
+   [558, 0]  DISAGREE  _hc_combine_norm_kernel
+   [0, 0]  agree  sigmoid_kernel_cuda
+   [0, 0]  agree  nocast<MulFunctor
+
+INSTRUMENT: rank(s) [1] captured zero census dispatches -- the census is ONE-SIDED (per-rank agreement NOT established)
+CENSUS n16: 1 FINDING(s) -- one-sided (instrument)
