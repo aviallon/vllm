@@ -910,7 +910,19 @@ class DelegatingParser(Parser):
             if should_transition and not self._reasoning_engine_streams_all:
                 state.reasoning_ended = True
                 reasoning_transitioned = True
-                current_token_ids = self._extract_content_ids(delta_token_ids)
+                # The tool-call phase below is handed `current_text`, the text
+                # the reasoning pass reported as content, so its ids must start
+                # where that text starts: at the first reasoning end in the
+                # delta, keeping an implicit end (e.g. `<tool_call>`) that is
+                # itself content. Cutting the ids at a later ` response` leaves
+                # the call's own token out of what the tool parser matches
+                # against, and the whole call stays in the content.
+                end = reasoning_parser.find_reasoning_end(delta_token_ids)  # type: ignore[union-attr]
+                if end is not None and end.offset < len(delta_token_ids):
+                    start = end.offset if end.implicit else end.offset + 1
+                    current_token_ids = list(delta_token_ids[start:])
+                else:
+                    current_token_ids = self._extract_content_ids(delta_token_ids)
                 # Flush whenever the reasoning parser is engine-based (not only
                 # when _engine_based is True): it buffers the post-marker text
                 # (e.g. the "<" of "<tool_call>"), surfaced via finish_streaming().
