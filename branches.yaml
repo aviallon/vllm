@@ -669,3 +669,48 @@ branches:
       selection: a document has no test, and the candidate gate's own checks
       (build conditionals, missing modules, undefined names, compile) read the
       tree it lands in.
+
+  - name: feat/build/justai-image
+    domain: build
+    status: ready
+    commit: "[Build] Make the release image reconstructible from the tree (JUSTAI)"
+    body: >-
+      `docker/justai/`: the four-stage Dockerfile (the patched ROCr runtime, the
+      Rust frontend against the runtime's glibc, the wheel with its six source
+      gates, and the image those land in), the pinned named-socket patch with
+      the source pin that says why a tag does not work, the `nixl` stub module,
+      the gate script, and one `build.sh` that goes from a release commit to a
+      tagged image.
+
+
+      Until now the image lived in a personal harness plus a patch in another
+      repository, so the release tree was necessary and not sufficient. After
+      this, a checkout, podman and the network rebuild production's image.
+
+
+      Assisted-by: deepseek/deepseek-v4.1-flash-1017
+    order: 170
+    depends_on: []
+    tests: []
+    notes: >-
+      The release image was the one artifact the release could not reproduce: the
+      tree carried the vLLM sources, and everything else -- the ROCr named-socket
+      runtime, the `nixl` stub, the rustbuilder, the twenty-surface manifest --
+      lived in `vllm-meta/vllm-c8-harvest/tools/` (a personal harness) and the
+      ROCr patch in `vllm-meta/patches/`. This branch moves all of it into
+      `docker/justai/`, so `git archive <release-sha>` plus that directory is the
+      whole build context and nothing an image needs lives outside the fork. The
+      Dockerfile is one file with four stages: `rocrbuilder` (ROCr 1.21.0 from
+      `ROCm/rocm-systems@4baa067054`, the commit the base image's own runtime
+      names, with the named-socket patch, gated on the `.so` sha256
+      `78f24f5c...`), `rustbuilder` (`vllm-rs` in ubuntu:22.04, glibc 2.35),
+      `builder` (the wheel, and the six gates that caught the defects a green
+      build did not: kernel sha256s, feature surfaces, build wiring, the two
+      nesting checks, ruff F821), and `final` (the nightly plus our wheel,
+      `vllm-rs`, the `nixl` stub and the patched `.so` in BOTH `_rocm_sdk_*`
+      copies). `verify_image.py` runs once per layer and then again from the
+      checkout in `build.sh`, fed on stdin so the gate that passes is not the
+      image's own copy; `census` plus `compare_census.py` diff the built image
+      against an existing one and allow only the version string to move. No
+      selection: a Dockerfile has no pytest, and the candidate gate's own checks
+      read the tree it lands in.
