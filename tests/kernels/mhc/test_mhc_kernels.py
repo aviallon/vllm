@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+import ast
 from functools import partial
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -2007,7 +2009,7 @@ def test_mhc_pre_delayed_rocm_aiter_declines_unsupported(monkeypatch):
 
     monkeypatch.setattr(torch.ops.vllm, "mhc_pre_delayed_aiter", spy)
 
-    fused_op = torch.ops.vllm.mhc_fused_post_pre_delayed_rms_norm_aiter
+    fused_op = torch.ops.vllm.mhc_fused_seam_triton
     took_fused = False
 
     def fused_spy(*spy_args, **spy_kwargs):
@@ -2015,9 +2017,7 @@ def test_mhc_pre_delayed_rocm_aiter_declines_unsupported(monkeypatch):
         took_fused = True
         return fused_op(*spy_args, **spy_kwargs)
 
-    monkeypatch.setattr(
-        torch.ops.vllm, "mhc_fused_post_pre_delayed_rms_norm_aiter", fused_spy
-    )
+    monkeypatch.setattr(torch.ops.vllm, "mhc_fused_seam_triton", fused_spy)
 
     x = residual[:, 0].contiguous()
     broadcast_fn = fn.view(-1, hc_mult, hidden_size).sum(1)
@@ -2034,11 +2034,14 @@ def test_mhc_pre_delayed_rocm_aiter_declines_unsupported(monkeypatch):
     for i in range(4):
         torch.testing.assert_close(actual[i], expected[i], atol=1e-4, rtol=1e-3)
 
-    # A fused norm must not reach the unfused AITER op; where the fused seam
-    # kernel exists (gfx950) it routes there instead.
-    op.forward_hip(*args, norm_weight=norm_weight, norm_eps=1e-6)
+    # A fused norm must not reach the unfused AITER op; when the switch is on it
+    # routes to the fused seam instead. The result is unpacked as the model
+    # unpacks it: this call is the one that returned six values in `justai108`,
+    # and leaving it unread is what let that ship.
+    seam_residual, *_ = op.forward_hip(*args, norm_weight=norm_weight, norm_eps=1e-6)
+    assert seam_residual is residual
     assert not took_aiter, "a fused norm must not reach the unfused AITER op"
-    assert took_fused == mhc_layers.HAS_AITER_MHC_FUSED_POST_PRE_DELAYED_RMS_NORM
+    assert took_fused == mhc_layers.HAS_MHC_FUSED_SEAM_NORM
 
     # Positive control: the same inputs without a norm do take the AITER path,
     # so the two declines above are the gate discriminating rather than the
@@ -2708,3 +2711,328 @@ def test_deepseek_v41_gfx942_seam_keeps_pre_delayed(seam, monkeypatch):
     assert seen["pre_mix"] is t
     for name in ("sublayer_out", "post_layer_mix", "comb_res_mix", "fn_packed"):
         assert seen[name] is kwargs.get(name)
+
+
+def _consumer_arities(path: Path, attr: str) -> list[int]:
+    """How many names each ``<x>.<attr>(...)`` result is unpacked into."""
+    tree = ast.parse(path.read_text())
+    arities = []
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.Assign, ast.Return)):
+            continue
+        value = node.value
+        if not (
+            isinstance(value, ast.Call)
+            and isinstance(value.func, ast.Attribute)
+            and value.func.attr == attr
+        ):
+            continue
+        target = node.targets[0] if isinstance(node, ast.Assign) else value
+        arities.append(len(target.elts) if isinstance(target, ast.Tuple) else 0)
+    assert arities, f"no `.{attr}(...)` result is unpacked in {path}"
+    return arities
+
+
+def _return_arity(path: Path, func_name: str) -> int:
+    """How many values ``func_name``'s returns carry, read from its source.
+
+    A return arity is a contract with a caller in another file, so neither the
+    annotation nor a test of the function alone keeps the two in step: the
+    annotation of ``mhc_fused_seam_triton`` said four while its body returned
+    five, for as long as it took an image to die in ``profile_run``.
+    """
+    tree = ast.parse(path.read_text())
+    defs = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef) and node.name == func_name
+    ]
+    assert len(defs) == 1, f"{func_name} defined {len(defs)} times in {path}"
+    arities = set()
+    for node in ast.walk(defs[0]):
+        if not isinstance(node, ast.Return) or node.value is None:
+            continue
+        if isinstance(node.value, ast.Tuple):
+            arities.add(len(node.value.elts))
+        else:
+            arities.add(1)
+    assert len(arities) == 1, (
+        f"{func_name} returns {sorted(arities)} values on different paths"
+    )
+    return arities.pop()
+
+
+@pytest.mark.parametrize("num_tokens", [1, 2, 7, 128, 1024])
+@pytest.mark.parametrize("seam", ["post", "no_post", "identity_pre"])
+def test_mhc_pre_delayed_fused_seam(num_tokens, seam):
+    """One fused kernel must match the whole reference seam: the post block
+    (the previous seam's post/comb gates fold ``sublayer_out`` into the
+    streams), the delayed pre block (projection + Sinkhorn producing the next
+    seam's post/comb/pre gates, plus the collapse with the carried pre-mix),
+    and the RMSNorm folded onto the collapse.
+
+    ``num_tokens`` spans the kernel's split-K config buckets. ``seam`` covers
+    the three call shapes the model makes: a regular seam (post folded in), an
+    Engram seam (post already applied), and the draft entry seam
+    (``pre_mix=None`` = identity pre-mix).
+    """
+    set_random_seed(0)
+    hc_mult, hidden_size = 4, 5120
+    residual, fn, hc_scale, hc_base, norm_weight = _rocm_mhc_inputs(
+        num_tokens=num_tokens, hidden_size=hidden_size, hc_mult=hc_mult
+    )
+    rms_eps = hc_pre_eps = hc_sinkhorn_eps = norm_eps = 1e-6
+    args = (
+        residual,
+        fn,
+        hc_scale,
+        hc_base,
+        rms_eps,
+        hc_pre_eps,
+        hc_sinkhorn_eps,
+        1.0,
+        20,
+    )
+
+    pre_mix = (
+        None
+        if seam == "identity_pre"
+        else torch.rand(num_tokens, hc_mult, dtype=torch.float32, device=DEVICE) + 0.5
+    )
+    post_kwargs = {}
+    residual_ref = residual
+    if seam == "post":
+        sublayer_out = torch.randn(
+            num_tokens, hidden_size, dtype=torch.bfloat16, device=DEVICE
+        )
+        post_layer_mix = 2 * torch.rand(
+            num_tokens, hc_mult, 1, dtype=torch.float32, device=DEVICE
+        )
+        comb_res_mix = torch.softmax(
+            torch.randn(num_tokens, hc_mult, hc_mult, device=DEVICE), dim=-1
+        )
+        post_kwargs = dict(
+            sublayer_out=sublayer_out,
+            post_layer_mix=post_layer_mix,
+            comb_res_mix=comb_res_mix,
+        )
+        residual_ref = mhc_post_torch(
+            sublayer_out, residual, post_layer_mix, comb_res_mix
+        )
+
+    expected = mhc_pre_delayed_torch(residual_ref, *args[1:], pre_mix=pre_mix)
+    expected_layer_input = F.rms_norm(
+        expected[2], (hidden_size,), norm_weight, norm_eps
+    )
+
+    residual_out, *actual = object.__new__(MHCPreDelayedOp).forward_hip(
+        *args,
+        pre_mix=pre_mix,
+        norm_weight=norm_weight,
+        norm_eps=norm_eps,
+        **post_kwargs,
+    )
+
+    if seam == "post":
+        torch.testing.assert_close(residual_out, residual_ref)
+    else:
+        # No post was requested, so the residual comes straight back.
+        assert residual_out is residual
+    # Gates: post_mix, comb_mix, next_pre_mix (bf16 MFMA vs the fp32 reference).
+    for i in (0, 1, 3):
+        torch.testing.assert_close(actual[i], expected[i], atol=5e-4, rtol=1e-3)
+    # The collapse is bf16 and the kernel projects the once-rounded R', so
+    # near-zero values need an absolute tolerance (same bound as aiter's UT).
+    torch.testing.assert_close(actual[2], expected_layer_input, atol=2e-2, rtol=1e-2)
+
+
+def test_mhc_fused_seam_return_contract_matches_consumer(monkeypatch):
+    """`MHCPreDelayedOp.forward_hip` owes its caller the five values the caller
+    unpacks, whichever branch served the call.
+
+    The seam's op returns four -- its post block lands in ``residual_out``, the
+    way ``mhc_pre_delayed_aiter``'s does -- and the layer prefixes the residual,
+    so the layer owes ``residual, post_mix, comb_mix, layer_input, pre_mix``.
+    ``justai108`` returned six from the fused branch, and because nothing called
+    the layer before ``profile_run`` did, a model load died where a test should
+    have. The op's arity is read from the op's own source and the layer is
+    called for real: a hand-written stub arity would only assert a belief.
+    """
+    from vllm.model_executor.kernels.mhc import fused_seam
+
+    seam_arity = _return_arity(Path(fused_seam.__file__), "mhc_fused_seam_triton")
+    model_path = (
+        Path(mhc_layers.__file__).parents[2] / "models/deepseek_v41/amd/model.py"
+    )
+    consumer_arities = _consumer_arities(model_path, "mhc_pre_delayed")
+    assert set(consumer_arities) == {1 + seam_arity}, (
+        f"{model_path.name} unpacks mhc_pre_delayed into {consumer_arities} "
+        f"names while mhc_fused_seam_triton returns {seam_arity} values (the "
+        f"layer prefixes the residual, so the caller must see {1 + seam_arity})"
+    )
+
+    # A CPU-only run of a GPU tree is still worth doing for a contract test, so
+    # fall back to the host device when the platform's one is not usable.
+    try:
+        torch.zeros(1, device=DEVICE)
+        dev = DEVICE
+    except Exception:
+        dev = "cpu"
+
+    num_tokens, hc_mult, hidden_size = 4, 4, 256
+    # Same inputs as ``_rocm_mhc_inputs``, on the device this run can use.
+    residual = torch.randn(
+        (num_tokens, hc_mult, hidden_size), dtype=torch.bfloat16, device=dev
+    )
+    hc_mult3 = 2 * hc_mult + hc_mult * hc_mult
+    fn = (
+        torch.randn((hc_mult3, hc_mult * hidden_size), dtype=torch.float32, device=dev)
+        * 1e-4
+    )
+    hc_scale = torch.randn((3,), dtype=torch.float32, device=dev) * 0.1
+    hc_base = torch.randn((hc_mult3,), dtype=torch.float32, device=dev) * 0.1
+    norm_weight = torch.randn(hidden_size, dtype=torch.bfloat16, device=dev)
+    residual_before = residual.clone()
+    sublayer_out = torch.full_like(residual[:, 0], 3.0)
+
+    def seam_stub(*args):
+        # The layer passes the op's whole 16-argument signature, the residual
+        # buffer last; the op writes the folded post there and hands back only
+        # the four per-token tensors.
+        assert len(args) == 16, f"the seam call lost arguments: {len(args)} passed"
+        residual_out = args[-1]
+        assert residual_out is not None
+        built = fused_seam._mhc_fused_seam_triton_fake(*args)
+        assert len(built) == seam_arity, (
+            f"the fake implementation returns {len(built)} values, the real one "
+            f"{seam_arity}; a warmup or a graph capture would see another shape"
+        )
+        residual_out.fill_(7.0)
+        return built
+
+    monkeypatch.setattr(mhc_layers, "HAS_MHC_FUSED_SEAM_NORM", True)
+    monkeypatch.setattr(
+        mhc_layers.mhc_kernels, "mhc_fused_seam_supports", lambda *a, **k: True
+    )
+    monkeypatch.setattr(torch.ops.vllm, "mhc_fused_seam_triton", seam_stub)
+
+    op = object.__new__(MHCPreDelayedOp)
+    out = op.forward_hip(
+        residual,
+        fn,
+        hc_scale,
+        hc_base,
+        1e-6,
+        1e-6,
+        1e-6,
+        1.0,
+        20,
+        sublayer_out=sublayer_out,
+        post_layer_mix=torch.softmax(torch.randn(4, 4, 1, device=dev), dim=1),
+        comb_res_mix=torch.softmax(torch.randn(4, 4, 4, device=dev), dim=-1),
+        norm_weight=norm_weight,
+        norm_eps=1e-6,
+    )
+    assert len(out) == 1 + seam_arity, (
+        f"the fused branch returned {len(out)} values where the caller unpacks "
+        f"{1 + seam_arity}"
+    )
+    # This assignment is the contract, spelled out as the consumer spells it.
+    residual_out, post_mix, comb_mix, layer_input, next_pre_mix = out
+
+    # The post is absorbed into the residual buffer rather than handed back by
+    # the op: that keeps the four-kernel path's semantics, and the marker proves
+    # the buffer the op wrote is the one the caller reads.
+    assert residual_out is not residual
+    assert torch.all(residual_out == 7.0)
+    assert torch.equal(residual, residual_before)
+    assert post_mix.shape[-2:] == (4, 1)
+    assert comb_mix.shape[-2:] == (4, 4)
+    assert layer_input.shape[-1] == residual.shape[-1]
+    assert next_pre_mix.shape[-1] == 4
+
+
+@pytest.mark.parametrize("num_tokens", [1, 128, 1024])
+def test_mhc_fused_seam_launches_twice(num_tokens):
+    """The fused seam costs exactly two kernel launches, where the path it
+    replaces costs the four aiter kernels plus the separate RMSNorm."""
+    from vllm.model_executor.kernels.mhc import fused_seam
+
+    set_random_seed(0)
+    hc_mult, hidden_size = 4, 5120
+    residual, fn, hc_scale, hc_base, norm_weight = _rocm_mhc_inputs(
+        num_tokens=num_tokens, hidden_size=hidden_size, hc_mult=hc_mult
+    )
+    sublayer_out = torch.randn(
+        num_tokens, hidden_size, dtype=torch.bfloat16, device=DEVICE
+    )
+    launches = []
+    kernels = (
+        fused_seam._mhc_fused_post_pre_delayed_rmsnorm_main_kernel,
+        fused_seam._mhc_fused_post_pre_delayed_rmsnorm_reduce_kernel,
+    )
+    originals = tuple(k.run for k in kernels)
+    for kernel in kernels:
+        original = kernel.run
+
+        def counting(*args, _original=original, _kernel=kernel, **kwargs):
+            launches.append(_kernel.run)
+            return _original(*args, **kwargs)
+
+        kernel.run = counting
+    try:
+        object.__new__(MHCPreDelayedOp).forward_hip(
+            residual,
+            fn,
+            hc_scale,
+            hc_base,
+            1e-6,
+            1e-6,
+            1e-6,
+            1.0,
+            20,
+            torch.rand(num_tokens, hc_mult, device=DEVICE) + 0.5,
+            sublayer_out=sublayer_out,
+            post_layer_mix=2 * torch.rand(num_tokens, hc_mult, 1, device=DEVICE),
+            comb_res_mix=torch.softmax(
+                torch.randn(num_tokens, hc_mult, hc_mult, device=DEVICE), dim=-1
+            ),
+            norm_weight=norm_weight,
+            norm_eps=1e-6,
+        )
+    finally:
+        for kernel, original in zip(kernels, originals, strict=True):
+            kernel.run = original
+    assert len(launches) == 2, f"expected 2 launches, got {len(launches)}"
+
+
+def test_mhc_fused_seam_switch_and_shape_gate(monkeypatch):
+    """The seam gate is the switch alone, and a shape the kernel cannot tile
+    must decline -- the kernel's k-loop carries no column mask, so a hidden
+    size the config does not divide would silently read past the row."""
+    from vllm.model_executor.kernels.mhc.fused_seam import (
+        _seam_config,
+        mhc_fused_seam_supports,
+    )
+
+    monkeypatch.setenv("VLLM_MHC_FUSED_SEAM", "0")
+    assert not mhc_layers._has_mhc_fused_seam_norm()
+    monkeypatch.setenv("VLLM_MHC_FUSED_SEAM", "1")
+    assert mhc_layers._has_mhc_fused_seam_norm() == current_platform.is_rocm()
+    monkeypatch.setenv("VLLM_MHC_FUSED_SEAM", "")
+    assert mhc_layers._has_mhc_fused_seam_norm() == current_platform.is_rocm()
+
+    residual = torch.zeros(2, 4, 5120, dtype=torch.bfloat16, device=DEVICE)
+    assert mhc_fused_seam_supports(residual, torch.zeros(5120, device=DEVICE))
+    # hc_mult != 4 is what the kernels are specialised for
+    assert not mhc_fused_seam_supports(
+        torch.zeros(2, 3, 5120, dtype=torch.bfloat16, device=DEVICE),
+        torch.zeros(5120, device=DEVICE),
+    )
+    # no norm to fold: the seam must keep the four-kernel path
+    assert not mhc_fused_seam_supports(residual, None)
+    # a hidden size the T=1 config does not tile (NUM_KSPLIT * TILE_K = 5120)
+    short = torch.zeros(1, 4, 2560, dtype=torch.bfloat16, device=DEVICE)
+    assert not mhc_fused_seam_supports(short, torch.zeros(2560, device=DEVICE))
+    # and the config the predicate used is the one the launcher would pick
+    assert _seam_config(1)["NUM_KSPLIT"] * _seam_config(1)["TILE_K"] == 5120
