@@ -1,0 +1,32 @@
+-- 3371_kernel_trace.csv: 15823 dispatches, 23 kernels
+   --- gate kernels (median is the per-call cost):
+   --- busiest by count:
+      15232 med=    3.52us mean=     3.69us p99=     5.12us  __amd_rocclr_copyBuffer
+        378 med=    1.12us mean=     1.27us p99=     3.04us  void at::native::vectorized_elementwise_kernel<8, at::native::FillFunc
+         90 med=    2.72us mean=     5.19us p99=    63.20us  __amd_rocclr_fillBufferUnAligned
+         82 med=    5.44us mean=     6.05us p99=     8.96us  void at::native::vectorized_elementwise_kernel<4, at::native::FillFunc
+          7 med=    1.28us mean=     1.51us p99=     3.20us  void at::native::vectorized_elementwise_kernel<4, at::native::FillFunc
+          4 med=    2.88us mean=     2.56us p99=     3.20us  void at::native::vectorized_elementwise_kernel<4, at::native::FillFunc
+          4 med=    3.36us mean=     3.64us p99=     4.80us  void (anonymous namespace)::elementwise_kernel_with_index_grid_stride<
+          2 med=  976.49us mean=   976.49us p99=  1852.17us  ncclDevKernel_Generic_4(ncclDevKernelArgsStorage<5120ul>)
+          2 med=    3.44us mean=     3.44us p99=     3.68us  void at::native::vectorized_elementwise_kernel<4, at::native::BUnaryFu
+          2 med=   13.92us mean=    13.92us p99=    15.84us  void at::native::elementwise_kernel_manual_unroll<128, 4, at::native::
+          2 med=    3.68us mean=     3.68us p99=     4.32us  void at::native::vectorized_elementwise_kernel<4, at::native::reciproc
+          2 med=    3.36us mean=     3.36us p99=     3.68us  void at::native::vectorized_elementwise_kernel<4, at::native::AUnaryFu
+-- 3372_kernel_trace.csv: 34736 dispatches, 70 kernels
+   --- gate kernels (median is the per-call cost):
+   --- busiest by count:
+      31621 med=    3.52us mean=     4.09us p99=     4.80us  __amd_rocclr_copyBuffer
+        537 med=    1.28us mean=     1.43us p99=     2.88us  void at::native::vectorized_elementwise_kernel<8, at::native::FillFunc
+        517 med=    3.36us mean=     2.95us p99=     3.84us  chunk_local_cumsum_scalar_kernel
+        430 med=  188.32us mean=   176.29us p99=   194.08us  void at::native::vectorized_elementwise_kernel<4, at::native::FillFunc
+        160 med=  274.32us mean=   311.36us p99=   564.32us  void at::native::elementwise_kernel_manual_unroll<128, 8, at::native::
+         91 med=    2.88us mean=     5.24us p99=    62.24us  __amd_rocclr_fillBufferUnAligned
+         84 med=    5.20us mean=     5.92us p99=     9.12us  void at::native::vectorized_elementwise_kernel<4, at::native::FillFunc
+         82 med=  761.76us mean=  1110.14us p99=  1523.85us  void at::native::vectorized_elementwise_kernel<4, at::native::CUDAFunc
+         82 med=    4.00us mean=     4.02us p99=     4.80us  void (anonymous namespace)::elementwise_kernel_with_index_grid_stride<
+         82 med= 3193.78us mean=  2396.19us p99=  3290.42us  Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT128x96x64_MI32x32x1_SN_
+         80 med= 1302.57us mean=  1302.35us p99=  1746.41us  void at::native::elementwise_kernel_manual_unroll<128, 4, at::native::
+         80 med=  829.85us mean=   829.96us p99=  1128.65us  void at::native::vectorized_elementwise_kernel<4, at::native::compare_
+
+== per-rank counts of the gate kernels (a census is two-way: both ranks must agree) ==

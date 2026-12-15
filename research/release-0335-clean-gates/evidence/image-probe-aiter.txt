@@ -1,0 +1,16 @@
+# Read inside the built image on the workstation, GPU-less (the gate's own
+# device-properties stub), 2026-12-15. Question: with no plugin, is AITER's
+# routing top-k reachable on this device under the production flag set?
+aiter_module_present: True
+VLLM_ROCM_USE_AITER False
+VLLM_ROCM_USE_AITER_MOE True
+VLLM_ROCM_USE_AITER_FUSED_MOE ABSENT
+VLLM_ROCM_USE_AITER_RMSNORM True
+on_gfx90a(): True
+is_aiter_found_and_supported: True
+is_fused_moe_enabled: False
+is_topk_routing_enabled: False
+# -> AITER is installed and supported on gfx90a, and its fused MoE (hence the
+#    routing top-k gate) is off because VLLM_ROCM_USE_AITER defaults to False.
+#    The in-tree veto c83edda7dc/e54aa5aa44 carried (aiter_topk_usable) is absent
+#    here; the served result is the same, the guarantee is a switch.

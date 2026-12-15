@@ -1,0 +1,1514 @@
+# Release gates -- form = probe, image = v0.35.0-c35e338b18-justai5.
+#
+# One Kueue job; submitted alone on NUMA 1 (the production service owns NUMA 0).
+owner = "aviallon"
+gpus = 2
+lock_clocks = true
+numa_node = 1
+image = "y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.35.0-c35e338b18-justai5@sha256:5f0aea9564c5db9e289555759035f39f129fdcb841d653b32a428b3a3f895e7a"
+active_deadline_seconds = 10800
+results = true
+cpu = "31"
+memory = "96Gi"
+shm_size = "16Gi"
+ttl_seconds_after_finished = 86400
+
+host_mounts = [
+  { path = "/srv/models", mount_path = "/srv/models", read_only = true },
+]
+
+env = { VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS = "0" }
+
+script = '''
+
+set -uo pipefail
+export HSA_ENABLE_IPC_MODE_LEGACY=0
+export VLLM_WORKER_MULTIPROC_METHOD=spawn
+export PYTHONDONTWRITEBYTECODE=1
+export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False
+export HF_HUB_OFFLINE=1
+export TRANSFORMERS_OFFLINE=1
+# Production's two dense-linear switches, on in every W4A8 release since
+# justai127. The fused hc-ar seam and the row-gate fusion are left at their
+# defaults (both ON) -- that is what the release ships, so that is what runs.
+export VLLM_ROCM_DENSE_GEMM_PATH_N=1
+export VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION=1
+MODEL=/srv/models/Qwen4-35B-A3B-W4A8
+RPROF="$(command -v rocprofv3 || true)"
+PORT=8123
+mkdir -p /work /results/probe
+[ -f "$MODEL/config.json" ] || { echo "FATAL: $MODEL/config.json absent (host_mounts)"; exit 1; }
+
+echo "=== identity ==="
+date -u +%FT%TZ
+echo "form=probe image=y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.35.0-c35e338b18-justai5@sha256:5f0aea9564c5db9e289555759035f39f129fdcb841d653b32a428b3a3f895e7a tag=v0.35.0-c35e338b18-justai5"
+python3 -c 'import importlib.metadata as m; print("vllm", m.version("vllm"))'
+python3 -c 'import torch; print("torch", torch.__version__, "devices", torch.cuda.device_count(), [
+  (i, torch.cuda.get_device_properties(i).name, getattr(torch.cuda.get_device_properties(i),"gcnArchName","?"),
+   round(torch.cuda.get_device_properties(i).total_memory/2**30,1)) for i in range(torch.cuda.device_count())])'
+echo "rocprofv3: ${RPROF:-ABSENT}"
+echo "=== the plugin: ABSENT, through vLLM's own loader (not just its registration) ==="
+python3 - <<'PLUGEOF'
+import importlib.metadata as m
+
+eps = [(e.name, e.value, e.dist.version) for e in m.entry_points(group="vllm.general_plugins")]
+print("entry_points vllm.general_plugins:", eps)
+print("gfx90a entry present:", any(n == "gfx90a" for n, _, _ in eps))
+
+import torch
+import vllm.plugins as P
+from vllm.model_executor.custom_op import op_registry_oot
+
+print("op_registry_oot BEFORE loader:", op_registry_oot.get("GateLinear"))
+print("op BEFORE loader:", hasattr(torch.ops.vllm, "gfx90a_router_gemv_dispatch"))
+P.load_general_plugins()
+oot = op_registry_oot.get("GateLinear")
+print("op_registry_oot AFTER  loader:", f"{getattr(oot, '__module__', '?')}.{getattr(oot, '__name__', '?')}")
+print("op AFTER  loader:", hasattr(torch.ops.vllm, "gfx90a_router_gemv_dispatch"))
+try:
+    import vllm_gfx90a_plugin  # noqa: F401
+    print("plugin_importable: YES")
+except ModuleNotFoundError:
+    print("plugin_importable: NO")
+
+# The gate this release moved: c35e338b18 names no device in the router and
+# leaves the gfx90a veto to the order-80 hook. With no plugin, does AITER
+# serve the routing top-k here?
+import vllm._aiter_ops as A
+from vllm.model_executor.layers.fused_moe.router import fused_topk_router as F
+print("aiter_topk_usable_present:", hasattr(F, "aiter_topk_usable"))
+print("aiter_fused_moe_enabled:", A.rocm_aiter_ops.is_fused_moe_enabled())
+print("aiter_topk_gating_enabled:", A.rocm_aiter_ops.is_topk_gating_enabled())
+print("aiter_topk_routing_enabled:", A.rocm_aiter_ops.is_topk_routing_enabled())
+print("oot_aiter_gates:", dict(A._oot_aiter_gates) or "EMPTY (no plugin registered one)")
+served = F.dispatch_topk_softmax_func(use_rocm_aiter=True)
+print("served_router_topk:", f"{served.__module__}.{served.__name__}")
+served_sig = F.dispatch_topk_sigmoid_func(use_rocm_aiter=True)
+print("served_router_sigmoid:", f"{served_sig.__module__}.{served_sig.__name__}")
+PLUGEOF
+
+python3 - <<'IDEOF'
+import hashlib, importlib.util, json, os
+try:
+    spec = importlib.util.find_spec("vllm_gfx90a_plugin")
+except ModuleNotFoundError:
+    spec = None
+print("plugin_files", sorted(os.listdir(os.path.dirname(spec.origin))) if spec else "NO MODULE")
+PKG = os.path.dirname(importlib.util.find_spec("vllm").origin) + "/"
+print("pkg", PKG)
+# The files the release's thirteen features touch. Their digests, not the
+# version string, are the release identity.
+for f in ("envs.py", "kernels/triton/ar_norm_quant.py",
+          "kernels/triton/fused_sigmoid_gate_mul.py",
+          "model_executor/layers/utils.py",
+          "model_executor/layers/mhc.py",
+          "model_executor/kernels/mhc/fused_seam.py",
+          "model_executor/models/qwen3_moe.py",
+          "model_executor/layers/fused_moe/modular_kernel.py",
+          "models/qwen4_exp/amd/model.py",
+          "models/qwen4_exp/amd/hyperconnection.py",
+          "models/qwen4_exp/amd/ops/hc_ar.py",
+          "tool_parsers/qwen4_engine_tool_parser.py",
+          "distributed/device_communicators/quick_all_reduce.py"):
+    p = PKG + f
+    if os.path.exists(p):
+        print("sha256", f, hashlib.sha256(open(p, "rb").read()).hexdigest())
+    else:
+        print("ABSENT", f)
+print("rust_binary", "PRESENT" if os.path.exists(PKG + "vllm-rs") else "absent")
+c = json.load(open("/srv/models/Qwen4-35B-A3B-W4A8/config.json"))
+t = c.get("text_config", {})
+print("arch", c.get("architectures"), "quant", json.dumps(c.get("quantization_config"))[:120])
+IDEOF
+sha256sum "$MODEL"/config.json
+
+cat > /work/decprobe.py <<'DECPROBE'
+#!/usr/bin/env python3
+"""Ask the SERVED engine one question per arm: is the batched decode forward
+pass the same function as the single-sequence one?
+
+Every request in a batch carries the SAME prompt and greedy sampling, so all of
+them must return the SAME top-k (token, logprob) at every step. Any difference
+inside a batch, or against the n = 1 reference of the same arm, is the corruption
+itself and not a sampling artefact — the numbers, not the text.
+
+Modes:
+  sweep    --tag T --ns 1,2,4,5,6,7,8    one batch per n, records the top-k
+                                         stream of every request
+  compare  --ref T --arms T T2 ...
+  text     --tag T                       the arithmetic/comprehension battery,
+                                         n = 1 and n = 8, greedy
+
+A logprob stream is the oracle because `temperature: 0.0` in the request does
+NOT necessarily make this engine greedy (the checkpoint's generation_config is
+in force), while the *distribution* is deterministic in any case.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import random
+import threading
+import urllib.request
+
+PORT = 8123
+URL = f"http://127.0.0.1:{PORT}/v1/completions"
+MODEL = "qwen4-speed"
+
+WORDS = (
+    "harbour ledger mustard cylinder province galaxy lantern fabric orchard "
+    "membrane tremor quilt compass brisket ventricle pasture thimble almanac "
+    "driftwood raffle spindle turbine vinegar cello mandate gravel palette "
+    "sonnet cavity lattice beacon parsnip trundle accordion fountain gantry "
+    "hollow inkwell juniper kettle lozenge marble nimbus obelisk pigment "
+    "quarry riddle saffron tundra umbrella vellum walnut yeast zephyr anvil "
+    "bracket cinder"
+).split()
+
+
+def varied_prompt(tokens: int = 640, seed: int = 11) -> str:
+    rng = random.Random(seed)
+    sents = []
+    while len(" ".join(sents).split()) < tokens:
+        sents.append(" ".join(rng.choice(WORDS) for _ in range(rng.randint(9, 16))) + ".")
+    return " ".join(sents) + "\nQuestion: What is 17 * 23? Answer with the number only."
+
+
+MAIN = varied_prompt()
+
+ARITH = [
+    ("What is 12 * 12? Answer with the number only.", "144"),
+    ("What is 17 * 23? Answer with the number only.", "391"),
+    ("What is 13 * 17? Answer with the number only.", "221"),
+    ("What is 19 * 21? Answer with the number only.", "399"),
+    ("What is 11 * 29? Answer with the number only.", "319"),
+    ("What is 23 * 29? Answer with the number only.", "667"),
+    ("What is 31 * 37? Answer with the number only.", "1147"),
+    ("What is 41 * 43? Answer with the number only.", "1763"),
+]
+
+TEXT_CASES = [
+    "What is 17 * 23? Answer with the number only.",
+    "Name the capital of France, then of Japan, one per line.",
+    "Write a Python one-liner that reverses a string s.",
+    "List the first five prime numbers, comma separated.",
+    "Translate to French: 'The cat is sleeping on the warm roof.'",
+    "Write one sentence about the ocean.",
+    "Complete this sentence: The three primary colours are",
+    "Explain in one short sentence why the sky is blue.",
+]
+
+
+def post(body: dict, timeout: float = 1800) -> dict:
+    req = urllib.request.Request(
+        URL, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}
+    )
+    return json.load(urllib.request.urlopen(req, timeout=timeout))
+
+
+def steps_of(ch: dict) -> list[dict]:
+    """(chosen token, its logprob, top-k [(token, logprob)]) per generated step."""
+    lp = ch.get("logprobs") or {}
+    toks = lp.get("tokens") or []
+    chosen = lp.get("token_logprobs") or []
+    tops = lp.get("top_logprobs") or []
+    out = []
+    for i, t in enumerate(toks):
+        top = tops[i] if i < len(tops) else None
+        pairs = []
+        if isinstance(top, dict):
+            pairs = sorted(((k, float(v)) for k, v in top.items()), key=lambda p: -p[1])
+        elif isinstance(top, list):
+            pairs = [(d.get("token"), float(d.get("logprob", 0.0))) for d in top]
+        out.append(
+            {
+                "tok": t,
+                "lp": float(chosen[i]) if i < len(chosen) and chosen[i] is not None else None,
+                "top": pairs,
+            }
+        )
+    return out
+
+
+def fingerprint(st: dict) -> list:
+    """What two identical contexts must agree on, bit for bit."""
+    return [st["tok"], None if st["lp"] is None else round(st["lp"], 6)] + [
+        [t, round(v, 6)] for t, v in st["top"]
+    ]
+
+
+def one(body: dict) -> dict:
+    r = post(body)
+    ch = r["choices"][0]
+    return {
+        "text": ch["text"],
+        "finish": ch.get("finish_reason"),
+        "usage": r.get("usage"),
+        "steps": steps_of(ch),
+    }
+
+
+def batch(n: int, max_tokens: int, topk: int | None, prompt: str = MAIN) -> list[dict]:
+    got: dict[int, dict] = {}
+    lock = threading.Lock()
+    barrier = threading.Barrier(n)
+
+    def run(i: int) -> None:
+        barrier.wait()
+        body = {
+            "model": MODEL,
+            "prompt": prompt,
+            "temperature": 0.0,
+            "max_tokens": max_tokens,
+            "seed": 42,
+        }
+        if topk:
+            body["logprobs"] = topk
+        try:
+            rec = one(body)
+        except Exception as e:  # noqa: BLE001 -- a dead request is a finding
+            rec = {"error": f"{type(e).__name__}: {e}", "steps": [], "text": ""}
+        with lock:
+            got[i] = rec
+
+    th = [threading.Thread(target=run, args=(i,)) for i in range(n)]
+    for t in th:
+        t.start()
+    for t in th:
+        t.join()
+    return [got[i] for i in sorted(got)]
+
+
+def divergences(reqs: list[dict], ref: list) -> dict:
+    """Where does a request's stream stop being the reference's?"""
+    fp = [fingerprint(s) for s in reqs["steps"]]
+    first = None
+    for i in range(min(len(fp), len(ref))):
+        if fp[i] != ref[i]:
+            first = i
+            break
+    same = sum(1 for i in range(min(len(fp), len(ref))) if fp[i] == ref[i])
+    return {"first_diff_step": first, "steps_identical": same, "steps": len(fp)}
+
+
+def mode_stats(a) -> int:
+    """The battery, repeated: the collapse is not deterministic, so one batch
+    per n is not a measurement. Every request asks a different checkable
+    product, so a row is scored on its own answer."""
+    os.makedirs(a.out, exist_ok=True)
+    out = {}
+    for n in a.ns:
+        reps = []
+        for rep in range(a.reps):
+            got: dict[int, dict] = {}
+            lock = threading.Lock()
+            barrier = threading.Barrier(n)
+
+            def go(i: int) -> None:
+                barrier.wait()
+                q, want = ARITH[i % len(ARITH)]
+                body = {
+                    "model": MODEL,
+                    "prompt": q,
+                    "temperature": 0.0,
+                    "max_tokens": a.max_tokens,
+                    "seed": 42,
+                }
+                try:
+                    txt = one(body)["text"]
+                except Exception as e:  # noqa: BLE001
+                    txt, want = f"ERROR {type(e).__name__}: {e}", None
+                with lock:
+                    got[i] = {"want": want, "text": txt}
+
+            th = [threading.Thread(target=go, args=(i,)) for i in range(n)]
+            for t in th:
+                t.start()
+            for t in th:
+                t.join()
+            rows = [got[i] for i in sorted(got)]
+            ok = sum(1 for r in rows if r["want"] and r["want"] in r["text"][:60])
+            reps.append({"ok": ok, "n": n, "rows": rows})
+            print(f"[{a.tag}] n={n} rep={rep} {ok}/{n}", flush=True)
+            for r in rows:
+                print(f"    want={r['want']} {r['text'][:70]!r}", flush=True)
+        total_ok = sum(r["ok"] for r in reps)
+        total = n * a.reps
+        out[str(n)] = {"n": n, "ok": total_ok, "total": total, "reps": reps}
+        print(f"[{a.tag}] STATS n={n}: {total_ok}/{total}", flush=True)
+    path = os.path.join(a.out, f"stats-{a.tag}.json")
+    json.dump({"mode": "stats", "tag": a.tag, "records": out}, open(path, "w"), indent=1)
+    print(f"WROTE {path}")
+    return 0
+
+
+def mode_load(a) -> int:
+    """A plain decode load: n requests in flight, no logprobs, nothing printed
+    but the count — the census arms only need the kernels on the wire."""
+    n = a.n
+    prompt = TEXT_CASES[0] if a.short else MAIN
+    reqs = batch(n, a.max_tokens, None, prompt=prompt)
+    ok = sum(1 for r in reqs if r.get("text"))
+    print(f"LOAD n={n} tokens={a.max_tokens}: {ok}/{n} answered")
+    for i, r in enumerate(reqs):
+        print(f"    [{i}] {r.get('text','')[:60]!r}")
+    return 0
+
+
+def mode_sweep(a) -> int:
+    os.makedirs(a.out, exist_ok=True)
+    ref_fp = None
+    recs = []
+    for n in a.ns:
+        reqs = batch(n, a.max_tokens, a.topk)
+        base = [fingerprint(s) for s in reqs[0]["steps"]]
+        if n == 1:
+            ref_fp = base
+            # determinism: the same request again, sequentially
+            again = batch(1, a.max_tokens, a.topk)[0]
+            recs.append(
+                {
+                    "tag": a.tag,
+                    "n": 1,
+                    "requests": [reqs[0], again],
+                    "det_identical": [fingerprint(s) for s in again["steps"]] == ref_fp,
+                    "vs_ref": [divergences(reqs[0], ref_fp)],
+                }
+            )
+            r0 = recs[-1]
+            print(
+                f"[{a.tag}] n=1 det_identical={r0['det_identical']} "
+                f"steps={len(reqs[0]['steps'])} text={reqs[0]['text'][:60]!r}"
+            )
+            continue
+        in_batch = [divergences(r, base) for r in reqs]
+        rec = {
+            "tag": a.tag,
+            "n": n,
+            "requests": reqs,
+            "vs_ref": in_batch,
+            "in_batch_identical": all(d["first_diff_step"] is None for d in in_batch),
+            "mean_first_diff_step": _mean([d["first_diff_step"] for d in in_batch]),
+        }
+        recs.append(rec)
+        print(
+            f"[{a.tag}] n={n} in_batch_identical={rec['in_batch_identical']} "
+            f"first_diff={[d['first_diff_step'] for d in in_batch]} "
+            f"step0_top1={[ (r['steps'][0]['top'][0][0] if r['steps'] and r['steps'][0]['top'] else None) for r in reqs ]}"
+        )
+        for i, r in enumerate(reqs):
+            print(f"    [{i}] {r['text'][:70]!r} finish={r['finish']}")
+    path = os.path.join(a.out, f"sweep-{a.tag}.json")
+    json.dump({"mode": "sweep", "tag": a.tag, "records": recs}, open(path, "w"), indent=1)
+    print(f"WROTE {path}")
+    return 0
+
+
+def _mean(xs):
+    xs = [x for x in xs if x is not None]
+    return round(sum(xs) / len(xs), 2) if xs else None
+
+
+def load(a, tag: str):
+    p = os.path.join(a.out, f"sweep-{tag}.json")
+    return json.load(open(p)) if os.path.exists(p) else None
+
+
+def mode_compare(a) -> int:
+    """Across arms: same n, same prompt, so the step-0 distribution must match."""
+    data = {t: load(a, t) for t in a.arms}
+    ref = data.get(a.ref)
+    if ref is None:
+        print(f"NO REF {a.ref}")
+        return 1
+    by_n = {r["n"]: r for r in ref["records"]}
+    print(f"reference {a.ref}")
+    for t in a.arms:
+        d = data.get(t)
+        if d is None:
+            print(f"{t}: MISSING")
+            continue
+        for r in d["records"]:
+            n = r["n"]
+            base = by_n.get(n)
+            if base is None:
+                continue
+            rf = [fingerprint(s) for s in base["requests"][0]["steps"]]
+            diffs = [divergences(q, rf) for q in r["requests"]]
+            print(
+                f"{t:>10} n={n:<2} vs {a.ref}: first_diff={[x['first_diff_step'] for x in diffs]} "
+                f"identical_steps={[x['steps_identical'] for x in diffs]}"
+            )
+    return 0
+
+
+ANSWER = "391"
+
+
+def positions_of(pl) -> list[list]:
+    """Prompt_logprobs -> per position, the candidates sorted by logprob."""
+    out = []
+    for p in pl or []:
+        pairs: list[tuple] = []
+        if isinstance(p, dict):
+            for tok, d in p.items():
+                lp = d.get("logprob") if isinstance(d, dict) else d
+                pairs.append((tok, round(float(lp), 6)))
+        elif isinstance(p, list):
+            pairs = [(d.get("token"), round(float(d.get("logprob", 0.0)), 6)) for d in p]
+        pairs.sort(key=lambda x: -x[1])
+        out.append(pairs)
+    return out
+
+
+def mode_ppl(a) -> int:
+    """Is the PREFILL already corrupted when several requests share one batch?
+
+    Prompt_logprobs of the SAME prompt returned by n requests prefilled
+    together: every one of them must be the same stream, and the same as the
+    n = 1 stream. A difference here means the corruption is in the batched
+    forward (or the batch composition), not in the decode step.
+    """
+
+    def fingerprints(n: int) -> list[list]:
+        got: dict[int, list] = {}
+        err: dict[int, str] = {}
+        lock = threading.Lock()
+        barrier = threading.Barrier(n)
+
+        def go(i: int) -> None:
+            barrier.wait()
+            body = {
+                "model": MODEL,
+                "prompt": MAIN,
+                "temperature": 0.0,
+                "max_tokens": 1,
+                "logprobs": 1,
+                "prompt_logprobs": a.topk,
+                "echo": True,
+                "seed": 42,
+            }
+            try:
+                r = post(body)
+                pl = (
+                    r.get("prompt_logprobs")
+                    or r["choices"][0].get("prompt_logprobs")
+                    or []
+                )
+                with lock:
+                    got[i] = positions_of(pl)
+            except Exception as e:  # noqa: BLE001
+                with lock:
+                    err[i] = f"{type(e).__name__}: {e}"
+
+        th = [threading.Thread(target=go, args=(i,)) for i in range(n)]
+        for t in th:
+            t.start()
+        for t in th:
+            t.join()
+        if err:
+            print(f"    [{n}] ERRORS {err}")
+        return [got.get(i, []) for i in range(n)]
+
+    ref = None
+    out = {}
+    for n in a.ns:
+        fps = fingerprints(n)
+        if not fps or not fps[0]:
+            print(f"[{a.tag}] ppl n={n}: NO prompt_logprobs")
+            out[n] = {"available": False}
+            continue
+        if ref is None:
+            ref = fps[0]
+        diffs = []
+        for fp in fps:
+            first = None
+            for i in range(min(len(fp), len(ref))):
+                if fp[i] != ref[i]:
+                    first = i
+                    break
+            diffs.append(first)
+        out[n] = {"available": True, "positions": len(ref), "first_diff_vs_n1": diffs}
+        print(
+            f"[{a.tag}] ppl n={n}: positions={len(ref)} "
+            f"first_diff_vs_n1={diffs} identical={all(d is None for d in diffs)}"
+        )
+    path = os.path.join(a.out, f"ppl-{a.tag}.json")
+    json.dump({"mode": "ppl", "tag": a.tag, "records": out}, open(path, "w"), indent=1)
+    print(f"WROTE {path}")
+    return 0
+
+
+def mode_text(a) -> int:
+    def run(n: int) -> tuple[int, list[str]]:
+        got: dict[int, str] = {}
+        lock = threading.Lock()
+        barrier = threading.Barrier(n)
+
+        def go(i: int) -> None:
+            barrier.wait()
+            body = {
+                "model": MODEL,
+                "prompt": TEXT_CASES[i % len(TEXT_CASES)],
+                "temperature": 0.0,
+                "max_tokens": a.max_tokens,
+                "seed": 42,
+            }
+            try:
+                txt = one(body)["text"]
+            except Exception as e:  # noqa: BLE001
+                txt = f"ERROR {e}"
+            with lock:
+                got[i] = txt
+
+        th = [threading.Thread(target=go, args=(i,)) for i in range(n)]
+        for x in th:
+            x.start()
+        for x in th:
+            x.join()
+        texts = [got[i] for i in sorted(got)]
+        ok = sum(1 for t in texts if ANSWER in t[:60])
+        return ok, texts
+
+    out = {}
+    for n in a.ns:
+        ok, texts = run(n)
+        out[n] = {"ok": ok, "n": n, "texts": texts}
+        print(f"[{a.tag}] text n={n}: {ok}/{n} answer {ANSWER}")
+        for i, t in enumerate(texts):
+            print(f"    [{i}] {t[:90]!r}")
+    path = os.path.join(a.out, f"text-{a.tag}.json")
+    json.dump({"mode": "text", "tag": a.tag, "records": out}, open(path, "w"), indent=1)
+    print(f"WROTE {path}")
+    return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument(
+        "--mode",
+        required=True,
+        choices=("sweep", "compare", "text", "ppl", "load", "stats"),
+    )
+    ap.add_argument("--reps", type=int, default=1)
+    ap.add_argument("--short", action="store_true")
+    ap.add_argument("--tag", default="base")
+    ap.add_argument("--ns", default="1,2,4,5,6,7,8")
+    ap.add_argument("--n", type=int, default=4)
+    ap.add_argument("--max-tokens", type=int, default=12)
+    ap.add_argument("--topk", type=int, default=5)
+    ap.add_argument("--out", default="/results/probe")
+    ap.add_argument("--ref", default="base")
+    ap.add_argument("--arms", nargs="*", default=["base"])
+    # The same battery against a DEPLOYED service: the URL and the served name
+    # are the only things a remote target changes. Defaults are the in-pod form.
+    ap.add_argument("--base-url", default=None)
+    ap.add_argument("--model", default=None)
+    a = ap.parse_args()
+    if a.base_url:
+        globals()["URL"] = a.base_url
+    if a.model:
+        globals()["MODEL"] = a.model
+    if a.mode != "compare":
+        a.ns = [int(x) for x in a.ns.split(",")]
+    return {
+        "sweep": mode_sweep,
+        "compare": mode_compare,
+        "text": mode_text,
+        "ppl": mode_ppl,
+        "load": mode_load,
+        "stats": mode_stats,
+    }[
+        a.mode
+    ](a)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+
+DECPROBE
+cat > /work/client.py <<'CLIENT'
+#!/usr/bin/env python3
+"""Client for one measured arm: greedy coherence + a bounded decode load.
+
+Two jobs, one script, so an arm cannot pass on one and skip the other:
+
+  --mode greedy   the campaign's 8-prompt battery at temperature 0 (a fused arm
+                  that produces degenerate text is a FINDING, not a slow arm);
+  --mode load     N sequential completions of --max-tokens, which is the decode
+                  load the census counts dispatches over (c=1: one request in
+                  flight, so the kernels named in the trace are the per-step
+                  ones).
+
+Usage: client.py --mode greedy|load [--n 40] [--max-tokens 32] [--out /results]
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import time
+import urllib.request
+
+URL = "http://127.0.0.1:8123/v1/completions"
+
+PROMPTS = [
+    "What is 17 * 23? Answer with the number only, then one short sentence.",
+    "Name the capital of France, then of Japan, one per line.",
+    "Write a Python one-liner that reverses a string s.",
+    "Complete the sentence: The three primary colours are",
+    "List the first five prime numbers, comma separated.",
+    "Explain in one sentence why the sky is blue.",
+    "Translate to French: 'The cat is sleeping on the warm roof.'",
+    "Write one sentence about the ocean.",
+]
+
+
+def ask(prompt: str, max_tokens: int) -> dict:
+    body = json.dumps({"model": "qwen4-speed", "prompt": prompt,
+                       "temperature": 0.0, "max_tokens": max_tokens}).encode()
+    req = urllib.request.Request(URL, data=body,
+                                 headers={"Content-Type": "application/json"})
+    return json.load(urllib.request.urlopen(req, timeout=900))
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--mode", choices=("greedy", "load"), required=True)
+    ap.add_argument("--n", type=int, default=40)
+    ap.add_argument("--max-tokens", type=int, default=32)
+    ap.add_argument("--tag", default="arm")
+    ap.add_argument("--out", default="/results")
+    a = ap.parse_args()
+
+    if a.mode == "greedy":
+        out = []
+        for p in PROMPTS:
+            r = ask(p, a.max_tokens)
+            txt = r["choices"][0]["text"]
+            out.append({"prompt": p, "completion": txt,
+                        "usage": r.get("usage"),
+                        "finish_reason": r["choices"][0].get("finish_reason")})
+            print(f"--- {p}\n{txt!r}\n")
+        path = f"{a.out}/greedy-{a.tag}.json"
+        json.dump(out, open(path, "w"), indent=1)
+        n = sum(1 for o in out if o["completion"].strip())
+        print(f"WROTE {path}: {n}/{len(out)} non-empty completions")
+        return 0 if n == len(out) else 1
+
+    t0 = time.time()
+    toks = 0
+    for i in range(a.n):
+        r = ask(f"Number {i + 1}: write one sentence about the sea.", a.max_tokens)
+        toks += r["usage"]["completion_tokens"]
+    dt = time.time() - t0
+    print(f"LOAD done: {a.n} requests, {toks} completion tokens, {dt:.1f} s, "
+          f"{toks / dt:.2f} tok/s/request")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+
+CLIENT
+cat > /work/census.py <<'CENSUS'
+#!/usr/bin/env python3
+"""Kernel census of a rocprofv3 --kernel-trace run: per-kernel count and
+duration STATISTICS.
+
+Why medians and not means: a cross-rank all-reduce's duration includes the time
+it spent waiting for its peer, and the tail is enormous -- measured on this
+stack, `cross_device_reduce_1stage` has a median of 7.68 us and a MEAN of 116.9
+us with a 767 ms maximum, because one call in a load waited for the other rank
+to finish a prefill. A mean over that is not a per-call cost; the median is, and
+the p99 says how heavy the tail is.
+
+Usage: census.py TRACE_DIR [SUBSTR ...]
+"""
+
+from __future__ import annotations
+
+import collections
+import csv
+import pathlib
+import statistics
+import sys
+
+GATE = (
+    "hc_combine_norm",
+    "cross_device_reduce",
+    "rowgate",
+    "sigmoid_kernel_cuda",
+    "nocast<MulFunctor",
+    "copyBuffer",
+)
+
+
+def stats(vals: list[int]) -> str:
+    vals.sort()
+    return (
+        f"{len(vals):8d} med={statistics.median(vals) / 1e3:8.2f}us "
+        f"mean={sum(vals) / len(vals) / 1e3:9.2f}us "
+        f"p99={vals[int(len(vals) * 0.99)] / 1e3:9.2f}us"
+    )
+
+
+def main() -> int:
+    root = pathlib.Path(sys.argv[1])
+    subs = tuple(sys.argv[2:]) or GATE
+    files = sorted(root.rglob("*_kernel_trace.csv"))
+    if not files:
+        print(f"no *_kernel_trace.csv under {root}", file=sys.stderr)
+        return 2
+    per_rank: dict[str, collections.Counter] = {}
+    for f in files:
+        durs: dict[str, list[int]] = collections.defaultdict(list)
+        cnt: collections.Counter = collections.Counter()
+        with f.open(newline="") as fh:
+            rd = csv.reader(fh)
+            next(rd)  # header
+            for row in rd:
+                if len(row) < 11:
+                    continue
+                name = row[7]
+                cnt[name] += 1
+                try:
+                    durs[name].append(int(row[10]) - int(row[9]))
+                except ValueError:
+                    pass
+        print(f"-- {f.name}: {sum(cnt.values())} dispatches, {len(cnt)} kernels")
+        print("   --- gate kernels (median is the per-call cost):")
+        for k in sorted(durs):
+            if any(s in k for s in subs):
+                print(f"   {stats(durs[k])}  {k[:70]}")
+        print("   --- busiest by count:")
+        for k, n in cnt.most_common(12):
+            if k in durs:
+                print(f"   {stats(durs[k])}  {k[:70]}")
+        per_rank[f.name] = cnt
+    if len(per_rank) > 1:
+        ranks = list(per_rank)
+        print("\n== per-rank counts of the gate kernels (a census is two-way: both ranks must agree) ==")
+        for k in sorted({k for c in per_rank.values() for k in c}):
+            if any(s in k for s in subs):
+                got = [per_rank[r].get(k, 0) for r in ranks]
+                print(f"   {str(got):60s} {k[:58]}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+
+CENSUS
+cat > /work/census_expected.py <<'CEXP'
+#!/usr/bin/env python3
+"""Two-way kernel census of one rocprofv3 trace, for the CLEAN release image
+(c35e338b18, no plugin).
+
+This is `w4a8-release-plugin/payload/census_expected.py` with its one premise
+inverted. There the plugin was installed, so `_gfx90a_router_gemv_kernel` had
+to be ON THE WIRE and a zero was a failure; here no plugin is installed, so
+that kernel must be counted ZERO and a non-zero count is the failure -- it
+would mean a plugin reached the image through some other door. A census that
+only lists what it saw cannot prove absence, which is the whole reason this
+file exists.
+
+Two more differences from the plugin arm, both forced by the release itself:
+
+  * the reference arm is `justai3` (c83edda7dc), not `justai4`. `justai3` is
+    the same release built without a plugin, so the plugin-free families
+    (`wvSplitK_hf_sml_`, `dense_gemm_n_kernel`) are paired against it;
+  * `justai3` is NOT the same router as this image, and that is a fact of the
+    release, not of this tool: c83edda7dc carries `aiter_topk_usable()` (the
+    in-tree gfx90a veto of AITER's routing top-k) and c35e338b18 does not --
+    `7b78f7aa88` moved that veto into the order-80 `register_oot_aiter_gate`
+    hook, which only the plugin closes. With no plugin in this image the gate
+    is OPEN, so the routing top-k on gfx90a is AITER's, not vLLM's. The
+    family deltas below are therefore REPORTED, not gated: the router split is
+    whatever `served_router_topk` in the identity block says it is, and the
+    census is the instrument that shows where it landed.
+
+The reference counts are `justai3`'s own, measured on this node:
+
+  shape   trace                                        rank coverage   values
+  n=16    gpu-test-release0335-census/trace-census-n16  one-sided       wvSplitK 1 329, topkGating 249 (rank 0)
+  probe   gpu-test-release0335-probe2/trace-probe       both ranks      wvSplitK 6 645, topkGating 960, path N 3 959 (per rank)
+  n=8     gpu-test-release0335-census/trace-census-n8   empty           nothing captured -- no reference
+
+Per rank: a rank whose CSV holds ZERO matched dispatches captured nothing (a
+known rocprofv3-on-TP=2 defect of this campaign). Such a rank is reported as an
+INSTRUMENT caveat and the census is marked one-sided; it is NOT counted as engine
+disagreement.
+
+Usage: census_expected.py <trace-dir> <n8|n16|probe>
+"""
+
+from __future__ import annotations
+
+import csv
+import pathlib
+import sys
+
+#: The model's MoE layer count: one routing top-k per layer per forward, so
+#: every decode-window count divides by it.
+MOE_LAYERS = 40
+
+#: `justai3`'s own counts per shape: the plugin-free reference arm.
+JUSTAI3 = {
+    "n16": {"wvSplitK_hf_sml_": 1329, "topkGating": 249, "dense_gemm_n_kernel": 0},
+    "probe": {"wvSplitK_hf_sml_": 6645, "topkGating": 960, "dense_gemm_n_kernel": 3959},
+}
+
+SHAPE_NOTE = {
+    "n8": "no justai3 reference exists at n=8 (that trace captured nothing)",
+    "n16": "justai3 n=16, rank 0, same client.py load",
+    "probe": "justai3 probe (bnb=8 eager), per rank, both ranks agree",
+}
+
+#: (substring, verdict, reference or None, why).
+#:
+#: PRESENT  -- must be on the wire (count > 0).
+#: ABSENT   -- must be counted zero; a non-zero count is a finding.
+#: PRESENT-LE <ref> -- must remain and must not exceed the reference: the shape
+#:            of a kernel that has to MOVE, not vanish.
+BASE = (
+    ("_gfx90a_router_gemv_kernel", "ABSENT", None,
+     "the plugin's bf16 router GEMV: no plugin is installed in this image, so a "
+     "non-zero count is the only way this kernel can exist here"),
+    ("topkGating", "PRESENT", None,
+     "the MoE top-k gate: one per layer per forward, prefill included"),
+    ("wvSplitK_hf_sml_", "PRESENT-LE", None,
+     "the rocBLAS bf16 small-M GEMM the router uses when vLLM's own top-k runs: "
+     "remains, must not grow"),
+    ("_hc_combine_norm_ar_kernel", "PRESENT", None,
+     "the hc-ar fused seam (rows <= FUSE_MAX_ROWS = 32, so decode is in regime)"),
+    ("_fused_rowgate_sigmoid_mul_kernel", "PRESENT", None,
+     "the fused row gate (VLLM_ROWGATE_FUSION defaults to 1)"),
+    ("moe_gemm_w4a8_kernel", "PRESENT", None, "the W4A8 MoE gfx90a kernel"),
+    ("moe_silu_mul_quant_kernel", "PRESENT", None, "the W4A8 MoE activation"),
+    ("moe_reduce_kernel", "PRESENT", None, "the W4A8 MoE row reduction"),
+    ("cross_device_reduce", "PRESENT", None, "the custom all-reduce (TP=2)"),
+    ("_hc_combine_norm_kernel", "PRESENT-LE", 44635,
+     "the two-launch chain: still used off the AR sites, so it must REMAIN but "
+     "drop once the AR sites move to the fused kernel"),
+    ("sigmoid_kernel_cuda", "ABSENT", None,
+     "the eager row gate's sigmoid, replaced by the fused op"),
+    ("nocast<MulFunctor", "ABSENT", None,
+     "the eager row gate's mul, replaced by the fused op"),
+)
+
+#: Path N routes at n = 6..8 only: inside the band at n=8 and on the probe's
+#: 8-row chunks, outside at n=16. n=8/n=16 together are the A/B of the predicate.
+PATH_N = ("dense_gemm_n_kernel", "dense path N, routed at n = 6..8 only")
+
+#: The two W4A8 kernels the decode chain uses. Measured ZERO on `justai3`'s own
+#: probe trace as well (a single request of 8-row chunks fuses the activation and
+#: the row reduction into `moe_gemm_w4a8_kernel`), so naming them on the probe
+#: would be an absence that is a fact about the list.
+MOE_TAIL = ("moe_silu_mul_quant_kernel", "moe_reduce_kernel")
+
+
+def expectations(shape: str) -> tuple:
+    """The expectation list for one shape, with the references that shape has."""
+    refs = JUSTAI3.get(shape, {})
+    out = []
+    for name, verdict, ref, why in BASE:
+        if name == "wvSplitK_hf_sml_":
+            ref = refs.get(name)
+            if ref is None:
+                verdict, why = "PRESENT", why + " (no reference at this shape)"
+        if name in MOE_TAIL and shape == "probe":
+            continue
+        out.append((name, verdict, ref, why))
+        if name == "_fused_rowgate_sigmoid_mul_kernel":
+            out.append((PATH_N[0], "ABSENT" if shape == "n16" else "PRESENT",
+                        None, PATH_N[1]))
+    return tuple(out)
+
+
+def main() -> int:
+    """Check one trace directory against the expectation list for its shape."""
+    trace = pathlib.Path(sys.argv[1])
+    shape = sys.argv[2]
+    expect = expectations(shape)
+    refs = JUSTAI3.get(shape, {})
+    files = sorted(trace.rglob("*_kernel_trace.csv"))
+    if not files:
+        print(f"FATAL: no *_kernel_trace.csv under {trace} -- the census cannot be taken")
+        return 2
+
+    per_rank: list[dict[str, int]] = []
+    total: dict[str, int] = {}
+    for f in files:
+        counts: dict[str, int] = {}
+        with f.open(newline="") as fh:
+            for row in csv.DictReader(fh):
+                name = row.get("Kernel_Name") or ""
+                for sub, *_ in expect:
+                    if sub in name:
+                        counts[sub] = counts.get(sub, 0) + 1
+        per_rank.append(counts)
+        for k, v in counts.items():
+            total[k] = total.get(k, 0) + v
+        print(f"-- {f.name}: {sum(counts.values())} matched dispatches of the census set")
+
+    blind = [i for i, r in enumerate(per_rank) if sum(r.values()) == 0]
+
+    # The references were measured on ONE rank, so the comparison is against the
+    # trace's BUSIEST rank -- not against a total, which would double on a
+    # two-way trace.
+    busiest = {k: max((r.get(k, 0) for r in per_rank), default=0) for k in total}
+
+    print()
+    print(f"=== census {shape}: {len(files)} rank(s), {len(expect)} expected kernels ===")
+    print(f"{'verdict':<12} {'wanted':<12} {'count':>9}  kernel (reason)")
+    failures = 0
+    for sub, verdict, ref, why in expect:
+        n = total.get(sub, 0)
+        if verdict == "PRESENT":
+            ok, want = n > 0, ">=1"
+        elif verdict == "ABSENT":
+            ok, want = n == 0, "==0"
+        else:  # PRESENT-LE
+            ok, want = 0 < busiest.get(sub, 0) <= ref, f"1..{ref}"
+        failures += 0 if ok else 1
+        print(f"{'OK' if ok else 'FINDING':<12} {want:<12} {n:9d}  {sub}  -- {why}")
+
+    # Where the routing top-k landed, read against the paired arm. The reference
+    # is the SAME window only if `topkGating` agrees: it is one call per MoE
+    # layer per forward in both arms, so a disagreement measures the window, not
+    # the image.
+    print()
+    if refs and busiest.get("topkGating", 0) == refs.get("topkGating"):
+        for fam in ("wvSplitK_hf_sml_", "dense_gemm_n_kernel"):
+            if fam in refs:
+                got = busiest.get(fam, 0)
+                print(f"   {fam} {refs[fam]} (justai3) -> {got} ({got - refs[fam]:+d}) per rank")
+    elif refs:
+        print("   note: this window is NOT the reference's (topkGating "
+              f"{busiest.get('topkGating', 0)} vs {refs.get('topkGating')}), so no "
+              "per-family delta is claimed here")
+    if shape == "probe" and refs:
+        got = busiest.get("dense_gemm_n_kernel")
+        if got == refs.get("dense_gemm_n_kernel") and busiest.get(
+            "topkGating"
+        ) == refs.get("topkGating"):
+            print("   -> path N is at the plugin-free baseline: the served router "
+                  "geometry is justai3's")
+        elif busiest.get("topkGating") == refs.get("topkGating"):
+            print(f"   -> path N MOVED off the plugin-free baseline "
+                  f"({refs.get('dense_gemm_n_kernel')} -> {got}): the served router is "
+                  "not justai3's -- see served_router_topk in the identity block")
+
+    print()
+    print(f"implied forwards per rank, from topkGating/{MOE_LAYERS}: "
+          f"{[round(r.get('topkGating', 0) / MOE_LAYERS, 2) for r in per_rank]}")
+    print("per-rank counts (each rank must have SEEN a required kernel, or seen "
+          "NONE of a forbidden one; equality is not required):")
+    for sub, verdict, *_ in expect:
+        row = [r.get(sub, 0) for r in per_rank]
+        seen = all(v > 0 for v in row) if verdict != "ABSENT" else all(v == 0 for v in row)
+        print(f"   {row}  {'OK' if seen else 'MISSING ON A RANK'}  {sub}")
+        if not seen and not blind:
+            failures += 1
+
+    print()
+    if blind:
+        print(f"INSTRUMENT: rank(s) {blind} captured zero census dispatches -- the census is "
+              "ONE-SIDED (per-rank coverage NOT established)")
+    print(f"CENSUS {shape}: {'PASS' if failures == 0 else f'{failures} FINDING(s)'}"
+          + (" -- one-sided (instrument)" if blind else " -- every rank captured"))
+    return 0 if failures == 0 else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+
+CEXP
+cat > /work/topk.py <<'TOPK'
+#!/usr/bin/env python3
+"""Kernel-name histogram of one rocprofv3 trace, over the WHOLE trace.
+
+`census.py` answers "how many of these families", which is the wrong instrument
+for the question this image raises: the release changed the routing top-k's
+dispatcher (no plugin, and c35e338b18 dropped `aiter_topk_usable()`), so the
+kernels that appear and disappear may be ones no list of mine names. This dumps
+every kernel name with its count and its median duration, per rank, so the
+appearance and the disappearance are read off the trace instead of being
+guessed.
+
+Usage: topk.py <trace-dir> [N]
+"""
+
+from __future__ import annotations
+
+import collections
+import csv
+import pathlib
+import statistics
+import sys
+
+
+def main() -> int:
+    root = pathlib.Path(sys.argv[1])
+    top = int(sys.argv[2]) if len(sys.argv) > 2 else 30
+    files = sorted(root.rglob("*_kernel_trace.csv"))
+    if not files:
+        print(f"FATAL: no *_kernel_trace.csv under {root}", file=sys.stderr)
+        return 2
+    for f in files:
+        cnt: collections.Counter = collections.Counter()
+        durs: dict[str, list[int]] = collections.defaultdict(list)
+        with f.open(newline="") as fh:
+            rd = csv.reader(fh)
+            next(rd)
+            for row in rd:
+                if len(row) < 11:
+                    continue
+                name = row[7]
+                cnt[name] += 1
+                try:
+                    durs[name].append(int(row[10]))
+                except ValueError:
+                    pass
+        print(f"=== {f.name}: {sum(cnt.values())} dispatches, {len(cnt)} distinct kernels ===")
+        if not cnt:
+            print("   (empty: this rank captured nothing)")
+            continue
+        print(f"{'count':>9} {'median_us':>10}  kernel")
+        for name, n in cnt.most_common(top):
+            med = statistics.median(durs[name]) / 1e3 if durs.get(name) else float("nan")
+            print(f"{n:9d} {med:10.2f}  {name}")
+        print()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+
+TOPK
+cat > /work/summarize.py <<'SUMM'
+#!/usr/bin/env python3
+"""aiperf artifact dir -> the six numbers this campaign compares, and a JSON.
+
+Prints, per pass:
+  tok/s/user (output_token_throughput_per_user), out_tok/s (aggregate),
+  ITL avg/p50/p99, TTFT avg/p50/p99, request latency, error rate, ISL/OSL,
+  and (for a prefill pass) prompt_tokens / TTFT_p50 = the prefill rate.
+
+Writes /results/summary-<tag>.json so the local table is built from the pod's
+own export, not from a logged string.
+
+Usage: summarize.py <artifact-dir> <tag>
+"""
+
+from __future__ import annotations
+
+import glob
+import json
+import os
+import sys
+
+KEYS = [
+    ("output_token_throughput_per_user", "tok/s/user"),
+    ("output_token_throughput", "out_tok/s"),
+    ("inter_token_latency", "ITL_ms"),
+    ("time_to_first_token", "TTFT_ms"),
+    ("request_latency", "req_ms"),
+    ("input_sequence_length", "ISL"),
+    ("output_sequence_length", "OSL"),
+    ("request_error_rate", "err_frac"),
+    ("benchmark_duration", "dur_s"),
+]
+
+
+def find(d: str, name: str) -> list[str]:
+    return glob.glob(os.path.join(d, "**", name), recursive=True)
+
+
+def main() -> int:
+    d, tag = sys.argv[1], sys.argv[2]
+    js = find(d, "profile_export_aiperf.json")
+    if not js:
+        print(f"{tag}: NO SUMMARY EXPORT in {d}")
+        return 1
+    m = json.load(open(js[0]))
+    out: dict[str, object] = {"tag": tag, "dir": d}
+    for key, label in KEYS:
+        v = m.get(key)
+        if isinstance(v, dict):
+            out[key] = {k: v.get(k) for k in ("avg", "p50", "p99", "min", "max", "std")}
+            print(
+                f"  {tag}: {label:>11} avg={v.get('avg')} p50={v.get('p50')} p99={v.get('p99')}"
+            )
+        elif v is not None:
+            out[key] = v
+            print(f"  {tag}: {label:>11} {v}")
+    # Prefill rate: the metric that matters for ONE long cold prompt. aiperf's
+    # own input-throughput amortises over the whole run; this does not.
+    isl = out.get("input_sequence_length")
+    ttft = out.get("time_to_first_token")
+    if isinstance(isl, dict) and isinstance(ttft, dict):
+        tok = isl.get("avg") or isl.get("p50")
+        for field in ("p50", "avg"):
+            t = ttft.get(field)
+            if tok and t:
+                rate = float(tok) / (float(t) / 1000.0)
+                out[f"prefill_tok_s_{field}"] = rate
+                print(f"  {tag}: prompt_tokens/TTFT({field}) = {rate:.0f} tok/s "
+                      f"({tok} tok / {t} ms)")
+    # Per-request TTFT, when records were exported: the cache-hit detector.
+    rows = []
+    for p in find(d, "profile_export.jsonl"):
+        for line in open(p):
+            line = line.strip()
+            if line:
+                try:
+                    rows.append(json.loads(line))
+                except json.JSONDecodeError:
+                    pass
+    if rows:
+        out["n_records"] = len(rows)
+        out["record_keys"] = sorted(rows[0].keys())[:12]
+        print(f"  {tag}: records={len(rows)} first_keys={out['record_keys']}")
+    os.makedirs("/results", exist_ok=True)
+    with open(f"/results/summary-{tag}.json", "w") as fh:
+        json.dump(out, fh, indent=1)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+
+SUMM
+cat > /work/longgen.py <<'LONG'
+#!/usr/bin/env python3
+"""Is a long generation non-degenerate? Three questions, three numbers.
+
+  * loop      -- does a long suffix repeat verbatim? The cheapest degenerate
+                mode of a broken decode is a cycle, and a cycle shows up as a
+                repeated tail far longer than any natural ref
+  * distinct  -- the fraction of distinct 4-grams; natural prose sits near 0.9,
+                a loop collapses towards 0
+  * content   -- did the arithmetic it was asked for come out right, and did the
+                prose stay prose (mean word length, non-ASCII ratio)
+
+Usage: longgen.py --base-url URL --model NAME [--max-tokens 900]
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+import urllib.request
+
+
+def post(url: str, body: dict, timeout: float = 1800) -> dict:
+    req = urllib.request.Request(
+        url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}
+    )
+    return json.load(urllib.request.urlopen(req, timeout=timeout))
+
+
+def longest_repeat_tail(text: str) -> tuple[int, str]:
+    """Length and content of the longest suffix that also occurs earlier."""
+    best, best_s = 0, ""
+    n = len(text)
+    for size in range(24, n // 2 + 1, 8):
+        tail = text[-size:]
+        if tail in text[:-size]:
+            best, best_s = size, tail
+    return best, best_s
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--base-url", required=True)
+    ap.add_argument("--model", required=True)
+    ap.add_argument("--max-tokens", type=int, default=900)
+    a = ap.parse_args()
+
+    # A prose task the model can finish inside the budget: the first version
+    # asked for an explanation AND a bare number at the end, the model argued
+    # with the instruction, hit the length cap and restarted its own answer --
+    # a prompt fight, not a decode fault, and it made the "repeat" criterion
+    # fire on something that is not a cycle.
+    prompt = (
+        "Write five paragraphs about a lighthouse keeper who finds a message "
+        "in a bottle, describing the weather, what the message says, and what "
+        "he does next. Be specific and keep the prose plain."
+    )
+    body = {
+        "model": a.model,
+        "prompt": prompt,
+        "max_tokens": a.max_tokens,
+        "temperature": 0.0,
+        "seed": 42,
+    }
+    r = post(a.base_url, body)
+    r2 = post(a.base_url, body)
+    text = r["choices"][0]["text"]
+    finish = r["choices"][0].get("finish_reason")
+    words = text.split()
+    grams = [tuple(words[i : i + 4]) for i in range(max(0, len(words) - 3))]
+    distinct = len(set(grams)) / len(grams) if grams else 0.0
+    rep_len, rep = longest_repeat_tail(text)
+    non_ascii = sum(1 for c in text if ord(c) > 127) / max(1, len(text))
+    mean_word = sum(len(w) for w in words) / max(1, len(words))
+    has_product = "667" in text
+
+    print(f"finish={finish} chars={len(text)} words={len(words)}")
+    print(f"distinct_4grams={distinct:.3f}")
+    print(f"longest_repeated_tail={rep_len} chars")
+    if rep_len:
+        print(f"  repeated: {rep!r}")
+    print(f"mean_word_len={mean_word:.2f} non_ascii_ratio={non_ascii:.4f}")
+    print(f"asked_product_667_present={has_product}")
+    # Determinism: greedy at temperature 0 should be reproducible; two calls
+    # that diverge name where, and that is the decode's own accumulations, not
+    # the sampler.
+    t2 = r2["choices"][0]["text"]
+    same = t2 == text
+    first_diff = next(
+        (i for i, (x, y) in enumerate(zip(text, t2)) if x != y), min(len(text), len(t2))
+    )
+    print(f"determinism: two identical requests -> same={same} first_diff_char={first_diff}")
+
+    # Local collapse: a global distinct ratio hides a loop that starts late, so
+    # each 150-word window gets its own ratio.
+    win = 150
+    ratios = []
+    for i in range(0, max(1, len(words) - win + 1), win):
+        chunk = [tuple(words[j : j + 4]) for j in range(i, min(len(words) - 3, i + win))]
+        if chunk:
+            ratios.append(round(len(set(chunk)) / len(chunk), 3))
+    print(f"per-{win}-word-window distinct_4grams: {ratios}")
+    print("---- first 400 chars ----")
+    print(text[:400])
+    print("---- last 400 chars ----")
+    print(text[-400:])
+
+    # The distinct-4-gram ratio over WORDS is ~0.6-0.9 for ordinary English
+    # (four-word phrases repeat), so the first version's 0.82 floor called a
+    # perfectly coherent 733-word answer DEGENERATE. The floor is now far below
+    # any natural text and the hard criterion is the cycle. Both are proved to
+    # discriminate on a synthetic loop built from this very output.
+    loop_bad = rep_len > 120
+    flat_bad = distinct < 0.30
+    charabia = non_ascii > 0.01
+    shape_bad = not (3.0 <= mean_word <= 8.0)
+    words_list = text.split()
+    head = " ".join(words_list[len(words_list) // 3 : len(words_list) // 3 + 120])
+    looping = (head + " ") * 4
+    lw = looping.split()
+    lg = [tuple(lw[i : i + 4]) for i in range(max(0, len(lw) - 3))]
+    loop_distinct = len(set(lg)) / len(lg) if lg else 0.0
+    loop_rep, _ = longest_repeat_tail(looping)
+    print(
+        f"discrimination: a synthetic loop of this text -> "
+        f"distinct_4grams={loop_distinct:.3f} (flagged={loop_distinct < 0.30}), "
+        f"repeated_tail={loop_rep} (flagged={loop_rep > 120})"
+    )
+    if not (loop_distinct < 0.30 or loop_rep > 120):
+        print("FAIL: the metric does not flag a loop -- it cannot prove anything")
+        return 2
+    verdict = (
+        "DEGENERATE" if (loop_bad or flat_bad or charabia or shape_bad)
+        else "COHERENT"
+    )
+    print(
+        f"LONGGEN_VERDICT {verdict} (loop={loop_bad} flat={flat_bad} "
+        f"charabia={charabia} shape={shape_bad})"
+    )
+    return 0 if verdict == "COHERENT" and has_product else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+
+LONG
+
+echo "=== clocks BEFORE any GPU work ==="
+rocm-smi --showclocks --showtemp --showuse --showmeminfo vram > /results/clocks-before.txt 2>&1
+grep -E "sclk|mclk|Temperature|GPU use" /results/clocks-before.txt | head -12
+# The VRAM each card holds before this session touches anything: production's
+# share included, since it is not this session's to give back.
+rocm-smi --showmeminfo vram 2>/dev/null \
+  | grep -o "VRAM Total Used Memory (B): [0-9]*" > /results/vram-baseline.txt
+echo "VRAM_BASELINE_CARDS=$(wc -l < /results/vram-baseline.txt)"
+
+(
+  for i in $(seq 1 3000); do
+    echo "--- $(date -u +%FT%TZ)"
+    rocm-smi --showuse --showmeminfo vram --showtemp --showclocks 2>&1
+    sleep 5
+  done
+) > /results/gpu-sample.txt 2>&1 &
+SAMPLER=$!
+echo "SAMPLER_PID=$SAMPLER"
+
+# Released means "back to what the box held before this session", per card --
+# not "every card is empty": the production service keeps 67 GB on the cards of
+# its own NUMA for the whole campaign, so a global `max(v) < 2 GiB` can never be
+# true here and every stop_serve paid the full 15 minutes for nothing.
+VRAM_BASELINE=/results/vram-baseline.txt
+vram_released() {
+  # This image ships no rocm-smi (`rocm-smi: command not found`, measured), so
+  # the read below can never answer and every stop_serve would pay its full 15
+  # minutes for nothing -- the same class of defect as the 0335 campaign's
+  # "VRAM not released" loop. No instrument, no wait: teardown still waits for
+  # the serve process to die, which is what actually frees the cards.
+  command -v rocm-smi >/dev/null 2>&1 || return 0
+  rocm-smi --showmeminfo vram 2>/dev/null | python3 -c '
+import re, sys
+now = [int(m) for m in re.findall(r"VRAM Total Used Memory \(B\): (\d+)", sys.stdin.read())]
+base = [int(m) for m in re.findall(r"(\d+)$", open("/results/vram-baseline.txt").read(), re.M)]
+if not now or len(base) != len(now):
+    sys.exit(0 if now and max(now) < 2 * 2**30 else 1)
+sys.exit(0 if all(n <= b + 2 * 2**30 for n, b in zip(now, base)) else 1)'
+}
+
+set -m
+alive() { local s; s="$(ps -o stat= -p "$1" 2>/dev/null)"; s="${s// /}"; [ -n "$s" ] && [ "${s#Z}" = "$s" ]; }
+kill_serves() {
+  local p
+  for p in $(pgrep -f -- 'python3 /usr/local/bin/vllm serve' 2>/dev/null); do
+    [ "$p" = "$$" ] && continue
+    [ "$p" = "$BASHPID" ] && continue
+    kill -KILL "$p" 2>/dev/null
+  done
+}
+
+wait_health() {
+  local ok=0
+  for i in $(seq 1 900); do
+    if curl -sf "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then ok=1; break; fi
+    if ! kill -0 "$SERVE_PID" 2>/dev/null; then echo "SERVE_DIED_EARLY"; break; fi
+    sleep 2
+  done
+  echo "SERVE_HEALTH_OK=$ok"
+  [ "$ok" = 1 ] || return 1
+  grep -nE "GPU KV cache size|Maximum concurrency|Performance mode set to|Initializing a V1 LLM engine" \
+    "$LOG" | cut -c1-220
+  echo "SERVE_LOG_LINES=$(wc -l < "$LOG")"
+}
+
+start_serve() {  # start_serve <tag> <flags> <traced 0|1>
+  local tag="$1" flags="$2" traced="$3"
+  LOG="/results/serve-$tag.log"
+  echo "=== vllm serve tag=$tag traced=$traced ==="
+  echo "SERVE_FLAGS $flags"
+  if [ "$traced" = 1 ]; then
+    [ -n "$RPROF" ] || { echo "FATAL: rocprofv3 absent, the census cannot be taken"; return 1; }
+    mkdir -p "/results/trace-$tag"
+    # --log-level fatal is not optional: at the default level rocprofv3 writes a
+    # line per dispatch and the serve log reached 10.8 GB once.
+    "$RPROF" --kernel-trace -f csv -d "/results/trace-$tag" --log-level fatal -- \
+      vllm serve "$MODEL" $flags > "$LOG" 2>&1 &
+  else
+    vllm serve "$MODEL" $flags > "$LOG" 2>&1 &
+  fi
+  SERVE_PID=$!
+  echo "SERVE_PID=$SERVE_PID"
+  sleep 6
+  if ! kill -0 "$SERVE_PID" 2>/dev/null; then
+    echo "SERVE_PID_DEAD_IMMEDIATELY"; tail -60 "$LOG"; return 1
+  fi
+  wait_health || { tail -80 "$LOG"; return 1; }
+  rocm-smi --showclocks --showtemp --showuse --showmeminfo vram > "/results/clocks-$tag-loaded.txt" 2>&1
+  for p in $(pgrep -f 'VLLM::Worker_TP' 2>/dev/null | head -1); do
+    echo "WORKER_ENV pid=$p $(tr '\0' '\n' < /proc/$p/environ 2>/dev/null \
+      | grep -E '^(VLLM_HC_AR_FUSION|VLLM_ROWGATE_FUSION|VLLM_MHC_FUSED_SEAM|VLLM_ROCM_DENSE_GEMM_PATH_N|VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION)=' \
+      | sort | tr '\n' ' ')"
+  done
+  echo "--- branch-proof lines (plugin / fused seam / rowgate / path N):"
+  grep -nE "gfx90a plugin|gate_linear ->|hc_combine_norm_ar|fused regime|rowgate|dense GEMM path N ACTIVE" "$LOG" | head -8 || true
+}
+
+stop_serve() {
+  local p
+  kill -TERM -- "-$SERVE_PID" 2>/dev/null
+  for i in $(seq 1 120); do alive "$SERVE_PID" || break; sleep 1; done
+  kill -KILL -- "-$SERVE_PID" 2>/dev/null
+  kill_serves
+  for i in $(seq 1 30); do
+    [ -z "$(pgrep -f -- 'python3 /usr/local/bin/vllm serve' 2>/dev/null)" ] && break
+    sleep 1
+  done
+  wait "$SERVE_PID" 2>/dev/null
+  if ! command -v rocm-smi >/dev/null 2>&1; then
+    echo "VRAM_WAIT_SKIPPED=no rocm-smi in this image (no instrument, no claim)"
+    sleep 60
+    return 0
+  fi
+  for i in $(seq 1 90); do
+    if vram_released; then echo "VRAM_RELEASED_AFTER=${i}0s"; return 0; fi
+    sleep 10
+  done
+  echo "FATAL: VRAM not released after 15 min"
+  return 1
+}
+
+aiperf_install() {
+  echo "=== aiperf (pinned 0.14.0) ==="
+  # py3.12, and NOT --system-site-packages: the image's interpreter is 3.14 and
+  # aiperf 0.14.0's dataset_manager exits 1 under it ("Required service
+  # dataset_manager died before registering"). Measured 2026-12-15: the same
+  # invocation on a 3.12 venv starts the service and reaches the HTTP phase.
+  uv venv /work/av --python 3.12 > /results/aiperf-install.log 2>&1
+  VIRTUAL_ENV=/work/av uv pip install --python /work/av/bin/python aiperf==0.14.0 xgrammar \
+    >> /results/aiperf-install.log 2>&1
+  echo "AIPERF_INSTALL_RC=$?"
+  echo "XGRAMMAR=$(VIRTUAL_ENV=/work/av /work/av/bin/python -c 'import xgrammar; print(xgrammar.__version__)' 2>&1 | tail -1)"
+  /work/av/bin/aiperf --version 2>&1 | tail -1
+}
+
+run_pass() {  # run_pass <tag> <pass> <bnb> <args> [seed]
+  local tag="$1" pass="$2" bnb="$3" fargs="$4" seed="${5:-1234}"
+  local out="/results/$tag-p$pass"
+  local log="/results/$tag-p$pass.log"
+  echo "=== PASS $pass tag=$tag bnb=$bnb ($(date -u +%FT%TZ)) ==="
+  # shellcheck disable=SC2086
+  timeout -k 30 3600 /work/av/bin/aiperf profile --model qwen4-speed --streaming --endpoint-type chat --tokenizer "$MODEL" --tokenizer-trust-remote-code --url http://127.0.0.1:8123 --use-server-token-count --ui none --export-level records --random-seed "$seed" $fargs \
+    --output-artifact-dir "$out" > "$log" 2>&1
+  echo "PASS_${pass}_RC=$?"
+  python3 /work/summarize.py "$out" "$tag-p$pass" 2>&1 | tail -14
+}
+
+start_serve "probe" "--tensor-parallel-size 2 --trust-remote-code --served-model-name qwen4-speed --port 8123 --max-num-seqs 8 --async-scheduling --enable-prefix-caching --seed 42 --generation-config=auto --gpu-memory-utilization 0.95 --max-num-batched-tokens 8 --optimization-level 3 -cc.cudagraph_mode=FULL_DECODE_ONLY --max-cudagraph-capture-size 8 -cc.pass_config.fuse_norm_quant=True --enable-auto-tool-choice --tool-call-parser qwen4" 1 || { echo "FATAL: traced serve never healthy"; tail -60 "$LOG"; kill "$SAMPLER" 2>/dev/null; exit 1; }
+# The n=8 decode trace carried neither the hc-ar fused seam nor path N, and a
+# trace alone cannot say whether the dispatcher refused them or the tracer cannot
+# see a launch it did not make itself. Both are gated on the TOKEN COUNT of the
+# call -- path N at n = 6..8 (`_PATH_N_MIN_TOKENS`..`_PATH_N_MAX_TOKENS` of
+# `layers/utils.py`), the seam at rows <= FUSE_MAX_ROWS = 32 -- and decode never
+# leaves a cudagraph on this image.
+#
+# So the probe asks the same predicates on an EAGER call instead:
+# `--max-num-batched-tokens 8` makes every prefill chunk exactly 8 rows, and
+# chunked prefill is never captured, so an 8-row dispatch lands in the trace.
+# `--max-num-seqs 8` is not decoration: the server refuses a batched-token budget
+# smaller than max_num_seqs at startup, and one request is in flight here anyway.
+# Only the model path is copied from the production flag set; this is a
+# diagnostic serve.
+echo "=== eager probe: bnb=8, so every prefill chunk is exactly 8 rows ==="
+curl -s -X POST "http://127.0.0.1:$PORT/v1/completions" \
+  -H 'Content-Type: application/json' \
+  -d '{"model": "qwen4-speed", "prompt": "The quick brown fox jumps over the lazy dog, and the dog is not amused by any of it, twice over, and then a third time for good measure.", "max_tokens": 8, "temperature": 0}' \
+  -o /results/probe.json -w 'PROBE_HTTP_CODE=%{http_code}\n'
+head -c 300 /results/probe.json; echo
+echo "=== the seam's and path N's own decisions, from the serve log ==="
+grep -nE "hc_combine_norm_ar|fused regime|dense GEMM path N ACTIVE" "$LOG" | tail -8 || true
+stop_serve || true
+python3 /work/census_expected.py "/results/trace-probe" probe 2>&1 | tee /results/census-probe.txt
+echo "CENSUS_PROBE_RC=$?"
+python3 /work/topk.py "/results/trace-probe" 30 2>&1 | tee /results/census-topk-probe.txt
+echo "CENSUS_TOPK_PROBE_RC=$?"
+
+echo "=== SESSION END form=probe ==="
+exit 0
+
+'''

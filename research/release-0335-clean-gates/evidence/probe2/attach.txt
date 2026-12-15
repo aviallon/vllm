@@ -1,0 +1,31 @@
+Attaching to PID 964 using library /usr/local/lib/python3.14/dist-packages/_rocm_sdk_devel/lib/librocprofiler-sdk-rocattach.so.1
+Streaming Performance Monitor (SPM) is not supported on gfx90a devices
+Streaming Performance Monitor (SPM) is not supported on gfx90a devices
+E1215 15:59:50.811326    1922 rocattach.cpp:245] [rocprofiler-sdk-rocattach] Could not find 'rocp-bg-attach' thread in /proc/964/task
+E1215 15:59:50.811370    1922 rocattach.cpp:370] [rocprofiler-sdk-rocattach] Cannot attach to process 964: 'rocp-bg-attach' thread not found. The target process does not appear to have attach support enabled. Start the target with ROCP_TOOL_ATTACH=1, or use a rocprofiler-register build configured with ROCPROFILER_REGISTER_BUILD_DEFAULT_ATTACHMENT=ON.
+E1215 15:59:50.811375    1922 rocattach.cpp:588] [rocprofiler-sdk-rocattach] rocattach_attach_tree failed for pid 964 with error code 1, continuing with remaining processes
+E1215 15:59:50.812335    1922 rocattach.cpp:245] [rocprofiler-sdk-rocattach] Could not find 'rocp-bg-attach' thread in /proc/1230/task
+E1215 15:59:50.812341    1922 rocattach.cpp:370] [rocprofiler-sdk-rocattach] Cannot attach to process 1230: 'rocp-bg-attach' thread not found. The target process does not appear to have attach support enabled. Start the target with ROCP_TOOL_ATTACH=1, or use a rocprofiler-register build configured with ROCPROFILER_REGISTER_BUILD_DEFAULT_ATTACHMENT=ON.
+E1215 15:59:50.812344    1922 rocattach.cpp:588] [rocprofiler-sdk-rocattach] rocattach_attach_tree failed for pid 1230 with error code 1, continuing with remaining processes
+E1215 15:59:50.813102    1922 rocattach.cpp:245] [rocprofiler-sdk-rocattach] Could not find 'rocp-bg-attach' thread in /proc/1229/task
+E1215 15:59:50.813108    1922 rocattach.cpp:370] [rocprofiler-sdk-rocattach] Cannot attach to process 1229: 'rocp-bg-attach' thread not found. The target process does not appear to have attach support enabled. Start the target with ROCP_TOOL_ATTACH=1, or use a rocprofiler-register build configured with ROCPROFILER_REGISTER_BUILD_DEFAULT_ATTACHMENT=ON.
+E1215 15:59:50.813111    1922 rocattach.cpp:588] [rocprofiler-sdk-rocattach] rocattach_attach_tree failed for pid 1229 with error code 1, continuing with remaining processes
+E1215 15:59:50.813114    1922 rocattach.cpp:608] [rocprofiler-sdk-rocattach] rocattach_attach_tree could not record tree session for root pid 964
+Traceback (most recent call last):
+  File "/usr/local/lib/python3.14/dist-packages/_rocm_sdk_devel/bin/rocprof-attach", line 221, in <module>
+    ec = main(sys.argv[1:])
+  File "/usr/local/lib/python3.14/dist-packages/_rocm_sdk_devel/bin/rocprof-attach", line 210, in main
+    attach(
+    ~~~~~~^
+        pid=args.pid,
+        ^^^^^^^^^^^^^
+    ...<3 lines>...
+        attach_children=args.attach_children,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/usr/local/lib/python3.14/dist-packages/_rocm_sdk_devel/bin/rocprof-attach", line 164, in attach
+    raise RuntimeError(
+        f"Calling attach in {attach_library} returned non-zero status {attach_status}"
+    )
+RuntimeError: Calling attach in /usr/local/lib/python3.14/dist-packages/_rocm_sdk_devel/lib/librocprofiler-sdk-rocattach.so.1 returned non-zero status 1

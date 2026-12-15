@@ -1,0 +1,39 @@
+-- 3371_kernel_trace.csv: 0 matched dispatches of the census set
+-- 3372_kernel_trace.csv: 0 matched dispatches of the census set
+
+=== census n16: 2 rank(s), 13 expected kernels ===
+verdict      wanted           count  kernel (reason)
+OK           ==0                  0  _gfx90a_router_gemv_kernel  -- the plugin's bf16 router GEMV: no plugin is installed in this image, so a non-zero count is the only way this kernel can exist here
+FINDING      >=1                  0  topkGating  -- the MoE top-k gate: one per layer per forward, prefill included
+FINDING      1..1329              0  wvSplitK_hf_sml_  -- the rocBLAS bf16 small-M GEMM the router uses when vLLM's own top-k runs: remains, must not grow
+FINDING      >=1                  0  _hc_combine_norm_ar_kernel  -- the hc-ar fused seam (rows <= FUSE_MAX_ROWS = 32, so decode is in regime)
+FINDING      >=1                  0  _fused_rowgate_sigmoid_mul_kernel  -- the fused row gate (VLLM_ROWGATE_FUSION defaults to 1)
+OK           ==0                  0  dense_gemm_n_kernel  -- dense path N, routed at n = 6..8 only
+FINDING      >=1                  0  moe_gemm_w4a8_kernel  -- the W4A8 MoE gfx90a kernel
+FINDING      >=1                  0  moe_silu_mul_quant_kernel  -- the W4A8 MoE activation
+FINDING      >=1                  0  moe_reduce_kernel  -- the W4A8 MoE row reduction
+FINDING      >=1                  0  cross_device_reduce  -- the custom all-reduce (TP=2)
+FINDING      1..44635             0  _hc_combine_norm_kernel  -- the two-launch chain: still used off the AR sites, so it must REMAIN but drop once the AR sites move to the fused kernel
+OK           ==0                  0  sigmoid_kernel_cuda  -- the eager row gate's sigmoid, replaced by the fused op
+OK           ==0                  0  nocast<MulFunctor  -- the eager row gate's mul, replaced by the fused op
+
+   note: this window is NOT the reference's (topkGating 0 vs 249), so no per-family delta is claimed here
+
+implied forwards per rank, from topkGating/40: [0.0, 0.0]
+per-rank counts (each rank must have SEEN a required kernel, or seen NONE of a forbidden one; equality is not required):
+   [0, 0]  OK  _gfx90a_router_gemv_kernel
+   [0, 0]  MISSING ON A RANK  topkGating
+   [0, 0]  MISSING ON A RANK  wvSplitK_hf_sml_
+   [0, 0]  MISSING ON A RANK  _hc_combine_norm_ar_kernel
+   [0, 0]  MISSING ON A RANK  _fused_rowgate_sigmoid_mul_kernel
+   [0, 0]  OK  dense_gemm_n_kernel
+   [0, 0]  MISSING ON A RANK  moe_gemm_w4a8_kernel
+   [0, 0]  MISSING ON A RANK  moe_silu_mul_quant_kernel
+   [0, 0]  MISSING ON A RANK  moe_reduce_kernel
+   [0, 0]  MISSING ON A RANK  cross_device_reduce
+   [0, 0]  MISSING ON A RANK  _hc_combine_norm_kernel
+   [0, 0]  OK  sigmoid_kernel_cuda
+   [0, 0]  OK  nocast<MulFunctor
+
+INSTRUMENT: rank(s) [0, 1] captured zero census dispatches -- the census is ONE-SIDED (per-rank coverage NOT established)
+CENSUS n16: 9 FINDING(s) -- one-sided (instrument)

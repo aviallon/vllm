@@ -1,0 +1,220 @@
+=== gpu-test-session/gpu-test-release-clean-probe start 2026-12-15T14:05:35Z ===
+session=gpu-test-release-clean-probe gpus=2 host=gpu-test-release-clean-probe-kqc5q
+granted BDFs (DRA claim, exclusive to this pod):
+  0000:03:00.0
+  0000:25:00.0
+granted BDFs for clock lock: 0000:03:00.0 0000:25:00.0 
+clock lock acked: 0 1
+=== identity ===
+2026-12-15T14:05:37Z
+form=probe image=y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.35.0-c35e338b18-justai5@sha256:5f0aea9564c5db9e289555759035f39f129fdcb841d653b32a428b3a3f895e7a tag=v0.35.0-c35e338b18-justai5
+vllm 0.35.0+c35e338b18
+torch 2.14.0+rocm10.1.0 devices 2 [(0, 'AMD Instinct MI210', 'gfx90a:sramecc+:xnack-', 64.0), (1, 'AMD Instinct MI210', 'gfx90a:sramecc+:xnack-', 64.0)]
+rocprofv3: /usr/local/lib/python3.14/dist-packages/_rocm_sdk_devel/bin/rocprofv3
+=== the plugin: ABSENT, through vLLM's own loader (not just its registration) ===
+entry_points vllm.general_plugins: [('lora_filesystem_resolver', 'vllm.plugins.lora_resolvers.filesystem_resolver:register_filesystem_resolver', '0.35.0+c35e338b18'), ('lora_hf_hub_resolver', 'vllm.plugins.lora_resolvers.hf_hub_resolver:register_hf_hub_resolver', '0.35.0+c35e338b18'), ('quark_online_quant', 'quark.online_quantization.vllm.plugin:register', '0.12.post1')]
+gfx90a entry present: False
+op_registry_oot BEFORE loader: None
+op BEFORE loader: False
+Module mooncake.ep was found but failed to import
+Traceback (most recent call last):
+  File "/usr/local/lib/python3.14/dist-packages/mooncake/ep.py", line 11, in <module>
+    backend_module = importlib.import_module("mooncake._ep")
+  File "/usr/lib/python3.14/importlib/__init__.py", line 88, in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<frozen importlib._bootstrap>", line 1406, in _gcd_import
+  File "<frozen importlib._bootstrap>", line 1371, in _find_and_load
+  File "<frozen importlib._bootstrap>", line 1335, in _find_and_load_unlocked
+ModuleNotFoundError: No module named 'mooncake._ep'
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/usr/local/lib/python3.14/dist-packages/vllm/utils/import_utils.py", line 415, in _has_module
+    importlib.import_module(module_name)
+    ~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/importlib/__init__.py", line 88, in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<frozen importlib._bootstrap>", line 1406, in _gcd_import
+  File "<frozen importlib._bootstrap>", line 1371, in _find_and_load
+  File "<frozen importlib._bootstrap>", line 1342, in _find_and_load_unlocked
+  File "<frozen importlib._bootstrap>", line 938, in _load_unlocked
+  File "<frozen importlib._bootstrap_external>", line 763, in exec_module
+  File "<frozen importlib._bootstrap>", line 491, in _call_with_frames_removed
+  File "/usr/local/lib/python3.14/dist-packages/mooncake/ep.py", line 13, in <module>
+    raise ImportError(
+    ...<2 lines>...
+    )
+ImportError: Mooncake EP was not built. Please rebuild Mooncake with WITH_EP=ON.
+Open an issue at https://github.com/kvcache-ai/Mooncake/issues.
+op_registry_oot AFTER  loader: ?.?
+op AFTER  loader: False
+plugin_importable: NO
+aiter_topk_usable_present: False
+aiter_fused_moe_enabled: False
+aiter_topk_gating_enabled: False
+aiter_topk_routing_enabled: False
+oot_aiter_gates: EMPTY (no plugin registered one)
+served_router_topk: vllm.model_executor.layers.fused_moe.router.fused_topk_router.vllm_topk_softmax
+served_router_sigmoid: vllm.model_executor.layers.fused_moe.router.fused_topk_router.vllm_topk_sigmoid
+plugin_files NO MODULE
+pkg /usr/local/lib/python3.14/dist-packages/vllm/
+sha256 envs.py 57a14ae8b8a68b66c2f1b64e8b13d6e8f8d3c8087be743d436b8915e812c3ef6
+sha256 kernels/triton/ar_norm_quant.py 65c4fdd556b5b0ceebbfa5bbe352f79e08d39a17883e377ce2d7347c6f135549
+sha256 kernels/triton/fused_sigmoid_gate_mul.py 3c8faaa40ad0ff2850fcdd0e0ed289b18b85085d57c31a2c5d566ee6a1d338f9
+sha256 model_executor/layers/utils.py cbb5b017488d55ff28bc762f32e373215ff80a7c2e7fe009d648a08333b7d407
+sha256 model_executor/layers/mhc.py 3f342bc4222ce90660b8a9834e990c3458c207b9c4e0d35d0570666a1e02dbb7
+sha256 model_executor/kernels/mhc/fused_seam.py cb276ecc8d55442ec6914b583f59989dbc26639ea301fcd41647a8c777170675
+sha256 model_executor/models/qwen3_moe.py 1a8c4a207c3f7f4342738d131b16c925aa115a90f7333d299f615466d7fa1e20
+sha256 model_executor/layers/fused_moe/modular_kernel.py 5f5c0f5032bf17413fca9b93cd437b35d75fef3bad25dcee1f62e1e6bf7460cd
+sha256 models/qwen4_exp/amd/model.py 06f01f6a212da9e999b54819cbd01ab30d0147694f2e817beaa9747035228054
+sha256 models/qwen4_exp/amd/hyperconnection.py 333ebf6e6701bd2de05dc66b388454d5caa0d0942241d0f1183cae51836c5132
+sha256 models/qwen4_exp/amd/ops/hc_ar.py fe0d330a87c3bc21ae4033454e37a8e16eb866c330f7b1e519cada4379067e1d
+sha256 tool_parsers/qwen4_engine_tool_parser.py d99d1e787472fc86d7b10c56c851c44c51a00f727c2a57a52924802604e5fe1b
+sha256 distributed/device_communicators/quick_all_reduce.py db96672258e57f776fec3b447bccb7bd9bdcbc735ef553e9660808299975d47a
+rust_binary PRESENT
+arch ['Qwen4MoeForConditionalGeneration'] quant {"quant_method": "compressed-tensors", "format": "int-quantized", "quantization_status": "compressed", "config_groups": 
+664261e034bda957084d1e344ba7dde28e6e218c6e99266d2f6b01947f3eb17a  /srv/models/Qwen4-35B-A3B-W4A8/config.json
+=== clocks BEFORE any GPU work ===
+VRAM_BASELINE_CARDS=0
+SAMPLER_PID=444
+=== vllm serve tag=probe traced=1 ===
+SERVE_FLAGS --tensor-parallel-size 2 --trust-remote-code --served-model-name qwen4-speed --port 8123 --max-num-seqs 8 --async-scheduling --enable-prefix-caching --seed 42 --generation-config=auto --gpu-memory-utilization 0.95 --max-num-batched-tokens 8 --optimization-level 3 -cc.cudagraph_mode=FULL_DECODE_ONLY --max-cudagraph-capture-size 8 -cc.pass_config.fuse_norm_quant=True --enable-auto-tool-choice --tool-call-parser qwen4
+SERVE_PID=448
+SERVE_HEALTH_OK=1
+94:(EngineCore pid=982) INFO 12-15 14:06:26 [core.py:156] Initializing a V1 LLM engine (v0.35.0+c35e338b18) with config: model='/srv/models/Qwen4-35B-A3B-W4A8', speculative_config=None, tokenizer='/srv/models/Qwen4-35B-A
+325:(EngineCore pid=982) INFO 12-15 14:10:02 [kv_cache_utils.py:1218] GPU KV cache size: 3,703,823 tokens, Maximum concurrency for 1,048,576 tokens per request: 3.53x
+SERVE_LOG_LINES=381
+WORKER_ENV pid=1 
+--- branch-proof lines (plugin / fused seam / rowgate / path N):
+258:(Worker_TP1 pid=1256) INFO 12-15 14:09:10 [hc_ar.py:311] hc_combine_norm_ar path ACTIVE (one-shot; shape=(8, 2048))
+259:(Worker_TP0 pid=1255) INFO 12-15 14:09:10 [hc_ar.py:311] hc_combine_norm_ar path ACTIVE (one-shot; shape=(8, 2048))
+288:(Worker_TP0 pid=1255) INFO 12-15 14:09:50 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [272,8192] routed at n=6..8, split-K need 38912 B (18 counters) per stream, pool sized ahead of capture
+289:(Worker_TP1 pid=1256) INFO 12-15 14:09:50 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [272,8192] routed at n=6..8, split-K need 38912 B (18 counters) per stream, pool sized ahead of capture
+290:(Worker_TP0 pid=1255) INFO 12-15 14:09:50 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [8192,256] routed at n=6..8, split-K need 0 B (0 counters) per stream, pool sized ahead of capture
+291:(Worker_TP0 pid=1255) INFO 12-15 14:09:50 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [6144,2048] routed at n=6..8, split-K need 0 B (0 counters) per stream, pool sized ahead of capture
+292:(Worker_TP0 pid=1255) INFO 12-15 14:09:50 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [32,2048] routed at n=6..8, split-K need 12288 B (3 counters) per stream, pool sized ahead of capture
+293:(Worker_TP1 pid=1256) INFO 12-15 14:09:50 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [8192,256] routed at n=6..8, split-K need 0 B (0 counters) per stream, pool sized ahead of capture
+=== eager probe: bnb=8, so every prefill chunk is exactly 8 rows ===
+PROBE_HTTP_CODE=200
+{"id":"cmpl-a7f0d8c92643721e","object":"text_completion","created":1797343806,"model":"qwen4-speed","choices":[{"index":0,"text":"\n\nThe quick brown fox jumps over the","logprobs":null,"finish_reason":"length","stop_reason":null,"token_ids":null,"prompt_logprobs":null,"prompt_token_ids":null,"route
+=== the seam's and path N's own decisions, from the serve log ===
+302:(Worker_TP1 pid=1256) INFO 12-15 14:09:51 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [512,2048] routed at n=6..8, split-K need 69632 B (17 counters) per stream, pool sized ahead of capture
+303:(Worker_TP1 pid=1256) INFO 12-15 14:09:51 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [2048,256] routed at n=6..8, split-K need 0 B (0 counters) per stream, pool sized ahead of capture
+304:(Worker_TP1 pid=1256) INFO 12-15 14:09:51 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [1,2048] routed at n=6..8, split-K need 0 B (0 counters) per stream, pool sized ahead of capture
+305:(Worker_TP1 pid=1256) INFO 12-15 14:09:51 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [256,2048] routed at n=6..8, split-K need 36864 B (17 counters) per stream, pool sized ahead of capture
+306:(Worker_TP0 pid=1255) INFO 12-15 14:09:51 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [4608,2048] routed at n=6..8, split-K need 299008 B (145 counters) per stream, pool sized ahead of capture
+307:(Worker_TP0 pid=1255) INFO 12-15 14:09:51 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [640,2048] routed at n=6..8, split-K need 45056 B (41 counters) per stream, pool sized ahead of capture
+308:(Worker_TP1 pid=1256) INFO 12-15 14:09:51 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [4608,2048] routed at n=6..8, split-K need 299008 B (145 counters) per stream, pool sized ahead of capture
+309:(Worker_TP1 pid=1256) INFO 12-15 14:09:51 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [640,2048] routed at n=6..8, split-K need 45056 B (41 counters) per stream, pool sized ahead of capture
+[2]+  Terminated              "$RPROF" --kernel-trace -f csv -d "/results/trace-$tag" --log-level fatal -- vllm serve "$MODEL" $flags > "$LOG" 2>&1
+environment: line 1437:   444 Killed                  ( for i in $(seq 1 3000);
+do
+    echo "--- $(date -u +%FT%TZ)"; rocm-smi --showuse --showmeminfo vram --showtemp --showclocks 2>&1; sleep 5;
+done ) > /results/gpu-sample.txt 2>&1
+VRAM_WAIT_SKIPPED=no rocm-smi in this image (no instrument, no claim)
+-- 1255_kernel_trace.csv: 4 matched dispatches of the census set
+-- 1256_kernel_trace.csv: 4 matched dispatches of the census set
+
+=== census probe: 2 rank(s), 11 expected kernels ===
+verdict      wanted           count  kernel (reason)
+OK           ==0                  0  _gfx90a_router_gemv_kernel  -- the plugin's bf16 router GEMV: no plugin is installed in this image, so a non-zero count is the only way this kernel can exist here
+FINDING      >=1                  0  topkGating  -- the MoE top-k gate: one per layer per forward, prefill included
+FINDING      1..6645              0  wvSplitK_hf_sml_  -- the rocBLAS bf16 small-M GEMM the router uses when vLLM's own top-k runs: remains, must not grow
+FINDING      >=1                  0  _hc_combine_norm_ar_kernel  -- the hc-ar fused seam (rows <= FUSE_MAX_ROWS = 32, so decode is in regime)
+FINDING      >=1                  0  _fused_rowgate_sigmoid_mul_kernel  -- the fused row gate (VLLM_ROWGATE_FUSION defaults to 1)
+OK           >=1                  8  dense_gemm_n_kernel  -- dense path N, routed at n = 6..8 only
+FINDING      >=1                  0  moe_gemm_w4a8_kernel  -- the W4A8 MoE gfx90a kernel
+FINDING      >=1                  0  cross_device_reduce  -- the custom all-reduce (TP=2)
+FINDING      1..44635             0  _hc_combine_norm_kernel  -- the two-launch chain: still used off the AR sites, so it must REMAIN but drop once the AR sites move to the fused kernel
+OK           ==0                  0  sigmoid_kernel_cuda  -- the eager row gate's sigmoid, replaced by the fused op
+OK           ==0                  0  nocast<MulFunctor  -- the eager row gate's mul, replaced by the fused op
+
+   note: this window is NOT the reference's (topkGating 0 vs 960), so no per-family delta is claimed here
+
+implied forwards per rank, from topkGating/40: [0.0, 0.0]
+per-rank counts (each rank must have SEEN a required kernel, or seen NONE of a forbidden one; equality is not required):
+   [0, 0]  OK  _gfx90a_router_gemv_kernel
+   [0, 0]  MISSING ON A RANK  topkGating
+   [0, 0]  MISSING ON A RANK  wvSplitK_hf_sml_
+   [0, 0]  MISSING ON A RANK  _hc_combine_norm_ar_kernel
+   [0, 0]  MISSING ON A RANK  _fused_rowgate_sigmoid_mul_kernel
+   [4, 4]  OK  dense_gemm_n_kernel
+   [0, 0]  MISSING ON A RANK  moe_gemm_w4a8_kernel
+   [0, 0]  MISSING ON A RANK  cross_device_reduce
+   [0, 0]  MISSING ON A RANK  _hc_combine_norm_kernel
+   [0, 0]  OK  sigmoid_kernel_cuda
+   [0, 0]  OK  nocast<MulFunctor
+
+CENSUS probe: 14 FINDING(s) -- every rank captured
+CENSUS_PROBE_RC=1
+=== 1255_kernel_trace.csv: 87825 dispatches, 76 distinct kernels ===
+    count  median_us  kernel
+    32203 1065875826476.88  __amd_rocclr_copyBuffer
+    25110 1065920726812.02  void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<int>, std::array<char*, 1ul> >(int, at::native::FillFunctor<int>, std::array<char*, 1ul>)
+    15171 1065920346066.56  chunk_scaled_dot_kkt_fwd_kernel
+     6163 1065929859686.15  merge_16x16_to_64x64_inverse_kernel
+     2472 1065937116112.46  recompute_w_u_fwd_kernel
+     2376 1065909212722.98  chunk_local_cumsum_scalar_kernel
+      538 1065858633951.75  void at::native::vectorized_elementwise_kernel<8, at::native::FillFunctor<c10::BFloat16>, std::array<char*, 1ul> >(int, at::native::FillFunctor<c10::BFloat16>, std::array<char*, 1ul>)
+      535 1065901418413.40  triton_poi_fused_add_all_reduce_1
+      533 1065901309283.88  triton_per_fused__to_copy_add_mean_mul_pow_rocm_unquantized_gemm_rsqrt_sigmoid_view_0
+      532 1065899078680.83  triton_poi_fused_repeat_0
+      532 1065903562140.18  triton_poi_fused_mul_rocm_unquantized_gemm_sigmoid_view_0
+      160 1065884076199.60  void at::native::elementwise_kernel_manual_unroll<128, 8, at::native::gpu_kernel_impl_nocast<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#1}::operator()() const::{lambda(unsigned char)#1}>(at::TensorIteratorBase&, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#1}::operator()() const::{lambda(unsigned char)#1} const&)::{lambda(int, bool)#1}>(int, at::native::gpu_kernel_impl_nocast<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#1}::operator()() const::{lambda(unsigned char)#1}>(at::TensorIteratorBase&, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#1}::operator()() const::{lambda(unsigned char)#1} const&)::{lambda(int, bool)#1})
+       91 1065841750724.40  __amd_rocclr_fillBufferUnAligned
+       84 1065858616230.53  void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<float>, std::array<char*, 1ul> >(int, at::native::FillFunctor<float>, std::array<char*, 1ul>)
+       82 1065884075720.16  void at::native::vectorized_elementwise_kernel<4, at::native::CUDAFunctorOnSelf_add<int>, std::array<char*, 2ul> >(int, at::native::CUDAFunctorOnSelf_add<int>, std::array<char*, 2ul>)
+       82 1065884083490.53  void (anonymous namespace)::elementwise_kernel_with_index_grid_stride<int, at::native::arange_cuda_out(c10::Scalar const&, c10::Scalar const&, c10::Scalar const&, at::Tensor&)::{lambda()#1}::operator()() const::{lambda()#4}::operator()() const::{lambda(long)#1}>(int, at::native::arange_cuda_out(c10::Scalar const&, c10::Scalar const&, c10::Scalar const&, at::Tensor&)::{lambda()#1}::operator()() const::{lambda()#4}::operator()() const::{lambda(long)#1}, function_traits<at::native::arange_cuda_out(c10::Scalar const&, c10::Scalar const&, c10::Scalar const&, at::Tensor&)::{lambda()#1}::operator()() const::{lambda()#4}::operator()() const::{lambda(long)#1}>::result_type*)
+       82 1065891107335.12  Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT128x96x64_MI32x32x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSSI0_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA8_LPB8_LPMXSA0_LPMXSB0_LPMn1_LRVW8_LWPMn1_MIAV0_MIWT1_3_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMLWS0_TDMPLB0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG128_2_1_WGMXCC1
+       80 1065884063698.01  void at::native::elementwise_kernel_manual_unroll<128, 4, at::native::gpu_kernel_impl<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#3}::operator()() const::{lambda(int)#1}>(at::TensorIteratorBase&, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#3}::operator()() const::{lambda(int)#1} const&)::{lambda(int, bool)#1}>(int, at::native::gpu_kernel_impl<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#3}::operator()() const::{lambda(int)#1}>(at::TensorIteratorBase&, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#3}::operator()() const::{lambda(int)#1} const&)::{lambda(int, bool)#1})
+       80 1065884064526.97  void at::native::vectorized_elementwise_kernel<4, at::native::compare_scalar_kernel<int>(at::TensorIteratorBase&, at::native::(anonymous namespace)::OpType, int)::{lambda(int)#1}, std::array<char*, 2ul> >(int, at::native::compare_scalar_kernel<int>(at::TensorIteratorBase&, at::native::(anonymous namespace)::OpType, int)::{lambda(int)#1}, std::array<char*, 2ul>)
+       80 1065884067819.07  void at::native::vectorized_elementwise_kernel<4, at::native::(anonymous namespace)::where_kernel_impl(at::TensorIterator&)::{lambda()#1}::operator()() const::{lambda()#3}::operator()() const::{lambda(bool, unsigned int, unsigned int)#1}, std::array<char*, 4ul> >(int, at::native::(anonymous namespace)::where_kernel_impl(at::TensorIterator&)::{lambda()#1}::operator()() const::{lambda()#3}::operator()() const::{lambda(bool, unsigned int, unsigned int)#1}, std::array<char*, 4ul>)
+       80 1065884068750.04  void at::native::elementwise_kernel_manual_unroll<128, 4, at::native::gpu_kernel_impl_nocast<at::native::BUnaryFunctor<int, int, int, at::native::lshift_kernel_cuda(at::TensorIteratorBase&)::{lambda()#1}::operator()() const::{lambda()#3}::operator()() const::{lambda(int, int)#1}> >(at::TensorIteratorBase&, at::native::BUnaryFunctor<int, int, int, at::native::lshift_kernel_cuda(at::TensorIteratorBase&)::{lambda()#1}::operator()() const::{lambda()#3}::operator()() const::{lambda(int, int)#1}> const&)::{lambda(int, bool)#1}>(int, at::native::gpu_kernel_impl_nocast<at::native::BUnaryFunctor<int, int, int, at::native::lshift_kernel_cuda(at::TensorIteratorBase&)::{lambda()#1}::operator()() const::{lambda()#3}::operator()() const::{lambda(int, int)#1}> >(at::TensorIteratorBase&, at::native::BUnaryFunctor<int, int, int, at::native::lshift_kernel_cuda(at::TensorIteratorBase&)::{lambda()#1}::operator()() const::{lambda()#3}::operator()() const::{lambda(int, int)#1}> const&)::{lambda(int, bool)#1})
+       80 1065884070058.29  void at::native::elementwise_kernel_manual_unroll<128, 4, at::native::gpu_kernel_impl_nocast<at::native::BinaryFunctor<int, int, int, at::native::BitwiseOrFunctor<int> > >(at::TensorIteratorBase&, at::native::BinaryFunctor<int, int, int, at::native::BitwiseOrFunctor<int> > const&)::{lambda(int, bool)#1}>(int, at::native::gpu_kernel_impl_nocast<at::native::BinaryFunctor<int, int, int, at::native::BitwiseOrFunctor<int> > >(at::TensorIteratorBase&, at::native::BinaryFunctor<int, int, int, at::native::BitwiseOrFunctor<int> > const&)::{lambda(int, bool)#1})
+       80 1065884070667.49  void at::native::elementwise_kernel_manual_unroll<128, 4, at::native::gpu_kernel_impl<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#1}::operator()() const::{lambda(unsigned char)#1}>(at::TensorIteratorBase&, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#1}::operator()() const::{lambda(unsigned char)#1} const&)::{lambda(int, bool)#1}>(int, at::native::gpu_kernel_impl<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#1}::operator()() const::{lambda(unsigned char)#1}>(at::TensorIteratorBase&, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#1}::operator()() const::{lambda(unsigned char)#1} const&)::{lambda(int, bool)#1})
+       80 1065884076181.12  void at::native::vectorized_elementwise_kernel<16, at::native::FillFunctor<unsigned char>, std::array<char*, 1ul> >(int, at::native::FillFunctor<unsigned char>, std::array<char*, 1ul>)
+       57 1065891110664.98  ncclDevKernel_Generic_4(ncclDevKernelArgsStorage<5120ul>)
+       55 1065891111025.78  void at::native::vectorized_elementwise_kernel<8, at::native::CUDAFunctor_add<c10::BFloat16>, std::array<char*, 3ul> >(int, at::native::CUDAFunctor_add<c10::BFloat16>, std::array<char*, 3ul>)
+       55 1065891111762.43  void at::native::(anonymous namespace)::vectorized_layer_norm_kernel<c10::BFloat16, float, false>(int, float, c10::BFloat16 const*, c10::BFloat16 const*, c10::BFloat16 const*, float*, float*, c10::BFloat16*)
+       42 1065884095287.15  void at::native::index_elementwise_kernel<128, 4, at::native::gpu_index_kernel<at::native::index_kernel_impl<at::native::OpaqueType<4> >(at::TensorIteratorBase&, c10::ArrayRef<long>, c10::ArrayRef<long>)::{lambda(char*, char const*, long)#1}>(at::TensorIteratorBase&, c10::ArrayRef<long>, c10::ArrayRef<long>, at::native::index_kernel_impl<at::native::OpaqueType<4> >(at::TensorIteratorBase&, c10::ArrayRef<long>, c10::ArrayRef<long>)::{lambda(char*, char const*, long)#1} const&, bool)::{lambda(int)#1}>(long, at::native::gpu_index_kernel<at::native::index_kernel_impl<at::native::OpaqueType<4> >(at::TensorIteratorBase&, c10::ArrayRef<long>, c10::ArrayRef<long>)::{lambda(char*, char const*, long)#1}>(at::TensorIteratorBase&, c10::ArrayRef<long>, c10::ArrayRef<long>, at::native::index_kernel_impl<at::native::OpaqueType<4> >(at::TensorIteratorBase&, c10::ArrayRef<long>, c10::ArrayRef<long>)::{lambda(char*, char const*, long)#1} const&, bool)::{lambda(int)#1})
+       40 1065884073450.63  void at::native::(anonymous namespace)::CatArrayBatchedCopy_contig<at::native::(anonymous namespace)::OpaqueType<8u>, unsigned int, 2, 128, 1>(at::native::(anonymous namespace)::OpaqueType<8u>*, at::native::(anonymous namespace)::CatArrInputTensorMetadata<at::native::(anonymous namespace)::OpaqueType<8u>, unsigned int, 128, 1>, at::native::(anonymous namespace)::TensorSizeStride<unsigned int, 4u>, int, unsigned int)
+       40 1065884075189.44  void at::native::index_elementwise_kernel<128, 4, at::native::gpu_index_kernel<at::native::index_kernel_impl<at::native::OpaqueType<1> >(at::TensorIteratorBase&, c10::ArrayRef<long>, c10::ArrayRef<long>)::{lambda(char*, char const*, long)#1}>(at::TensorIteratorBase&, c10::ArrayRef<long>, c10::ArrayRef<long>, at::native::index_kernel_impl<at::native::OpaqueType<1> >(at::TensorIteratorBase&, c10::ArrayRef<long>, c10::ArrayRef<long>)::{lambda(char*, char const*, long)#1} const&, bool)::{lambda(int)#1}>(long, at::native::gpu_index_kernel<at::native::index_kernel_impl<at::native::OpaqueType<1> >(at::TensorIteratorBase&, c10::ArrayRef<long>, c10::ArrayRef<long>)::{lambda(char*, char const*, long)#1}>(at::TensorIteratorBase&, c10::ArrayRef<long>, c10::ArrayRef<long>, at::native::index_kernel_impl<at::native::OpaqueType<1> >(at::TensorIteratorBase&, c10::ArrayRef<long>, c10::ArrayRef<long>)::{lambda(char*, char const*, long)#1} const&, bool)::{lambda(int)#1})
+
+=== 1256_kernel_trace.csv: 102441 dispatches, 80 distinct kernels ===
+    count  median_us  kernel
+    32203 1065875825968.44  __amd_rocclr_copyBuffer
+    31592 1065923634757.34  void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<int>, std::array<char*, 1ul> >(int, at::native::FillFunctor<int>, std::array<char*, 1ul>)
+    15164 1065920383835.15  chunk_scaled_dot_kkt_fwd_kernel
+     6067 1065930011700.30  merge_16x16_to_64x64_inverse_kernel
+     4577 1065938752544.98  recompute_w_u_fwd_kernel
+     3971 1065959084299.25  chunk_fwd_kernel_o
+     2379 1065908804938.53  chunk_local_cumsum_scalar_kernel
+     2152 1065950969251.93  chunk_gated_delta_rule_fwd_kernel_h_blockdim64
+      538 1065858556952.98  void at::native::vectorized_elementwise_kernel<8, at::native::FillFunctor<c10::BFloat16>, std::array<char*, 1ul> >(int, at::native::FillFunctor<c10::BFloat16>, std::array<char*, 1ul>)
+      535 1065901143632.60  triton_poi_fused_add_all_reduce_1
+      533 1065901038529.20  triton_per_fused__to_copy_add_mean_mul_pow_rocm_unquantized_gemm_rsqrt_sigmoid_view_0
+      532 1065898615952.20  triton_poi_fused_repeat_0
+      532 1065903252065.35  triton_poi_fused_mul_rocm_unquantized_gemm_sigmoid_view_0
+      160 1065884058595.96  void at::native::elementwise_kernel_manual_unroll<128, 8, at::native::gpu_kernel_impl_nocast<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#1}::operator()() const::{lambda(unsigned char)#1}>(at::TensorIteratorBase&, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#1}::operator()() const::{lambda(unsigned char)#1} const&)::{lambda(int, bool)#1}>(int, at::native::gpu_kernel_impl_nocast<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#1}::operator()() const::{lambda(unsigned char)#1}>(at::TensorIteratorBase&, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#1}::operator()() const::{lambda(unsigned char)#1} const&)::{lambda(int, bool)#1})
+       91 1065841750799.09  __amd_rocclr_fillBufferUnAligned
+       84 1065858538748.48  void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<float>, std::array<char*, 1ul> >(int, at::native::FillFunctor<float>, std::array<char*, 1ul>)
+       84 1065884068069.39  void at::native::vectorized_elementwise_kernel<4, at::native::CUDAFunctorOnSelf_add<int>, std::array<char*, 2ul> >(int, at::native::CUDAFunctorOnSelf_add<int>, std::array<char*, 2ul>)
+       82 1065884065780.02  void (anonymous namespace)::elementwise_kernel_with_index_grid_stride<int, at::native::arange_cuda_out(c10::Scalar const&, c10::Scalar const&, c10::Scalar const&, at::Tensor&)::{lambda()#1}::operator()() const::{lambda()#4}::operator()() const::{lambda(long)#1}>(int, at::native::arange_cuda_out(c10::Scalar const&, c10::Scalar const&, c10::Scalar const&, at::Tensor&)::{lambda()#1}::operator()() const::{lambda()#4}::operator()() const::{lambda(long)#1}, function_traits<at::native::arange_cuda_out(c10::Scalar const&, c10::Scalar const&, c10::Scalar const&, at::Tensor&)::{lambda()#1}::operator()() const::{lambda()#4}::operator()() const::{lambda(long)#1}>::result_type*)
+       82 1065891110498.98  Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT128x96x64_MI32x32x1_SN_LDSB1_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_BL1_BS1_CD1_1_CLR1_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSUAMB_GLS0_HPLR0_ISA90a_ICIW0_IU1_K1_LDSSI0_LDSTI0_LBSPPA128_LBSPPB128_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA8_LPB8_LPMXSA0_LPMXSB0_LPMn1_LRVW8_LWPMn1_MIAV0_MIWT1_3_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB0_NTC0_NTD0_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS2_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO1_SRVW0_SSO0_SVW1_SK0_SKFTR0_SKFDPO0_SKWS0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMLWS0_TDMPLB0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSMn1_ULSGRO0_USL1_USLMX0_UDFMAC0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA1_WSGRB1_WS64_WG128_2_1_WGMXCC1
+       80 1065884046222.21  void at::native::elementwise_kernel_manual_unroll<128, 4, at::native::gpu_kernel_impl<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#3}::operator()() const::{lambda(int)#1}>(at::TensorIteratorBase&, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#3}::operator()() const::{lambda(int)#1} const&)::{lambda(int, bool)#1}>(int, at::native::gpu_kernel_impl<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#3}::operator()() const::{lambda(int)#1}>(at::TensorIteratorBase&, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#3}::operator()() const::{lambda(int)#1} const&)::{lambda(int, bool)#1})
+       80 1065884047055.09  void at::native::vectorized_elementwise_kernel<4, at::native::compare_scalar_kernel<int>(at::TensorIteratorBase&, at::native::(anonymous namespace)::OpType, int)::{lambda(int)#1}, std::array<char*, 2ul> >(int, at::native::compare_scalar_kernel<int>(at::TensorIteratorBase&, at::native::(anonymous namespace)::OpType, int)::{lambda(int)#1}, std::array<char*, 2ul>)
+       80 1065884050309.19  void at::native::vectorized_elementwise_kernel<4, at::native::(anonymous namespace)::where_kernel_impl(at::TensorIterator&)::{lambda()#1}::operator()() const::{lambda()#3}::operator()() const::{lambda(bool, unsigned int, unsigned int)#1}, std::array<char*, 4ul> >(int, at::native::(anonymous namespace)::where_kernel_impl(at::TensorIterator&)::{lambda()#1}::operator()() const::{lambda()#3}::operator()() const::{lambda(bool, unsigned int, unsigned int)#1}, std::array<char*, 4ul>)
+       80 1065884051218.88  void at::native::elementwise_kernel_manual_unroll<128, 4, at::native::gpu_kernel_impl_nocast<at::native::BUnaryFunctor<int, int, int, at::native::lshift_kernel_cuda(at::TensorIteratorBase&)::{lambda()#1}::operator()() const::{lambda()#3}::operator()() const::{lambda(int, int)#1}> >(at::TensorIteratorBase&, at::native::BUnaryFunctor<int, int, int, at::native::lshift_kernel_cuda(at::TensorIteratorBase&)::{lambda()#1}::operator()() const::{lambda()#3}::operator()() const::{lambda(int, int)#1}> const&)::{lambda(int, bool)#1}>(int, at::native::gpu_kernel_impl_nocast<at::native::BUnaryFunctor<int, int, int, at::native::lshift_kernel_cuda(at::TensorIteratorBase&)::{lambda()#1}::operator()() const::{lambda()#3}::operator()() const::{lambda(int, int)#1}> >(at::TensorIteratorBase&, at::native::BUnaryFunctor<int, int, int, at::native::lshift_kernel_cuda(at::TensorIteratorBase&)::{lambda()#1}::operator()() const::{lambda()#3}::operator()() const::{lambda(int, int)#1}> const&)::{lambda(int, bool)#1})
+       80 1065884052509.92  void at::native::elementwise_kernel_manual_unroll<128, 4, at::native::gpu_kernel_impl_nocast<at::native::BinaryFunctor<int, int, int, at::native::BitwiseOrFunctor<int> > >(at::TensorIteratorBase&, at::native::BinaryFunctor<int, int, int, at::native::BitwiseOrFunctor<int> > const&)::{lambda(int, bool)#1}>(int, at::native::gpu_kernel_impl_nocast<at::native::BinaryFunctor<int, int, int, at::native::BitwiseOrFunctor<int> > >(at::TensorIteratorBase&, at::native::BinaryFunctor<int, int, int, at::native::BitwiseOrFunctor<int> > const&)::{lambda(int, bool)#1})
+       80 1065884053108.73  void at::native::elementwise_kernel_manual_unroll<128, 4, at::native::gpu_kernel_impl<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#1}::operator()() const::{lambda(unsigned char)#1}>(at::TensorIteratorBase&, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#1}::operator()() const::{lambda(unsigned char)#1} const&)::{lambda(int, bool)#1}>(int, at::native::gpu_kernel_impl<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#1}::operator()() const::{lambda(unsigned char)#1}>(at::TensorIteratorBase&, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#1}::operator()() const::{lambda(unsigned char)#1} const&)::{lambda(int, bool)#1})
+       80 1065884058575.48  void at::native::vectorized_elementwise_kernel<16, at::native::FillFunctor<unsigned char>, std::array<char*, 1ul> >(int, at::native::FillFunctor<unsigned char>, std::array<char*, 1ul>)
+       57 1065891110693.38  ncclDevKernel_Generic_4(ncclDevKernelArgsStorage<5120ul>)
+       55 1065891111045.71  void at::native::vectorized_elementwise_kernel<8, at::native::CUDAFunctor_add<c10::BFloat16>, std::array<char*, 3ul> >(int, at::native::CUDAFunctor_add<c10::BFloat16>, std::array<char*, 3ul>)
+       55 1065891111784.11  void at::native::(anonymous namespace)::vectorized_layer_norm_kernel<c10::BFloat16, float, false>(int, float, c10::BFloat16 const*, c10::BFloat16 const*, c10::BFloat16 const*, float*, float*, c10::BFloat16*)
+       42 1065884077486.25  void at::native::index_elementwise_kernel<128, 4, at::native::gpu_index_kernel<at::native::index_kernel_impl<at::native::OpaqueType<4> >(at::TensorIteratorBase&, c10::ArrayRef<long>, c10::ArrayRef<long>)::{lambda(char*, char const*, long)#1}>(at::TensorIteratorBase&, c10::ArrayRef<long>, c10::ArrayRef<long>, at::native::index_kernel_impl<at::native::OpaqueType<4> >(at::TensorIteratorBase&, c10::ArrayRef<long>, c10::ArrayRef<long>)::{lambda(char*, char const*, long)#1} const&, bool)::{lambda(int)#1}>(long, at::native::gpu_index_kernel<at::native::index_kernel_impl<at::native::OpaqueType<4> >(at::TensorIteratorBase&, c10::ArrayRef<long>, c10::ArrayRef<long>)::{lambda(char*, char const*, long)#1}>(at::TensorIteratorBase&, c10::ArrayRef<long>, c10::ArrayRef<long>, at::native::index_kernel_impl<at::native::OpaqueType<4> >(at::TensorIteratorBase&, c10::ArrayRef<long>, c10::ArrayRef<long>)::{lambda(char*, char const*, long)#1} const&, bool)::{lambda(int)#1})
+
+CENSUS_TOPK_PROBE_RC=0
+=== SESSION END form=probe ===

@@ -1,0 +1,83 @@
+{
+ "tag": "release-c1-p2",
+ "dir": "/results/release-c1-p2",
+ "output_token_throughput_per_user": {
+  "avg": 101.40193547616113,
+  "p50": 101.87158741795156,
+  "p99": 102.11320843149858,
+  "min": 98.72232549223452,
+  "max": 102.11890144377819,
+  "std": 1.0885600231495118
+ },
+ "output_token_throughput": {
+  "avg": 100.43128679547503,
+  "p50": null,
+  "p99": null,
+  "min": null,
+  "max": null,
+  "std": null
+ },
+ "inter_token_latency": {
+  "avg": 9.862903508732293,
+  "p50": 9.816279748412311,
+  "p99": 10.114978169628724,
+  "min": 9.792506439667806,
+  "max": 10.129421030288226,
+  "std": 0.10794873097255735
+ },
+ "time_to_first_token": {
+  "avg": 189.301081125,
+  "p50": 182.263554,
+  "p99": 245.25111256999998,
+  "min": 173.885245,
+  "max": 249.666037,
+  "std": 23.24039147361701
+ },
+ "request_latency": {
+  "avg": 20378.6645635,
+  "p50": 20284.586754,
+  "p99": 20891.06627022,
+  "min": 20221.176457999998,
+  "max": 20921.520537,
+  "std": 218.61381058113983
+ },
+ "input_sequence_length": {
+  "avg": 284.0,
+  "p50": 284.0,
+  "p99": 284.0,
+  "min": 284.0,
+  "max": 284.0,
+  "std": 0.0
+ },
+ "output_sequence_length": {
+  "avg": 2048.0,
+  "p50": 2048.0,
+  "p99": 2048.0,
+  "min": 2048.0,
+  "max": 2048.0,
+  "std": 0.0
+ },
+ "request_error_rate": {
+  "avg": 0.0,
+  "p50": null,
+  "p99": null,
+  "min": null,
+  "max": null,
+  "std": null
+ },
+ "benchmark_duration": {
+  "avg": 163.124243968,
+  "p50": null,
+  "p99": null,
+  "min": null,
+  "max": null,
+  "std": null
+ },
+ "prefill_tok_s_p50": 1558.1831571220214,
+ "prefill_tok_s_avg": 1500.2555627903048,
+ "n_records": 10,
+ "record_keys": [
+  "metadata",
+  "metrics"
+ ]
+}

@@ -1,0 +1,134 @@
+## c83edda7dc (justai3) -> c35e338b18 (justai5): every path that differs
+$ git diff --name-only c83edda7dc c35e338b18
+.github/workflows/branch-fusion.yml
+AGENTS.justai.md
+branches.yaml
+docker/integration/Dockerfile
+docs/BRANCHING.md
+scripts/branch_manifest.py
+scripts/branches_machete.py
+scripts/check_branch_fusion.py
+scripts/check_conditionals.py
+scripts/check_missing_modules.py
+scripts/integrate_release.py
+vllm/model_executor/layers/fused_moe/router/aiter_shared_routed_fused_moe_router.py
+vllm/model_executor/layers/fused_moe/router/fused_topk_router.py
+
+## the runtime subset (vllm/, csrc/, cmake/, setup.py, CMakeLists.txt, pyproject.toml, rust/)
+$ git diff --name-only c83edda7dc c35e338b18 -- vllm csrc cmake setup.py CMakeLists.txt pyproject.toml rust
+vllm/model_executor/layers/fused_moe/router/aiter_shared_routed_fused_moe_router.py
+vllm/model_executor/layers/fused_moe/router/fused_topk_router.py
+
+## the diff of the two router files
+diff --git a/vllm/model_executor/layers/fused_moe/router/aiter_shared_routed_fused_moe_router.py b/vllm/model_executor/layers/fused_moe/router/aiter_shared_routed_fused_moe_router.py
+index 435ec77305..39ac2d3e73 100644
+--- a/vllm/model_executor/layers/fused_moe/router/aiter_shared_routed_fused_moe_router.py
++++ b/vllm/model_executor/layers/fused_moe/router/aiter_shared_routed_fused_moe_router.py
+@@ -11,7 +11,6 @@ from vllm.model_executor.layers.fused_moe.config import (
+ )
+ from vllm.model_executor.layers.fused_moe.router.base_router import BaseRouter
+ from vllm.model_executor.layers.fused_moe.router.fused_topk_router import (
+-    aiter_topk_usable,
+     dispatch_topk_softmax_func,
+ )
+ 
+@@ -91,13 +90,9 @@ class AiterSharedRoutedFusedMoERouter(BaseRouter):
+ 
+         # The pre-allocated buffer is only correct when an AITER top-k kernel
+         # writes it: that kernel is the one that fills the shared-expert slots.
+-        if (
+-            rocm_aiter_ops.is_topk_routing_enabled()
+-            and aiter_topk_usable()
+-            and (
+-                not self.has_shared_expert_gate
+-                or rocm_aiter_ops.fuse_sigmoid_in_kernel(aiter_topK_meta_data)
+-            )
++        if rocm_aiter_ops.is_topk_routing_enabled() and (
++            not self.has_shared_expert_gate
++            or rocm_aiter_ops.fuse_sigmoid_in_kernel(aiter_topK_meta_data)
+         ):
+             assert aiter_topK_meta_data is not None, (
+                 "AITER topK meta data is not initialized. Ensure "
+diff --git a/vllm/model_executor/layers/fused_moe/router/fused_topk_router.py b/vllm/model_executor/layers/fused_moe/router/fused_topk_router.py
+index 21638ed0fa..f75a981f8b 100644
+--- a/vllm/model_executor/layers/fused_moe/router/fused_topk_router.py
++++ b/vllm/model_executor/layers/fused_moe/router/fused_topk_router.py
+@@ -15,7 +15,6 @@ from vllm.model_executor.layers.fused_moe.router.base_router import (
+     BaseRouter,
+     get_moe_padding_mask,
+ )
+-from vllm.platforms import current_platform
+ 
+ 
+ def vllm_topk_softmax(
+@@ -62,20 +61,6 @@ def vllm_topk_sigmoid(
+ _AITER_TOPK_GATING_MAX_TOKENS = 4096
+ 
+ 
+-def aiter_topk_usable() -> bool:
+-    """Whether AITER may run the routing top-k on this device.
+-
+-    gfx90a is excluded: AITER's top-k and its fused sigmoid are not safe there,
+-    so vllm's own kernels serve it. The ROCm module resolves the device arch at
+-    import time, which fails off ROCm, so it is imported lazily.
+-    """
+-    if not current_platform.is_rocm():
+-        return True
+-    from vllm.platforms.rocm import on_gfx90a
+-
+-    return not on_gfx90a()
+-
+-
+ def _aiter_topk_gating_supported(
+     topk_weights: torch.Tensor,
+     topk_indices: torch.Tensor,
+@@ -123,13 +108,10 @@ def dispatch_topk_softmax_func(
+     `rocm_aiter_ops.is_topk_routing_enabled()` has been closed for this device
+     by a plugin, which pins the launch to vLLM's own launcher. The tensors are
+     optional: without them the launch cannot be judged and the legacy launcher
+-    is used. gfx90a takes `vllm_topk_softmax`.
++    is used. Whether this device keeps vLLM's own launcher is the gate's
++    answer, not this file's: the router names no device.
+     """
+-    if (
+-        use_rocm_aiter
+-        and rocm_aiter_ops.is_topk_routing_enabled()
+-        and aiter_topk_usable()
+-    ):
++    if use_rocm_aiter and rocm_aiter_ops.is_topk_routing_enabled():
+         if (
+             rocm_aiter_ops.is_topk_gating_enabled()
+             and topk_weights is not None
+@@ -160,13 +142,11 @@ def dispatch_topk_sigmoid_func(
+     On ROCm with AITER, `topk_gating` is chosen on gfx942 and gfx950 when it
+     supports the launch described by the tensors; every other launch uses
+     `vllm_topk_sigmoid`, and a device that closed
+-    `rocm_aiter_ops.is_topk_routing_enabled()` or runs gfx90a never reaches
+-    AITER at all.
++    `rocm_aiter_ops.is_topk_routing_enabled()` never reaches AITER at all.
+     """
+     if (
+         use_rocm_aiter
+         and rocm_aiter_ops.is_topk_routing_enabled()
+-        and aiter_topk_usable()
+         and (
+             rocm_aiter_ops.is_topk_gating_enabled()
+             and topk_weights is not None
+
+## e54aa5aa44 (justai4) -> c35e338b18: same two router files, same direction
+.github/workflows/branch-fusion.yml
+branches.yaml
+docker/integration/Dockerfile
+docs/BRANCHING.md
+scripts/branch_manifest.py
+scripts/branches_machete.py
+scripts/check_branch_fusion.py
+scripts/check_conditionals.py
+scripts/check_missing_modules.py
+scripts/integrate_release.py
+vllm/model_executor/layers/fused_moe/router/aiter_shared_routed_fused_moe_router.py
+vllm/model_executor/layers/fused_moe/router/fused_topk_router.py
+
+## 7b78f7aa88 is on feat/build/gfx90a-enablement, not in c35e338b18
+7b78f7aa886db8613d53178a30d1da0a626e4172 [ROCm][MoE] Let the AITER routing gate own the gfx90a veto
+NOT an ancestor of c35e338b18

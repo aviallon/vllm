@@ -1,0 +1,416 @@
+Streaming Performance Monitor (SPM) is not supported on gfx90a devices
+Streaming Performance Monitor (SPM) is not supported on gfx90a devices
+Module mooncake.ep was found but failed to import
+Traceback (most recent call last):
+  File "/usr/local/lib/python3.14/dist-packages/mooncake/ep.py", line 11, in <module>
+    backend_module = importlib.import_module("mooncake._ep")
+  File "/usr/lib/python3.14/importlib/__init__.py", line 88, in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<frozen importlib._bootstrap>", line 1406, in _gcd_import
+  File "<frozen importlib._bootstrap>", line 1371, in _find_and_load
+  File "<frozen importlib._bootstrap>", line 1335, in _find_and_load_unlocked
+ModuleNotFoundError: No module named 'mooncake._ep'
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/usr/local/lib/python3.14/dist-packages/vllm/utils/import_utils.py", line 415, in _has_module
+    importlib.import_module(module_name)
+    ~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/importlib/__init__.py", line 88, in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<frozen importlib._bootstrap>", line 1406, in _gcd_import
+  File "<frozen importlib._bootstrap>", line 1371, in _find_and_load
+  File "<frozen importlib._bootstrap>", line 1342, in _find_and_load_unlocked
+  File "<frozen importlib._bootstrap>", line 938, in _load_unlocked
+  File "<frozen importlib._bootstrap_external>", line 763, in exec_module
+  File "<frozen importlib._bootstrap>", line 491, in _call_with_frames_removed
+  File "/usr/local/lib/python3.14/dist-packages/mooncake/ep.py", line 13, in <module>
+    raise ImportError(
+    ...<2 lines>...
+    )
+ImportError: Mooncake EP was not built. Please rebuild Mooncake with WITH_EP=ON.
+Open an issue at https://github.com/kvcache-ai/Mooncake/issues.
+(APIServer pid=448) INFO 12-15 14:06:02 [startup.py:38] 
+(APIServer pid=448) INFO 12-15 14:06:02 [startup.py:38]        █     █     █▄   ▄█
+(APIServer pid=448) INFO 12-15 14:06:02 [startup.py:38]  ▄▄ ▄█ █     █     █ ▀▄▀ █  version 0.35.0+c35e338b18
+(APIServer pid=448) INFO 12-15 14:06:02 [startup.py:38]   █▄█▀ █     █     █     █  model   /srv/models/Qwen4-35B-A3B-W4A8
+(APIServer pid=448) INFO 12-15 14:06:02 [startup.py:38]    ▀▀  ▀▀▀▀▀ ▀▀▀▀▀ ▀     ▀
+(APIServer pid=448) INFO 12-15 14:06:02 [startup.py:38] 
+(APIServer pid=448) INFO 12-15 14:06:02 [startup.py:96] non-default args: {'model_tag': '/srv/models/Qwen4-35B-A3B-W4A8', 'enable_auto_tool_choice': True, 'tool_call_parser': 'qwen4', 'port': 8123, 'model': '/srv/models/Qwen4-35B-A3B-W4A8', 'trust_remote_code': True, 'seed': 42, 'served_model_name': ['qwen4-speed'], 'tensor_parallel_size': 2, 'gpu_memory_utilization': 0.95, 'enable_prefix_caching': True, 'max_num_batched_tokens': 8, 'max_num_seqs': 8, 'async_scheduling': True, 'max_cudagraph_capture_size': 8, 'compilation_config': {'mode': None, 'debug_dump_path': None, 'cache_dir': '', 'compile_cache_save_format': 'binary', 'backend': 'inductor', 'custom_ops': [], 'ir_enable_torch_wrap': None, 'splitting_ops': None, 'compile_mm_encoder': False, 'cudagraph_mm_encoder': False, 'encoder_cudagraph_token_budgets': [], 'encoder_cudagraph_max_token_budget': 5120, 'encoder_cudagraph_max_vision_items_per_batch': 0, 'encoder_cudagraph_max_frames_per_batch': None, 'cudagraph_decoder_replay': True, 'decoder_replay_cudagraph_capture_sizes': [], 'decoder_replay_trim_threshold': 768, 'compile_sizes': None, 'compile_ranges_endpoints': None, 'inductor_compile_config': {'enable_auto_functionalized_v2': False, 'combo_kernels': True, 'benchmark_combo_kernel': True}, 'inductor_passes': {}, 'cudagraph_mode': <CUDAGraphMode.FULL_DECODE_ONLY: (2, 0)>, 'use_breakable_cudagraph': None, 'cudagraph_num_of_warmups': 0, 'cudagraph_capture_sizes': None, 'prefill_cudagraph_capture_token_sizes': None, 'max_prefill_cudagraph_capture_tokens': None, 'decode_cudagraph_capture_request_sizes': None, 'max_decode_cudagraph_capture_requests': None, 'max_decode_cudagraph_capture_tokens': None, 'cudagraph_copy_inputs': False, 'cudagraph_specialize_lora': True, 'use_inductor_graph_partition': None, 'pass_config': {'fuse_norm_quant': True}, 'max_cudagraph_capture_size': None, 'dynamic_shapes_config': {'type': <DynamicShapesType.BACKED: 'backed'>, 'evaluate_guards': False, 'assume_32_bit_indexing': False}, 'local_cache_dir': None, 'fast_moe_cold_start': None, 'static_all_moe_layers': []}, 'optimization_level': '3'}
+(APIServer pid=448) INFO 12-15 14:06:14 [model.py:789] Resolved architecture: Qwen4MoeForConditionalGeneration
+(APIServer pid=448) INFO 12-15 14:06:14 [model.py:846] Defaulting to tokenizer_mode='qwen4' for Qwen4MoeForConditionalGeneration
+(APIServer pid=448) INFO 12-15 14:06:14 [model.py:2437] Using max model len 1048576
+(APIServer pid=448) WARNING 12-15 14:06:15 [registry.py:295] Using a slow tokenizer. This might cause a significant slowdown. Consider using a fast tokenizer instead.
+(APIServer pid=448) INFO 12-15 14:06:15 [scheduler.py:408] Chunked prefill is enabled with max_num_batched_tokens=8.
+(APIServer pid=448) INFO 12-15 14:06:15 [vllm.py:1606] Resolved Engram configuration: EngramConfig(cpu_offload=True, disk_offload=False, embedding_across_dp=False, dp_shared_memory=False, use_thp=False, peer_group_size=0, peer_group_transport='nvlink', peer_group_fetch='sync', peer_group_rdma_inflight=8, peer_group_thp_dir=None, peer_group_store=None)
+(APIServer pid=448) INFO 12-15 14:06:15 [kernel.py:601] Final IR op priority after setting platform defaults: IrOpPriorityConfig(rms_norm=['native'], fused_add_rms_norm=['native'], gelu_and_mul_sparse=['native'], rotary_embedding=['native'], rotary_embedding_query_only=['native'])
+(APIServer pid=448) WARNING 12-15 14:06:15 [vllm.py:2801] cudagraph_capture_sizes and max_cudagraph_capture_size are deprecated. Set the token counts of prefill CUDA graphs with prefill_cudagraph_capture_token_sizes or max_prefill_cudagraph_capture_tokens, and the request counts of decode CUDA graphs with decode_cudagraph_capture_request_sizes or max_decode_cudagraph_capture_requests.
+(APIServer pid=448) INFO 12-15 14:06:15 [compilation.py:446] Enabled custom fusions: norm_quant
+[transformers] You are using a model of type `qwen4_moe` to instantiate a model of type ``. This may be expected if you are loading a checkpoint that shares a subset of the architecture (e.g., loading a `sam2_video` checkpoint into `Sam2Model`), but is otherwise not supported and can yield errors. Please verify that the checkpoint is compatible with the model you are instantiating.
+(APIServer pid=448) WARNING 12-15 14:06:16 [encoder_cache_manager.py:456] Raising encoder_cache_size from 8 to 16384 tokens so one image item fits.
+(APIServer pid=448) INFO 12-15 14:06:16 [numa_utils.py:575] Automatic NUMA binding unavailable on this host; starting unbound. Enable debug logging for the skip reason.
+Streaming Performance Monitor (SPM) is not supported on gfx90a devices
+Streaming Performance Monitor (SPM) is not supported on gfx90a devices
+Streaming Performance Monitor (SPM) is not supported on gfx90a devices
+Streaming Performance Monitor (SPM) is not supported on gfx90a devices
+[transformers] Qwen3VL video processing does not apply the per-frame pixel cap the reference implementation (qwen-vl-utils) applies, so some videos cost far more tokens than they would there. In v5.22 the capped behavior will become the default and `cap_pixels_per_frame` will be removed. Pass `cap_pixels_per_frame=True` to adopt the reference behavior now, or `False` to keep the current behavior and silence this warning.
+(APIServer pid=448) INFO 12-15 14:06:17 [base.py:333] Multi-modal warmup completed in 1.007s
+Module mooncake.ep was found but failed to import
+Traceback (most recent call last):
+  File "/usr/local/lib/python3.14/dist-packages/mooncake/ep.py", line 11, in <module>
+    backend_module = importlib.import_module("mooncake._ep")
+  File "/usr/lib/python3.14/importlib/__init__.py", line 88, in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<frozen importlib._bootstrap>", line 1406, in _gcd_import
+  File "<frozen importlib._bootstrap>", line 1371, in _find_and_load
+  File "<frozen importlib._bootstrap>", line 1335, in _find_and_load_unlocked
+ModuleNotFoundError: No module named 'mooncake._ep'
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/usr/local/lib/python3.14/dist-packages/vllm/utils/import_utils.py", line 415, in _has_module
+    importlib.import_module(module_name)
+    ~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/importlib/__init__.py", line 88, in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<frozen importlib._bootstrap>", line 1406, in _gcd_import
+  File "<frozen importlib._bootstrap>", line 1371, in _find_and_load
+  File "<frozen importlib._bootstrap>", line 1342, in _find_and_load_unlocked
+  File "<frozen importlib._bootstrap>", line 938, in _load_unlocked
+  File "<frozen importlib._bootstrap_external>", line 763, in exec_module
+  File "<frozen importlib._bootstrap>", line 491, in _call_with_frames_removed
+  File "/usr/local/lib/python3.14/dist-packages/mooncake/ep.py", line 13, in <module>
+    raise ImportError(
+    ...<2 lines>...
+    )
+ImportError: Mooncake EP was not built. Please rebuild Mooncake with WITH_EP=ON.
+Open an issue at https://github.com/kvcache-ai/Mooncake/issues.
+(EngineCore pid=982) INFO 12-15 14:06:26 [core.py:156] Initializing a V1 LLM engine (v0.35.0+c35e338b18) with config: model='/srv/models/Qwen4-35B-A3B-W4A8', speculative_config=None, tokenizer='/srv/models/Qwen4-35B-A3B-W4A8', skip_tokenizer_init=False, tokenizer_mode=qwen4, revision=None, tokenizer_revision=None, trust_remote_code=True, dtype=torch.bfloat16, max_seq_len=1048576, download_dir=None, load_format=auto, tensor_parallel_size=2, pipeline_parallel_size=1, data_parallel_size=1, decode_context_parallel_size=1, dcp_comm_backend=ag_rs, disable_custom_all_reduce=False, quantization=compressed-tensors, quantization_config=None, enforce_eager=False, aux_output_config=AuxOutputConfig(enable_return_routed_experts=False, max_bytes=None), kv_cache_dtype=auto, device_config=cuda, structured_outputs_config=StructuredOutputsConfig(backend='auto', disable_any_whitespace=False, disable_additional_properties=False, reasoning_parser='', reasoning_parser_plugin='', enable_in_reasoning=False), observability_config=ObservabilityConfig(show_hidden_metrics_for_version=None, otlp_traces_endpoint=None, collect_detailed_traces=None, per_request_spec_decode_metrics='none', kv_cache_metrics=False, kv_cache_metrics_sample=0.01, custom_histogram_buckets=None, cudagraph_metrics=False, enable_layerwise_nvtx_tracing=False, enable_mfu_metrics=False, enable_mm_processor_stats=False, enable_logging_iteration_details=False, jit_monitor_mode='warn', jit_monitor_verbose=False), seed=42, served_model_name=qwen4-speed, enable_prefix_caching=True, enable_chunked_prefill=True, pooler_config=None, compilation_config={'mode': <CompilationMode.VLLM_COMPILE: 3>, 'debug_dump_path': None, 'cache_dir': '', 'compile_cache_save_format': 'binary', 'backend': 'inductor', 'custom_ops': ['+sparse_attn_indexer', 'none'], 'ir_enable_torch_wrap': True, 'splitting_ops': ['vllm::unified_attention_with_output', 'vllm::unified_mla_attention_with_output', 'vllm::mamba_mixer2', 'vllm::short_conv', 'vllm::zaya_cca', 'vllm::qwen4_exp_ple_short_conv', 'vllm::qwen4_exp_qsa_with_output', 'vllm::qwen4_exp_qsa_prepare_with_output', 'vllm::linear_attention', 'vllm::qwen_gdn_attention_core', 'vllm::qwen_gdn_attention_core_fused_norm_packed', 'vllm::qwen_gdn_attention_core_fused_norm_rocm', 'vllm::gdn_attention_core_xpu', 'vllm::olmo_hybrid_gdn_full_forward', 'vllm::nemotron_shortcut_gdp', 'vllm::nemotron_shortcut_sdsa_indexer', 'vllm::sparse_attn_indexer', 'vllm::rocm_aiter_sparse_attn_indexer', 'vllm::deepseek_v4_attention', 'vllm::hpc_rope_norm_forward', 'vllm::step5_csa_attention', 'vllm::unified_kv_cache_update', 'vllm::unified_mla_kv_cache_update'], 'compile_mm_encoder': False, 'cudagraph_mm_encoder': False, 'encoder_cudagraph_token_budgets': [], 'encoder_cudagraph_max_token_budget': 5120, 'encoder_cudagraph_max_vision_items_per_batch': 0, 'encoder_cudagraph_max_frames_per_batch': None, 'cudagraph_decoder_replay': True, 'decoder_replay_cudagraph_capture_sizes': [], 'decoder_replay_trim_threshold': 768, 'compile_sizes': [], 'compile_ranges_endpoints': [8], 'inductor_compile_config': {'enable_auto_functionalized_v2': False, 'combo_kernels': True, 'benchmark_combo_kernel': True}, 'inductor_passes': {}, 'cudagraph_mode': <CUDAGraphMode.FULL_DECODE_ONLY: (2, 0)>, 'use_breakable_cudagraph': False, 'cudagraph_num_of_warmups': 1, 'cudagraph_capture_sizes': [1, 2, 4, 8], 'prefill_cudagraph_capture_token_sizes': [1, 2, 4, 8], 'max_prefill_cudagraph_capture_tokens': 8, 'decode_cudagraph_capture_request_sizes': [1, 2, 4, 8], 'max_decode_cudagraph_capture_requests': 8, 'max_decode_cudagraph_capture_tokens': None, 'cudagraph_copy_inputs': False, 'cudagraph_specialize_lora': True, 'use_inductor_graph_partition': False, 'pass_config': {'fuse_norm_quant': True, 'fuse_act_quant': False, 'fuse_attn_quant': False, 'fuse_allreduce_rms': False, 'enable_qk_norm_rope_fusion': False, 'fuse_rope_kvcache_cat_mla': False, 'fuse_act_padding': False, 'fuse_mla_dual_rms_norm': False, 'fuse_rope_kvcache': False, 'fuse_qk_norm_rope_kvcache': False}, 'max_cudagraph_capture_size': 8, 'dynamic_shapes_config': {'type': <DynamicShapesType.BACKED: 'backed'>, 'evaluate_guards': False, 'assume_32_bit_indexing': False}, 'local_cache_dir': None, 'fast_moe_cold_start': False, 'static_all_moe_layers': []}, kernel_config=KernelConfig(ir_op_priority=IrOpPriorityConfig(rms_norm=['native'], fused_add_rms_norm=['native'], gelu_and_mul_sparse=['native'], rotary_embedding=['native'], rotary_embedding_query_only=['native']), enable_flashinfer_autotune=True, enable_flashinfer_mm_encoder_autotune=False, enable_rocm_segmented_attn_autotune=False, enable_rocm_aiter_gemm_warmup=False, enable_cutedsl_warmup=True, enable_jit_warmup=True, monokernel=False, moe_backend='auto', step5_attention_backend='native', sparse_indexer_topk_backend='auto', flashinfer_sparse_mla_kernel='auto', linear_backend='auto', linear_backend_per_quant=None, rdna_hybrid_w4a16_prefill_dequant='disable', b12x_moe_uncompressed_scales=False)
+(EngineCore pid=982) INFO 12-15 14:06:26 [multiproc_executor.py:192] DP group leader: node_rank=0, node_rank_within_dp=0, master_addr=127.0.0.1, mq_connect_ip=10.42.0.246 (local), world_size=2, local_world_size=2
+Streaming Performance Monitor (SPM) is not supported on gfx90a devices
+Streaming Performance Monitor (SPM) is not supported on gfx90a devices
+Streaming Performance Monitor (SPM) is not supported on gfx90a devices
+Streaming Performance Monitor (SPM) is not supported on gfx90a devices
+Module mooncake.ep was found but failed to import
+Traceback (most recent call last):
+  File "/usr/local/lib/python3.14/dist-packages/mooncake/ep.py", line 11, in <module>
+    backend_module = importlib.import_module("mooncake._ep")
+  File "/usr/lib/python3.14/importlib/__init__.py", line 88, in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<frozen importlib._bootstrap>", line 1406, in _gcd_import
+  File "<frozen importlib._bootstrap>", line 1371, in _find_and_load
+  File "<frozen importlib._bootstrap>", line 1335, in _find_and_load_unlocked
+ModuleNotFoundError: No module named 'mooncake._ep'
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/usr/local/lib/python3.14/dist-packages/vllm/utils/import_utils.py", line 415, in _has_module
+    importlib.import_module(module_name)
+    ~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/importlib/__init__.py", line 88, in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<frozen importlib._bootstrap>", line 1406, in _gcd_import
+  File "<frozen importlib._bootstrap>", line 1371, in _find_and_load
+  File "<frozen importlib._bootstrap>", line 1342, in _find_and_load_unlocked
+  File "<frozen importlib._bootstrap>", line 938, in _load_unlocked
+  File "<frozen importlib._bootstrap_external>", line 763, in exec_module
+  File "<frozen importlib._bootstrap>", line 491, in _call_with_frames_removed
+  File "/usr/local/lib/python3.14/dist-packages/mooncake/ep.py", line 13, in <module>
+    raise ImportError(
+    ...<2 lines>...
+    )
+ImportError: Mooncake EP was not built. Please rebuild Mooncake with WITH_EP=ON.
+Open an issue at https://github.com/kvcache-ai/Mooncake/issues.
+(Worker pid=1255) INFO 12-15 14:06:35 [parallel_state.py:1981] world_size=2 rank=0 local_rank=0 distributed_init_method=file:///tmp/vllm_dist_435943467b1243ea81b90f371aaa0e14 backend=nccl
+Module mooncake.ep was found but failed to import
+Traceback (most recent call last):
+  File "/usr/local/lib/python3.14/dist-packages/mooncake/ep.py", line 11, in <module>
+    backend_module = importlib.import_module("mooncake._ep")
+  File "/usr/lib/python3.14/importlib/__init__.py", line 88, in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<frozen importlib._bootstrap>", line 1406, in _gcd_import
+  File "<frozen importlib._bootstrap>", line 1371, in _find_and_load
+  File "<frozen importlib._bootstrap>", line 1335, in _find_and_load_unlocked
+ModuleNotFoundError: No module named 'mooncake._ep'
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/usr/local/lib/python3.14/dist-packages/vllm/utils/import_utils.py", line 415, in _has_module
+    importlib.import_module(module_name)
+    ~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/importlib/__init__.py", line 88, in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<frozen importlib._bootstrap>", line 1406, in _gcd_import
+  File "<frozen importlib._bootstrap>", line 1371, in _find_and_load
+  File "<frozen importlib._bootstrap>", line 1342, in _find_and_load_unlocked
+  File "<frozen importlib._bootstrap>", line 938, in _load_unlocked
+  File "<frozen importlib._bootstrap_external>", line 763, in exec_module
+  File "<frozen importlib._bootstrap>", line 491, in _call_with_frames_removed
+  File "/usr/local/lib/python3.14/dist-packages/mooncake/ep.py", line 13, in <module>
+    raise ImportError(
+    ...<2 lines>...
+    )
+ImportError: Mooncake EP was not built. Please rebuild Mooncake with WITH_EP=ON.
+Open an issue at https://github.com/kvcache-ai/Mooncake/issues.
+(Worker pid=1256) INFO 12-15 14:06:35 [parallel_state.py:1981] world_size=2 rank=1 local_rank=1 distributed_init_method=file:///tmp/vllm_dist_435943467b1243ea81b90f371aaa0e14 backend=nccl
+(Worker pid=1255) INFO 12-15 14:06:35 [pynccl.py:148] vLLM is using nccl==2.30.7
+(Worker pid=1255) INFO 12-15 14:06:37 [flashinfer_all_reduce.py:445] FlashInfer All Reduce is disabled because flashinfer is not available
+(Worker pid=1256) INFO 12-15 14:06:37 [flashinfer_all_reduce.py:445] FlashInfer All Reduce is disabled because flashinfer is not available
+(Worker pid=1255) INFO 12-15 14:06:37 [cuda_communicator.py:386] Using ['CUSTOM', 'PYNCCL'] all-reduce backends (in dispatch order) for group 'tp:0' out of potential backends: ['FLASHINFER_PCIE_IPC', 'FLASHINFER', 'NCCL_SYMM_MEM', 'QUICK_REDUCE', 'AITER_CUSTOM', 'CUSTOM', 'SYMM_MEM', 'PYNCCL'].
+(Worker pid=1255) INFO 12-15 14:06:37 [cuda_communicator.py:386] Using ['PYNCCL'] all-reduce backends (in dispatch order) for group 'ep:0' out of potential backends: ['FLASHINFER_PCIE_IPC', 'FLASHINFER', 'NCCL_SYMM_MEM', 'QUICK_REDUCE', 'AITER_CUSTOM', 'CUSTOM', 'SYMM_MEM', 'PYNCCL'].
+(Worker pid=1255) INFO 12-15 14:06:37 [parallel_state.py:2465] rank 0 in world size 2 is assigned as DP rank 0, PP rank 0, PCP rank 0, TP rank 0, ETP rank 0, EP rank 0, EPLB rank N/A
+(Worker_TP0 pid=1255) INFO 12-15 14:06:40 [model_runner.py:421] Loading model from scratch...
+(Worker_TP1 pid=1256) WARNING 12-15 14:06:40 [registry.py:295] Using a slow tokenizer. This might cause a significant slowdown. Consider using a fast tokenizer instead.
+(Worker_TP0 pid=1255) WARNING 12-15 14:06:40 [registry.py:295] Using a slow tokenizer. This might cause a significant slowdown. Consider using a fast tokenizer instead.
+(Worker_TP0 pid=1255) WARNING 12-15 14:06:41 [activation.py:816] [ROCm] PyTorch's native GELU with tanh approximation is unstable. Falling back to GELU(approximate='none').
+(Worker_TP0 pid=1255) INFO 12-15 14:06:41 [qwen_gdn_linear_attn.py:513] Using Triton/FLA GDN prefill kernel (requested=auto, head_k_dim=128).
+(Worker_TP1 pid=1256) INFO 12-15 14:06:54 [ple_layer.py:286] Initialized AMD PLE embedding language_model.model.layers.1.ple.ple_embedding.ngram_embedding: quantization_config=CompressedTensorsConfig, quantization_method=Qwen4ExpPLEUnquantizedEmbeddingMethod, weight_dtype=torch.bfloat16, weight_device=cpu, pinned=True
+(Worker_TP0 pid=1255) INFO 12-15 14:06:54 [ple_layer.py:286] Initialized AMD PLE embedding language_model.model.layers.1.ple.ple_embedding.ngram_embedding: quantization_config=CompressedTensorsConfig, quantization_method=Qwen4ExpPLEUnquantizedEmbeddingMethod, weight_dtype=torch.bfloat16, weight_device=cpu, pinned=True
+(Worker_TP0 pid=1255) WARNING 12-15 14:06:54 [compilation.py:1528] Op 'sparse_attn_indexer' not present in model, enabling with '+sparse_attn_indexer' has no effect
+(Worker_TP0 pid=1255) INFO 12-15 14:06:54 [base_loader.py:149] Initializing model took 14.803095 seconds
+(Worker_TP0 pid=1255) INFO 12-15 14:06:54 [weight_utils.py:1090] Filesystem type for checkpoints: BTRFS. Checkpoint size: 76.05 GiB. Available RAM: 24.65 GiB.
+(Worker_TP0 pid=1255) INFO 12-15 14:06:54 [weight_utils.py:1120] Auto-prefetch is disabled because the filesystem (BTRFS) is not a recognized network FS (NFS/Lustre) and the checkpoint size (76.05 GiB) exceeds 90% of available RAM (24.65 GiB).
+Loading safetensors checkpoint shards:   0% Completed | 0/33 [00:00<?, ?it/s]
+Loading safetensors checkpoint shards:   3% Completed | 1/33 [00:00<00:24,  1.32it/s]
+Loading safetensors checkpoint shards:   6% Completed | 2/33 [00:01<00:30,  1.03it/s]
+Loading safetensors checkpoint shards:   9% Completed | 3/33 [00:02<00:22,  1.35it/s]
+Loading safetensors checkpoint shards:  12% Completed | 4/33 [00:02<00:17,  1.65it/s]
+Loading safetensors checkpoint shards:  15% Completed | 5/33 [00:03<00:14,  1.92it/s]
+Loading safetensors checkpoint shards:  18% Completed | 6/33 [00:03<00:11,  2.35it/s]
+Loading safetensors checkpoint shards:  33% Completed | 11/33 [00:11<00:28,  1.27s/it]
+Loading safetensors checkpoint shards:  36% Completed | 12/33 [00:12<00:24,  1.18s/it]
+Loading safetensors checkpoint shards:  39% Completed | 13/33 [00:12<00:21,  1.05s/it]
+Loading safetensors checkpoint shards:  42% Completed | 14/33 [00:13<00:17,  1.07it/s]
+Loading safetensors checkpoint shards:  45% Completed | 15/33 [00:13<00:15,  1.20it/s]
+Loading safetensors checkpoint shards:  48% Completed | 16/33 [00:14<00:12,  1.32it/s]
+Loading safetensors checkpoint shards:  52% Completed | 17/33 [00:14<00:11,  1.42it/s]
+Loading safetensors checkpoint shards:  55% Completed | 18/33 [00:15<00:09,  1.55it/s]
+Loading safetensors checkpoint shards:  58% Completed | 19/33 [00:15<00:08,  1.64it/s]
+Loading safetensors checkpoint shards:  61% Completed | 20/33 [00:16<00:07,  1.69it/s]
+Loading safetensors checkpoint shards:  64% Completed | 21/33 [00:16<00:06,  1.73it/s]
+Loading safetensors checkpoint shards:  67% Completed | 22/33 [00:17<00:06,  1.75it/s]
+Loading safetensors checkpoint shards:  70% Completed | 23/33 [00:18<00:06,  1.65it/s]
+Loading safetensors checkpoint shards:  73% Completed | 24/33 [00:18<00:05,  1.62it/s]
+Loading safetensors checkpoint shards:  76% Completed | 25/33 [00:19<00:05,  1.58it/s]
+Loading safetensors checkpoint shards:  79% Completed | 26/33 [00:20<00:04,  1.50it/s]
+Loading safetensors checkpoint shards:  82% Completed | 27/33 [00:20<00:04,  1.45it/s]
+Loading safetensors checkpoint shards:  85% Completed | 28/33 [00:21<00:03,  1.56it/s]
+Loading safetensors checkpoint shards:  88% Completed | 29/33 [00:22<00:02,  1.62it/s]
+Loading safetensors checkpoint shards:  91% Completed | 30/33 [00:22<00:01,  1.68it/s]
+Loading safetensors checkpoint shards:  94% Completed | 31/33 [00:23<00:01,  1.79it/s]
+Loading safetensors checkpoint shards:  97% Completed | 32/33 [00:23<00:00,  1.57it/s]
+Loading safetensors checkpoint shards: 100% Completed | 33/33 [00:24<00:00,  1.68it/s]
+Loading safetensors checkpoint shards: 100% Completed | 33/33 [00:24<00:00,  1.35it/s]
+
+(Worker_TP0 pid=1255) INFO 12-15 14:07:19 [default_loader.py:572] Loading weights took 24.44 seconds
+(Worker_TP0 pid=1255) INFO 12-15 14:07:19 [base.py:396] Using MoEPrepareAndFinalizeNoDPEPModular
+(Worker_TP0 pid=1255) INFO 12-15 14:07:20 [utils.py:415] Backends selected for Qwen4ExpForConditionalGeneration (/srv/models/Qwen4-35B-A3B-W4A8):
+(Worker_TP0 pid=1255) INFO 12-15 14:07:20 [utils.py:415]   layer     | count | backend                                | modules
+(Worker_TP0 pid=1255) INFO 12-15 14:07:20 [utils.py:415]   attention |    27 | FLASH_ATTN                             | visual.blocks.[0-26].attn.attn
+(Worker_TP0 pid=1255) INFO 12-15 14:07:20 [utils.py:415]   attention |    30 | GDN_ATTN                               | language_model.model.layers.[0-38 (30)].linear_attn
+(Worker_TP0 pid=1255) INFO 12-15 14:07:20 [utils.py:415]   attention |     1 | PLE_SHORT_CONV_ATTN                    | language_model.model.layers.[1].ple
+(Worker_TP0 pid=1255) INFO 12-15 14:07:20 [utils.py:415]   attention |    10 | QWEN4_EXP_QSA_TRITON                   | language_model.model.layers.[3-39 (10)].self_attn
+(Worker_TP0 pid=1255) INFO 12-15 14:07:20 [utils.py:415]   attention |    20 | QWEN4_EXP_QSA_INDEXER                  | language_model.model.layers.[3-39 (10)].self_attn.indexer.{raw_key_cache,compressed_key_cache}
+(Worker_TP0 pid=1255) INFO 12-15 14:07:20 [utils.py:415]   linear    |   586 | unquantized [w=bfloat16]               | visual.merger.{linear_fc1,linear_fc2}, visual.blocks.[0-26].attn.{qkv,proj}, visual.blocks.[0-26].mlp.{linear_fc1,linear_fc2}, language_model.model.embed_tokens, language_model.model.layers.[0-38 (30)].linear_attn.{conv1d,in_proj_qkvz,in_proj_ba,out_proj}, language_model.model.layers.[0-39].mlp.{gate,shared_expert_gate}, language_model.model.layers.[0-39].mlp.shared_expert.{gate_up_proj,down_proj}, language_model.model.layers.[0-39].attn_hyper_connection.{input_mix_weight_down_block_inject,input_mix_weight_up}, language_model.model.layers.[0-39].mlp_hyper_connection.{input_mix_weight_down_block_inject,input_mix_weight_up}, language_model.model.layers.[1].ple.ple_embedding.ngram_embedding, language_model.model.layers.[1].ple.kv_proj, language_model.model.layers.[3-39 (10)].self_attn.{qkv_proj,o_proj}, language_model.model.layers.[3-39 (10)].self_attn.indexer.index_qk_proj, language_model.model.hyper_connection_mixer.{input_mix_weight_down,input_mix_weight_up}, language_model.lm_head
+(Worker_TP0 pid=1255) INFO 12-15 14:07:20 [utils.py:415]   moe       |    40 | Gfx90aW4A8Int8Experts [w=int4, a=none] | language_model.model.layers.[0-39].mlp.experts.routed_experts
+(Worker_TP1 pid=1256) INFO 12-15 14:07:20 [model_runner.py:461] Model loading took 19.05 GiB memory and 40.984925 seconds
+(Worker_TP0 pid=1255) INFO 12-15 14:07:20 [model_runner.py:461] Model loading took 19.05 GiB memory and 40.478802 seconds
+(Worker_TP1 pid=1256) INFO 12-15 14:07:20 [interface.py:1222] Setting attention block size to 1088 tokens to ensure that attention page size is >= mamba page size.
+(Worker_TP1 pid=1256) INFO 12-15 14:07:20 [interface.py:1249] Padding mamba page size by 3.82% to ensure that mamba page size and attention page size are exactly equal.
+(Worker_TP0 pid=1255) INFO 12-15 14:07:20 [torch_utils.py:302] Reducing Torch threads from 15 to 1 for serving. Set OMP_NUM_THREADS in the external environment to override.
+(Worker_TP0 pid=1255) INFO 12-15 14:07:20 [interface.py:1222] Setting attention block size to 1088 tokens to ensure that attention page size is >= mamba page size.
+(Worker_TP0 pid=1255) INFO 12-15 14:07:20 [interface.py:1249] Padding mamba page size by 3.82% to ensure that mamba page size and attention page size are exactly equal.
+(EngineCore pid=982) INFO 12-15 14:07:20 [torch_utils.py:302] Reducing Torch threads from 15 to 1 for serving. Set OMP_NUM_THREADS in the external environment to override.
+(EngineCore pid=982) INFO 12-15 14:07:20 [utils.py:428] Using BLNHC KV cache layout.
+[transformers] You are using a model of type `qwen4_moe` to instantiate a model of type ``. This may be expected if you are loading a checkpoint that shares a subset of the architecture (e.g., loading a `sam2_video` checkpoint into `Sam2Model`), but is otherwise not supported and can yield errors. Please verify that the checkpoint is compatible with the model you are instantiating.
+[transformers] You are using a model of type `qwen4_moe` to instantiate a model of type ``. This may be expected if you are loading a checkpoint that shares a subset of the architecture (e.g., loading a `sam2_video` checkpoint into `Sam2Model`), but is otherwise not supported and can yield errors. Please verify that the checkpoint is compatible with the model you are instantiating.
+(Worker_TP1 pid=1256) WARNING 12-15 14:07:21 [encoder_cache_manager.py:456] Raising encoder_cache_size from 8 to 16384 tokens so one image item fits.
+(Worker_TP0 pid=1255) WARNING 12-15 14:07:21 [encoder_cache_manager.py:456] Raising encoder_cache_size from 8 to 16384 tokens so one image item fits.
+(Worker_TP0 pid=1255) INFO 12-15 14:07:22 [encoder_runner.py:133] Encoder cache will be initialized with a budget of 16384 tokens, and profiled with 1 image items of the maximum feature size.
+(Worker_TP0 pid=1255) INFO 12-15 14:07:24 [encoder_runner.py:176] Encoder cache can hold 16384 tokens of image embeddings across requests (0.06 GiB, taken from the KV cache).
+(Worker_TP1 pid=1256) INFO 12-15 14:07:25 [monitor.py:40] [backbone] Starting torch.compile
+(Worker_TP0 pid=1255) INFO 12-15 14:07:25 [monitor.py:40] [backbone] Starting torch.compile
+(Worker_TP1 pid=1256) INFO 12-15 14:07:32 [backends.py:1065] [backbone] Using cache directory: /work/.cache/vllm/torch_compile_cache/8962e4a8d5/rank_1_0/backbone for vLLM's torch.compile
+(Worker_TP1 pid=1256) INFO 12-15 14:07:32 [backends.py:1122] [backbone] Dynamo bytecode transform time: 7.84 s
+(Worker_TP0 pid=1255) INFO 12-15 14:07:33 [backends.py:1065] [backbone] Using cache directory: /work/.cache/vllm/torch_compile_cache/8962e4a8d5/rank_0_0/backbone for vLLM's torch.compile
+(Worker_TP0 pid=1255) INFO 12-15 14:07:33 [backends.py:1122] [backbone] Dynamo bytecode transform time: 8.03 s
+(Worker_TP1 pid=1256) INFO 12-15 14:07:39 [backends.py:378] [backbone] Compiling a graph for compile range (1, 8) takes 5.88 s
+(Worker_TP0 pid=1255) INFO 12-15 14:07:40 [backends.py:378] [backbone] Compiling a graph for compile range (1, 8) takes 5.96 s
+(Worker_TP1 pid=1256) INFO 12-15 14:07:43 [backends.py:907] collected artifacts: 42 entries, 7 artifacts, 4473648 bytes total
+(Worker_TP1 pid=1256) INFO 12-15 14:07:43 [decorators.py:741] [backbone] saved AOT compiled function to /work/.cache/vllm/torch_compile_cache/torch_aot_compile/a1727f2925cabd52815f217f4178c2fb66c78e91d631114e41209291b44fd981/rank_1_0/model
+(Worker_TP1 pid=1256) INFO 12-15 14:07:43 [monitor.py:62] [backbone] torch.compile took 18.88 s in total
+(Worker_TP0 pid=1255) INFO 12-15 14:07:44 [backends.py:907] collected artifacts: 42 entries, 7 artifacts, 3976068 bytes total
+(Worker_TP0 pid=1255) INFO 12-15 14:07:44 [decorators.py:741] [backbone] saved AOT compiled function to /work/.cache/vllm/torch_compile_cache/torch_aot_compile/a1727f2925cabd52815f217f4178c2fb66c78e91d631114e41209291b44fd981/rank_0_0/model
+(Worker_TP0 pid=1255) INFO 12-15 14:07:44 [monitor.py:62] [backbone] torch.compile took 19.19 s in total
+(EngineCore pid=982) INFO 12-15 14:08:21 [shm_broadcast.py:878] No available shared memory broadcast block found in 60 seconds. This typically happens when some processes are hanging or doing some time-consuming work (e.g. compilation, weight/kv cache quantization).
+(Worker_TP1 pid=1256) INFO 12-15 14:09:10 [hc_ar.py:311] hc_combine_norm_ar path ACTIVE (one-shot; shape=(8, 2048))
+(Worker_TP0 pid=1255) INFO 12-15 14:09:10 [hc_ar.py:311] hc_combine_norm_ar path ACTIVE (one-shot; shape=(8, 2048))
+(Worker_TP1 pid=1256) INFO 12-15 14:09:13 [monitor.py:91] [backbone] Initial profiling/warmup run took 89.44 s
+(Worker_TP0 pid=1255) INFO 12-15 14:09:13 [monitor.py:91] [backbone] Initial profiling/warmup run took 89.09 s
+/usr/local/lib/python3.14/dist-packages/torch/distributed/c10d_logger.py:83: FutureWarning: `torch.distributed.all_gather_into_tensor` is deprecated. Please use `torch.distributed.all_gather_single` instead.
+  return func(*args, **kwargs)
+/usr/local/lib/python3.14/dist-packages/torch/distributed/c10d_logger.py:83: FutureWarning: `torch.distributed.all_gather_into_tensor` is deprecated. Please use `torch.distributed.all_gather_single` instead.
+  return func(*args, **kwargs)
+(Worker_TP0 pid=1255) INFO 12-15 14:09:19 [gpu_worker.py:866] Available KV cache memory: 39.56 GiB
+(EngineCore pid=982) INFO 12-15 14:09:19 [kv_cache_utils.py:908] kv cache group sizes (1088, 1088, 1088, 1088, 4, 1088)
+(EngineCore pid=982) INFO 12-15 14:09:19 [kv_cache_utils.py:909] kv lcm block sizes 1088
+(Worker_TP1 pid=1256) INFO 12-15 14:09:19 [kernel_warmup.py:298] JIT kernel warmup starting.
+(Worker_TP0 pid=1255) INFO 12-15 14:09:19 [kernel_warmup.py:298] JIT kernel warmup starting.
+JIT kernel warmup (24 compile keys):   0%|          | 0/4 [00:00<?, ?kernel/s]JIT kernel warmup (24 compile keys):  25%|██▌       | 1/4 [00:14<00:44, 14.80s/kernel, _DecoratedTritonJitKernel (8 keys)]JIT kernel warmup (24 compile keys):  50%|█████     | 2/4 [00:15<00:12,  6.49s/kernel, _DecoratedTritonJitKernel (4 keys)]JIT kernel warmup (24 compile keys):  75%|███████▌  | 3/4 [00:19<00:05,  5.21s/kernel, _DecoratedTritonJitKernel (8 keys)]JIT kernel warmup (24 compile keys): 100%|██████████| 4/4 [00:21<00:00,  4.10s/kernel, _DecoratedTritonJitKernel (4 keys)]JIT kernel warmup (24 compile keys): 100%|██████████| 4/4 [00:21<00:00,  5.39s/kernel, _DecoratedTritonJitKernel (4 keys)]
+(Worker_TP0 pid=1255) INFO 12-15 14:09:40 [kernel_warmup.py:308] JIT kernel warmup finished in 21.60s.
+(Worker_TP0 pid=1255) INFO 12-15 14:09:40 [qwen_triton_warmup.py:416] Warming up Qwen GDN Triton kernels for model_type=qwen4_exp_text.
+(Worker_TP1 pid=1256) INFO 12-15 14:09:40 [kernel_warmup.py:308] JIT kernel warmup finished in 21.69s.
+(Worker_TP1 pid=1256) INFO 12-15 14:09:40 [qwen_triton_warmup.py:416] Warming up Qwen GDN Triton kernels for model_type=qwen4_exp_text.
+(Worker_TP0 pid=1255) INFO 12-15 14:09:43 [qwen_vl_triton_warmup.py:57] Warmed position embedding and vision rotary kernels on grids=[(1, 16, 16), (1, 16, 2), (1, 2, 16), (1, 2, 2)].
+(Worker_TP1 pid=1256) INFO 12-15 14:09:43 [qwen_vl_triton_warmup.py:57] Warmed position embedding and vision rotary kernels on grids=[(1, 16, 16), (1, 16, 2), (1, 2, 16), (1, 2, 2)].
+(Worker_TP0 pid=1255) INFO 12-15 14:09:43 [qwen_vl_triton_warmup.py:102] Warmed M-RoPE Triton kernels.
+(Worker_TP0 pid=1255) INFO 12-15 14:09:43 [_ll_router_common.py:28] cuteDSL (CUTLASS Python) not available, ll_bf16_gemm disabled
+(Worker_TP1 pid=1256) INFO 12-15 14:09:43 [qwen_vl_triton_warmup.py:102] Warmed M-RoPE Triton kernels.
+(Worker_TP1 pid=1256) INFO 12-15 14:09:43 [_ll_router_common.py:28] cuteDSL (CUTLASS Python) not available, ll_bf16_gemm disabled
+(Worker_TP0 pid=1255) WARNING 12-15 14:09:49 [utils.py:502] lm_head skinny-GEMM guard engaged: weight (124160, 2048) (508559360 bytes) exceeds the weight cap 268435456 (VLLM_SKINNY_GEMM_MAX_WEIGHT_BYTES, or the hardware memory-side cache size when unset) at n=4; skipping wvSplitK for the generic GEMM fall-through
+/usr/local/lib/python3.14/dist-packages/torch/distributed/c10d_logger.py:83: FutureWarning: `torch.distributed.all_gather_into_tensor` is deprecated. Please use `torch.distributed.all_gather_single` instead.
+  return func(*args, **kwargs)
+(Worker_TP1 pid=1256) WARNING 12-15 14:09:49 [utils.py:502] lm_head skinny-GEMM guard engaged: weight (124160, 2048) (508559360 bytes) exceeds the weight cap 268435456 (VLLM_SKINNY_GEMM_MAX_WEIGHT_BYTES, or the hardware memory-side cache size when unset) at n=4; skipping wvSplitK for the generic GEMM fall-through
+/usr/local/lib/python3.14/dist-packages/torch/distributed/c10d_logger.py:83: FutureWarning: `torch.distributed.all_gather_into_tensor` is deprecated. Please use `torch.distributed.all_gather_single` instead.
+  return func(*args, **kwargs)
+(Worker_TP0 pid=1255) INFO 12-15 14:09:50 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [272,8192] routed at n=6..8, split-K need 38912 B (18 counters) per stream, pool sized ahead of capture
+(Worker_TP1 pid=1256) INFO 12-15 14:09:50 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [272,8192] routed at n=6..8, split-K need 38912 B (18 counters) per stream, pool sized ahead of capture
+(Worker_TP0 pid=1255) INFO 12-15 14:09:50 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [8192,256] routed at n=6..8, split-K need 0 B (0 counters) per stream, pool sized ahead of capture
+(Worker_TP0 pid=1255) INFO 12-15 14:09:50 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [6144,2048] routed at n=6..8, split-K need 0 B (0 counters) per stream, pool sized ahead of capture
+(Worker_TP0 pid=1255) INFO 12-15 14:09:50 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [32,2048] routed at n=6..8, split-K need 12288 B (3 counters) per stream, pool sized ahead of capture
+(Worker_TP1 pid=1256) INFO 12-15 14:09:50 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [8192,256] routed at n=6..8, split-K need 0 B (0 counters) per stream, pool sized ahead of capture
+(Worker_TP1 pid=1256) INFO 12-15 14:09:50 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [6144,2048] routed at n=6..8, split-K need 0 B (0 counters) per stream, pool sized ahead of capture
+(Worker_TP1 pid=1256) INFO 12-15 14:09:50 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [32,2048] routed at n=6..8, split-K need 12288 B (3 counters) per stream, pool sized ahead of capture
+(Worker_TP0 pid=1255) INFO 12-15 14:09:50 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [2048,2048] routed at n=6..8, split-K need 266240 B (65 counters) per stream, pool sized ahead of capture
+(Worker_TP0 pid=1255) INFO 12-15 14:09:50 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [512,2048] routed at n=6..8, split-K need 69632 B (17 counters) per stream, pool sized ahead of capture
+(Worker_TP0 pid=1255) INFO 12-15 14:09:50 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [2048,256] routed at n=6..8, split-K need 0 B (0 counters) per stream, pool sized ahead of capture
+(Worker_TP0 pid=1255) INFO 12-15 14:09:50 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [1,2048] routed at n=6..8, split-K need 0 B (0 counters) per stream, pool sized ahead of capture
+(Worker_TP0 pid=1255) INFO 12-15 14:09:50 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [256,2048] routed at n=6..8, split-K need 36864 B (17 counters) per stream, pool sized ahead of capture
+(Worker_TP1 pid=1256) INFO 12-15 14:09:50 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [2048,2048] routed at n=6..8, split-K need 266240 B (65 counters) per stream, pool sized ahead of capture
+(Worker_TP1 pid=1256) INFO 12-15 14:09:51 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [512,2048] routed at n=6..8, split-K need 69632 B (17 counters) per stream, pool sized ahead of capture
+(Worker_TP1 pid=1256) INFO 12-15 14:09:51 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [2048,256] routed at n=6..8, split-K need 0 B (0 counters) per stream, pool sized ahead of capture
+(Worker_TP1 pid=1256) INFO 12-15 14:09:51 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [1,2048] routed at n=6..8, split-K need 0 B (0 counters) per stream, pool sized ahead of capture
+(Worker_TP1 pid=1256) INFO 12-15 14:09:51 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [256,2048] routed at n=6..8, split-K need 36864 B (17 counters) per stream, pool sized ahead of capture
+(Worker_TP0 pid=1255) INFO 12-15 14:09:51 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [4608,2048] routed at n=6..8, split-K need 299008 B (145 counters) per stream, pool sized ahead of capture
+(Worker_TP0 pid=1255) INFO 12-15 14:09:51 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [640,2048] routed at n=6..8, split-K need 45056 B (41 counters) per stream, pool sized ahead of capture
+(Worker_TP1 pid=1256) INFO 12-15 14:09:51 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [4608,2048] routed at n=6..8, split-K need 299008 B (145 counters) per stream, pool sized ahead of capture
+(Worker_TP1 pid=1256) INFO 12-15 14:09:51 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [640,2048] routed at n=6..8, split-K need 45056 B (41 counters) per stream, pool sized ahead of capture
+(Worker_TP1 pid=1256) WARNING 12-15 14:09:51 [utils.py:502] lm_head skinny-GEMM guard engaged: weight (124160, 2048) (508559360 bytes) exceeds the weight cap 268435456 (VLLM_SKINNY_GEMM_MAX_WEIGHT_BYTES, or the hardware memory-side cache size when unset) at n=2; skipping wvSplitK for the generic GEMM fall-through
+(Worker_TP0 pid=1255) WARNING 12-15 14:09:51 [utils.py:502] lm_head skinny-GEMM guard engaged: weight (124160, 2048) (508559360 bytes) exceeds the weight cap 268435456 (VLLM_SKINNY_GEMM_MAX_WEIGHT_BYTES, or the hardware memory-side cache size when unset) at n=2; skipping wvSplitK for the generic GEMM fall-through
+/usr/local/lib/python3.14/dist-packages/torch/distributed/c10d_logger.py:83: FutureWarning: `torch.distributed.all_gather_into_tensor` is deprecated. Please use `torch.distributed.all_gather_single` instead.
+  return func(*args, **kwargs)
+/usr/local/lib/python3.14/dist-packages/torch/distributed/c10d_logger.py:83: FutureWarning: `torch.distributed.all_gather_into_tensor` is deprecated. Please use `torch.distributed.all_gather_single` instead.
+  return func(*args, **kwargs)
+Capturing CUDA graphs (FULL):   0%|          | 0/4 [00:00<?, ?it/s]Capturing CUDA graphs (FULL):  25%|██▌       | 1/4 [00:00<00:02,  1.30it/s]Capturing CUDA graphs (FULL):  50%|█████     | 2/4 [00:01<00:00,  2.20it/s]Capturing CUDA graphs (FULL):  75%|███████▌  | 3/4 [00:01<00:00,  2.84it/s]Capturing CUDA graphs (FULL): 100%|██████████| 4/4 [00:01<00:00,  2.09it/s]Capturing CUDA graphs (FULL): 100%|██████████| 4/4 [00:01<00:00,  2.10it/s]
+(Worker_TP1 pid=1256) INFO 12-15 14:10:00 [model_runner.py:1247] Graph capturing finished in 3 secs, took 0.18 GiB
+(Worker_TP1 pid=1256) INFO 12-15 14:10:00 [gpu_worker.py:1237] Free memory on device (62.66/63.98 GiB) on startup. Desired GPU memory utilization is (0.95, 60.79 GiB). Actual usage is 19.87 GiB for consumed memory (weights + non-torch), 1.35 GiB for peak activation, and 0.18 GiB for CUDAGraph memory. Replace gpu_memory_utilization config with `--kv-cache-memory=42126116352` (39.23 GiB) to fit into requested memory, or `--kv-cache-memory=44137285120` (41.11 GiB) to fully utilize gpu memory. Current kv cache memory in use is 39.56 GiB.
+(Worker_TP0 pid=1255) INFO 12-15 14:10:01 [model_runner.py:1247] Graph capturing finished in 3 secs, took 0.18 GiB
+(Worker_TP0 pid=1255) INFO 12-15 14:10:01 [gpu_worker.py:1237] Free memory on device (62.66/63.98 GiB) on startup. Desired GPU memory utilization is (0.95, 60.79 GiB). Actual usage is 19.87 GiB for consumed memory (weights + non-torch), 1.35 GiB for peak activation, and 0.18 GiB for CUDAGraph memory. Replace gpu_memory_utilization config with `--kv-cache-memory=42126116352` (39.23 GiB) to fit into requested memory, or `--kv-cache-memory=44137285120` (41.11 GiB) to fully utilize gpu memory. Current kv cache memory in use is 39.56 GiB.
+(Worker_TP1 pid=1256) INFO 12-15 14:10:01 [jit_monitor.py:87] Kernel JIT monitor activated; monitored JIT compilations during inference will use mode=warn.
+(Worker_TP0 pid=1255) INFO 12-15 14:10:01 [jit_monitor.py:87] Kernel JIT monitor activated; monitored JIT compilations during inference will use mode=warn.
+(Worker_TP1 pid=1256) INFO 12-15 14:10:02 [extensible_kv_cache.py:710] Memory after warmup: 42.38 GiB free, 0.02 GiB committed to the KV cache, 1.35 GiB kept for transient activations (1.35 GiB allocated at peak, 0.01 GiB of torch reservation growth); 3451 KV cache blocks (38.05 GiB) fit within the requested 60.79 GiB. Torch may reserve up to 22.71 GiB.
+(Worker_TP0 pid=1255) INFO 12-15 14:10:02 [extensible_kv_cache.py:710] Memory after warmup: 42.38 GiB free, 0.02 GiB committed to the KV cache, 1.35 GiB kept for transient activations (1.35 GiB allocated at peak, 0.01 GiB of torch reservation growth); 3451 KV cache blocks (38.05 GiB) fit within the requested 60.79 GiB. Torch may reserve up to 22.71 GiB.
+(EngineCore pid=982) INFO 12-15 14:10:02 [kv_cache_utils.py:1218] GPU KV cache size: 3,703,823 tokens, Maximum concurrency for 1,048,576 tokens per request: 3.53x
+(Worker_TP1 pid=1256) INFO 12-15 14:10:02 [extensible_kv_cache.py:546] Extended KV cache to 3451 blocks (38.05 GiB).
+(Worker_TP0 pid=1255) INFO 12-15 14:10:02 [extensible_kv_cache.py:546] Extended KV cache to 3451 blocks (38.05 GiB).
+(EngineCore pid=982) INFO 12-15 14:10:02 [core.py:445] init engine (profile, create kv cache, warmup model) took 161.87 s (compilation: 19.19 s)
+(EngineCore pid=982) WARNING 12-15 14:10:03 [registry.py:295] Using a slow tokenizer. This might cause a significant slowdown. Consider using a fast tokenizer instead.
+[transformers] You are using a model of type `qwen4_moe` to instantiate a model of type ``. This may be expected if you are loading a checkpoint that shares a subset of the architecture (e.g., loading a `sam2_video` checkpoint into `Sam2Model`), but is otherwise not supported and can yield errors. Please verify that the checkpoint is compatible with the model you are instantiating.
+(EngineCore pid=982) WARNING 12-15 14:10:04 [encoder_cache_manager.py:456] Raising encoder_cache_size from 8 to 16384 tokens so one image item fits.
+(EngineCore pid=982) INFO 12-15 14:10:05 [vllm.py:1606] Resolved Engram configuration: EngramConfig(cpu_offload=True, disk_offload=False, embedding_across_dp=False, dp_shared_memory=False, use_thp=False, peer_group_size=0, peer_group_transport='nvlink', peer_group_fetch='sync', peer_group_rdma_inflight=8, peer_group_thp_dir=None, peer_group_store=None)
+(EngineCore pid=982) INFO 12-15 14:10:05 [kernel.py:601] Final IR op priority after setting platform defaults: IrOpPriorityConfig(rms_norm=['native'], fused_add_rms_norm=['native'], gelu_and_mul_sparse=['native'], rotary_embedding=['native'], rotary_embedding_query_only=['native'])
+(EngineCore pid=982) INFO 12-15 14:10:05 [compilation.py:446] Enabled custom fusions: norm_quant
+(APIServer pid=448) INFO 12-15 14:10:05 [entry.py:135] Supported tasks: ['generate']
+(APIServer pid=448) INFO 12-15 14:10:05 [factories.py:109] Scale-out endpoints are disabled. Restart vllm serve with --enable-scale-out to enable them.
+(APIServer pid=448) INFO 12-15 14:10:05 [parser_manager.py:36] "auto" tool choice has been enabled.
+(APIServer pid=448) WARNING 12-15 14:10:05 [model.py:2159] Default vLLM sampling parameters have been overridden by the model's `generation_config.json`: `{'temperature': 1.0, 'top_k': 20, 'top_p': 0.95}`. If this is not intended, please relaunch vLLM instance with `--generation-config vllm`.
+(APIServer pid=448) INFO 12-15 14:10:05 [entry.py:139] Starting vLLM server on http://0.0.0.0:8123
+(APIServer pid=448) INFO 12-15 14:10:05 [launcher.py:189] Available routes are:
+(APIServer pid=448) INFO 12-15 14:10:05 [launcher.py:199] Route: /openapi.json, Methods: HEAD, GET
+(APIServer pid=448) INFO 12-15 14:10:05 [launcher.py:199] Route: /docs, Methods: HEAD, GET
+(APIServer pid=448) INFO 12-15 14:10:05 [launcher.py:199] Route: /docs/oauth2-redirect, Methods: HEAD, GET
+(APIServer pid=448) INFO 12-15 14:10:05 [launcher.py:199] Route: /redoc, Methods: HEAD, GET
+(APIServer pid=448) INFO 12-15 14:10:05 [launcher.py:199] Route: /load, Methods: GET
+(APIServer pid=448) INFO 12-15 14:10:05 [launcher.py:199] Route: /version, Methods: GET
+(APIServer pid=448) INFO 12-15 14:10:05 [launcher.py:199] Route: /kv_event_sources, Methods: GET
+(APIServer pid=448) INFO 12-15 14:10:05 [launcher.py:199] Route: /health, Methods: GET
+(APIServer pid=448) INFO 12-15 14:10:05 [launcher.py:199] Route: /health_generate, Methods: GET
+(APIServer pid=448) INFO 12-15 14:10:05 [launcher.py:199] Route: /metrics, Methods: GET
+(APIServer pid=448) INFO 12-15 14:10:05 [launcher.py:199] Route: /tokenize, Methods: POST
+(APIServer pid=448) INFO 12-15 14:10:05 [launcher.py:199] Route: /detokenize, Methods: POST
+(APIServer pid=448) INFO 12-15 14:10:05 [launcher.py:199] Route: /v1/models, Methods: GET
+(APIServer pid=448) INFO 12-15 14:10:05 [launcher.py:199] Route: /v1/systemone, Methods: POST
+(APIServer pid=448) INFO 12-15 14:10:05 [launcher.py:199] Route: /v1/decisions, Methods: POST
+(APIServer pid=448) INFO 12-15 14:10:05 [launcher.py:199] Route: /ping, Methods: GET
+(APIServer pid=448) INFO 12-15 14:10:05 [launcher.py:199] Route: /ping, Methods: POST
+(APIServer pid=448) INFO 12-15 14:10:05 [launcher.py:199] Route: /invocations, Methods: POST
+(APIServer pid=448) INFO 12-15 14:10:05 [launcher.py:199] Route: /v1/chat/completions, Methods: POST
+(APIServer pid=448) INFO 12-15 14:10:05 [launcher.py:199] Route: /v1/chat/completions/batch, Methods: POST
+(APIServer pid=448) INFO 12-15 14:10:05 [launcher.py:199] Route: /v1/responses, Methods: POST
+(APIServer pid=448) INFO 12-15 14:10:05 [launcher.py:199] Route: /v1/responses/{response_id}, Methods: GET
+(APIServer pid=448) INFO 12-15 14:10:05 [launcher.py:199] Route: /v1/responses/{response_id}/cancel, Methods: POST
+(APIServer pid=448) INFO 12-15 14:10:05 [launcher.py:199] Route: /v1/completions, Methods: POST
+(APIServer pid=448) INFO 12-15 14:10:05 [launcher.py:199] Route: /v1/messages, Methods: POST
+(APIServer pid=448) INFO 12-15 14:10:05 [launcher.py:199] Route: /v1/messages/count_tokens, Methods: POST
+(APIServer pid=448) INFO 12-15 14:10:05 [launcher.py:199] Route: /generative_scoring, Methods: POST
+(APIServer pid=448) INFO 12-15 14:10:05 [launcher.py:199] Route: /scale_elastic_ep, Methods: POST
+(APIServer pid=448) INFO 12-15 14:10:05 [launcher.py:199] Route: /is_scaling_elastic_ep, Methods: POST
+(APIServer pid=448) INFO 12-15 14:10:05 [launcher.py:199] Route: /v1/chat/completions/render, Methods: POST (disabled)
+(APIServer pid=448) INFO 12-15 14:10:05 [launcher.py:199] Route: /v1/messages/render, Methods: POST (disabled)
+(APIServer pid=448) INFO 12-15 14:10:05 [launcher.py:199] Route: /v1/completions/render, Methods: POST (disabled)
+(APIServer pid=448) INFO 12-15 14:10:05 [launcher.py:199] Route: /v1/responses/render, Methods: POST (disabled)
+(APIServer pid=448) INFO 12-15 14:10:05 [launcher.py:199] Route: /v1/chat/completions/derender, Methods: POST (disabled)
+(APIServer pid=448) INFO 12-15 14:10:05 [launcher.py:199] Route: /v1/completions/derender, Methods: POST (disabled)
+(APIServer pid=448) INFO 12-15 14:10:05 [launcher.py:199] Route: /inference/v1/generate, Methods: POST (disabled)
+(APIServer pid=448) INFO 12-15 14:10:05 [launcher.py:199] Route: /inference/v1/abort_requests, Methods: POST (disabled)
+INFO:     Started server process [448]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     127.0.0.1:45986 - "GET /health HTTP/1.1" 200 OK
+(Worker_TP0 pid=1255) WARNING 12-15 14:10:07 [jit_monitor.py:143] Triton kernel JIT compilation during inference: _qsa_mqa_paged_kernel. This causes a latency spike; consider extending warmup to cover this shape/config.
+INFO:     127.0.0.1:45998 - "POST /v1/completions HTTP/1.1" 200 OK
+*** SIGTERM received at time=1797343808 on cpu 116 ***
+*** SIGTERM received at time=1797343808 on cpu 27 ***
+*** SIGTERM received at time=1797343808 on cpu 36 ***
+PC: @     0x7911a7fad8ec  (unknown)  __read
+PC: @     0x7a650dd42b78  (unknown)  epoll_pwait
+PC: @     0x75ec4dbed037  (unknown)  (unknown)
+Exception in thread Thread-1 (_report_usage_worker):
+Traceback (most recent call last):
+  File "/usr/lib/python3.14/threading.py", line 1083, in _bootstrap_inner
+    self._context.run(self.run)
+    ~~~~~~~~~~~~~~~~~^^^^^^^^^^
+  File "/usr/lib/python3.14/threading.py", line 1025, in run
+    self._target(*self._args, **self._kwargs)
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.14/dist-packages/vllm/usage/usage_lib.py", line 172, in _report_usage_worker
+    self._report_usage_once(model_architecture, usage_context, extra_kvs)
+    ~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.14/dist-packages/vllm/usage/usage_lib.py", line 216, in _report_usage_once
+    info = cpuinfo.get_cpu_info()
+  File "/usr/local/lib/python3.14/dist-packages/cpuinfo/cpuinfo.py", line 2762, in get_cpu_info
+    output = json.loads(output, object_hook = _utf_to_str)
+  File "/usr/lib/python3.14/json/__init__.py", line 365, in loads
+    return cls(**kw).decode(s)
+           ~~~~~~~~~~~~~~~~^^^
+  File "/usr/lib/python3.14/json/decoder.py", line 345, in decode
+    obj, end = self.raw_decode(s, idx=_w(s, 0).end())
+               ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/json/decoder.py", line 363, in raw_decode
+    raise JSONDecodeError("Expecting value", s, err.value) from None
+json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)
+(Worker_TP0 pid=1255) INFO 12-15 14:10:08 [multiproc_executor.py:979] Parent process exited, terminating worker queues
+/usr/lib/python3.14/multiprocessing/resource_tracker.py:233: UserWarning: resource_tracker: process died unexpectedly, relaunching.  Some resources might leak.
+  warnings.warn('resource_tracker: process died unexpectedly, '

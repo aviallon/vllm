@@ -1,0 +1,268 @@
+=== gpu-test-session/gpu-test-release-clean-bench start 2026-12-15T14:20:44Z ===
+session=gpu-test-release-clean-bench gpus=2 host=gpu-test-release-clean-bench-l29ft
+granted BDFs (DRA claim, exclusive to this pod):
+  0000:03:00.0
+  0000:25:00.0
+granted BDFs for clock lock: 0000:03:00.0 0000:25:00.0 
+clock lock acked: 0 1
+=== identity ===
+2026-12-15T14:20:46Z
+form=bench image=y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.35.0-c35e338b18-justai5@sha256:5f0aea9564c5db9e289555759035f39f129fdcb841d653b32a428b3a3f895e7a tag=v0.35.0-c35e338b18-justai5
+vllm 0.35.0+c35e338b18
+torch 2.14.0+rocm10.1.0 devices 2 [(0, 'AMD Instinct MI210', 'gfx90a:sramecc+:xnack-', 64.0), (1, 'AMD Instinct MI210', 'gfx90a:sramecc+:xnack-', 64.0)]
+rocprofv3: /usr/local/lib/python3.14/dist-packages/_rocm_sdk_devel/bin/rocprofv3
+=== the plugin: ABSENT, through vLLM's own loader (not just its registration) ===
+entry_points vllm.general_plugins: [('lora_filesystem_resolver', 'vllm.plugins.lora_resolvers.filesystem_resolver:register_filesystem_resolver', '0.35.0+c35e338b18'), ('lora_hf_hub_resolver', 'vllm.plugins.lora_resolvers.hf_hub_resolver:register_hf_hub_resolver', '0.35.0+c35e338b18'), ('quark_online_quant', 'quark.online_quantization.vllm.plugin:register', '0.12.post1')]
+gfx90a entry present: False
+op_registry_oot BEFORE loader: None
+op BEFORE loader: False
+Module mooncake.ep was found but failed to import
+Traceback (most recent call last):
+  File "/usr/local/lib/python3.14/dist-packages/mooncake/ep.py", line 11, in <module>
+    backend_module = importlib.import_module("mooncake._ep")
+  File "/usr/lib/python3.14/importlib/__init__.py", line 88, in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<frozen importlib._bootstrap>", line 1406, in _gcd_import
+  File "<frozen importlib._bootstrap>", line 1371, in _find_and_load
+  File "<frozen importlib._bootstrap>", line 1335, in _find_and_load_unlocked
+ModuleNotFoundError: No module named 'mooncake._ep'
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/usr/local/lib/python3.14/dist-packages/vllm/utils/import_utils.py", line 415, in _has_module
+    importlib.import_module(module_name)
+    ~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/importlib/__init__.py", line 88, in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<frozen importlib._bootstrap>", line 1406, in _gcd_import
+  File "<frozen importlib._bootstrap>", line 1371, in _find_and_load
+  File "<frozen importlib._bootstrap>", line 1342, in _find_and_load_unlocked
+  File "<frozen importlib._bootstrap>", line 938, in _load_unlocked
+  File "<frozen importlib._bootstrap_external>", line 763, in exec_module
+  File "<frozen importlib._bootstrap>", line 491, in _call_with_frames_removed
+  File "/usr/local/lib/python3.14/dist-packages/mooncake/ep.py", line 13, in <module>
+    raise ImportError(
+    ...<2 lines>...
+    )
+ImportError: Mooncake EP was not built. Please rebuild Mooncake with WITH_EP=ON.
+Open an issue at https://github.com/kvcache-ai/Mooncake/issues.
+op_registry_oot AFTER  loader: ?.?
+op AFTER  loader: False
+plugin_importable: NO
+aiter_topk_usable_present: False
+aiter_fused_moe_enabled: False
+aiter_topk_gating_enabled: False
+aiter_topk_routing_enabled: False
+oot_aiter_gates: EMPTY (no plugin registered one)
+served_router_topk: vllm.model_executor.layers.fused_moe.router.fused_topk_router.vllm_topk_softmax
+served_router_sigmoid: vllm.model_executor.layers.fused_moe.router.fused_topk_router.vllm_topk_sigmoid
+plugin_files NO MODULE
+pkg /usr/local/lib/python3.14/dist-packages/vllm/
+sha256 envs.py 57a14ae8b8a68b66c2f1b64e8b13d6e8f8d3c8087be743d436b8915e812c3ef6
+sha256 kernels/triton/ar_norm_quant.py 65c4fdd556b5b0ceebbfa5bbe352f79e08d39a17883e377ce2d7347c6f135549
+sha256 kernels/triton/fused_sigmoid_gate_mul.py 3c8faaa40ad0ff2850fcdd0e0ed289b18b85085d57c31a2c5d566ee6a1d338f9
+sha256 model_executor/layers/utils.py cbb5b017488d55ff28bc762f32e373215ff80a7c2e7fe009d648a08333b7d407
+sha256 model_executor/layers/mhc.py 3f342bc4222ce90660b8a9834e990c3458c207b9c4e0d35d0570666a1e02dbb7
+sha256 model_executor/kernels/mhc/fused_seam.py cb276ecc8d55442ec6914b583f59989dbc26639ea301fcd41647a8c777170675
+sha256 model_executor/models/qwen3_moe.py 1a8c4a207c3f7f4342738d131b16c925aa115a90f7333d299f615466d7fa1e20
+sha256 model_executor/layers/fused_moe/modular_kernel.py 5f5c0f5032bf17413fca9b93cd437b35d75fef3bad25dcee1f62e1e6bf7460cd
+sha256 models/qwen4_exp/amd/model.py 06f01f6a212da9e999b54819cbd01ab30d0147694f2e817beaa9747035228054
+sha256 models/qwen4_exp/amd/hyperconnection.py 333ebf6e6701bd2de05dc66b388454d5caa0d0942241d0f1183cae51836c5132
+sha256 models/qwen4_exp/amd/ops/hc_ar.py fe0d330a87c3bc21ae4033454e37a8e16eb866c330f7b1e519cada4379067e1d
+sha256 tool_parsers/qwen4_engine_tool_parser.py d99d1e787472fc86d7b10c56c851c44c51a00f727c2a57a52924802604e5fe1b
+sha256 distributed/device_communicators/quick_all_reduce.py db96672258e57f776fec3b447bccb7bd9bdcbc735ef553e9660808299975d47a
+rust_binary PRESENT
+arch ['Qwen4MoeForConditionalGeneration'] quant {"quant_method": "compressed-tensors", "format": "int-quantized", "quantization_status": "compressed", "config_groups": 
+664261e034bda957084d1e344ba7dde28e6e218c6e99266d2f6b01947f3eb17a  /srv/models/Qwen4-35B-A3B-W4A8/config.json
+=== clocks BEFORE any GPU work ===
+VRAM_BASELINE_CARDS=0
+SAMPLER_PID=444
+=== aiperf (pinned 0.14.0) ===
+AIPERF_INSTALL_RC=0
+XGRAMMAR=AttributeError: module 'xgrammar' has no attribute '__version__'
+0.14.0
+=== vllm serve tag=bench-4096 traced=0 ===
+SERVE_FLAGS --tensor-parallel-size 2 --trust-remote-code --served-model-name qwen4-speed --port 8123 --max-num-seqs 128 --async-scheduling --enable-prefix-caching --seed 42 --generation-config=auto --gpu-memory-utilization 0.95 --max-num-batched-tokens 4096 --optimization-level 3 -cc.cudagraph_mode=FULL_DECODE_ONLY --max-cudagraph-capture-size 256 -cc.pass_config.fuse_norm_quant=True --enable-auto-tool-choice --tool-call-parser qwen4
+SERVE_PID=650
+SERVE_HEALTH_OK=1
+88:(EngineCore pid=1163) INFO 12-15 14:22:27 [core.py:156] Initializing a V1 LLM engine (v0.35.0+c35e338b18) with config: model='/srv/models/Qwen4-35B-A3B-W4A8', speculative_config=None, tokenizer='/srv/models/Qwen4-35B-
+323:(EngineCore pid=1163) INFO 12-15 14:26:39 [kv_cache_utils.py:1218] GPU KV cache size: 3,547,127 tokens, Maximum concurrency for 1,048,576 tokens per request: 3.38x
+SERVE_LOG_LINES=379
+WORKER_ENV pid=1 
+--- branch-proof lines (plugin / fused seam / rowgate / path N):
+251:(Worker_TP1 pid=1428) INFO 12-15 14:24:01 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [272,8192] routed at n=6..8, split-K need 38912 B (18 counters) per stream, pool sized ahead of capture
+252:(Worker_TP1 pid=1428) INFO 12-15 14:24:01 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [8192,256] routed at n=6..8, split-K need 0 B (0 counters) per stream, pool sized ahead of capture
+253:(Worker_TP1 pid=1428) INFO 12-15 14:24:01 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [6144,2048] routed at n=6..8, split-K need 0 B (0 counters) per stream, pool sized ahead of capture
+254:(Worker_TP1 pid=1428) INFO 12-15 14:24:01 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [32,2048] routed at n=6..8, split-K need 12288 B (3 counters) per stream, pool sized ahead of capture
+258:(Worker_TP0 pid=1429) INFO 12-15 14:24:01 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [272,8192] routed at n=6..8, split-K need 38912 B (18 counters) per stream, pool sized ahead of capture
+259:(Worker_TP0 pid=1429) INFO 12-15 14:24:01 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [8192,256] routed at n=6..8, split-K need 0 B (0 counters) per stream, pool sized ahead of capture
+260:(Worker_TP0 pid=1429) INFO 12-15 14:24:01 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [6144,2048] routed at n=6..8, split-K need 0 B (0 counters) per stream, pool sized ahead of capture
+261:(Worker_TP0 pid=1429) INFO 12-15 14:24:01 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [32,2048] routed at n=6..8, split-K need 12288 B (3 counters) per stream, pool sized ahead of capture
+=== PASS 1 tag=release-c1 bnb=4096 (2026-12-15T14:26:44Z) ===
+PASS_1_RC=0
+  release-c1-p1:  tok/s/user avg=101.60086087759196 p50=101.84774718534103 p99=102.15246908191084
+  release-c1-p1:   out_tok/s avg=100.69357001699953 p50=None p99=None
+  release-c1-p1:      ITL_ms avg=9.842734419760625 p50=9.818582620420127 p99=9.93283164892037
+  release-c1-p1:     TTFT_ms avg=177.23656549999998 p50=178.069437 p99=185.39418666999998
+  release-c1-p1:      req_ms avg=20325.31392275 p50=20275.861817999998 p99=20513.0000085
+  release-c1-p1:         ISL avg=284.0 p50=284.0 p99=284.0
+  release-c1-p1:         OSL avg=2048.0 p50=2048.0 p99=2048.0
+  release-c1-p1:    err_frac avg=0.0 p50=None p99=None
+  release-c1-p1:       dur_s avg=162.699196672 p50=None p99=None
+  release-c1-p1: prompt_tokens/TTFT(p50) = 1595 tok/s (284.0 tok / 178.069437 ms)
+  release-c1-p1: prompt_tokens/TTFT(avg) = 1602 tok/s (284.0 tok / 177.23656549999998 ms)
+  release-c1-p1: records=10 first_keys=['metadata', 'metrics']
+=== PASS 2 tag=release-c1 bnb=4096 (2026-12-15T14:30:26Z) ===
+PASS_2_RC=0
+  release-c1-p2:  tok/s/user avg=101.40193547616113 p50=101.87158741795156 p99=102.11320843149858
+  release-c1-p2:   out_tok/s avg=100.43128679547503 p50=None p99=None
+  release-c1-p2:      ITL_ms avg=9.862903508732293 p50=9.816279748412311 p99=10.114978169628724
+  release-c1-p2:     TTFT_ms avg=189.301081125 p50=182.263554 p99=245.25111256999998
+  release-c1-p2:      req_ms avg=20378.6645635 p50=20284.586754 p99=20891.06627022
+  release-c1-p2:         ISL avg=284.0 p50=284.0 p99=284.0
+  release-c1-p2:         OSL avg=2048.0 p50=2048.0 p99=2048.0
+  release-c1-p2:    err_frac avg=0.0 p50=None p99=None
+  release-c1-p2:       dur_s avg=163.124243968 p50=None p99=None
+  release-c1-p2: prompt_tokens/TTFT(p50) = 1558 tok/s (284.0 tok / 182.263554 ms)
+  release-c1-p2: prompt_tokens/TTFT(avg) = 1500 tok/s (284.0 tok / 189.301081125 ms)
+  release-c1-p2: records=10 first_keys=['metadata', 'metrics']
+=== PASS 1 tag=release-c8 bnb=4096 (2026-12-15T14:34:06Z) ===
+PASS_1_RC=0
+  release-c8-p1:  tok/s/user avg=55.56046362312641 p50=55.569079074045696 p99=55.933961449632875
+  release-c8-p1:   out_tok/s avg=425.66022827364657 p50=None p99=None
+  release-c8-p1:      ITL_ms avg=17.999091855993527 p50=17.995619447728384 p99=18.37353778715193
+  release-c8-p1:     TTFT_ms avg=1628.70711759375 p50=398.133384 p99=5572.7870582
+  release-c8-p1:      req_ms avg=38472.848146812496 p50=37301.1086045 p99=42169.65577809
+  release-c8-p1:         ISL avg=284.0 p50=284.0 p99=284.0
+  release-c8-p1:         OSL avg=2048.0 p50=2048.0 p99=2048.0
+  release-c8-p1:    err_frac avg=0.0 p50=None p99=None
+  release-c8-p1:       dur_s avg=153.947192064 p50=None p99=None
+  release-c8-p1: prompt_tokens/TTFT(p50) = 713 tok/s (284.0 tok / 398.133384 ms)
+  release-c8-p1: prompt_tokens/TTFT(avg) = 174 tok/s (284.0 tok / 1628.70711759375 ms)
+  release-c8-p1: records=40 first_keys=['metadata', 'metrics']
+=== PASS 2 tag=release-c8 bnb=4096 (2026-12-15T14:37:35Z) ===
+PASS_2_RC=0
+  release-c8-p2:  tok/s/user avg=55.71310700314424 p50=55.57363660094078 p99=56.06371202312843
+  release-c8-p2:   out_tok/s avg=441.15426465672505 p50=None p99=None
+  release-c8-p2:      ITL_ms avg=17.9494758929073 p50=17.994149588666343 p99=18.110886543659014
+  release-c8-p2:     TTFT_ms avg=377.51613340625 p50=389.6603945 p99=446.09639316
+  release-c8-p2:      req_ms avg=37120.0932861875 p50=37134.497233 p99=37301.31865233999
+  release-c8-p2:         ISL avg=284.0 p50=284.0 p99=284.0
+  release-c8-p2:         OSL avg=2048.0 p50=2048.0 p99=2048.0
+  release-c8-p2:    err_frac avg=0.0 p50=None p99=None
+  release-c8-p2:       dur_s avg=148.53703808 p50=None p99=None
+  release-c8-p2: prompt_tokens/TTFT(p50) = 729 tok/s (284.0 tok / 389.6603945 ms)
+  release-c8-p2: prompt_tokens/TTFT(avg) = 752 tok/s (284.0 tok / 377.51613340625 ms)
+  release-c8-p2: records=40 first_keys=['metadata', 'metrics']
+=== PASS 1 tag=release-c16 bnb=4096 (2026-12-15T14:40:57Z) ===
+PASS_1_RC=0
+  release-c16-p1:  tok/s/user avg=39.50115396780607 p50=39.535976100632624 p99=39.78705612725394
+  release-c16-p1:   out_tok/s avg=622.7505837797621 p50=None p99=None
+  release-c16-p1:      ITL_ms avg=25.31664841014289 p50=25.29341877015144 p99=25.918728749272102
+  release-c16-p1:     TTFT_ms avg=776.0646335468749 p50=570.3287075 p99=1637.8525805499999
+  release-c16-p1:      req_ms avg=52599.243929109376 p50=52487.779142499996 p99=53401.75837244
+  release-c16-p1:         ISL avg=284.0 p50=284.0 p99=284.0
+  release-c16-p1:         OSL avg=2048.0 p50=2048.0 p99=2048.0
+  release-c16-p1:    err_frac avg=0.0 p50=None p99=None
+  release-c16-p1:       dur_s avg=210.460502528 p50=None p99=None
+  release-c16-p1: prompt_tokens/TTFT(p50) = 498 tok/s (284.0 tok / 570.3287075 ms)
+  release-c16-p1: prompt_tokens/TTFT(avg) = 366 tok/s (284.0 tok / 776.0646335468749 ms)
+  release-c16-p1: records=80 first_keys=['metadata', 'metrics']
+=== PASS 2 tag=release-c16 bnb=4096 (2026-12-15T14:45:38Z) ===
+PASS_2_RC=0
+  release-c16-p2:  tok/s/user avg=39.69625153922556 p50=39.634870285726585 p99=39.86147401325869
+  release-c16-p2:   out_tok/s avg=628.4529717385772 p50=None p99=None
+  release-c16-p2:      ITL_ms avg=25.1916175408601 p50=25.230308382266728 p99=25.427999779433318
+  release-c16-p2:     TTFT_ms avg=553.678293515625 p50=569.4914275 p99=635.8816733399998
+  release-c16-p2:      req_ms avg=52120.919399656246 p50=52088.27635 p99=52369.24785787
+  release-c16-p2:         ISL avg=284.0 p50=284.0 p99=284.0
+  release-c16-p2:         OSL avg=2048.0 p50=2048.0 p99=2048.0
+  release-c16-p2:    err_frac avg=0.0 p50=None p99=None
+  release-c16-p2:       dur_s avg=208.55254553600003 p50=None p99=None
+  release-c16-p2: prompt_tokens/TTFT(p50) = 499 tok/s (284.0 tok / 569.4914275 ms)
+  release-c16-p2: prompt_tokens/TTFT(avg) = 513 tok/s (284.0 tok / 553.678293515625 ms)
+  release-c16-p2: records=80 first_keys=['metadata', 'metrics']
+=== PASS 1 tag=release-c64 bnb=4096 (2026-12-15T14:50:16Z) ===
+PASS_1_RC=0
+  release-c64-p1:  tok/s/user avg=28.5202658389487 p50=29.578326228346114 p99=30.172404809878966
+  release-c64-p1:   out_tok/s avg=1789.050507039219 p50=None p99=None
+  release-c64-p1:      ITL_ms avg=35.252343408167825 p50=33.80853914044943 p99=40.04428134228139
+  release-c64-p1:     TTFT_ms avg=1061.1550721054687 p50=954.9705319999999 p99=2265.02675705
+  release-c64-p1:      req_ms avg=73222.70202862499 p50=70392.38872999999 p99=82981.11706744999
+  release-c64-p1:         ISL avg=284.0 p50=284.0 p99=284.0
+  release-c64-p1:         OSL avg=2048.0 p50=2048.0 p99=2048.0
+  release-c64-p1:    err_frac avg=0.0 p50=None p99=None
+  release-c64-p1:       dur_s avg=293.04061440000004 p50=None p99=None
+  release-c64-p1: prompt_tokens/TTFT(p50) = 297 tok/s (284.0 tok / 954.9705319999999 ms)
+  release-c64-p1: prompt_tokens/TTFT(avg) = 268 tok/s (284.0 tok / 1061.1550721054687 ms)
+  release-c64-p1: records=320 first_keys=['metadata', 'metrics']
+=== PASS 2 tag=release-c64 bnb=4096 (2026-12-15T14:56:39Z) ===
+PASS_2_RC=0
+  release-c64-p2:  tok/s/user avg=29.861394846757765 p50=29.825287341056764 p99=30.259437992217862
+  release-c64-p2:   out_tok/s avg=1878.2413675536072 p50=None p99=None
+  release-c64-p2:      ITL_ms avg=33.48908806985642 p50=33.52859567000488 p99=33.88156886900342
+  release-c64-p2:     TTFT_ms avg=1197.1854806874999 p50=1227.831763 p99=2126.92898105
+  release-c64-p2:      req_ms avg=69749.34875968359 p50=69748.979288 p99=70839.1264143
+  release-c64-p2:         ISL avg=284.0 p50=284.0 p99=284.0
+  release-c64-p2:         OSL avg=2048.0 p50=2048.0 p99=2048.0
+  release-c64-p2:    err_frac avg=0.0 p50=None p99=None
+  release-c64-p2:       dur_s avg=279.130929664 p50=None p99=None
+  release-c64-p2: prompt_tokens/TTFT(p50) = 231 tok/s (284.0 tok / 1227.831763 ms)
+  release-c64-p2: prompt_tokens/TTFT(avg) = 237 tok/s (284.0 tok / 1197.1854806874999 ms)
+  release-c64-p2: records=320 first_keys=['metadata', 'metrics']
+[2]+  Done                    vllm serve "$MODEL" $flags > "$LOG" 2>&1
+environment: line 1437:   444 Killed                  ( for i in $(seq 1 3000);
+do
+    echo "--- $(date -u +%FT%TZ)"; rocm-smi --showuse --showmeminfo vram --showtemp --showclocks 2>&1; sleep 5;
+done ) > /results/gpu-sample.txt 2>&1
+VRAM_WAIT_SKIPPED=no rocm-smi in this image (no instrument, no claim)
+=== vllm serve tag=bench-16384 traced=0 ===
+SERVE_FLAGS --tensor-parallel-size 2 --trust-remote-code --served-model-name qwen4-speed --port 8123 --max-num-seqs 128 --async-scheduling --enable-prefix-caching --seed 42 --generation-config=auto --gpu-memory-utilization 0.95 --max-num-batched-tokens 16384 --optimization-level 3 -cc.cudagraph_mode=FULL_DECODE_ONLY --max-cudagraph-capture-size 256 -cc.pass_config.fuse_norm_quant=True --enable-auto-tool-choice --tool-call-parser qwen4
+SERVE_PID=6046
+SERVE_HEALTH_OK=1
+87:(EngineCore pid=6297) INFO 12-15 15:04:41 [core.py:156] Initializing a V1 LLM engine (v0.35.0+c35e338b18) with config: model='/srv/models/Qwen4-35B-A3B-W4A8', speculative_config=None, tokenizer='/srv/models/Qwen4-35B-
+321:(EngineCore pid=6297) INFO 12-15 15:08:18 [kv_cache_utils.py:1218] GPU KV cache size: 3,273,446 tokens, Maximum concurrency for 1,048,576 tokens per request: 3.12x
+SERVE_LOG_LINES=376
+WORKER_ENV pid=1 
+--- branch-proof lines (plugin / fused seam / rowgate / path N):
+249:(Worker_TP0 pid=6556) INFO 12-15 15:05:46 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [272,8192] routed at n=6..8, split-K need 38912 B (18 counters) per stream, pool sized ahead of capture
+253:(Worker_TP0 pid=6556) INFO 12-15 15:05:46 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [8192,256] routed at n=6..8, split-K need 0 B (0 counters) per stream, pool sized ahead of capture
+254:(Worker_TP1 pid=6557) INFO 12-15 15:05:46 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [272,8192] routed at n=6..8, split-K need 38912 B (18 counters) per stream, pool sized ahead of capture
+255:(Worker_TP0 pid=6556) INFO 12-15 15:05:46 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [6144,2048] routed at n=6..8, split-K need 0 B (0 counters) per stream, pool sized ahead of capture
+256:(Worker_TP0 pid=6556) INFO 12-15 15:05:46 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [32,2048] routed at n=6..8, split-K need 12288 B (3 counters) per stream, pool sized ahead of capture
+257:(Worker_TP1 pid=6557) INFO 12-15 15:05:46 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [8192,256] routed at n=6..8, split-K need 0 B (0 counters) per stream, pool sized ahead of capture
+258:(Worker_TP1 pid=6557) INFO 12-15 15:05:46 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [6144,2048] routed at n=6..8, split-K need 0 B (0 counters) per stream, pool sized ahead of capture
+259:(Worker_TP1 pid=6557) INFO 12-15 15:05:46 [utils.py:606] dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): weight [32,2048] routed at n=6..8, split-K need 12288 B (3 counters) per stream, pool sized ahead of capture
+=== PASS 1 tag=release-prefill bnb=16384 (2026-12-15T15:08:23Z) ===
+PASS_1_RC=0
+  release-prefill-p1:  tok/s/user avg=98.35102143033826 p50=99.05862575326968 p99=99.68278249327669
+  release-prefill-p1:   out_tok/s avg=22.128736190059094 p50=None p99=None
+  release-prefill-p1:      ITL_ms avg=10.169968544973544 p50=10.095032031746031 p99=10.378546638412699
+  release-prefill-p1:     TTFT_ms avg=2248.1611353333333 p50=1636.103298 p99=3436.8573022799997
+  release-prefill-p1:      req_ms avg=2888.8691536666665 p50=2290.3162549999997 p99=4073.2088390599997
+  release-prefill-p1:         ISL avg=16406.0 p50=16406.0 p99=16406.0
+  release-prefill-p1:         OSL avg=64.0 p50=64.0 p99=64.0
+  release-prefill-p1:    err_frac avg=0.0 p50=None p99=None
+  release-prefill-p1:       dur_s avg=8.671667712000001 p50=None p99=None
+  release-prefill-p1: prompt_tokens/TTFT(p50) = 10027 tok/s (16406.0 tok / 1636.103298 ms)
+  release-prefill-p1: prompt_tokens/TTFT(avg) = 7298 tok/s (16406.0 tok / 2248.1611353333333 ms)
+  release-prefill-p1: records=3 first_keys=['metadata', 'metrics']
+=== PASS 2 tag=release-prefill bnb=16384 (2026-12-15T15:08:45Z) ===
+PASS_2_RC=0
+  release-prefill-p2:  tok/s/user avg=99.64374932013122 p50=99.7248706373331 p99=99.77867794788756
+  release-prefill-p2:   out_tok/s avg=28.17141198582837 p50=None p99=None
+  release-prefill-p2:      ITL_ms avg=10.035776798941798 p50=10.027588841269841 p99=10.057068921269842
+  release-prefill-p2:     TTFT_ms avg=1636.0751866666667 p50=1634.650618 p99=1640.64074746
+  release-prefill-p2:      req_ms avg=2268.3291249999997 p50=2266.388715 p99=2274.2360894999997
+  release-prefill-p2:         ISL avg=16406.0 p50=16406.0 p99=16406.0
+  release-prefill-p2:         OSL avg=64.0 p50=64.0 p99=64.0
+  release-prefill-p2:    err_frac avg=0.0 p50=None p99=None
+  release-prefill-p2:       dur_s avg=6.811046912 p50=None p99=None
+  release-prefill-p2: prompt_tokens/TTFT(p50) = 10036 tok/s (16406.0 tok / 1634.650618 ms)
+  release-prefill-p2: prompt_tokens/TTFT(avg) = 10028 tok/s (16406.0 tok / 1636.0751866666667 ms)
+  release-prefill-p2: records=3 first_keys=['metadata', 'metrics']
+[1]+  Done                    vllm serve "$MODEL" $flags > "$LOG" 2>&1
+VRAM_WAIT_SKIPPED=no rocm-smi in this image (no instrument, no claim)

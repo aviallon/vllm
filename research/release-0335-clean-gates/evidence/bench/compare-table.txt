@@ -1,0 +1,29 @@
+Decode forms -- `tok/s/user` (p50), one column per pass.
+
+| form | pass 1 | pass 2 | justai3 median | delta vs justai3 | median | spread | prod (justai150) | delta vs prod |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| c1 | 101.85 | 101.87 | 100.17 | +1.7 % | 101.86 | 0.02 | 102.0 | -0.1 % |
+| c8 | 55.57 | 55.57 | 55.01 | +1.0 % | 55.57 | 0.00 | — | — |
+| c16 | 39.54 | 39.63 | 38.85 | +1.9 % | 39.59 | 0.10 | 36.84 | +7.5 % |
+| c64 | 29.58 | 29.83 | 29.76 | -0.2 % | 29.70 | 0.25 | 25.78 | +15.2 % |
+
+Prefill form -- the 16 384-token cold prompt, two passes, distinct seeds.
+
+| | pass 1 | pass 2 | median | prod (justai150) | delta vs prod |
+|---|---:|---:|---:|---:|---:|
+| prompt tok/s | 10027 | 10036 | 10032 | 9937 | +1.0 % |
+| TTFT p50 (ms) | 1636 | 1635 | 1635 | 1651 | -0.9 % |
+| decode after it (tok/s/user) | 99.06 | 99.72 | 99.39 | — | — |
+
+Latency and volume, pass 1 (the other pass is in the summaries).
+
+| form | ITL p50 / p99 (ms) | TTFT p50 (ms) | out tok/s | prompt tok/s |
+|---|---|---:|---:|---:|
+| c1 | 9.82 / 9.93 | 178 | 101 | 1595 |
+| c8 | 18.00 / 18.37 | 398 | 426 | 713 |
+| c16 | 25.29 / 25.92 | 570 | 623 | 498 |
+| c64 | 33.81 / 40.04 | 955 | 1789 | 297 |
+| prefill | 10.10 / 10.38 | 1636 | 22 | 10027 |
+
+justai3: 5 forms read from research/release-0335-gates/evidence/bench3
+justai4: 5 forms read from research/release-0335-plugin-gates/evidence/bench

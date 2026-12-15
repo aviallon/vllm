@@ -1,0 +1,12 @@
+image:        y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.35.0-c35e338b18-justai5   (= release-c35e338b18-justai5, local vllm-gfx90a:release-c35e338b18)
+release:      release/v0.35.0+justai1 = tag v0.35.0+justai1.1 @ c35e338b18 (v0.35.0 + 14 commits)
+tree built:   c35e338b18, DETACHED, == the release tree (no restored module, no repair)
+plugin:       ABSENT (this Dockerfile installs no wheel; the 0335 one, not the plugin one)
+ci overlay:   not in the tree (justai/ci); the 10 CI files of e54aa5aa44 are not here
+vs justai4:   tree differs in the 10 CI files AND the 2 router files (7b78f7aa88 is not in this release)
+kernels:      moe_w4a8_gfx90a_kernel.hip  sha256 6fe54103... (W4A8 MoE gfx90a)
+              dense_gemm_bf16_gfx90a_kernel.hip sha256 07050040... (dense path N)
+rust:         vllm-rs rebuilt from this tree in ubuntu:22.04 (glibc 2.35)
+base image:   docker.io/vllm/vllm-openai-rocm@sha256:9a3186ce74fc4fa5a71a2921312188826c0f66593c33d289f4c6de79616a3e93
+VLLM_VERSION 0.35.0+c35e338b18   MAX_JOBS 8   PYTORCH_ROCM_ARCH=gfx90a
+built-at:     2026-12-15T14:30:38+01:00

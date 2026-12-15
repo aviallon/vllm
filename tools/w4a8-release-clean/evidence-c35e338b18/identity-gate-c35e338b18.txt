@@ -1,0 +1,19 @@
+[3/3] STEP 10/11: RUN HIP_VISIBLE_DEVICES= ROCR_VISIBLE_DEVICES=       python3 /opt/verify_release_identity.py "${VLLM_VERSION}"
+vllm version OK: 0.35.0+c35e338b18
+tree identity OK: 20 files match git cat-file blob HEAD:<path>
+op schemas OK (W4A8 MoE + path N x3)
+routing table OK: 11 shapes, band 6..8, exclusions absent
+hc-ar fused seam OK (Triton kernel + entry point + fused_seam module)
+row-gate fusion OK (kernel + entry point, VLLM_ROWGATE_FUSION default 1)
+qwen4 OK (model in the registry, tool parser importable)
+numa_wrapper packaged: NO (--numa-bind unusable)
+rust frontend OK: /usr/local/lib/python3.14/dist-packages/vllm/vllm-rs -> vllm-rs 0.35.0+c35e338b18
+RELEASE IDENTITY PASS: 0.35.0+c35e338b18
+time="2026-12-15T14:43:34+01:00" level=warning msg="SHELL is not supported for OCI image format, [/bin/bash -c] will be ignored. Must use `docker` format"
+--> efc885746b66
+[3/3] STEP 11/11: WORKDIR /app
+[3/3] COMMIT vllm-gfx90a:release-c35e338b18
+time="2026-12-15T14:43:35+01:00" level=warning msg="SHELL is not supported for OCI image format, [/bin/bash -c] will be ignored. Must use `docker` format"
+--> d85f8eccfc15
+Successfully tagged localhost/vllm-gfx90a:release-c35e338b18
+d85f8eccfc151b10c665f182f487a5031e529eca689a73de378cbb7e7727695b

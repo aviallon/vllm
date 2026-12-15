@@ -1,0 +1,1 @@
+FATAL: no *_kernel_trace.csv under /results/trace-census-n8 -- the census cannot be taken
