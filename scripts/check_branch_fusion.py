@@ -21,9 +21,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -33,6 +36,8 @@ import branch_manifest
 from branch_manifest import Manifest, Test
 
 HEX40 = re.compile(rb"^[0-9a-f]{40}$")
+#: Container CLIs a runner may use, in the order they are tried.
+CONTAINER_ENGINES = ("podman", "docker")
 
 
 def git(
@@ -302,6 +307,116 @@ def simulate(refs: list[tuple[str, str]], tag: str) -> list[MergeResult]:
     return steps
 
 
+# ---------------------------------------------------------------------------
+# how a selection is run
+# ---------------------------------------------------------------------------
+
+
+class Runner:
+    """The interpreter one declared selection is executed with.
+
+    The plain form is an interpreter that has pytest: enough for a selection
+    that is pure Python, and visibly not enough for one that imports `torch`.
+
+    The container form mounts the checkout **read-only** at `/src` and puts it
+    on `PYTHONPATH`, so what runs is that checkout and never an installed copy
+    of vllm, and the image supplies the dependencies a bare interpreter lacks.
+    It runs with `--network none`: a selection that needs the network is not a
+    selection about this candidate, and an offline run cannot be flaky for a
+    reason that is not the code's.
+    """
+
+    def __init__(
+        self,
+        python: str = "",
+        *,
+        engine: str = "",
+        image: str = "",
+        scratch: Path | None = None,
+    ) -> None:
+        self.python = python
+        self.engine = engine
+        self.image = image
+        self.scratch = scratch
+
+    def describe(self) -> str:
+        """Name what runs the selection, for a report."""
+        if not self.image:
+            return self.python
+        return f"{self.image} ({self.engine}, no network)"
+
+    def command(self, tree: Path | None, argv: list[str]) -> list[str]:
+        """Return the argv that runs `python <argv>`, against `tree` if given."""
+        if not self.image:
+            return [self.python, *argv]
+        assert self.scratch is not None
+        mounts = ["--volume", f"{self.scratch}:/work"]
+        if tree is not None:
+            mounts += ["--volume", f"{tree}:/src:ro"]
+        return [
+            self.engine,
+            "run",
+            "--rm",
+            "--network",
+            "none",
+            "--read-only",
+            "--tmpfs",
+            "/tmp",
+            *mounts,
+            "--workdir",
+            "/src" if tree is not None else "/work",
+            "--env",
+            "PYTHONPATH=/src",
+            "--env",
+            "HOME=/work",
+            self.image,
+            "python",
+            *argv,
+        ]
+
+    def close(self) -> None:
+        """Drop the writable directory the container was given."""
+        if self.scratch is not None:
+            shutil.rmtree(self.scratch, ignore_errors=True)
+
+
+def container_runner(image: str, engine: str = "") -> Runner:
+    """Return a runner that tests a checkout inside `image`.
+
+    The image is checked before any selection runs: an image without pytest
+    would otherwise report every selection as a failure of the candidate.
+
+    Raises:
+        GateError: no container CLI on PATH, or an image that cannot import what
+            the selections and the manifest need.
+
+    """
+    cli = engine or next((n for n in CONTAINER_ENGINES if shutil.which(n)), "")
+    if not cli:
+        raise GateError(
+            f"no container engine among {list(CONTAINER_ENGINES)}; install one, "
+            "name one with --container-engine, or run with --no-container"
+        )
+    root = Path(os.environ.get("XDG_CACHE_HOME", str(Path.home() / ".cache")))
+    scratch = root / "vllm-integration"
+    scratch.mkdir(parents=True, exist_ok=True)
+    scratch = Path(tempfile.mkdtemp(prefix="vllm-run-", dir=scratch))
+    runner = Runner(engine=cli, image=image, scratch=scratch)
+    done = subprocess.run(
+        runner.command(None, ["-c", "import pytest, yaml"]),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if done.returncode != 0:
+        runner.close()
+        raise GateError(
+            f"{image} cannot `import pytest, yaml`: "
+            f"{(done.stdout + done.stderr).strip()[-400:]}"
+        )
+    return runner
+
+
 def run_tests(
     test: Test,
     branch: str,
@@ -309,7 +424,7 @@ def run_tests(
     plugin_root: Path | None,
     timeout: int,
     *,
-    python: str = sys.executable,
+    runner: Runner | None = None,
 ) -> dict[str, object]:
     """Run one declared pytest selection.
 
@@ -319,8 +434,8 @@ def run_tests(
         repo: root of this checkout, where `repo: fork` selections run.
         plugin_root: plugin checkout, where `repo: plugin` selections run.
         timeout: seconds before a selection is a failure.
-        python: interpreter to run pytest with; the gate uses its own, the
-            integration tool passes the throwaway venv it tests a candidate in.
+        runner: how to run it; the gate uses this interpreter, the integration
+            tool passes the venv or image it tests a candidate in.
 
     """
     entry: dict[str, object] = {
@@ -338,7 +453,8 @@ def run_tests(
         return entry
     cwd = repo if test.repo == "fork" else plugin_root
     assert cwd is not None
-    command = [python, "-m", "pytest", "-p", "no:cacheprovider", test.path]
+    how = runner or Runner(python=sys.executable)
+    command = how.command(cwd, ["-m", "pytest", "-p", "no:cacheprovider", test.path])
     if test.k:
         command += ["-k", test.k]
     started = time.monotonic()
@@ -375,7 +491,9 @@ def unlisted_branches(manifest: Manifest) -> list[str]:
     return sorted(n for n in out.split() if n and n not in declared)
 
 
-def markdown(reports: list[StepReport], summary: str, tag: str) -> str:
+def markdown(
+    reports: list[StepReport], summary: str, tag: str, runner: str = ""
+) -> str:
     """Render the report as markdown, for a log or for $GITHUB_STEP_SUMMARY."""
     lines = [f"## branch-fusion against `{tag}`", ""]
     if not reports:
@@ -415,7 +533,10 @@ def markdown(reports: list[StepReport], summary: str, tag: str) -> str:
         passed = sum(1 for r in inspected for t in r.tests if t["outcome"] == "PASS")
         total = sum(len(r.tests) for r in inspected)
         lines.append("")
-        lines.append(f"pytest: {passed}/{total} passing selections")
+        lines.append(
+            f"pytest: {passed}/{total} passing selections"
+            + (f", run in {runner}" if runner else "")
+        )
     lines += ["", summary, ""]
     return "\n".join(lines)
 
@@ -431,6 +552,25 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-fetch", action="store_true", help="never go online")
     parser.add_argument("--no-simulation", action="store_true")
     parser.add_argument("--tests", action="store_true", help="run declared tests")
+    parser.add_argument(
+        "--container",
+        default="",
+        metavar="IMAGE",
+        help=(
+            "run the declared selections inside IMAGE; default: the manifest's "
+            "integration_image, if it declares one"
+        ),
+    )
+    parser.add_argument(
+        "--no-container", action="store_true", help="test with this interpreter"
+    )
+    parser.add_argument(
+        "--container-engine",
+        default="",
+        help=(
+            f"podman or docker; default: the first of {list(CONTAINER_ENGINES)} on PATH"
+        ),
+    )
     parser.add_argument("--skip-gpu", action="store_true", help="skip needs_gpu tests")
     parser.add_argument("--plugin-root", type=Path, default=None)
     parser.add_argument("--test-timeout", type=int, default=1800)
@@ -505,33 +645,48 @@ def main(argv: list[str] | None = None) -> int:
         for (name, _ref), step in zip(ordered, simulation):
             by_name[name].stack.append(step)
 
+    image = args.container or ("" if args.no_container else manifest.integration_image)
+    runner: Runner | None = None
     if args.tests:
-        repo_root = Path(git_out("rev-parse", "--show-toplevel"))
-        for branch in checked:
-            report = by_name[branch.name]
-            for test in branch.tests:
-                if test.needs_gpu and args.skip_gpu:
+        try:
+            runner = (
+                container_runner(image, args.container_engine)
+                if image
+                else Runner(python=sys.executable)
+            )
+        except GateError as exc:
+            print(f"gate: {exc}", file=sys.stderr)
+            return 2
+        try:
+            repo_root = Path(git_out("rev-parse", "--show-toplevel"))
+            for branch in checked:
+                report = by_name[branch.name]
+                for test in branch.tests:
+                    if test.needs_gpu and args.skip_gpu:
+                        report.tests.append(
+                            {
+                                "branch": branch.name,
+                                "repo": test.repo,
+                                "path": test.path,
+                                "k": test.k,
+                                "outcome": "SKIP",
+                                "why": "needs a ROCm runner",
+                                "seconds": 0.0,
+                            }
+                        )
+                        continue
                     report.tests.append(
-                        {
-                            "branch": branch.name,
-                            "repo": test.repo,
-                            "path": test.path,
-                            "k": test.k,
-                            "outcome": "SKIP",
-                            "why": "needs a ROCm runner",
-                            "seconds": 0.0,
-                        }
+                        run_tests(
+                            test,
+                            branch.name,
+                            repo_root,
+                            args.plugin_root,
+                            args.test_timeout,
+                            runner=runner,
+                        )
                     )
-                    continue
-                report.tests.append(
-                    run_tests(
-                        test,
-                        branch.name,
-                        repo_root,
-                        args.plugin_root,
-                        args.test_timeout,
-                    )
-                )
+        finally:
+            runner.close()
 
     failures: list[str] = []
     for report in reports:
@@ -550,7 +705,7 @@ def main(argv: list[str] | None = None) -> int:
         f"{len(checked)} declared active, {len(present)} pushed, {clean} clean, "
         f"{len(failures)} failure(s)"
     )
-    text = markdown(reports, counted, tag_title)
+    text = markdown(reports, counted, tag_title, runner.describe() if runner else "")
     print(text)
     if args.summary_markdown:
         args.summary_markdown.write_text(text, encoding="utf-8")

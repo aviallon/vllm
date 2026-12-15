@@ -73,6 +73,20 @@ jobs:
           python3 -m venv .gate-venv
           .gate-venv/bin/python -m pip install --quiet --upgrade pip pyyaml pytest
 
+      # The declared selections import the test suite's own conftest, which needs
+      # `tblib` and `torch`: a venv of pytest and pyyaml is an environment gap,
+      # not a verdict. The image carries vllm's declared Python dependencies and
+      # the tools mount the checkout into it read-only, so what runs is still the
+      # commit under test and never an installed copy of vllm.
+      - name: Build the integration image
+        if: github.event.inputs.run_tests != 'false'
+        run: |
+          image=$(.gate-venv/bin/python -c \
+            'import yaml; print(yaml.safe_load(open("branches.yaml"))["integration_image"])')
+          echo "integration image: ${image:-none declared}"
+          test -n "$image" || exit 0
+          docker build -f docker/integration/Dockerfile -t "$image" .
+
       - name: Merge and test gate
         env:
           PLUGIN_ROOT: ${{ vars.PLUGIN_PATH }}
@@ -133,6 +147,17 @@ jobs:
           python3 -m venv .gate-venv
           .gate-venv/bin/python -m pip install --quiet --upgrade pip pyyaml pytest
 
+      # Same image as the gate: a candidate proven by a different interpreter
+      # than the one the gate used would be a second, unrelated measurement.
+      - name: Build the integration image
+        if: github.event.inputs.run_tests != 'false'
+        run: |
+          image=$(.gate-venv/bin/python -c \
+            'import yaml; print(yaml.safe_load(open("branches.yaml"))["integration_image"])')
+          echo "integration image: ${image:-none declared}"
+          test -n "$image" || exit 0
+          docker build -f docker/integration/Dockerfile -t "$image" .
+
       - name: Build the release candidate and prove it
         env:
           PLUGIN_ROOT: ${{ vars.PLUGIN_PATH }}
@@ -158,9 +183,12 @@ jobs:
             echo "- the fold and the merge checks need only git objects: complete."
             echo "- the candidate is built and tested in a throwaway worktree, which"
             echo "  the run removes; the log line \`cleanup:\` states what is left."
+            echo "- the declared selections run inside the integration image, with"
+            echo "  \`--network none\`: they are the same tests a maintainer runs, on a"
+            echo "  checkout mounted read-only. The \`run in\` of the report names it."
             echo "- \`needs_gpu: true\` selections: skipped (no ROCm device here)."
-            echo "- a declared selection that imports vllm fails here rather than in"
-            echo "  a maintainer's environment: this runner has no torch. The"
-            echo "  \`proven by\` line of the report says what actually passed."
+            echo "- the image has vllm's declared dependencies and torch (CPU), not a"
+            echo "  built vllm: a selection that needs the compiled extensions cannot"
+            echo "  run here and must declare \`needs_gpu: true\`."
             echo "- nothing was applied: this job never moves the release."
           } >> "$GITHUB_STEP_SUMMARY"

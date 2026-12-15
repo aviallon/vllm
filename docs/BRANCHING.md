@@ -186,7 +186,17 @@ Triggers, and why each one exists:
 
 It uses `actions/checkout` (pinned by commit, as the other workflows in this
 repository do) and the runner's own `python3` in a throwaway venv. No third-party
-service, no SaaS, no secret: everything else is `git` and `pytest`.
+service, no SaaS, no secret: everything else is `git`, a container build and
+`pytest`.
+
+Both jobs build the integration image (`docker/integration/Dockerfile`, tagged
+with the manifest's `integration_image`) before they run any selection, and the
+tools then execute the selections **inside** it: `docker run`, not a job-level
+`container:`, because a `container:` job replaces the runner environment for
+every step and `actions/checkout` needs a Node runtime the image does not carry.
+The image is not cached across runs — a cold build is a few minutes of `pip` —
+and a hosted runner has the disk for it (about 3 GB). Move the build to a
+cache/registry step before the suite grows, not before it fits.
 
 The ref it checks out is the one carrying `branches.yaml` and the gate, and that
 is the release branch: the plumbing was squashed into it, so the manifest is the
@@ -259,17 +269,41 @@ branches.yaml -> fold in `order` -> candidate (linear squashes)
    --squash` + `git commit` leaves behind, written with no index and no working
    tree, so building a candidate cannot disturb the checkout you are in.
 2. **Test, on the candidate.** The declared `tests:` run in a throwaway worktree
-   detached at the candidate commit (`git worktree add --detach`), with a
-   throwaway interpreter — a venv under `<git-common-dir>/integration-venv`,
-   created once and reused. This is the point of the whole thing: a selection
-   that passes on the release proves nothing about the candidate, and a
-   candidate proven as a tree is not proven as a checkout. The run removes the
-   worktree and reports what it measured (`cleanup:` line).
+   detached at the candidate commit (`git worktree add --detach`), inside the
+   integration image the manifest names (`integration_image`), which mounts the
+   worktree **read-only** and imports it through `PYTHONPATH`. This is the
+   point of the whole thing: a selection that passes on the release proves
+   nothing about the candidate, and a candidate proven as a tree is not proven
+   as a checkout. The run removes the worktree and the container's scratch dir,
+   and reports what it measured (`cleanup:` line).
 3. **Decide.** Every step clean and every selection green -> the release
    fast-forwards to the candidate. A conflict, a failing selection, or a
    non-fast-forward -> the release does not move, the conflicted paths and the
    failing selections are printed, and the candidate ref is left behind for
    inspection.
+
+The image is built once per machine and per CI job
+(`docker/integration/Dockerfile`); it carries vllm's declared Python
+requirements and torch, and **no vllm**, so the tree under test is always the
+candidate commit rather than an installed copy:
+
+```sh
+podman build -f docker/integration/Dockerfile -t vllm-integration:0.35-py312 .
+```
+
+The Dockerfile pins its base image by digest and torch by version, so it is the
+pin: a candidate is reproducible from that file plus its requirements, and the
+manifest's tag is only a name for what it built. The container runs with
+`--network none` — a selection that needs the network is not a selection about
+this candidate.
+
+Options that move the runner: `--container IMAGE` names another image (this
+also works with no entry in the manifest), `--no-container` forces the venv
+fallback — a venv under `<git-common-dir>/integration-venv`, created once and
+reused — and `--container-engine podman|docker` picks the CLI when both are on
+PATH. The venv form still works and is what the tool falls back to when the
+manifest declares no image; it is enough only for selections that import
+neither `torch` nor the tests' own conftest.
 
 The three commands:
 
@@ -316,6 +350,9 @@ Rules that are not obvious:
   the missing module, not as a candidate defect. A green whose smoke was skipped
   prints `proven by 0/1 declared selections ... nothing else was proven`, which
   is a far weaker claim than a green with a real import — read that line.
+* **The image has no compiled extensions.** `import vllm` tolerates the absence
+  of `vllm._C`, but a selection that needs a real kernel does not: it declares
+  `needs_gpu: true` and is skipped, which is why the image can be a CPU one.
 * A `--branch` proposal the manifest does not declare is folded last (highest
   order + 10) and declares no tests until it is written into `branches.yaml`.
 * The tool needs `pyyaml` for the manifest, like the gate: run it from the same

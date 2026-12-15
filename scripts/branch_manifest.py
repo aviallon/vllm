@@ -84,6 +84,7 @@ class Manifest:
     plugin_repo: str
     branches: tuple[Branch, ...]
     by_name: Mapping[str, Branch]
+    integration_image: str = ""
 
     def fatal(self) -> tuple[Branch, ...]:
         return tuple(b for b in self.branches if b.is_fatal)
@@ -217,6 +218,7 @@ def load(path: str | Path) -> Manifest:
         release=release,
         upstream_tag=str(raw.get("upstream_tag") or ""),
         plugin_repo=str(raw.get("plugin_repo") or ""),
+        integration_image=str(raw.get("integration_image") or ""),
         branches=branches,
         by_name=by_name,
     )

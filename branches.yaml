@@ -25,6 +25,16 @@
 #                        upstream tag means a new release branch
 #                        (release/<tag>+justai1), never a rebase of this one.
 #   plugin_repo   (str)  where the gfx90a plugin lives, for `repo: plugin` tests.
+#   integration_image (str)  optional; the container the declared tests run
+#                        in, built by docker/integration/Dockerfile. A bare venv
+#                        of pytest and pyyaml cannot import the tests' own
+#                        conftest (`tblib`, `torch`), so a selection that looks
+#                        at vllm needs this; without it the tools fall back to
+#                        a venv and say what the venv was missing. The image is
+#                        built from that Dockerfile, which pins its base by
+#                        digest and torch by version -- that file is the pin,
+#                        so a registry tag here is enough, and a `@sha256:`
+#                        digest can replace it once the image is pushed.
 #
 # ---------------------------------------------------------------------------
 # BRANCH ENTRIES — every field is mandatory unless marked optional
@@ -71,6 +81,7 @@ version: 1
 release: release/v0.35.0+justai1
 upstream_tag: v0.35.0
 plugin_repo: https://git.justai.co/Antoine-VIALLON/vllm-gfx90a-plugin
+integration_image: vllm-integration:0.35-py312
 
 branches:
   - name: feat/ci/branches-manifest

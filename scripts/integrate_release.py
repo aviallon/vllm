@@ -264,6 +264,25 @@ def has_pytest(python: str) -> bool:
     return done.returncode == 0
 
 
+def integration_runner(
+    args: argparse.Namespace, manifest: branch_manifest.Manifest
+) -> tuple[gate.Runner, str]:
+    """Return how the candidate is tested, and how that was decided.
+
+    An image named by `--container` or declared by the manifest wins: a venv of
+    pytest and pyyaml is enough for a selection that is pure Python and
+    visibly not enough for one that imports `torch`, and the dependency list of
+    vllm is not something to rebuild on every run. The venv stays the fallback,
+    so a candidate can still be tested on a machine with no container engine.
+    """
+    image = args.container or ("" if args.no_container else manifest.integration_image)
+    if not image:
+        python, how = integration_python(args)
+        return gate.Runner(python=python), how
+    how = "--container" if args.container else "the manifest's integration_image"
+    return gate.container_runner(image, args.container_engine), how
+
+
 def integration_python(args: argparse.Namespace) -> tuple[str, str]:
     """Return the interpreter to test the candidate with, and how it was got.
 
@@ -369,13 +388,13 @@ def classify_import(worktree: Path, stderr: str) -> tuple[str, str]:
 
 
 def smoke_entries(
-    python: str, worktree: Path, model: str | None
+    runner: gate.Runner, worktree: Path, model: str | None
 ) -> list[dict[str, object]]:
     """Check the candidate imports at all, and lists a model when asked to."""
     entries: list[dict[str, object]] = []
     entry: dict[str, object] = {"check": "import vllm", "outcome": "PASS", "why": ""}
     done = subprocess.run(
-        [python, "-c", "import vllm"],
+        runner.command(worktree, ["-c", "import vllm"]),
         cwd=str(worktree),
         capture_output=True,
         text=True,
@@ -412,7 +431,7 @@ def smoke_entries(
         f"sys.exit(0 if {model!r} in ModelRegistry.get_supported_archs() else 1)\n"
     )
     done = subprocess.run(
-        [python, "-c", code],
+        runner.command(worktree, ["-c", code]),
         cwd=str(worktree),
         capture_output=True,
         text=True,
@@ -435,7 +454,7 @@ def run_candidate_tests(
     steps: list[Step],
     entries: list[branch_manifest.Branch],
     worktree: Path,
-    python: str,
+    runner: gate.Runner,
     args: argparse.Namespace,
 ) -> list[dict[str, object]]:
     """Run every declared selection with the candidate worktree as its checkout."""
@@ -463,7 +482,7 @@ def run_candidate_tests(
                     worktree,
                     args.plugin_root,
                     args.test_timeout,
-                    python=python,
+                    runner=runner,
                 )
             step.tests.append(entry)
             ran.append(entry)
@@ -490,8 +509,8 @@ class Plan:
     steps: list[Step]
     smoke: list[dict[str, object]] = field(default_factory=list)
     cleanup: dict[str, object] = field(default_factory=dict)
-    python: str = ""
-    python_how: str = ""
+    runner: str = ""
+    runner_how: str = ""
     warnings: list[str] = field(default_factory=list)
     applied: str = ""
     pushed: str = ""
@@ -565,7 +584,7 @@ def render(plan: Plan, mode: str) -> str:
     if plan.smoke:
         lines.append("")
         lines.append(
-            f"smoke (in the candidate worktree, `{plan.python}`, {plan.python_how}):"
+            f"smoke (in the candidate worktree, `{plan.runner}`, {plan.runner_how}):"
         )
         for entry in plan.smoke:
             lines.append(f"- {entry['check']}: {entry['outcome']} ({entry['why']})")
@@ -657,8 +676,8 @@ def as_json(plan: Plan, mode: str) -> str:
             "fold_base_reason": plan.start_reason,
             "candidate_ref": plan.candidate_ref,
             "candidate": plan.tip,
-            "python": plan.python,
-            "python_how": plan.python_how,
+            "runner": plan.runner,
+            "runner_how": plan.runner_how,
             "steps": [
                 {
                     "name": s.name,
@@ -789,6 +808,28 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     )
     parser.add_argument("--plugin-root", type=Path, default=None)
     parser.add_argument(
+        "--container",
+        default="",
+        metavar="IMAGE",
+        help=(
+            "test the candidate inside IMAGE; default: the manifest's "
+            "integration_image, if it declares one"
+        ),
+    )
+    parser.add_argument(
+        "--no-container",
+        action="store_true",
+        help="test with --python or --venv, even when the manifest names an image",
+    )
+    parser.add_argument(
+        "--container-engine",
+        default="",
+        help=(
+            "podman or docker; default: the first of "
+            f"{list(gate.CONTAINER_ENGINES)} on PATH"
+        ),
+    )
+    parser.add_argument(
         "--python", default="", help="interpreter to test with; overrides --venv"
     )
     parser.add_argument(
@@ -813,6 +854,8 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     args = parser.parse_args(argv)
     if args.apply and args.dry_run:
         parser.error("--apply and --dry-run are exclusive")
+    if args.container and (args.python or args.no_container):
+        parser.error("--container is exclusive with --python and --no-container")
     return args
 
 
@@ -875,20 +918,24 @@ def main(argv: list[str] | None = None) -> int:
             and tip != start
             and not any(s.conflicted or s.error for s in steps)
         ):
-            plan.python, plan.python_how = integration_python(args)
+            runner, plan.runner_how = integration_runner(args, manifest)
+            plan.runner = runner.describe()
             root = (
                 args.worktree_root
                 or Path(os.environ.get("XDG_CACHE_HOME", str(Path.home() / ".cache")))
                 / "vllm-integration"
             )
-            path = add_candidate_worktree(root, f"{slug}-{stamp}", tip)
-            plan.cleanup = {"worktree": str(path)}
-            if not args.no_smoke:
-                plan.smoke = smoke_entries(plan.python, path, args.model or None)
-            run_candidate_tests(steps, entries, path, plan.python, args)
-            if not args.keep_worktree:
-                remove_candidate_worktree(path)
-            plan.cleanup = cleanup_report(path, args.keep_worktree)
+            try:
+                path = add_candidate_worktree(root, f"{slug}-{stamp}", tip)
+                plan.cleanup = {"worktree": str(path)}
+                if not args.no_smoke:
+                    plan.smoke = smoke_entries(runner, path, args.model or None)
+                run_candidate_tests(steps, entries, path, runner, args)
+                if not args.keep_worktree:
+                    remove_candidate_worktree(path)
+                plan.cleanup = cleanup_report(path, args.keep_worktree)
+            finally:
+                runner.close()
 
         if args.apply and tip != start:
             wrote = True
