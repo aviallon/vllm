@@ -221,7 +221,7 @@ branches:
 
   - name: feat/perf/moe-triton-chain
     domain: perf
-    status: ready
+    status: merged
     order: 80
     depends_on: [feat/moe/w4a8-hip-gfx90a]
     tests:
