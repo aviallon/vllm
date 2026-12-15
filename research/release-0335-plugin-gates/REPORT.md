@@ -577,7 +577,7 @@ one-sided and why the probe is the decisive one.
 | the rendered specs | `tools/w4a8-release-plugin/specs/release-plugin-{census,probe,probe2,degen,bench,j3c1}.toml` |
 | the fetched sessions | `research/release-0335-plugin-gates/evidence/{census,probe,probe2,degen,bench,j3c1}/` — session logs, serve logs, census tables, numerics logs, aiperf summaries (the per-pass aiperf artifact trees are not kept: `summary-*.json` is `summarize.py`'s read of `profile_export_aiperf.json`, and the 22 MB of records add nothing to it) |
 | the kernel traces | outside git, on the workstation: `~/.local/share/vllm-c8-evidence/release-plugin-census/trace-census-{n8,n16}/` (89 MB, 51 MB), `…-probe/trace-probe/` (71 MB) and `…-probe2/trace-probe/`; `census.py <trace> …` and `payload/census_expected.py <trace> <n8\|n16\|probe>` reproduce every table of §6 |
-| the node copies | `/srv/gpu-test-sessions/gpu-test-release-plugin-{census,probe,degen,bench}/` (kept) |
+| the node copies | `/srv/gpu-test-sessions/gpu-test-release-plugin-{census,probe,probe2,degen,bench,j3c1}/` — kept; the jobs themselves were released with `gpu-test-session.sh done`, which archived their specs to `~/Programing/Pro/aragorn/gpu-test-sessions/done/` and left the queue at 0 admitted |
 | the build's own evidence | `tools/w4a8-release-plugin/evidence-e54aa5aa44/` (README, build log, push, digests, plugin manifest) |
 | the `justai3` gates | `research/release-0335-gates/REPORT.md` and `tools/w4a8-release-0335/specs/` |
 | the plugin's own milestone | `~/Programing/Pro/vllm-gfx90a-plugin/evidence/m6-router-bf16/REPORT.md` |

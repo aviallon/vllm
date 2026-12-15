@@ -86,8 +86,14 @@ build. `GATE RC=0`.
   nothing about serving behaviour is proven here.
 - The plugin's GPU path is proven **as far as registration and loading**: the
   layer substitution, the op definition and the AITER gate are asserted on the
-  installed copy. **The bf16 router kernel actually launching on gfx90a is NOT
-  verified by this evidence** (`NON VÉRIFIÉ` — needs a GPU run).
+  installed copy. **The bf16 router kernel actually launching on gfx90a was NOT
+  verified by this evidence** — it needed a GPU run, which now exists:
+  `research/release-0335-plugin-gates/REPORT.md` (§6 here, and §5 on the numerics,
+  §7 on degeneration, §8 on aiperf). On five `gpu-test` sessions
+  `_gfx90a_router_gemv_kernel` dispatches **960 times per rank** on the 8-row
+  probe, exactly as often as `topkGating`, and the two families the router used
+  to occupy lose exactly those 960 calls (600 off `wvSplitK_hf_sml_`, 360 off
+  path N, both ranks agreeing). Production was not touched by that run either.
 - `numa_wrapper.sh` is not shipped by this base's `package_data`, as in `justai3`:
   `--numa-bind` stays unusable.
 - The `Mooncake EP was not built` traceback in the gate logs comes from the base
