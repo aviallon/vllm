@@ -518,12 +518,12 @@ branches:
       declares, with this tree's own copies of them so a candidate cannot weaken
       the gate that judges it: `scripts/check_conditionals.py` balances the
       `#if/#endif` of `csrc/` and the `if()/endif()` of every `CMakeLists.txt` and
-      `*.cmake` (F2, F3 -- 4 700 files, one second); `scripts/check_missing_modules.py`
+      `*.cmake` (F2, F3 -- 413 files, 0.1 s); `scripts/check_missing_modules.py`
       resolves every `from vllm.<pkg> import <name>` of the .py files the candidate
       touches against the tree it is in (F1); `ruff check --select F821` over
       `vllm/` names a call to a name that is never imported (F5), and reports
       SKIP with its reason where ruff is not installed rather than passing
-      silently. They run outside the integration image because two of them read
-      git state the container cannot see -- the candidate is a linked worktree
-      mounted alone, so its `.git` file points outside the mount -- and none of
-      them imports vllm.
+      silently. They run outside the integration image because the import scan
+      reads git state the container cannot see -- the candidate is a linked
+      worktree mounted alone, so its `.git` file points outside the mount -- and
+      none of them imports vllm.
