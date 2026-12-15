@@ -13,7 +13,10 @@ touched and the release branch is never moved to build a candidate. The squash
 chain's tip is the candidate. The declared pytest selections then run **on the
 candidate tree** -- in a throwaway worktree detached at that commit, with a
 throwaway interpreter -- because a candidate that is only proven as a tree is
-not proven as a checkout.
+not proven as a checkout. Three checks run on it before them, whatever it
+declares: build conditionals, missing modules, undefined names (see
+`default_checks`). They are the classes of defect the selections cannot see, and
+one release was reported green while carrying three of them.
 
 Nothing is written unless `--apply` is given, and even then the release only
 moves on a fast-forward, is never force-pushed, and does not move at all when
@@ -25,6 +28,7 @@ Exit status: 0 green, 1 red, 2 unusable manifest, repository or option.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import re
@@ -387,11 +391,74 @@ def classify_import(worktree: Path, stderr: str) -> tuple[str, str]:
     return "FAIL", "import failed"
 
 
+def run_check(name: str, argv: list[str], worktree: Path) -> dict[str, object]:
+    """Run one check against the candidate, as a smoke entry."""
+    done = subprocess.run(
+        argv, cwd=str(worktree), capture_output=True, text=True, check=False
+    )
+    entry: dict[str, object] = {"check": name, "outcome": "PASS", "why": ""}
+    if done.returncode != 0:
+        entry["outcome"] = "FAIL"
+        entry["why"] = f"exit {done.returncode}"
+        entry["tail"] = "\n".join((done.stdout + done.stderr).splitlines()[-15:])
+    return entry
+
+
+def default_checks(worktree: Path, base: str) -> list[dict[str, object]]:
+    """Check the defect classes no declared selection can see.
+
+    The integration image imports vllm without its compiled extensions and never
+    runs cmake, so a build file whose conditionals do not balance, a model module
+    that imports a file the tree does not ship, and a name a rarely executed path
+    calls without importing it all pass it: the release `v0.35.0+justai1` carried
+    three of them, and this tool reported it green.
+
+    They run with this tool's own interpreter and this tree's copies of the
+    scripts, never the candidate's, so that a candidate cannot weaken the gate
+    that judges it. None of them imports vllm; the import scan reads the range's
+    own diff, which the container cannot see (the candidate is a linked worktree
+    mounted alone, and its `.git` file points outside the mount).
+    """
+    here = Path(__file__).resolve().parent
+    argv = [
+        ("build conditionals", [here / "check_conditionals.py", worktree]),
+        (
+            "missing modules",
+            [here / "check_missing_modules.py", worktree, base, "HEAD"],
+        ),
+    ]
+    entries = [
+        run_check(name, [sys.executable, *(str(arg) for arg in args)], worktree)
+        for name, args in argv
+    ]
+    linter = {"check": "undefined names", "outcome": "SKIP", "why": ""}
+    if not importlib.util.find_spec("ruff"):
+        linter["why"] = "no ruff in this interpreter, so nothing is judged"
+        return [*entries, linter]
+    return [
+        *entries,
+        run_check(
+            "undefined names",
+            [
+                sys.executable,
+                "-m",
+                "ruff",
+                "check",
+                "--no-cache",
+                "--select",
+                "F821",
+                str(worktree / "vllm"),
+            ],
+            worktree,
+        ),
+    ]
+
+
 def smoke_entries(
-    runner: gate.Runner, worktree: Path, model: str | None
+    runner: gate.Runner, worktree: Path, base: str, model: str | None
 ) -> list[dict[str, object]]:
     """Check the candidate imports at all, and lists a model when asked to."""
-    entries: list[dict[str, object]] = []
+    entries: list[dict[str, object]] = default_checks(worktree, base)
     entry: dict[str, object] = {"check": "import vllm", "outcome": "PASS", "why": ""}
     done = subprocess.run(
         runner.command(worktree, ["-c", "import vllm"]),
@@ -542,6 +609,8 @@ class Plan:
         ran = [t for step in self.steps for t in step.tests]
         passed = sum(1 for t in ran if t["outcome"] == "PASS")
         text = f"{passed}/{len(ran)} declared selections passing"
+        checks = sum(1 for s in self.smoke if s["outcome"] == "PASS")
+        text += f", {checks}/{len(self.smoke)} candidate checks passing"
         gaps = [
             f"{s['check']}: {s['why']}" for s in self.smoke if s["outcome"] == "SKIP"
         ]
@@ -584,7 +653,8 @@ def render(plan: Plan, mode: str) -> str:
     if plan.smoke:
         lines.append("")
         lines.append(
-            f"smoke (in the candidate worktree, `{plan.runner}`, {plan.runner_how}):"
+            "smoke (in the candidate worktree; the default checks run with this "
+            f"tool's interpreter, the rest in `{plan.runner}`, {plan.runner_how}):"
         )
         for entry in plan.smoke:
             lines.append(f"- {entry['check']}: {entry['outcome']} ({entry['why']})")
@@ -645,14 +715,15 @@ def render(plan: Plan, mode: str) -> str:
         )
         lines.extend(f"- {reason}" for reason in plan.failures())
         if not any(t for step in plan.steps for t in step.tests):
-            lines.append(
-                "- pytest did not run: "
-                + (
-                    "--no-tests was given"
-                    if not plan.tests_requested
-                    else "the fold never produced a tree to test"
+            if not plan.tests_requested:
+                lines.append("- pytest did not run: --no-tests was given")
+            elif plan.tip == plan.start:
+                lines.append("- pytest did not run: the fold produced no tree to test")
+            else:
+                lines.append(
+                    "- no branch in the fold declares a selection: the smoke above "
+                    "is all this candidate is proven by"
                 )
-            )
         if plan.candidate_ref:
             lines.append(
                 f"- the candidate is kept for inspection: `{plan.candidate_ref}`"
@@ -929,7 +1000,9 @@ def main(argv: list[str] | None = None) -> int:
                 path = add_candidate_worktree(root, f"{slug}-{stamp}", tip)
                 plan.cleanup = {"worktree": str(path)}
                 if not args.no_smoke:
-                    plan.smoke = smoke_entries(runner, path, args.model or None)
+                    plan.smoke = smoke_entries(
+                        runner, path, plan.base_sha, args.model or None
+                    )
                 run_candidate_tests(steps, entries, path, runner, args)
                 if not args.keep_worktree:
                     remove_candidate_worktree(path)

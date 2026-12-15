@@ -145,7 +145,11 @@ jobs:
         run: |
           python3 --version
           python3 -m venv .gate-venv
-          .gate-venv/bin/python -m pip install --quiet --upgrade pip pyyaml pytest
+          # ruff is the same pin the pre-commit hook runs: the candidate's
+          # undefined-name check (`ruff --select F821`) is the one default check
+          # that needs it, and it reports SKIP rather than passing when absent.
+          .gate-venv/bin/python -m pip install --quiet --upgrade pip pyyaml pytest \
+            ruff==0.17.2
 
       # Same image as the gate: a candidate proven by a different interpreter
       # than the one the gate used would be a second, unrelated measurement.
@@ -186,6 +190,8 @@ jobs:
             echo "- the declared selections run inside the integration image, with"
             echo "  \`--network none\`: they are the same tests a maintainer runs, on a"
             echo "  checkout mounted read-only. The \`run in\` of the report names it."
+            echo "- the three default candidate checks (build conditionals,"
+            echo "  missing modules, undefined names) ran with the gate's own python."
             echo "- \`needs_gpu: true\` selections: skipped (no ROCm device here)."
             echo "- the image has vllm's declared dependencies and torch (CPU), not a"
             echo "  built vllm: a selection that needs the compiled extensions cannot"
