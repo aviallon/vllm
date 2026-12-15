@@ -9,6 +9,7 @@ import torch
 from torch import nn
 from transformers import Qwen4ExpConfig, Qwen4ExpTextConfig
 
+from vllm import envs
 from vllm.compilation.decorators import support_torch_compile
 from vllm.config import VllmConfig
 from vllm.distributed import get_pp_group
@@ -198,6 +199,12 @@ class Qwen4ExpDecoderLayer(nn.Module):
         self.layer_type = layer_type
         # MoE SP also enables HC SP, while HC SP can be enabled independently.
         self.use_hc_sequence_parallel = is_hc_sequence_parallel_enabled(vllm_config)
+        # Fuse each row-parallel attention projection's all-reduce into the HC
+        # combine+norm that consumes it: the projection returns its rank
+        # partial and the reduce runs inside the combine. Sequence parallelism
+        # already defers that reduce to its own reduce-scatter, so the two are
+        # mutually exclusive by construction.
+        self.hc_ar_fusion = envs.VLLM_HC_AR_FUSION and not self.use_hc_sequence_parallel
         self.layer_idx = extract_layer_index(prefix)
         self.use_sequence_parallel = (
             vllm_config.parallel_config.use_sequence_parallel_moe
@@ -225,7 +232,7 @@ class Qwen4ExpDecoderLayer(nn.Module):
                 vllm_config=vllm_config,
                 prefix=f"{prefix}.linear_attn",
                 gqa_interleaved_layout=False,
-                reduce_results=not self.use_hc_sequence_parallel,
+                reduce_results=not (self.use_hc_sequence_parallel or self.hc_ar_fusion),
             )
         elif layer_type in _QSA_LAYER_TYPES:
             use_qsa = getattr(config, "indexer_n_heads", None) is not None
@@ -236,7 +243,9 @@ class Qwen4ExpDecoderLayer(nn.Module):
                     cache_config=vllm_config.cache_config,
                     quant_config=quant_config,
                     prefix=f"{prefix}.self_attn",
-                    reduce_results=not self.use_hc_sequence_parallel,
+                    reduce_results=not (
+                        self.use_hc_sequence_parallel or self.hc_ar_fusion
+                    ),
                 )
             else:
                 self.self_attn = Qwen4ExpQSAAttention(
@@ -245,7 +254,9 @@ class Qwen4ExpDecoderLayer(nn.Module):
                     layer_id=self.layer_idx,
                     quant_config=quant_config,
                     prefix=f"{prefix}.self_attn",
-                    reduce_results=not self.use_hc_sequence_parallel,
+                    reduce_results=not (
+                        self.use_hc_sequence_parallel or self.hc_ar_fusion
+                    ),
                 )
         else:
             raise ValueError(f"Invalid layer_type {layer_type}")
@@ -328,7 +339,10 @@ class Qwen4ExpDecoderLayer(nn.Module):
         if self.use_hc_sequence_parallel:
             attn_out = sp_reduce_scatter(attn_out)
         hidden_states, block_input, injection = mlp_hc.combine_and_mix(
-            hidden_states, attn_out, injection
+            hidden_states,
+            attn_out,
+            injection,
+            block_output_is_rank_partial=self.hc_ar_fusion,
         )
         if self.use_sequence_parallel:
             # MoE consumes local tokens and returns complete local outputs.

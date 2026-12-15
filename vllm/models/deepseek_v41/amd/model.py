@@ -31,7 +31,7 @@ from vllm.model_executor.layers.fused_moe import (
 from vllm.model_executor.layers.layernorm import RMSNorm
 from vllm.model_executor.layers.logits_processor import LogitsProcessor
 from vllm.model_executor.layers.mhc import (
-    HAS_AITER_MHC_FUSED_POST_PRE_DELAYED_RMS_NORM,
+    HAS_MHC_FUSED_SEAM_NORM,
     MHCPostOp,
     MHCPreDelayedOp,
 )
@@ -334,10 +334,10 @@ class DeepseekV4DecoderLayer(nn.Module):
             MHC_POST_COLLAPSE_RMS_NORM_KERNEL.register_warmup(
                 hidden_size=self.hidden_size, weight_dtype=self.ffn_norm.weight.dtype
             )
-        # Where aiter's fused seam kernel runs (gfx950), it folds the following
-        # attn_norm / ffn_norm into its collapse, so the separate norms are
-        # skipped for the seams it takes.
-        self.fuse_seam_norm = HAS_AITER_MHC_FUSED_POST_PRE_DELAYED_RMS_NORM
+        # Where the fused seam runs, it folds the following attn_norm /
+        # ffn_norm into its collapse, so the separate norms are skipped for the
+        # seams it takes.
+        self.fuse_seam_norm = HAS_MHC_FUSED_SEAM_NORM
         # Mega-MHC runs those seams in one launch from packed copies of the fn
         # weights. Its scratch is per stream and must exist before capture,
         # which DBO's ubatch streams do not guarantee.
