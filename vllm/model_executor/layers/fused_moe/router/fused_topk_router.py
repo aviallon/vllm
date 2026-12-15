@@ -15,7 +15,6 @@ from vllm.model_executor.layers.fused_moe.router.base_router import (
     BaseRouter,
     get_moe_padding_mask,
 )
-from vllm.platforms import current_platform
 
 
 def vllm_topk_softmax(
@@ -60,20 +59,6 @@ def vllm_topk_sigmoid(
 # launcher through this many tokens; its one-row generic prefill path regresses
 # above it. Sigmoid launches share the cap.
 _AITER_TOPK_GATING_MAX_TOKENS = 4096
-
-
-def aiter_topk_usable() -> bool:
-    """Whether AITER may run the routing top-k on this device.
-
-    gfx90a is excluded: AITER's top-k and its fused sigmoid are not safe there,
-    so vllm's own kernels serve it. The ROCm module resolves the device arch at
-    import time, which fails off ROCm, so it is imported lazily.
-    """
-    if not current_platform.is_rocm():
-        return True
-    from vllm.platforms.rocm import on_gfx90a
-
-    return not on_gfx90a()
 
 
 def _aiter_topk_gating_supported(
@@ -123,13 +108,10 @@ def dispatch_topk_softmax_func(
     `rocm_aiter_ops.is_topk_routing_enabled()` has been closed for this device
     by a plugin, which pins the launch to vLLM's own launcher. The tensors are
     optional: without them the launch cannot be judged and the legacy launcher
-    is used. gfx90a takes `vllm_topk_softmax`.
+    is used. Whether this device keeps vLLM's own launcher is the gate's
+    answer, not this file's: the router names no device.
     """
-    if (
-        use_rocm_aiter
-        and rocm_aiter_ops.is_topk_routing_enabled()
-        and aiter_topk_usable()
-    ):
+    if use_rocm_aiter and rocm_aiter_ops.is_topk_routing_enabled():
         if (
             rocm_aiter_ops.is_topk_gating_enabled()
             and topk_weights is not None
@@ -160,13 +142,11 @@ def dispatch_topk_sigmoid_func(
     On ROCm with AITER, `topk_gating` is chosen on gfx942 and gfx950 when it
     supports the launch described by the tensors; every other launch uses
     `vllm_topk_sigmoid`, and a device that closed
-    `rocm_aiter_ops.is_topk_routing_enabled()` or runs gfx90a never reaches
-    AITER at all.
+    `rocm_aiter_ops.is_topk_routing_enabled()` never reaches AITER at all.
     """
     if (
         use_rocm_aiter
         and rocm_aiter_ops.is_topk_routing_enabled()
-        and aiter_topk_usable()
         and (
             rocm_aiter_ops.is_topk_gating_enabled()
             and topk_weights is not None
