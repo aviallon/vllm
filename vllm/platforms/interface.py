@@ -38,6 +38,18 @@ logger = init_logger(__name__)
 
 _assigned_physical_gpu_ids: list[int] | None = None
 
+# Built by `register_oot_moe_backend`, below.
+_oot_moe_backends: dict[str, type["FusedMoEExperts"]] = {}
+
+
+def register_oot_moe_backend(name: str, experts_cls: type["FusedMoEExperts"]) -> None:
+    """Publish an experts class as `--moe-backend <name>` (plugin entry point).
+
+    `Platform.get_moe_backends` is a classmethod on the in-tree platform class,
+    which a plugin cannot extend, so registrations are collected here instead.
+    """
+    _oot_moe_backends[name] = experts_cls
+
 
 def set_assigned_physical_gpu_ids(ids: list[int]) -> None:
     """Set the physical GPU IDs assigned to this worker process.
@@ -404,8 +416,12 @@ class Platform:
     def get_moe_backends(cls) -> dict[str, type["FusedMoEExperts"]]:
         """Out-of-tree MoE backends by `--moe-backend` name, in the priority
         order used by `auto`. Names are lowercase with underscores and must not
-        reuse an in-tree backend's."""
-        return {}
+        reuse an in-tree backend's.
+
+        Plugins add to this through `register_oot_moe_backend`; a platform that
+        supplies backends of its own must include those registrations.
+        """
+        return dict(_oot_moe_backends)
 
     @classmethod
     def get_attn_backend_cls(

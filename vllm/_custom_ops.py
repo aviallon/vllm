@@ -751,6 +751,42 @@ def moe_w4a8_decode_rdna3(
     )
 
 
+def moe_w4a8_moe_gfx90a(
+    out: torch.Tensor,
+    x: torch.Tensor,
+    topk_ids: torch.Tensor,
+    topk_weights: torch.Tensor,
+    w13: torch.Tensor,
+    w13_scale: torch.Tensor,
+    w2: torch.Tensor,
+    w2_scale: torch.Tensor,
+    topk: int,
+    weight_layout: int = 0,
+    wpad: int = 0,
+) -> None:
+    """Fused W4A8 MoE (int4 group-128 weights x dynamic per-token int8
+    activations) for gfx90a/MI210, all M.
+
+    w13 rows are in the kernel's internal INTERLEAVED order (gate j at row
+    2j, up j at row 2j+1); scales are fp32 [E, N, K/128] in the same row
+    order. weight_layout is the vendored kernel's --wlayout id (0 = V1
+    row-major, 1 = V2 tile-transposed, 4 = V5 with a wpad-byte hole per
+    row-block region) and the packed buffers must match it. See
+    csrc/rocm/moe_w4a8_gfx90a.cu for the full contract.
+    """
+    torch.ops._rocm_C.moe_w4a8_moe_gfx90a(
+        out,
+        x,
+        topk_ids,
+        topk_weights,
+        w13,
+        w13_scale,
+        w2,
+        w2_scale,
+        topk,
+        weight_layout,
+        wpad,
+    )
 def dense_gemm_bf16_gfx90a(x: torch.Tensor, weight: torch.Tensor) -> torch.Tensor:
     """Dense bf16 GEMM through the vendored gfx90a campaign kernel (path N).
 
