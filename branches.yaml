@@ -253,7 +253,7 @@ branches:
 
   - name: feat/build/gfx90a-enablement
     domain: build
-    status: ready
+    status: merged
     order: 90
     depends_on: []
     tests:
