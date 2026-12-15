@@ -1,0 +1,378 @@
+# branches.portmap.yaml — CANDIDATE manifest produced by docs/PORT-MAP.md.
+#
+# This is not `branches.yaml`: the manifest itself lives on
+# `feat/ci/branches-manifest` (order 10, declared there, not repeated here).
+# This file is the proposal for the entries that carry the Qwen4-35B-A3B W4A8
+# path, written in the format `scripts/branch_manifest.py` validates, so it can
+# be diffed against the real file and pasted in one block per entry.
+#
+# Every status is `blocked`: none of these branches exists under its new name
+# yet, and a branch that does not exist must not be reported as integrable. A
+# `blocked` entry is reported by the gate and does not fail it.
+#
+# `parked` is used for the work that is NOT this release: a `parking/` branch
+# keeps the code and its reason, and the gate skips it.
+#
+# Names that must be created (old -> new) before this file is true:
+#   feat/plugin-hooks              -> feat/moe/plugin-hooks        (parked)
+#   (no branch yet)                -> feat/moe/w4a8-hip-gfx90a
+#   feat/moe-weight-contract-v1    -> folded into feat/moe/plugin-hooks
+#   feat/plugin-topk-gate          -> folded into feat/moe/plugin-hooks
+#   (no branch yet)                -> feat/quant/w4a8-oracle
+#   dense-pathn-integration-v1     -> feat/perf/dense-path-n
+#   pathn-per-stream-workspace     -> folded into feat/perf/dense-path-n
+#   (no branch yet)                -> feat/perf/hc-ar-fused-seam
+#   w4a8-fuse-chain-v1 / w4a8-fuse-casts-v1 / w4a8-bm1-integration-v1
+#                                  -> folded into feat/moe/w4a8-hip-gfx90a
+#   (no branch yet)                -> feat/perf/moe-triton-chain
+#   (no branch yet)                -> feat/ar/gfx90a-custom-ar
+#   (no branch yet)                -> feat/build/gfx90a-enablement
+#   gfx90a-rust-frontend           -> feat/build/rust-frontend
+#   (no branch yet)                -> feat/build/prompt-progress
+#   gfx90a-toolcall-reasoning      -> feat/build/qwen4-parser
+#   (no branch yet)                -> feat/build/overload-retry-after
+---
+version: 1
+release: release/v0.35.0+justai1
+upstream_tag: v0.35.0
+plugin_repo: https://git.justai.co/Antoine-VIALLON/vllm-gfx90a-plugin
+
+branches:
+  # ------------------------------------------------------------------ Qwen4 M1
+  - name: feat/moe/w4a8-hip-gfx90a
+    domain: moe
+    status: blocked
+    order: 40
+    depends_on: []
+    tests:
+      - path: tests/kernels/moe/test_moe_w4a8_gfx90a_integration.py
+        needs_gpu: true
+      - path: tests/quantization/test_w4a8_int8_gfx90a_seam.py
+        needs_gpu: true
+      - path: tests/model_executor/test_enabled_custom_ops.py
+    notes: >-
+      The gfx90a W4A8 int8 MoE: vendored HIP kernel + Gfx90aW4A8Int8Experts +
+      the C++ bindings. 32 commits, 16 code files, +9879/-64; 9 of 32 picks stop
+      against v0.35.0 (CMakeLists.txt, csrc/rocm/ops.h,
+      csrc/rocm/torch_bindings.cpp, pyproject.toml, vllm/_custom_ops.py,
+      vllm/envs.py, the experts class, oracle/w4a8_int8.py, the CT W4A8 method,
+      layers/utils.py). Carries the W1 fused-casts/schedule chain and the
+      batch-8 MoE prep.
+
+  - name: feat/quant/w4a8-oracle
+    domain: quant
+    status: blocked
+    order: 50
+    depends_on: [feat/moe/w4a8-hip-gfx90a]
+    tests:
+      - path: tests/quantization/test_w4a8_int8_gfx90a_seam.py
+        needs_gpu: true
+        k: weight_layout or tiled_layout or select or priority_backends
+    notes: >-
+      w4a8_weight_layout() (v1/v2/v5 + pad, VLLM_W4A8_WEIGHT_LAYOUT), the gfx90a
+      selection in the oracle, and the compressed-tensors method. 3 commits,
+      5 files, +633/-48; 1 pick stops. oracle/w4a8_int8.py is byte-identical
+      between v0.35.0 and b624cae81f, so the oracle half itself is clean; the
+      conflict comes from the commits also touching the experts class and the
+      CT method, which upstream reworked in the window.
+
+  - name: feat/perf/dense-path-n
+    domain: perf
+    status: blocked
+    order: 60
+    depends_on: []
+    tests:
+      - path: tests/model_executor/layers/test_lmhead_skinny_gemm_guard.py
+        needs_gpu: true
+      - path: tests/model_executor/test_enabled_custom_ops.py
+    notes: >-
+      Vendored dense bf16 MFMA kernel for n=6..8, VLLM_ROCM_DENSE_GEMM_PATH_N,
+      the per-stream split-K workspace (without it path N races the router
+      against the shared expert at c>=6 and returns wrong tokens), the
+      unit-output GEMM reduction and the lm_head guard. 13 commits, 11 files,
+      +3578/-34; 5 stacked / 6 standalone picks stop (envs.py, layers/utils.py,
+      fused_recurrent.py, triton_scaled_mm.py). Prod turns both switches ON.
+
+  - name: feat/perf/hc-ar-fused-seam
+    domain: perf
+    status: blocked
+    order: 70
+    depends_on: []
+    tests:
+      - path: tests/kernels/mhc/test_mhc_kernels.py
+        needs_gpu: true
+      - path: tests/kernels/mhc/test_mhc_branch_stats.py
+        needs_gpu: true
+    notes: >-
+      Qwen4 hyperconnection seam: hc_ar.py, kernels/mhc/fused_seam.py,
+      layers/mhc.py; fuses the attention projection's all-reduce into the HC
+      combine + grouped RMSNorm (VLLM_HC_AR_FUSION, default on since justai149).
+      14 commits, 14 files, +2626/-40; 5 picks stop (envs.py, layers/mhc.py,
+      kernels/mhc/__init__.py, layers/utils.py, fused_recurrent.py,
+      triton_scaled_mm.py, deepseek_v41/amd/model.py).
+
+  - name: feat/perf/moe-triton-chain
+    domain: perf
+    status: blocked
+    order: 80
+    depends_on: [feat/moe/w4a8-hip-gfx90a]
+    tests:
+      - path: tests/kernels/core/test_fused_sigmoid_gate_mul.py
+        needs_gpu: true
+    notes: >-
+      W2 shared-expert row gate (fused_rowgate_sigmoid_mul on top of upstream's
+      fused_sigmoid_gate_mul, VLLM_ROWGATE_FUSION default on) and W3 row-wise
+      router top-k (csrc/moe/topk_softmax_kernels.cu selectTopkRow: -32 % router
+      time, +3.2 % at c=1, bit-identical). 7 commits, 16 files, +1622/-52; 6 of
+      7 pick stops: the chain touches the router files the plugin gate rewrites,
+      plus envs.py and qwen3_moe.py.
+
+  - name: feat/ar/gfx90a-custom-ar
+    domain: ar
+    status: blocked
+    order: 85
+    depends_on: [feat/build/gfx90a-enablement]
+    tests: []
+    notes: >-
+      The half of feat/ar/fused-ar-norm-quant that the prod step actually uses:
+      custom/quick all-reduce allowlist, CDNA2 system-scope release/acquire
+      barriers, VLLM_CUSTOM_ALLREDUCE_ALGO=2stage reaching the C++ dispatch.
+      Measured: 4 commits, 3 applied, 1 empty, 0 conflicts, 6 files +414/-20 --
+      the cheapest feature of the map, and the one whose risk is semantic (a
+      barrier scope), not textual.
+
+  - name: feat/build/gfx90a-enablement
+    domain: build
+    status: blocked
+    order: 90
+    depends_on: []
+    tests: []
+    notes: >-
+      Boot-path enablement of the other gfx90a accelerators: safer AITER paths
+      (_aiter_ops.py, GDN fused_recurrent num_warps, topk sampler),
+      quick-reduce fp16-overflow register. 6 commits, 4 files, +31/-2; 1 pick
+      stops (experts/rocm_aiter_moe.py). The two "[ROCm] Enable INT8 W8A8 fused
+      MoE on gfx90a" / VLLM_ROCM_USE_AITER_NATIVE_MOE commits are NOT here any
+      more: they belong to a feat/moe/w4a8-aiter-paths (out of this release).
+
+  - name: feat/build/rust-frontend
+    domain: build
+    status: blocked
+    order: 100
+    depends_on: []
+    tests:
+      - path: tests/v1/engine/test_engine_core_output_fields.py
+    notes: >-
+      The Rust OpenAI frontend: the two appended EngineCoreOutput fields and the
+      vllm-rs wire (VLLM_USE_RUST_FRONTEND=1 on prod). 3 commits, 7 files,
+      +227/-0; 2 of 3 stop, all five conflicted files under rust/ (+ 
+      vllm/v1/engine/__init__.py) because the Rust tree moved between v0.35.0
+      and b624cae81f. Depends on upstream 937ab3837e for the qwen4 renderer and
+      parsers (see docs/PORT-MAP.md 1.1) -- declare that dependency before this
+      one is integrable.
+
+  - name: feat/build/prompt-progress
+    domain: build
+    status: blocked
+    order: 110
+    depends_on: [feat/build/rust-frontend]
+    tests:
+      - path: tests/entrypoints/openai/test_return_progress.py
+    notes: >-
+      prompt_progress streaming and --enable-prompt-tokens-details (upstream PR
+      #40371 hardened): the billing-visible cached-token count. 2 commits,
+      12 files, +397/-7; 1 pick stops (v1/engine/output_processor.py,
+      v1/core/sched/scheduler.py). The engine half must land before the Rust
+      half reads it: engine first, then the wire.
+
+  - name: feat/build/qwen4-parser
+    domain: build
+    status: blocked
+    order: 120
+    depends_on: []
+    tests:
+      - path: tests/parser/engine/test_qwen4_tool_reasoning.py
+    notes: >-
+      --reasoning-parser qwen4 / --tool-call-parser qwen4 agreement between the
+      serving paths. 2 commits, 3 files, +275/-1, ZERO conflicts: the only M1
+      feature that ports cleanly.
+
+  - name: feat/build/overload-retry-after
+    domain: build
+    status: blocked
+    order: 130
+    depends_on: []
+    tests:
+      - path: tests/v1/engine/test_admission_control.py
+    notes: >-
+      --retry-after-on-overload, admission control and the 429/Retry-After
+      surface. 4 commits, 18 files, +686/-36; 1 pick stops (async_llm.py,
+      output_processor.py). Domain "build" is a placeholder: the vocabulary has
+      no `serve` (docs/PORT-MAP.md Q4).
+
+  # --------------------------------------------------- plugins, not this release
+  - name: parking/moe-plugin-hooks
+    domain: moe
+    status: parked
+    order: 200
+    depends_on: []
+    tests:
+      - path: tests/kernels/moe/test_oot_moe_backend_hook.py
+      - path: tests/model_executor/layers/test_oot_aiter_topk_gate.py
+      - path: tests/quantization/test_w4a8_int8_weight_contract.py
+    notes: >-
+      register_oot_moe_backend, register_oot_aiter_gate, weight_contract.py.
+      Inert without the plugin and absent from justai150; it is M1.5, not M1.
+    epitaph: >-
+      The out-of-tree vllm-gfx90a-plugin needs these three hooks; the Qwen4
+      release does not (justai150 predates them, 2026-12-14). Kept parked so the
+      plugin's main has a tree to be tested against, and revived the day the
+      image ships the plugin.
+
+  - name: parking/moe-mi210-config-tables
+    domain: moe
+    status: parked
+    order: 210
+    depends_on: []
+    tests: []
+    notes: >-
+      Six tuned AMD_Instinct_MI210 fused-MoE tables (int8 w8a8 + bf16) and the
+      int8-oracle opening to the AITER CK grouped backend. 14 commits, 7 files,
+      +849/-0; 4 picks stop. None of them is a w4a8 table and the HIP kernel
+      reads no Triton config table, so they are off the W4A8 step.
+    epitaph: >-
+      Not on the Qwen4 W4A8 path: the prod arm resolves Gfx90aW4A8Int8Experts on
+      40/40 layers and reads no Triton table. Needed again the day the BF16
+      anchor or an int8-w8a8 arm is served from this release.
+
+  - name: parking/perf-moe-megakernel
+    domain: perf
+    status: parked
+    order: 220
+    depends_on: []
+    tests:
+      - path: tests/kernels/moe/test_moe_megakernel.py
+        needs_gpu: true
+      - path: tests/kernels/moe/test_mfma_dense_gemm.py
+        needs_gpu: true
+      - path: tests/kernels/moe/test_moe_mk_gdn.py
+        needs_gpu: true
+      - path: tests/kernels/moe/test_moe_mk_persistent.py
+        needs_gpu: true
+      - path: tests/kernels/moe/test_moe_mk_sampling.py
+        needs_gpu: true
+    notes: >-
+      72 commits, 15 code files, +14110; 7 picks stop. VLLM_MOE_MEGAKERNEL is
+      default off and no prod value sets it.
+    epitaph: >-
+      A DSV4.1/Qwen3.8 line, not the Qwen4 release: the prod arm enables none of
+      the VLLM_MOE_MEGAKERNEL* switches. Moves to its own plugin.
+
+  - name: parking/perf-moe-finalize-ar
+    domain: perf
+    status: parked
+    order: 230
+    depends_on: []
+    tests:
+      - path: tests/model_executor/test_moe_finalize_ar.py
+        needs_gpu: true
+    notes: >-
+      moe_finalize_ar + its kernels: one collective for the routed and shared
+      all-reduces. 8 commits, 7 files, +2976/-7; 1 pick stops.
+    epitaph: >-
+      The prod step's all-reduce is cross_device_reduce_1stage (SERVING-PROFILE
+      section 2), not this op; nothing enables it on the Qwen4 arm.
+
+  - name: parking/quant-w8a8-inductor-fusions
+    domain: quant
+    status: parked
+    order: 240
+    depends_on: []
+    tests:
+      - path: tests/kernels/quantization/test_scaled_mm_fused_quant.py
+        needs_gpu: true
+    notes: >-
+      Inductor int8 norm->quant / act-quant motif fusion, matcher_utils,
+      normalize_auto_functionalized, triton_scaled_mm, int8_utils. 54 commits,
+      19 files, +2718/-42; 12 picks stop.
+    epitaph: >-
+      The Qwen4 dense linears are bf16 (SERVING-PROFILE section 3) and
+      VLLM_FUSE_INT8_QUANT ships off; this is the W8A8 lineage's work.
+
+  - name: parking/ar-ar-norm-quant-3way
+    domain: ar
+    status: parked
+    order: 250
+    depends_on: []
+    tests:
+      - path: tests/kernels/triton/test_ar_norm_quant.py
+        needs_gpu: true
+    notes: >-
+      The 3-way Triton AR+add-RMSNorm+per-token-int8-quant kernel and its
+      Inductor pass, plus the VLLM_AR_* spin/duty probes. Measured as the
+      unsplit feat/ar/fused-ar-norm-quant (43 commits, 19 files, +4130/-53,
+      12 picks stop); the gfx90a custom-AR commits are split out into
+      feat/ar/gfx90a-custom-ar.
+    epitaph: >-
+      Fuses the all-reduce with an int8 per-token quantisation the Qwen4 W4A8
+      arm performs inside its own kernel; there is no second quantiser to fuse.
+
+  - name: parking/attn-triton-unified-int8
+    domain: attn
+    status: parked
+    order: 260
+    depends_on: []
+    tests: []
+    notes: >-
+      int8 KV / int8 QK^T Triton attention (triton_unified_attention.py,
+      triton_attn.py). 20 commits, 3 files, +718/-5; 4 picks stop.
+    epitaph: >-
+      DSV4.1 decode/prefill. Qwen4's sparse attention comes from AITER
+      (_qsa_sparse_paged_gqa_splitk in the prod census), not this backend.
+
+  - name: parking/attn-dsv41-indexer
+    domain: attn
+    status: parked
+    order: 270
+    depends_on: []
+    tests:
+      - path: tests/v1/attention/test_sparse_mla_backends.py
+        needs_gpu: true
+      - path: tests/kernels/test_indexer_prefill_topk.py
+        needs_gpu: true
+    notes: >-
+      DSV4.1/GLM5.2 sparse indexer: streaming prefill top-k, dsv41_int8_wo_a_bmm,
+      AITER MLA sparse split-K. 9 commits, 16 files, +3378/-115; 3 picks stop.
+    epitaph: >-
+      DSV4.1's indexer; no Qwen4 layer selects it.
+
+  - name: parking/quant-dsv41-requant
+    domain: quant
+    status: parked
+    order: 280
+    depends_on: []
+    tests:
+      - path: tests/quantization/test_mxfp4_int4_requant.py
+        needs_gpu: true
+      - path: tests/quantization/test_online_int8_dense.py
+        needs_gpu: true
+    notes: >-
+      Load-time requantisation (mxfp4->int4 W4A16, fp8->int8 PTPC),
+      quantization/online/int8, DSV4.1 engram/quant config. 9 commits, 20 files,
+      +4334/-45; 5 picks stop.
+    epitaph: >-
+      DSV4.1's quantisation conversions. The Qwen4 W4A8 checkpoint is written
+      offline by tools/rebase-prep/w4a4-qwen4's quantiser, not at load time.
+
+  - name: parking/moe-qwen4-model-registration
+    domain: moe
+    status: parked
+    order: 290
+    depends_on: []
+    tests: []
+    notes: >-
+      45a3e865a5: a 17-line registry/config adapter for Qwen4MoeForConditional-
+      Generation. Net +0/-0 in the final tree.
+    epitaph: >-
+      Upstream 937ab3837e ("[Model] Add Qwen4 MoE") has the same content and is
+      what the release should carry; this adapter is the fallback if it does not.

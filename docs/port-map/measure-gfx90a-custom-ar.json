@@ -1,0 +1,22 @@
+[
+ {
+  "commit": "f2879d92d1",
+  "state": "clean",
+  "conflicts": []
+ },
+ {
+  "commit": "e7ef0ee2a1",
+  "state": "clean",
+  "conflicts": []
+ },
+ {
+  "commit": "993756e112",
+  "state": "clean",
+  "conflicts": []
+ },
+ {
+  "commit": "8f07fa188f",
+  "state": "conflict",
+  "conflicts": []
+ }
+]

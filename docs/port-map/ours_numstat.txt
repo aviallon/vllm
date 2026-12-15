@@ -1,0 +1,2799 @@
+COMMIT 291cf5650d feat(moe): declare the W4A8 weight contract on the experts class
+
+479	0	tests/quantization/test_w4a8_int8_weight_contract.py
+33	0	vllm/model_executor/layers/fused_moe/experts/w4a8_hip_gfx90a_moe.py
+17	1	vllm/model_executor/layers/fused_moe/modular_kernel.py
+28	4	vllm/model_executor/layers/fused_moe/oracle/w4a8_int8.py
+45	0	vllm/model_executor/layers/fused_moe/weight_contract.py
+77	84	vllm/model_executor/layers/quantization/compressed_tensors/compressed_tensors_moe/compressed_tensors_moe_w4a8_int8.py
+COMMIT 12a2b38f60 docs(integration): candidate ①b left the tree, and the plugin owns its gate
+
+18	6	docs/integration-protocol/gfx90a-plugin.md
+COMMIT eb84a9040a feat(rocm): a plugin can veto AITER's routing top-k for a device
+
+216	0	tests/model_executor/layers/test_oot_aiter_topk_gate.py
+58	20	vllm/_aiter_ops.py
+3	2	vllm/model_executor/layers/fused_moe/router/aiter_shared_routed_fused_moe_router.py
+24	21	vllm/model_executor/layers/fused_moe/router/fused_topk_router.py
+COMMIT 64aaace084 docs(integration): say exactly which router files are upstream's again
+
+9	3	docs/integration-protocol/gfx90a-plugin.md
+COMMIT 39f08d8077 docs(integration): the router left the tree, with its numbers and its limits
+
+62	35	docs/integration-protocol/gfx90a-plugin.md
+COMMIT e9c823779c refactor(router): the gfx90a router GEMM lives in the plugin, not here
+
+7	61	tests/kernels/test_rocm_fp32_router_gemm.py
+0	407	tests/kernels/test_router_gemv_dispatch.py
+17	105	vllm/model_executor/layers/fused_moe/router/gate_linear.py
+13	109	vllm/model_executor/layers/fused_moe/router/rocm_fp32_router_gemm.py
+COMMIT 1276d31085 docs(integration): 18 cells on MI210, and one divergence the plugin had to pick
+
+11	3	docs/integration-protocol/gfx90a-plugin.md
+COMMIT 46d4691c6e docs(integration): where the gfx90a plugin lives and what it still leaves here
+
+59	0	docs/integration-protocol/gfx90a-plugin.md
+COMMIT d6afcbdd64 feat(moe): a plugin can register an out-of-tree MoE backend
+
+74	0	tests/kernels/moe/test_oot_moe_backend_hook.py
+11	2	vllm/model_executor/layers/fused_moe/oracle/w4a8_int8.py
+18	2	vllm/platforms/interface.py
+COMMIT 0cb6fb4c08 docs(rust-frontend): say which commit the image's tag names, after the rebase
+
+6	0	research/rust-frontend/REPORT.md
+COMMIT 2373e23c37 test(rust-frontend): the wire repair's image, its evidence, and what it buys
+
+398	0	research/rust-frontend/REPORT.md
+18	0	research/rust-frontend/evidence/INDEX-RAW.md
+721	0	research/rust-frontend/evidence/compat-1/chat-e2e-python.json
+709	0	research/rust-frontend/evidence/compat-1/chat-e2e-rust.json
+40	0	research/rust-frontend/evidence/compat-1/clocks-after.txt
+40	0	research/rust-frontend/evidence/compat-1/clocks-before.txt
+40	0	research/rust-frontend/evidence/compat-1/clocks-loaded-e2e-python.txt
+40	0	research/rust-frontend/evidence/compat-1/clocks-loaded-e2e-rust.txt
+7	0	research/rust-frontend/evidence/compat-1/rust-dryrun-rust.json
+563	0	research/rust-frontend/evidence/compat-1/text-e2e-python.json
+563	0	research/rust-frontend/evidence/compat-1/text-e2e-rust.json
+143	0	research/rust-frontend/evidence/compat-1/toolcall-e2e-python.json
+143	0	research/rust-frontend/evidence/compat-1/toolcall-e2e-rust.json
+709	0	research/rust-frontend/evidence/prefill-1/chat-prefill-python.json
+709	0	research/rust-frontend/evidence/prefill-1/chat-prefill-rust.json
+40	0	research/rust-frontend/evidence/prefill-1/clocks-after.txt
+40	0	research/rust-frontend/evidence/prefill-1/clocks-before.txt
+40	0	research/rust-frontend/evidence/prefill-1/clocks-loaded-prefill-python.txt
+40	0	research/rust-frontend/evidence/prefill-1/clocks-loaded-prefill-rust.txt
+7	0	research/rust-frontend/evidence/prefill-1/rust-dryrun-rust.json
+1	0	research/rust-frontend/evidence/prefill-1/rust-preflight-rust.err
+112	0	research/rust-frontend/evidence/prefill-1/table.json
+563	0	research/rust-frontend/evidence/prefill-1/text-prefill-python.json
+563	0	research/rust-frontend/evidence/prefill-1/text-prefill-rust.json
+143	0	research/rust-frontend/evidence/prefill-1/toolcall-prefill-python.json
+143	0	research/rust-frontend/evidence/prefill-1/toolcall-prefill-rust.json
+709	0	research/rust-frontend/evidence/prefill-2-badcell/chat-prefill-python.json
+709	0	research/rust-frontend/evidence/prefill-2-badcell/chat-prefill-rust.json
+40	0	research/rust-frontend/evidence/prefill-2-badcell/clocks-after.txt
+40	0	research/rust-frontend/evidence/prefill-2-badcell/clocks-before.txt
+40	0	research/rust-frontend/evidence/prefill-2-badcell/clocks-loaded-prefill-python.txt
+40	0	research/rust-frontend/evidence/prefill-2-badcell/clocks-loaded-prefill-rust.txt
+7	0	research/rust-frontend/evidence/prefill-2-badcell/rust-dryrun-rust.json
+1	0	research/rust-frontend/evidence/prefill-2-badcell/rust-preflight-rust.err
+563	0	research/rust-frontend/evidence/prefill-2-badcell/text-prefill-python.json
+563	0	research/rust-frontend/evidence/prefill-2-badcell/text-prefill-rust.json
+147	0	research/rust-frontend/evidence/prefill-2-badcell/toolcall-prefill-python.json
+143	0	research/rust-frontend/evidence/prefill-2-badcell/toolcall-prefill-rust.json
+40	0	research/rust-frontend/evidence/small-1/clocks-after.txt
+40	0	research/rust-frontend/evidence/small-1/clocks-before.txt
+40	0	research/rust-frontend/evidence/small-1/clocks-loaded-small-python.txt
+40	0	research/rust-frontend/evidence/small-1/clocks-loaded-small-rust.txt
+7	0	research/rust-frontend/evidence/small-1/rust-dryrun-rust.json
+1	0	research/rust-frontend/evidence/small-1/rust-preflight-rust.err
+332	0	research/rust-frontend/evidence/small-1/table.json
+563	0	research/rust-frontend/evidence/small-1/text-small-python.json
+563	0	research/rust-frontend/evidence/small-1/text-small-rust.json
+143	0	research/rust-frontend/evidence/small-1/toolcall-small-python.json
+143	0	research/rust-frontend/evidence/small-1/toolcall-small-rust.json
+128	0	tools/rust-frontend/analyze.py
+1	0	tools/rust-frontend/evidence-d1e03a04e5/build-done-d1e03a04e5.txt
+1	0	tools/rust-frontend/evidence-d1e03a04e5/build-start-d1e03a04e5.txt
+4	0	tools/rust-frontend/evidence-d1e03a04e5/context-d1e03a04e5.txt
+1	0	tools/rust-frontend/evidence-d1e03a04e5/image-d1e03a04e5.txt
+1	0	tools/rust-frontend/evidence-d1e03a04e5/image-ref-d1e03a04e5.txt
+1	0	tools/rust-frontend/evidence-d1e03a04e5/old-rust-sha-d1e03a04e5.txt
+8	0	tools/rust-frontend/evidence-d1e03a04e5/provenance-d1e03a04e5.txt
+3	0	tools/rust-frontend/evidence-d1e03a04e5/push-d1e03a04e5.txt
+1	0	tools/rust-frontend/evidence-d1e03a04e5/registry-digest-d1e03a04e5.txt
+1	0	tools/rust-frontend/evidence-d1e03a04e5/registry-tags-d1e03a04e5.txt
+1	0	tools/rust-frontend/evidence-d1e03a04e5/tag-d1e03a04e5.txt
+32	8	tools/rust-frontend/make_session.py
+161	0	tools/rust-frontend/payload/chatprobe.py
+19	2	tools/rust-frontend/payload/textprobe.py
+COMMIT 50dac112aa fix(rust-frontend): append the prompt-progress fields, and declare them
+
+7	0	pyproject.toml
+98	0	rust/src/engine-core-client/src/protocol/output.rs
+6	0	rust/src/engine-core-client/src/tests/client.rs
+6	0	rust/src/engine-core-client/src/tests/python_compat.py
+67	0	tests/v1/engine/test_engine_core_output_fields.py
+54	0	tools/rust-frontend/Dockerfile.overlay
+133	0	tools/rust-frontend/build-overlay.sh
+89	0	tools/rust-frontend/build-rust.sh
+364	0	tools/rust-frontend/gpu-test/gpu-test-session.sh
+157	0	tools/rust-frontend/gpu-test/job-template.yaml
+527	0	tools/rust-frontend/make_session.py
+88	0	tools/rust-frontend/overlay_check.py
+50	0	tools/rust-frontend/payload/compare_toolcalls.py
+504	0	tools/rust-frontend/payload/decprobe.py
+57	0	tools/rust-frontend/payload/identity.py
+199	0	tools/rust-frontend/payload/probe_service.py
+43	0	tools/rust-frontend/payload/rust_preflight.py
+147	0	tools/rust-frontend/payload/summarize.py
+219	0	tools/rust-frontend/payload/textprobe.py
+5	3	vllm/v1/engine/__init__.py
+COMMIT 0da11bf074 research(mtp): price a frozen-base MTP head fine-tune, and it does not pay at c=1
+
+459	0	research/mtp/REPORT-FINETUNE.md
+184	0	research/mtp/finetune_math.json
+161	0	research/mtp/finetune_math.py
+COMMIT 64fd0ae1e7 docs(mtp): the 1207 MTP weight update is already in the W4A8 checkpoint
+
+232	0	research/mtp/REPORT-WEIGHT-UPDATE.md
+19	0	research/mtp/weight-update-digests/README.md
+274	0	research/mtp/weight-update-digests/hf-mtp-42b50dc5.json
+274	0	research/mtp/weight-update-digests/local-bf16-mtp.json
+294	0	research/mtp/weight-update-digests/local-w4a8-mtp.json
+77	0	research/mtp/weight-update-digests/prov-experts-v2.json
+74	0	research/mtp/weight-update-digests/prov-experts-w4a8.json
+149	0	tools/w4a8-mtp/hf_mtp_provenance.py
+138	0	tools/w4a8-mtp/hf_paths_info.py
+94	0	tools/w4a8-mtp/hf_revisions.py
+133	0	tools/w4a8-mtp/hf_tensor_hash.py
+69	0	tools/w4a8-mtp/local_tensor_hashes.py
+237	0	tools/w4a8-mtp/verify_mtp_provenance.py
+COMMIT af6a7bae9e docs(mtp): keep one copy of each session spec
+
+0	159	tools/w4a8-mtp/gpu-test/sessions/mtp-cond-1.toml
+0	160	tools/w4a8-mtp/gpu-test/sessions/mtp-cond-2.toml
+0	228	tools/w4a8-mtp/gpu-test/sessions/mtp-dyn-1.toml
+0	291	tools/w4a8-mtp/gpu-test/sessions/mtp-grid-2.toml
+0	169	tools/w4a8-mtp/gpu-test/sessions/mtp-prof-1.toml
+COMMIT f1a7f44c33 docs(mtp): measure Qwen4's MTP drafter and condition it under 8 streams
+
+5	0	.gitignore
+23	0	research/mtp/NUMBERS.md
+444	0	research/mtp/REPORT.md
+290	0	research/mtp/cond-1.json
+218	0	research/mtp/cond-2.json
+590	0	research/mtp/dyn-1.json
+731	0	research/mtp/grid-2.json
+691	0	research/mtp/recon.md
+165	0	tools/w4a8-mtp/analyze_mtp.py
+376	0	tools/w4a8-mtp/gpu-test/gpu-test-session.sh
+157	0	tools/w4a8-mtp/gpu-test/job-template.yaml
+283	0	tools/w4a8-mtp/gpu-test/sessions/done/mtp-grid-1-20261213T163853Z.toml
+169	0	tools/w4a8-mtp/gpu-test/sessions/done/mtp-prof-1-20261213T175327Z.toml
+165	0	tools/w4a8-mtp/gpu-test/sessions/done/mtp-rep-1-20261213T172426Z.toml
+231	0	tools/w4a8-mtp/gpu-test/sessions/done/mtp-rep-2-20261213T175337Z.toml
+159	0	tools/w4a8-mtp/gpu-test/sessions/mtp-cond-1.toml
+160	0	tools/w4a8-mtp/gpu-test/sessions/mtp-cond-2.toml
+228	0	tools/w4a8-mtp/gpu-test/sessions/mtp-dyn-1.toml
+291	0	tools/w4a8-mtp/gpu-test/sessions/mtp-grid-2.toml
+169	0	tools/w4a8-mtp/gpu-test/sessions/mtp-prof-1.toml
+159	0	tools/w4a8-mtp/gpu-test/specs/mtp-cond-1.toml
+160	0	tools/w4a8-mtp/gpu-test/specs/mtp-cond-2.toml
+228	0	tools/w4a8-mtp/gpu-test/specs/mtp-dyn-1.toml
+291	0	tools/w4a8-mtp/gpu-test/specs/mtp-grid-2.toml
+169	0	tools/w4a8-mtp/gpu-test/specs/mtp-prof-1.toml
+165	0	tools/w4a8-mtp/gpu-test/specs/mtp-rep-1.toml
+231	0	tools/w4a8-mtp/gpu-test/specs/mtp-rep-2.toml
+COMMIT f4a516af75 fix(tools): carry the session payload without a heredoc
+
+5	2	research/toolcall-repair/evidence/README.md
+45	41	tools/toolcall-repro/gpu-test/make_session.py
+COMMIT a9a10e3d83 docs(research): say how to collect the end-to-end session while it queues
+
+25	0	research/toolcall-repair/evidence/README.md
+COMMIT be5d555f96 test(parser): build the qwen4 shapes with the harness Sample and tool models
+
+18	8	tests/parser/engine/test_qwen4_tool_reasoning.py
+COMMIT 13e5778e73 docs(research): record the three tree defects found while verifying the fix
+
+20	0	research/toolcall-repair/REPORT.md
+COMMIT ed64f72423 docs(research): what vLLM offers for tool-call repair, and what this fork lacks
+
+258	0	research/toolcall-repair/REPORT.md
+33	0	research/toolcall-repair/evidence/README.md
+485	0	research/toolcall-repair/evidence/parser_shapes_deployed_code.json
+485	0	research/toolcall-repair/evidence/parser_shapes_with_fix.json
+1	0	research/toolcall-repair/evidence/service_a_reason_then_tool.json
+86	0	research/toolcall-repair/evidence/service_a_reason_then_tool.sse.txt
+1	0	research/toolcall-repair/evidence/service_b_text_after_call.json
+9	0	research/toolcall-repair/evidence/service_determinism.txt
+1438	0	research/toolcall-repair/evidence/service_raw_model_text.json
+7	0	tools/repro-parser/.gitignore
+52	0	tools/repro-parser/cases_a.json
+82	0	tools/repro-parser/chat_probe.py
+41	0	tools/repro-parser/compare_prompt.py
+82	0	tools/repro-parser/in_pod_onedelta.py
+151	0	tools/repro-parser/in_pod_parse.py
+113	0	tools/repro-parser/in_pod_raw.py
+192	0	tools/repro-parser/in_pod_shapes.py
+110	0	tools/repro-parser/probe.py
+186	0	tools/repro-parser/probe_shapes.py
+1	0	tools/repro-parser/raw/a_control.json
+54	0	tools/repro-parser/raw/a_control.sse.txt
+1	0	tools/repro-parser/raw/a_reason_then_tool.json
+86	0	tools/repro-parser/raw/a_reason_then_tool.sse.txt
+1	0	tools/repro-parser/raw/b_reason_then_tool.json
+130	0	tools/repro-parser/raw/b_reason_then_tool.sse.txt
+1	0	tools/repro-parser/raw/b_text_after_call.json
+1324	0	tools/repro-parser/raw/b_text_after_call.sse.txt
+1	0	tools/repro-parser/raw/c_text_between_calls.json
+280	0	tools/repro-parser/raw/c_text_between_calls.sse.txt
+1	0	tools/repro-parser/raw/d_text_after_last_call.json
+94	0	tools/repro-parser/raw/d_text_after_last_call.sse.txt
+1	0	tools/repro-parser/raw/e_control_no_reasoning.json
+26	0	tools/repro-parser/raw/e_control_no_reasoning.sse.txt
+53	0	tools/repro-parser/run_parser_tests.sh
+2	0	tools/toolcall-repro/gpu-test/.gitignore
+364	0	tools/toolcall-repro/gpu-test/gpu-test-session.sh
+157	0	tools/toolcall-repro/gpu-test/job-template.yaml
+148	0	tools/toolcall-repro/gpu-test/make_session.py
+199	0	tools/toolcall-repro/gpu-test/probe_service.py
+COMMIT 99bf5ee625 fix(parser): agree on reasoning and tool calls between serving paths
+
+241	0	tests/parser/engine/test_qwen4_tool_reasoning.py
+13	1	vllm/parser/abstract_parser.py
+11	0	vllm/parser/engine/parser_engine.py
+COMMIT 9599f5612c docs(w4a8): name the rollback the deployment worker will need
+
+6	0	research/w4a8-c8-harvest/REPORT-ITEM2.md
+COMMIT 92e2db8488 docs(w4a8): the prod check of justai143 reaches the tree, and the last spec is archived
+
+173	0	research/w4a8-c8-harvest/PROD-JUSTAI143.md
+0	0	tools/w4a8-c8-harvest/gpu-test/sessions/{c8harv-hcar-def-1.toml => done/c8harv-hcar-def-1-20261213T115531Z.toml}
+COMMIT b4bbcb68fe docs(w4a8): the shipped default measured — 1.7 % slower on the third pod
+
+37	0	research/w4a8-c8-harvest/PIN-JUSTAI149.md
+79	27	research/w4a8-c8-harvest/REPORT-ITEM2.md
+44	0	research/w4a8-c8-harvest/evidence-item2-def-1/census-pc0.full.txt
+58	0	research/w4a8-c8-harvest/evidence-item2-def-1/census-pc0.txt
+47	0	research/w4a8-c8-harvest/evidence-item2-def-1/census-pc1.full.txt
+60	0	research/w4a8-c8-harvest/evidence-item2-def-1/census-pc1.txt
+40	0	research/w4a8-c8-harvest/evidence-item2-def-1/clocks-ctl-loaded.txt
+40	0	research/w4a8-c8-harvest/evidence-item2-def-1/clocks-fus-loaded.txt
+40	0	research/w4a8-c8-harvest/evidence-item2-def-1/clocks-pc0-loaded.txt
+40	0	research/w4a8-c8-harvest/evidence-item2-def-1/clocks-pc1-loaded.txt
+1856	0	research/w4a8-c8-harvest/evidence-item2-def-1/f1-ctl-f1-c1-p1.json
+1856	0	research/w4a8-c8-harvest/evidence-item2-def-1/f1-ctl-f1-c1-p2.json
+1856	0	research/w4a8-c8-harvest/evidence-item2-def-1/f1-ctl-f2a-c8-p1.json
+1856	0	research/w4a8-c8-harvest/evidence-item2-def-1/f1-ctl-f2a-c8-p2.json
+1856	0	research/w4a8-c8-harvest/evidence-item2-def-1/f1-fus-f1-c1-p1.json
+1856	0	research/w4a8-c8-harvest/evidence-item2-def-1/f1-fus-f1-c1-p2.json
+1856	0	research/w4a8-c8-harvest/evidence-item2-def-1/f1-fus-f2a-c8-p1.json
+1856	0	research/w4a8-c8-harvest/evidence-item2-def-1/f1-fus-f2a-c8-p2.json
+3444	0	research/w4a8-c8-harvest/evidence-item2-def-1/gpu-sample.txt
+314	0	research/w4a8-c8-harvest/evidence-item2-def-1/probe/stats-ctl.json
+314	0	research/w4a8-c8-harvest/evidence-item2-def-1/probe/stats-fus.json
+13624	0	research/w4a8-c8-harvest/evidence-item2-def-1/probe/sweep-ctl.json
+13624	0	research/w4a8-c8-harvest/evidence-item2-def-1/probe/sweep-fus.json
+1	0	tools/w4a8-c8-harvest/evidence-hcar-75ab820b7c/build-done-75ab820b7c.txt
+1	0	tools/w4a8-c8-harvest/evidence-hcar-75ab820b7c/build-start-75ab820b7c.txt
+6	0	tools/w4a8-c8-harvest/evidence-hcar-75ab820b7c/context-75ab820b7c.txt
+1	0	tools/w4a8-c8-harvest/evidence-hcar-75ab820b7c/image-75ab820b7c.txt
+9	0	tools/w4a8-c8-harvest/evidence-hcar-75ab820b7c/provenance-75ab820b7c.txt
+3	0	tools/w4a8-c8-harvest/evidence-hcar-75ab820b7c/push-75ab820b7c.txt
+3	0	tools/w4a8-c8-harvest/evidence-hcar-75ab820b7c/registry-digest-75ab820b7c.txt
+1	0	tools/w4a8-c8-harvest/evidence-hcar-75ab820b7c/registry-tags-75ab820b7c.txt
+1	0	tools/w4a8-c8-harvest/evidence-hcar-75ab820b7c/tag-75ab820b7c.txt
+1179	0	tools/w4a8-c8-harvest/gpu-test/sessions/c8harv-hcar-def-1.toml
+1175	0	tools/w4a8-c8-harvest/gpu-test/sessions/done/c8harv-hcar-ab-2-20261213T103134Z.toml
+1108	0	tools/w4a8-c8-harvest/gpu-test/sessions/done/c8harv-hcar-num-2-20261213T103134Z.toml
+1112	0	tools/w4a8-c8-harvest/gpu-test/sessions/done/c8harv-hcar-num-3-20261213T103134Z.toml
+1068	0	tools/w4a8-c8-harvest/gpu-test/sessions/done/c8harv-prod-census-3-20261213T103143Z.toml
+COMMIT 75ab820b7c perf(qwen4): the fused AR seam ships on, per the operator's decision
+
+1	1	tools/w4a8-c8-harvest/build-overlay-hcar.sh
+12	8	tools/w4a8-c8-harvest/make_session_hcar.py
+22	10	tools/w4a8-c8-harvest/overlay_gate_hcar.py
+11	10	vllm/envs.py
+COMMIT 026147340f docs(w4a8): the item 2 census — a kernel-time win the wall cannot see
+
+34	0	research/w4a8-c8-harvest/EVIDENCE-ITEM2.md
+254	0	research/w4a8-c8-harvest/REPORT-ITEM2.md
+44	0	research/w4a8-c8-harvest/evidence-item2-ab-2/census-pc0.full.txt
+58	0	research/w4a8-c8-harvest/evidence-item2-ab-2/census-pc0.txt
+47	0	research/w4a8-c8-harvest/evidence-item2-ab-2/census-pc1.full.txt
+60	0	research/w4a8-c8-harvest/evidence-item2-ab-2/census-pc1.txt
+40	0	research/w4a8-c8-harvest/evidence-item2-ab-2/clocks-ctl-loaded.txt
+40	0	research/w4a8-c8-harvest/evidence-item2-ab-2/clocks-fus-loaded.txt
+40	0	research/w4a8-c8-harvest/evidence-item2-ab-2/clocks-pc0-loaded.txt
+40	0	research/w4a8-c8-harvest/evidence-item2-ab-2/clocks-pc1-loaded.txt
+1856	0	research/w4a8-c8-harvest/evidence-item2-ab-2/f1-ctl-f1-c1-p1.json
+1856	0	research/w4a8-c8-harvest/evidence-item2-ab-2/f1-ctl-f1-c1-p2.json
+1856	0	research/w4a8-c8-harvest/evidence-item2-ab-2/f1-ctl-f2a-c8-p1.json
+1856	0	research/w4a8-c8-harvest/evidence-item2-ab-2/f1-ctl-f2a-c8-p2.json
+1856	0	research/w4a8-c8-harvest/evidence-item2-ab-2/f1-fus-f1-c1-p1.json
+1856	0	research/w4a8-c8-harvest/evidence-item2-ab-2/f1-fus-f1-c1-p2.json
+1856	0	research/w4a8-c8-harvest/evidence-item2-ab-2/f1-fus-f2a-c8-p1.json
+1856	0	research/w4a8-c8-harvest/evidence-item2-ab-2/f1-fus-f2a-c8-p2.json
+3444	0	research/w4a8-c8-harvest/evidence-item2-ab-2/gpu-sample.txt
+314	0	research/w4a8-c8-harvest/evidence-item2-ab-2/probe/stats-ctl.json
+314	0	research/w4a8-c8-harvest/evidence-item2-ab-2/probe/stats-fus.json
+COMMIT ce2e662a96 docs(qwen4): the fused AR seam's own comment says neutral, not slower
+
+7	4	vllm/envs.py
+COMMIT c6c7d599a3 docs(w4a8): item 2 measured — bit-identical, and slower; and prod justai143 is coherent
+
+145	0	research/w4a8-c8-harvest/tools/longgen.py
+1	0	tools/w4a8-c8-harvest/evidence-hcar-02287e1129/build-done-02287e1129.txt
+1	0	tools/w4a8-c8-harvest/evidence-hcar-02287e1129/build-start-02287e1129.txt
+6	0	tools/w4a8-c8-harvest/evidence-hcar-02287e1129/context-02287e1129.txt
+1	0	tools/w4a8-c8-harvest/evidence-hcar-02287e1129/image-02287e1129.txt
+9	0	tools/w4a8-c8-harvest/evidence-hcar-02287e1129/provenance-02287e1129.txt
+3	0	tools/w4a8-c8-harvest/evidence-hcar-02287e1129/push-02287e1129.txt
+3	0	tools/w4a8-c8-harvest/evidence-hcar-02287e1129/registry-digest-02287e1129.txt
+1	0	tools/w4a8-c8-harvest/evidence-hcar-02287e1129/registry-tags-02287e1129.txt
+1	0	tools/w4a8-c8-harvest/evidence-hcar-02287e1129/tag-02287e1129.txt
+1	0	tools/w4a8-c8-harvest/evidence-hcar-61ce3f995d/build-done-61ce3f995d.txt
+1	0	tools/w4a8-c8-harvest/evidence-hcar-61ce3f995d/build-start-61ce3f995d.txt
+6	0	tools/w4a8-c8-harvest/evidence-hcar-61ce3f995d/context-61ce3f995d.txt
+1	0	tools/w4a8-c8-harvest/evidence-hcar-61ce3f995d/image-61ce3f995d.txt
+9	0	tools/w4a8-c8-harvest/evidence-hcar-61ce3f995d/provenance-61ce3f995d.txt
+3	0	tools/w4a8-c8-harvest/evidence-hcar-61ce3f995d/push-61ce3f995d.txt
+3	0	tools/w4a8-c8-harvest/evidence-hcar-61ce3f995d/registry-digest-61ce3f995d.txt
+1	0	tools/w4a8-c8-harvest/evidence-hcar-61ce3f995d/registry-tags-61ce3f995d.txt
+1	0	tools/w4a8-c8-harvest/evidence-hcar-61ce3f995d/tag-61ce3f995d.txt
+1	0	tools/w4a8-c8-harvest/evidence-hcar-aa5ee4e0b8/build-done-aa5ee4e0b8.txt
+1	0	tools/w4a8-c8-harvest/evidence-hcar-aa5ee4e0b8/build-start-aa5ee4e0b8.txt
+6	0	tools/w4a8-c8-harvest/evidence-hcar-aa5ee4e0b8/context-aa5ee4e0b8.txt
+1	0	tools/w4a8-c8-harvest/evidence-hcar-aa5ee4e0b8/image-aa5ee4e0b8.txt
+9	0	tools/w4a8-c8-harvest/evidence-hcar-aa5ee4e0b8/provenance-aa5ee4e0b8.txt
+3	0	tools/w4a8-c8-harvest/evidence-hcar-aa5ee4e0b8/push-aa5ee4e0b8.txt
+1	0	tools/w4a8-c8-harvest/evidence-hcar-aa5ee4e0b8/registry-digest-aa5ee4e0b8.txt
+1	0	tools/w4a8-c8-harvest/evidence-hcar-aa5ee4e0b8/registry-tags-aa5ee4e0b8.txt
+1	0	tools/w4a8-c8-harvest/evidence-hcar-aa5ee4e0b8/tag-aa5ee4e0b8.txt
+1	0	tools/w4a8-c8-harvest/evidence-hcar-c717f7c6ea/build-done-c717f7c6ea.txt
+1	0	tools/w4a8-c8-harvest/evidence-hcar-c717f7c6ea/build-start-c717f7c6ea.txt
+6	0	tools/w4a8-c8-harvest/evidence-hcar-c717f7c6ea/context-c717f7c6ea.txt
+1	0	tools/w4a8-c8-harvest/evidence-hcar-c717f7c6ea/image-c717f7c6ea.txt
+9	0	tools/w4a8-c8-harvest/evidence-hcar-c717f7c6ea/provenance-c717f7c6ea.txt
+3	0	tools/w4a8-c8-harvest/evidence-hcar-c717f7c6ea/push-c717f7c6ea.txt
+3	0	tools/w4a8-c8-harvest/evidence-hcar-c717f7c6ea/registry-digest-c717f7c6ea.txt
+1	0	tools/w4a8-c8-harvest/evidence-hcar-c717f7c6ea/registry-tags-c717f7c6ea.txt
+1	0	tools/w4a8-c8-harvest/evidence-hcar-c717f7c6ea/tag-c717f7c6ea.txt
+1	0	tools/w4a8-c8-harvest/evidence-hcar-eaf01b1fc2/build-done-eaf01b1fc2.txt
+1	0	tools/w4a8-c8-harvest/evidence-hcar-eaf01b1fc2/build-start-eaf01b1fc2.txt
+6	0	tools/w4a8-c8-harvest/evidence-hcar-eaf01b1fc2/context-eaf01b1fc2.txt
+1	0	tools/w4a8-c8-harvest/evidence-hcar-eaf01b1fc2/image-eaf01b1fc2.txt
+9	0	tools/w4a8-c8-harvest/evidence-hcar-eaf01b1fc2/provenance-eaf01b1fc2.txt
+3	0	tools/w4a8-c8-harvest/evidence-hcar-eaf01b1fc2/push-eaf01b1fc2.txt
+3	0	tools/w4a8-c8-harvest/evidence-hcar-eaf01b1fc2/registry-digest-eaf01b1fc2.txt
+1	0	tools/w4a8-c8-harvest/evidence-hcar-eaf01b1fc2/registry-tags-eaf01b1fc2.txt
+1	0	tools/w4a8-c8-harvest/evidence-hcar-eaf01b1fc2/tag-eaf01b1fc2.txt
+0	0	tools/w4a8-c8-harvest/evidence-hcar-num-2/gpu-sample.txt
+0	0	tools/w4a8-c8-harvest/evidence-hcar-num-3/gpu-sample.txt
+1155	0	tools/w4a8-c8-harvest/gpu-test/sessions/done/c8harv-hcar-ab-1-20261213T091624Z.toml
+1108	0	tools/w4a8-c8-harvest/gpu-test/sessions/done/c8harv-hcar-num-1-20261213T083844Z.toml
+1173	0	tools/w4a8-c8-harvest/gpu-test/sessions/done/c8harv-hcar-quick-1-20261213T093858Z.toml
+1175	0	tools/w4a8-c8-harvest/gpu-test/sessions/done/c8harv-hcar-quick-2-20261213T095648Z.toml
+1020	0	tools/w4a8-c8-harvest/gpu-test/sessions/done/c8harv-prod-census-1-20261213T083234Z.toml
+1020	0	tools/w4a8-c8-harvest/gpu-test/sessions/done/c8harv-prod-census-1-20261213T084257Z.toml
+1051	0	tools/w4a8-c8-harvest/gpu-test/sessions/done/c8harv-prod-census-2-20261213T091727Z.toml
+COMMIT c717f7c6ea perf(qwen4): ship the fused AR seam switched off, and say why in the gate
+
+1	1	tools/w4a8-c8-harvest/build-overlay-hcar.sh
+6	5	tools/w4a8-c8-harvest/overlay_gate_hcar.py
+8	5	vllm/envs.py
+COMMIT 5960bd4ea5 fix(qwen4): do not spin on a plain load, it hangs
+
+24	11	tools/w4a8-c8-harvest/make_session.py
+8	4	tools/w4a8-c8-harvest/make_session_hcar.py
+17	12	vllm/models/qwen4_exp/amd/ops/hc_ar.py
+COMMIT eaf01b1fc2 perf(qwen4): one program per (row, stream) cell, and a spin that does not RMW
+
+13	3	tools/w4a8-c8-harvest/make_session.py
+24	4	tools/w4a8-c8-harvest/make_session_hcar.py
+73	68	vllm/models/qwen4_exp/amd/ops/hc_ar.py
+COMMIT 1020358a61 test(w4a8): a serve that survives SIGTERM, and a mutation bf16 cannot absorb
+
+34	3	tools/w4a8-c8-harvest/make_session.py
+474	0	tools/w4a8-c8-harvest/make_session_hcar.py
+14	4	tools/w4a8-c8-harvest/payload/hc_ar_num.py
+COMMIT 02287e1129 fix(qwen4): the fused seam's block row is one stream, not the whole state
+
+5	3	tools/w4a8-c8-harvest/payload/hc_ar_num.py
+47	40	vllm/models/qwen4_exp/amd/ops/hc_ar.py
+COMMIT f33e78b820 build(w4a8): cite the manifest digest, which is the one a pod can pull
+
+14	0	tools/w4a8-c8-harvest/build-overlay-hcar.sh
+COMMIT aa5ee4e0b8 test(w4a8): pin the session claim to one NUMA node, and probe a deployed service
+
+26	0	tools/w4a8-c8-harvest/gpu-test/gpu-test-session.sh
+1	0	tools/w4a8-c8-harvest/gpu-test/job-template.yaml
+20	2	tools/w4a8-c8-harvest/make_session.py
+8	0	tools/w4a8-c8-harvest/payload/decprobe.py
+COMMIT fd2f94b4fc perf(qwen4): fuse the attention all-reduce into the HC combine and norm
+
+52	0	tools/w4a8-c8-harvest/Dockerfile.overlay-hcar
+115	0	tools/w4a8-c8-harvest/build-overlay-hcar.sh
+248	0	tools/w4a8-c8-harvest/overlay_gate_hcar.py
+126	0	tools/w4a8-c8-harvest/payload/hc_ar_num.py
+9	0	vllm/envs.py
+15	1	vllm/models/qwen4_exp/amd/hyperconnection.py
+22	4	vllm/models/qwen4_exp/amd/model.py
+471	0	vllm/models/qwen4_exp/amd/ops/hc_ar.py
+COMMIT 03b3793bc4 docs(w4a8): the c=8 micro-wins, one at a time, with the numbers
+
+464	0	research/w4a8-c8-harvest/REPORT.md
+46	0	research/w4a8-c8-harvest/evidence-ab-3/census-pa0.txt
+46	0	research/w4a8-c8-harvest/evidence-ab-3/census-pa12.txt
+314	0	research/w4a8-c8-harvest/evidence-ab-3/stats-a0.json
+314	0	research/w4a8-c8-harvest/evidence-ab-3/stats-a1.json
+314	0	research/w4a8-c8-harvest/evidence-ab-3/stats-a2.json
+314	0	research/w4a8-c8-harvest/evidence-ab-3/stats-a3.json
+94	0	research/w4a8-c8-harvest/inventory-c8.txt
+179	0	research/w4a8-c8-harvest/tools/attribute_copybuffer.py
+110	0	research/w4a8-c8-harvest/tools/copybuffer_signatures.py
+76	0	research/w4a8-c8-harvest/tools/dump_step.py
+51	0	research/w4a8-c8-harvest/tools/inventory_full.py
+50	0	tools/w4a8-c8-harvest/Dockerfile.overlay
+118	0	tools/w4a8-c8-harvest/build-overlay.sh
+1	0	tools/w4a8-c8-harvest/evidence-056e421556/build-done-056e421556.txt
+1	0	tools/w4a8-c8-harvest/evidence-056e421556/build-start-056e421556.txt
+6	0	tools/w4a8-c8-harvest/evidence-056e421556/context-056e421556.txt
+1	0	tools/w4a8-c8-harvest/evidence-056e421556/image-056e421556.txt
+10	0	tools/w4a8-c8-harvest/evidence-056e421556/provenance-056e421556.txt
+3	0	tools/w4a8-c8-harvest/evidence-056e421556/push-056e421556.txt
+1	0	tools/w4a8-c8-harvest/evidence-056e421556/registry-digest-056e421556.txt
+1	0	tools/w4a8-c8-harvest/evidence-056e421556/registry-tags-056e421556.txt
+1	0	tools/w4a8-c8-harvest/evidence-056e421556/tag-056e421556.txt
+1	0	tools/w4a8-c8-harvest/evidence-6c1c6a70b7/build-done-6c1c6a70b7.txt
+1	0	tools/w4a8-c8-harvest/evidence-6c1c6a70b7/build-start-6c1c6a70b7.txt
+5	0	tools/w4a8-c8-harvest/evidence-6c1c6a70b7/context-6c1c6a70b7.txt
+1	0	tools/w4a8-c8-harvest/evidence-6c1c6a70b7/image-6c1c6a70b7.txt
+8	0	tools/w4a8-c8-harvest/evidence-6c1c6a70b7/provenance-6c1c6a70b7.txt
+3	0	tools/w4a8-c8-harvest/evidence-6c1c6a70b7/push-6c1c6a70b7.txt
+1	0	tools/w4a8-c8-harvest/evidence-6c1c6a70b7/registry-digest-6c1c6a70b7.txt
+1	0	tools/w4a8-c8-harvest/evidence-6c1c6a70b7/registry-tags-6c1c6a70b7.txt
+1	0	tools/w4a8-c8-harvest/evidence-6c1c6a70b7/tag-6c1c6a70b7.txt
+350	0	tools/w4a8-c8-harvest/gpu-test/gpu-test-session.sh
+156	0	tools/w4a8-c8-harvest/gpu-test/job-template.yaml
+957	0	tools/w4a8-c8-harvest/gpu-test/sessions/done/c8harv-ab-1-20261213T004821Z.toml
+961	0	tools/w4a8-c8-harvest/gpu-test/sessions/done/c8harv-ab-2-20261213T011636Z.toml
+982	0	tools/w4a8-c8-harvest/gpu-test/sessions/done/c8harv-ab-3-20261213T021744Z.toml
+996	0	tools/w4a8-c8-harvest/gpu-test/sessions/done/c8harv-census-1-20261213T023151Z.toml
+403	0	tools/w4a8-c8-harvest/make_session.py
+153	0	tools/w4a8-c8-harvest/overlay_gate.py
+81	0	tools/w4a8-c8-harvest/payload/client.py
+496	0	tools/w4a8-c8-harvest/payload/decprobe.py
+47	0	tools/w4a8-c8-harvest/payload/extract.py
+329	0	tools/w4a8-c8-harvest/payload/probe.py
+58	0	tools/w4a8-c8-harvest/payload/rowgate_num.py
+COMMIT 056e421556 perf(moe): let a NO-OP finalize write into the caller's output
+
+9	0	vllm/envs.py
+19	1	vllm/model_executor/layers/fused_moe/modular_kernel.py
+COMMIT 6c1c6a70b7 perf(qwen3): one kernel for the shared-expert gate
+
+43	1	tests/kernels/core/test_fused_sigmoid_gate_mul.py
+9	0	vllm/envs.py
+86	0	vllm/kernels/triton/fused_sigmoid_gate_mul.py
+2	2	vllm/model_executor/models/qwen3_moe.py
+COMMIT 57cf46592f review(e2e-int8): separate measured MFMA rates from HBM peak
+
+7	5	research/e2e-int8-review/REVIEW-KIMI.md
+5	4	research/e2e-int8-review/analyze_trace.py
+COMMIT f42dbf45b5 review(e2e-int8): salvage kimi's adversarial review before the key limit
+
+729	0	research/e2e-int8-review/REVIEW-KIMI.md
+307	0	research/e2e-int8-review/analyze_trace.py
+80	0	research/e2e-int8-review/trace-analysis.txt
+COMMIT b5d826de8f docs(research): adversarial review of the end-to-end int8 proposal at c=8
+
+555	0	research/e2e-int8-review/REVIEW-GLM.md
+91	0	research/e2e-int8-review/fit_check.py
+159	0	research/e2e-int8-review/trace_probe.py
+1728	0	research/e2e-int8-review/trace_probe.txt
+COMMIT c37f716c68 docs(w4a8): the demotion warning is per slot, not once per process
+
+2	2	research/w4a8-degen/REPORT-PER-STREAM-WORKSPACE.md
+COMMIT 24224efcec build(w4a8): the per-stream-workspace image's gates and registry digest
+
+1	0	tools/w4a8-pathn-ws/evidence-6842863e69/build-done-6842863e69.txt
+1	0	tools/w4a8-pathn-ws/evidence-6842863e69/build-start-6842863e69.txt
+1	0	tools/w4a8-pathn-ws/evidence-6842863e69/image-6842863e69.txt
+10	0	tools/w4a8-pathn-ws/evidence-6842863e69/provenance-6842863e69.txt
+102	0	tools/w4a8-pathn-ws/evidence-6842863e69/push-6842863e69.txt
+11	0	tools/w4a8-pathn-ws/evidence-6842863e69/registry-digest-6842863e69.txt
+1	0	tools/w4a8-pathn-ws/evidence-6842863e69/tag-6842863e69.txt
+COMMIT 875f1b49c5 docs(w4a8): the delivered image's numbers, and the review's corrections
+
+107	73	research/w4a8-degen/REPORT-PER-STREAM-WORKSPACE.md
+6	0	research/w4a8-pathn-ws/num-a-4/gemmrace-pairs.txt
+60	0	research/w4a8-pathn-ws/num-a-4/gemmrace-runs.jsonl
+316	0	research/w4a8-pathn-ws/num-a-4/probe/gemmrace.json
+636	0	research/w4a8-pathn-ws/num-a-4/probe/wsnumeric.json
+1856	0	research/w4a8-pathn-ws/perf-a-4/f1-pn0-f2a-c8-p1.json
+1856	0	research/w4a8-pathn-ws/perf-a-4/f1-pn0-f2a-c8-p2.json
+1856	0	research/w4a8-pathn-ws/perf-a-4/f1-pn1-f1-c1-p1.json
+1856	0	research/w4a8-pathn-ws/perf-a-4/f1-pn1-f1-c1-p2.json
+1856	0	research/w4a8-pathn-ws/perf-a-4/f1-pn1-f2a-c8-p1.json
+1856	0	research/w4a8-pathn-ws/perf-a-4/f1-pn1-f2a-c8-p2.json
+6724	0	research/w4a8-pathn-ws/perf-a-4/gpu-sample.txt
+1856	0	research/w4a8-pathn-ws/perf-a-4/pn0-f2a-c8-p1/profile_export_aiperf.json
+83	0	research/w4a8-pathn-ws/perf-a-4/pn0-f2a-c8-p1/profile_export_console.txt
+3997	0	research/w4a8-pathn-ws/perf-a-4/pn0-f2a-c8-p1/server_metrics_export.json
+1856	0	research/w4a8-pathn-ws/perf-a-4/pn0-f2a-c8-p2/profile_export_aiperf.json
+83	0	research/w4a8-pathn-ws/perf-a-4/pn0-f2a-c8-p2/profile_export_console.txt
+4023	0	research/w4a8-pathn-ws/perf-a-4/pn0-f2a-c8-p2/server_metrics_export.json
+1856	0	research/w4a8-pathn-ws/perf-a-4/pn1-f1-c1-p1/profile_export_aiperf.json
+83	0	research/w4a8-pathn-ws/perf-a-4/pn1-f1-c1-p1/profile_export_console.txt
+4023	0	research/w4a8-pathn-ws/perf-a-4/pn1-f1-c1-p1/server_metrics_export.json
+1856	0	research/w4a8-pathn-ws/perf-a-4/pn1-f1-c1-p2/profile_export_aiperf.json
+83	0	research/w4a8-pathn-ws/perf-a-4/pn1-f1-c1-p2/profile_export_console.txt
+4023	0	research/w4a8-pathn-ws/perf-a-4/pn1-f1-c1-p2/server_metrics_export.json
+1856	0	research/w4a8-pathn-ws/perf-a-4/pn1-f2a-c8-p1/profile_export_aiperf.json
+83	0	research/w4a8-pathn-ws/perf-a-4/pn1-f2a-c8-p1/profile_export_console.txt
+4010	0	research/w4a8-pathn-ws/perf-a-4/pn1-f2a-c8-p1/server_metrics_export.json
+1856	0	research/w4a8-pathn-ws/perf-a-4/pn1-f2a-c8-p2/profile_export_aiperf.json
+83	0	research/w4a8-pathn-ws/perf-a-4/pn1-f2a-c8-p2/profile_export_console.txt
+4023	0	research/w4a8-pathn-ws/perf-a-4/pn1-f2a-c8-p2/server_metrics_export.json
+963	0	research/w4a8-pathn-ws/perf-a-4/probe/stats-pn0.json
+963	0	research/w4a8-pathn-ws/perf-a-4/probe/stats-pn1.json
+27	0	research/w4a8-pathn-ws/perf-a-4/probe/text-pn0.json
+27	0	research/w4a8-pathn-ws/perf-a-4/probe/text-pn1.json
+503	0	tools/w4a8-pathn-ws/gpu-test/specs/pathnws-num-a-4.toml
+735	0	tools/w4a8-pathn-ws/gpu-test/specs/pathnws-perf-a-4.toml
+COMMIT 6842863e69 docs(w4a8): the anchor's overlap range is 14.1-48.6 us, not 51.8
+
+1	1	research/w4a8-degen/REPORT-PER-STREAM-WORKSPACE.md
+COMMIT 6994d676c6 fix(rocm): hold the workspace table, and re-zero a region after a device error
+
+62	26	csrc/rocm/dense_gemm_bf16_gfx90a.cu
+6	6	vllm/model_executor/layers/utils.py
+COMMIT 78b0c78e2a docs(w4a8): the per-stream workspace, the race it kills, and c=8's gain
+
+385	0	research/w4a8-degen/REPORT-PER-STREAM-WORKSPACE.md
+282	0	research/w4a8-pathn-ws/num-a-1/probe/gemmrace.json
+647	0	research/w4a8-pathn-ws/num-a-1/probe/wsnumeric.json
+333	0	research/w4a8-pathn-ws/num-a-2/probe/gemmrace.json
+636	0	research/w4a8-pathn-ws/num-a-2/probe/wsnumeric.json
+299	0	research/w4a8-pathn-ws/num-a-3/probe/gemmrace.json
+636	0	research/w4a8-pathn-ws/num-a-3/probe/wsnumeric.json
+299	0	research/w4a8-pathn-ws/num-b-1/probe/gemmrace.json
+646	0	research/w4a8-pathn-ws/num-b-1/probe/wsnumeric.json
+543	0	research/w4a8-pathn-ws/num-b-3/probe/gemmrace.json
+646	0	research/w4a8-pathn-ws/num-b-3/probe/wsnumeric.json
+299	0	research/w4a8-pathn-ws/num-b-4/probe/gemmrace.json
+646	0	research/w4a8-pathn-ws/num-b-4/probe/wsnumeric.json
+1856	0	research/w4a8-pathn-ws/perf-a-3/f1-pn0-f2a-c8-p1.json
+1856	0	research/w4a8-pathn-ws/perf-a-3/f1-pn0-f2a-c8-p2.json
+1856	0	research/w4a8-pathn-ws/perf-a-3/f1-pn1-f1-c1-p1.json
+1856	0	research/w4a8-pathn-ws/perf-a-3/f1-pn1-f1-c1-p2.json
+1856	0	research/w4a8-pathn-ws/perf-a-3/f1-pn1-f2a-c8-p1.json
+1856	0	research/w4a8-pathn-ws/perf-a-3/f1-pn1-f2a-c8-p2.json
+6806	0	research/w4a8-pathn-ws/perf-a-3/gpu-sample.txt
+1856	0	research/w4a8-pathn-ws/perf-a-3/pn0-f2a-c8-p1/profile_export_aiperf.json
+83	0	research/w4a8-pathn-ws/perf-a-3/pn0-f2a-c8-p1/profile_export_console.txt
+3997	0	research/w4a8-pathn-ws/perf-a-3/pn0-f2a-c8-p1/server_metrics_export.json
+1856	0	research/w4a8-pathn-ws/perf-a-3/pn0-f2a-c8-p2/profile_export_aiperf.json
+83	0	research/w4a8-pathn-ws/perf-a-3/pn0-f2a-c8-p2/profile_export_console.txt
+4023	0	research/w4a8-pathn-ws/perf-a-3/pn0-f2a-c8-p2/server_metrics_export.json
+1856	0	research/w4a8-pathn-ws/perf-a-3/pn1-f1-c1-p1/profile_export_aiperf.json
+83	0	research/w4a8-pathn-ws/perf-a-3/pn1-f1-c1-p1/profile_export_console.txt
+4023	0	research/w4a8-pathn-ws/perf-a-3/pn1-f1-c1-p1/server_metrics_export.json
+1856	0	research/w4a8-pathn-ws/perf-a-3/pn1-f1-c1-p2/profile_export_aiperf.json
+83	0	research/w4a8-pathn-ws/perf-a-3/pn1-f1-c1-p2/profile_export_console.txt
+4023	0	research/w4a8-pathn-ws/perf-a-3/pn1-f1-c1-p2/server_metrics_export.json
+1856	0	research/w4a8-pathn-ws/perf-a-3/pn1-f2a-c8-p1/profile_export_aiperf.json
+83	0	research/w4a8-pathn-ws/perf-a-3/pn1-f2a-c8-p1/profile_export_console.txt
+3997	0	research/w4a8-pathn-ws/perf-a-3/pn1-f2a-c8-p1/server_metrics_export.json
+1856	0	research/w4a8-pathn-ws/perf-a-3/pn1-f2a-c8-p2/profile_export_aiperf.json
+83	0	research/w4a8-pathn-ws/perf-a-3/pn1-f2a-c8-p2/profile_export_console.txt
+4023	0	research/w4a8-pathn-ws/perf-a-3/pn1-f2a-c8-p2/server_metrics_export.json
+963	0	research/w4a8-pathn-ws/perf-a-3/probe/stats-pn0.json
+963	0	research/w4a8-pathn-ws/perf-a-3/probe/stats-pn1.json
+27	0	research/w4a8-pathn-ws/perf-a-3/probe/text-pn0.json
+27	0	research/w4a8-pathn-ws/perf-a-3/probe/text-pn1.json
+1856	0	research/w4a8-pathn-ws/perf-b-2/f1-pn1-f1-c1-p1.json
+1856	0	research/w4a8-pathn-ws/perf-b-2/f1-pn1-f1-c1-p2.json
+1856	0	research/w4a8-pathn-ws/perf-b-2/f1-pn1-f2a-c8-p1.json
+1856	0	research/w4a8-pathn-ws/perf-b-2/f1-pn1-f2a-c8-p2.json
+5986	0	research/w4a8-pathn-ws/perf-b-2/gpu-sample.txt
+1856	0	research/w4a8-pathn-ws/perf-b-2/pn1-f1-c1-p1/profile_export_aiperf.json
+83	0	research/w4a8-pathn-ws/perf-b-2/pn1-f1-c1-p1/profile_export_console.txt
+4023	0	research/w4a8-pathn-ws/perf-b-2/pn1-f1-c1-p1/server_metrics_export.json
+1856	0	research/w4a8-pathn-ws/perf-b-2/pn1-f1-c1-p2/profile_export_aiperf.json
+83	0	research/w4a8-pathn-ws/perf-b-2/pn1-f1-c1-p2/profile_export_console.txt
+4023	0	research/w4a8-pathn-ws/perf-b-2/pn1-f1-c1-p2/server_metrics_export.json
+1856	0	research/w4a8-pathn-ws/perf-b-2/pn1-f2a-c8-p1/profile_export_aiperf.json
+83	0	research/w4a8-pathn-ws/perf-b-2/pn1-f2a-c8-p1/profile_export_console.txt
+4023	0	research/w4a8-pathn-ws/perf-b-2/pn1-f2a-c8-p1/server_metrics_export.json
+1856	0	research/w4a8-pathn-ws/perf-b-2/pn1-f2a-c8-p2/profile_export_aiperf.json
+83	0	research/w4a8-pathn-ws/perf-b-2/pn1-f2a-c8-p2/profile_export_console.txt
+4023	0	research/w4a8-pathn-ws/perf-b-2/pn1-f2a-c8-p2/server_metrics_export.json
+963	0	research/w4a8-pathn-ws/perf-b-2/probe/stats-pn0.json
+963	0	research/w4a8-pathn-ws/perf-b-2/probe/stats-pn1.json
+27	0	research/w4a8-pathn-ws/perf-b-2/probe/text-pn0.json
+27	0	research/w4a8-pathn-ws/perf-b-2/probe/text-pn1.json
+1856	0	research/w4a8-pathn-ws/perf-b-3/f1-pn1-f1-c1-p1.json
+1856	0	research/w4a8-pathn-ws/perf-b-3/f1-pn1-f1-c1-p2.json
+1856	0	research/w4a8-pathn-ws/perf-b-3/f1-pn1-f2a-c8-p1.json
+1856	0	research/w4a8-pathn-ws/perf-b-3/f1-pn1-f2a-c8-p2.json
+5945	0	research/w4a8-pathn-ws/perf-b-3/gpu-sample.txt
+1856	0	research/w4a8-pathn-ws/perf-b-3/pn1-f1-c1-p1/profile_export_aiperf.json
+83	0	research/w4a8-pathn-ws/perf-b-3/pn1-f1-c1-p1/profile_export_console.txt
+4023	0	research/w4a8-pathn-ws/perf-b-3/pn1-f1-c1-p1/server_metrics_export.json
+1856	0	research/w4a8-pathn-ws/perf-b-3/pn1-f1-c1-p2/profile_export_aiperf.json
+83	0	research/w4a8-pathn-ws/perf-b-3/pn1-f1-c1-p2/profile_export_console.txt
+4023	0	research/w4a8-pathn-ws/perf-b-3/pn1-f1-c1-p2/server_metrics_export.json
+1856	0	research/w4a8-pathn-ws/perf-b-3/pn1-f2a-c8-p1/profile_export_aiperf.json
+83	0	research/w4a8-pathn-ws/perf-b-3/pn1-f2a-c8-p1/profile_export_console.txt
+3997	0	research/w4a8-pathn-ws/perf-b-3/pn1-f2a-c8-p1/server_metrics_export.json
+1856	0	research/w4a8-pathn-ws/perf-b-3/pn1-f2a-c8-p2/profile_export_aiperf.json
+83	0	research/w4a8-pathn-ws/perf-b-3/pn1-f2a-c8-p2/profile_export_console.txt
+4023	0	research/w4a8-pathn-ws/perf-b-3/pn1-f2a-c8-p2/server_metrics_export.json
+963	0	research/w4a8-pathn-ws/perf-b-3/probe/stats-pn0.json
+963	0	research/w4a8-pathn-ws/perf-b-3/probe/stats-pn1.json
+27	0	research/w4a8-pathn-ws/perf-b-3/probe/text-pn0.json
+27	0	research/w4a8-pathn-ws/perf-b-3/probe/text-pn1.json
+6	0	research/w4a8-pathn-ws/race-a-3/gemmrace-pairs.txt
+60	0	research/w4a8-pathn-ws/race-a-3/gemmrace-runs.jsonl
+299	0	research/w4a8-pathn-ws/race-a-3/probe/gemmrace.json
+459	0	research/w4a8-pathn-ws/race-b-1/probe/gemmrace.json
+53	6	tools/w4a8-pathn-ws/gpu-test/make_sessions.py
+44	26	tools/w4a8-pathn-ws/gpu-test/payload/wsnumeric.py
+453	0	tools/w4a8-pathn-ws/gpu-test/specs/pathnws-num-a-1.toml
+464	0	tools/w4a8-pathn-ws/gpu-test/specs/pathnws-num-a-2.toml
+471	0	tools/w4a8-pathn-ws/gpu-test/specs/pathnws-num-a-3.toml
+453	0	tools/w4a8-pathn-ws/gpu-test/specs/pathnws-num-b-2.toml
+464	0	tools/w4a8-pathn-ws/gpu-test/specs/pathnws-num-b-3.toml
+471	0	tools/w4a8-pathn-ws/gpu-test/specs/pathnws-num-b-4.toml
+723	0	tools/w4a8-pathn-ws/gpu-test/specs/pathnws-perf-a-1.toml
+735	0	tools/w4a8-pathn-ws/gpu-test/specs/pathnws-perf-a-2.toml
+735	0	tools/w4a8-pathn-ws/gpu-test/specs/pathnws-perf-a-3.toml
+723	0	tools/w4a8-pathn-ws/gpu-test/specs/pathnws-perf-b-1.toml
+726	0	tools/w4a8-pathn-ws/gpu-test/specs/pathnws-perf-b-2.toml
+730	0	tools/w4a8-pathn-ws/gpu-test/specs/pathnws-perf-b-3.toml
+227	0	tools/w4a8-pathn-ws/gpu-test/specs/pathnws-race-a-3.toml
+COMMIT d82c3eb3b2 test(w4a8): the per-stream-workspace sessions and their instruments
+
+1	0	tools/w4a8-pathn-ws/evidence-ce283d5427/build-done-ce283d5427.txt
+1	0	tools/w4a8-pathn-ws/evidence-ce283d5427/build-start-ce283d5427.txt
+1	0	tools/w4a8-pathn-ws/evidence-ce283d5427/image-ce283d5427.txt
+10	0	tools/w4a8-pathn-ws/evidence-ce283d5427/provenance-ce283d5427.txt
+102	0	tools/w4a8-pathn-ws/evidence-ce283d5427/push-ce283d5427.txt
+11	0	tools/w4a8-pathn-ws/evidence-ce283d5427/registry-digest-ce283d5427.txt
+1	0	tools/w4a8-pathn-ws/evidence-ce283d5427/tag-ce283d5427.txt
+350	0	tools/w4a8-pathn-ws/gpu-test/gpu-test-session.sh
+156	0	tools/w4a8-pathn-ws/gpu-test/job-template.yaml
+340	0	tools/w4a8-pathn-ws/gpu-test/make_sessions.py
+81	0	tools/w4a8-pathn-ws/gpu-test/payload/client.py
+496	0	tools/w4a8-pathn-ws/gpu-test/payload/decprobe.py
+47	0	tools/w4a8-pathn-ws/gpu-test/payload/extract.py
+156	0	tools/w4a8-pathn-ws/gpu-test/payload/gemmrace.py
+329	0	tools/w4a8-pathn-ws/gpu-test/payload/probe.py
+252	0	tools/w4a8-pathn-ws/gpu-test/payload/wsnumeric.py
+429	0	tools/w4a8-pathn-ws/gpu-test/specs/pathnws-num-b-1.toml
+195	0	tools/w4a8-pathn-ws/gpu-test/specs/pathnws-race-b-1.toml
+COMMIT ce283d5427 build(w4a8): the per-stream-workspace image harness and its gates
+
+4	0	tools/w4a8-pathn-ws/.gitignore
+195	0	tools/w4a8-pathn-ws/Dockerfile.pathnws
+113	0	tools/w4a8-pathn-ws/build-pathnws.sh
+103	0	tools/w4a8-pathn-ws/verify_identity.py
+COMMIT c439f2398b fix(rocm): give path N's split-K workspace one region per stream
+
+148	33	csrc/rocm/dense_gemm_bf16_gfx90a.cu
+33	13	csrc/rocm/dense_gemm_bf16_gfx90a_kernel.hip
+9	6	vllm/model_executor/layers/utils.py
+COMMIT 7cc5422727 docs(w4a8): the c=8 step, its prep-band A/B, and what 70 tok/s/user costs
+
+464	0	research/w4a8-c8-band/REPORT.md
+1856	0	research/w4a8-c8-band/evidence-c8-ab-2/f1-a1-f1-c1-p1.json
+1856	0	research/w4a8-c8-band/evidence-c8-ab-2/f1-a1-f1-c1-p2.json
+1856	0	research/w4a8-c8-band/evidence-c8-ab-2/f1-a1-f2a-c8-p1.json
+1856	0	research/w4a8-c8-band/evidence-c8-ab-2/f1-a1-f2a-c8-p2.json
+1856	0	research/w4a8-c8-band/evidence-c8-ab-2/f1-adef-f1-c1-p1.json
+1856	0	research/w4a8-c8-band/evidence-c8-ab-2/f1-adef-f1-c1-p2.json
+1856	0	research/w4a8-c8-band/evidence-c8-ab-2/f1-adef-f2a-c8-p1.json
+1856	0	research/w4a8-c8-band/evidence-c8-ab-2/f1-adef-f2a-c8-p2.json
+90	0	research/w4a8-c8-band/evidence-c8-ab-2/greedy-a1.json
+90	0	research/w4a8-c8-band/evidence-c8-ab-2/greedy-adef.json
+33	0	research/w4a8-c8-band/evidence-c8-prof-1/client-base-c1.json
+82	0	research/w4a8-c8-band/evidence-c8-prof-1/client-base-c8.json
+33	0	research/w4a8-c8-band/evidence-c8-prof-1/client-trace-c1.json
+82	0	research/w4a8-c8-band/evidence-c8-prof-1/client-trace-c8.json
+31	0	research/w4a8-c8-band/evidence-c8-prof-1/dense-inv-c1.txt
+31	0	research/w4a8-c8-band/evidence-c8-prof-1/dense-inv-c8.txt
+63	0	research/w4a8-c8-band/evidence-c8-prof-1/step-c1.txt
+63	0	research/w4a8-c8-band/evidence-c8-prof-1/step-c8.txt
+COMMIT c01d2f6028 build(w4a8): the c=8 profile, the prep-band image harness and its gates
+
+4	0	tools/w4a8-c8-band/.gitignore
+178	0	tools/w4a8-c8-band/Dockerfile.c8band
+114	0	tools/w4a8-c8-band/build-c8band.sh
+1	0	tools/w4a8-c8-band/evidence-c372553ea5/build-done-c372553ea5.txt
+1	0	tools/w4a8-c8-band/evidence-c372553ea5/build-start-c372553ea5.txt
+1	0	tools/w4a8-c8-band/evidence-c372553ea5/image-c372553ea5.txt
+10	0	tools/w4a8-c8-band/evidence-c372553ea5/provenance-c372553ea5.txt
+102	0	tools/w4a8-c8-band/evidence-c372553ea5/push-c372553ea5.txt
+11	0	tools/w4a8-c8-band/evidence-c372553ea5/registry-digest-c372553ea5.txt
+1	0	tools/w4a8-c8-band/evidence-c372553ea5/tag-c372553ea5.txt
+25	0	tools/w4a8-c8-band/evidence-c372553ea5/wrapper-band-disassembly.txt
+332	0	tools/w4a8-c8-band/make_ab_session.py
+198	0	tools/w4a8-c8-band/make_degen_session.py
+158	0	tools/w4a8-c8-band/make_gate_session.py
+173	0	tools/w4a8-c8-band/payload/prep_probe.py
+706	0	tools/w4a8-c8-band/specs/c8-ab-1.toml
+709	0	tools/w4a8-c8-band/specs/c8-ab-2.toml
+533	0	tools/w4a8-c8-band/specs/c8-census-1.toml
+491	0	tools/w4a8-c8-band/specs/c8-degen-1.toml
+722	0	tools/w4a8-c8-band/specs/c8-gate-1.toml
+722	0	tools/w4a8-c8-band/specs/c8-gate-2.toml
+722	0	tools/w4a8-c8-band/specs/c8-gate-3.toml
+272	0	tools/w4a8-c8-band/specs/c8-gate-4.toml
+87	0	tools/w4a8-c8-band/verify_wave12_identity.py
+2	0	tools/w4a8-c8-profile/.gitignore
+256	0	tools/w4a8-c8-profile/analyze_dense.py
+177	0	tools/w4a8-c8-profile/analyze_step.py
+169	0	tools/w4a8-c8-profile/analyze_trace.py
+122	0	tools/w4a8-c8-profile/client.py
+271	0	tools/w4a8-c8-profile/make_c8_session.py
+903	0	tools/w4a8-c8-profile/specs/c8-prof-1.toml
+COMMIT c372553ea5 perf(rocm): fuse the MoE prep at batch 8, not only at batch 4
+
+9	2	csrc/rocm/moe_w4a8_gfx90a.cu
+COMMIT 26854da01a docs(w4a8): mark the 512-row reading as a reading, and say how the headers were searched
+
+6	5	research/w4a8-fuse-chain/REPORT-W3-ROUTER.md
+COMMIT a119eb2fb6 docs(w4a8): the masked slots rest on a count, not on a re-run that never started
+
+16	10	research/w4a8-fuse-chain/REPORT-W3-ROUTER.md
+COMMIT 5639d30b92 docs(w4a8): the router wave's image, its merge, and the six unsigned commits
+
+33	3	research/w4a8-fuse-chain/REPORT-W3-ROUTER.md
+COMMIT dfaf00ec33 test(w4a8): the rendered A/B session that produced the router's numbers
+
+342	0	tools/w4a8-fuse-chain/gpu-test/specs/w3-ab-1.toml
+COMMIT 0de6e15d62 perf(rocm): the router is 4.6 % of a decode step now, and 3.2 % of the wall
+
+26	0	research/w4a8-fuse-chain/EVIDENCE-INDEX.md
+131	5	research/w4a8-fuse-chain/REPORT-W3-ROUTER.md
+1	1	tools/w4a8-fuse-chain/gpu-test/make_sessions_w3.py
+18	9	tools/w4a8-fuse-chain/gpu-test/payload/topk_bench.py
+47	0	tools/w4a8-fuse-chain/gpu-test/specs/w3-probe-2.toml
+COMMIT 368acfe6ac docs(w4a8): what the router costs, and the port that has to be measured
+
+128	0	research/w4a8-fuse-chain/REPORT-W3-ROUTER.md
+112	0	tools/w4a8-fuse-chain/w3_summary.py
+COMMIT f6b09a8672 build(w4a8): gate the router's row-select path into the image
+
+15	0	tools/w4a8-fuse-chain/Dockerfile.fusechain
+COMMIT f3e3eb5037 test(w4a8): render the routing A/B session, and gate it on the bitwise check
+
+125	47	tools/w4a8-fuse-chain/gpu-test/make_sessions_w3.py
+1	0	tools/w4a8-fuse-chain/gpu-test/payload/topk_bench.py
+COMMIT a8a2dc98a6 perf(rocm): give the router the row-wise top-k selection
+
+61	25	csrc/moe/topk_softmax_kernels.cu
+2	0	pyproject.toml
+124	0	tools/w4a8-fuse-chain/gpu-test/make_sessions_w3.py
+255	0	tools/w4a8-fuse-chain/gpu-test/payload/topk_bench.py
+41	0	tools/w4a8-fuse-chain/gpu-test/scripts/local-hipify-compile.sh
+271	0	tools/w4a8-fuse-chain/gpu-test/specs/w3-probe-1.toml
+69	0	tools/w4a8-fuse-chain/topk_census.py
+COMMIT 92bfab1f1b docs(w4a8): the serving repair, and what the chain is worth at c=1
+
+24	0	research/w4a8-fuse-chain/EVIDENCE-INDEX.md
+425	0	research/w4a8-fuse-chain/REPORT-REPAIR.md
+2	0	tools/w4a8-fuse-chain/gpu-test/.gitignore
+350	0	tools/w4a8-fuse-chain/gpu-test/gpu-test-session.sh
+156	0	tools/w4a8-fuse-chain/gpu-test/job-template.yaml
+154	0	tools/w4a8-fuse-chain/gpu-test/make_sessions.py
+132	0	tools/w4a8-fuse-chain/gpu-test/make_sessions_repair.py
+127	0	tools/w4a8-fuse-chain/gpu-test/payload/census.py
+81	0	tools/w4a8-fuse-chain/gpu-test/payload/client.py
+47	0	tools/w4a8-fuse-chain/gpu-test/payload/extract.py
+329	0	tools/w4a8-fuse-chain/gpu-test/payload/probe.py
+885	0	tools/w4a8-fuse-chain/gpu-test/payload/verify_numeric_bf16.py
+100	0	tools/w4a8-fuse-chain/gpu-test/scripts/kernel-gate.sh
+178	0	tools/w4a8-fuse-chain/gpu-test/scripts/serve-arms.sh
+262	0	tools/w4a8-fuse-chain/gpu-test/scripts/serve-repair.sh
+303	0	tools/w4a8-fuse-chain/gpu-test/specs/fuse-chain-anchor-1.toml
+300	0	tools/w4a8-fuse-chain/gpu-test/specs/fuse-chain-fix-2.toml
+303	0	tools/w4a8-fuse-chain/gpu-test/specs/fuse-chain-fix-3.toml
+303	0	tools/w4a8-fuse-chain/gpu-test/specs/fuse-chain-fix-4.toml
+314	0	tools/w4a8-fuse-chain/gpu-test/specs/fuse-chain-fix-5.toml
+134	0	tools/w4a8-fuse-chain/gpu-test/specs/fuse-chain-kernel-1.toml
+134	0	tools/w4a8-fuse-chain/gpu-test/specs/fuse-chain-kernel-12.toml
+134	0	tools/w4a8-fuse-chain/gpu-test/specs/fuse-chain-kernel-6.toml
+134	0	tools/w4a8-fuse-chain/gpu-test/specs/fuse-chain-kernel-9.toml
+227	0	tools/w4a8-fuse-chain/gpu-test/specs/fuse-chain-serve-2.toml
+225	0	tools/w4a8-fuse-chain/gpu-test/specs/fuse-chain-serve-3.toml
+225	0	tools/w4a8-fuse-chain/gpu-test/specs/fuse-chain-serve-4.toml
+227	0	tools/w4a8-fuse-chain/gpu-test/specs/fuse-chain-serve-5.toml
+227	0	tools/w4a8-fuse-chain/gpu-test/specs/fuse-chain-serve-7.toml
+69	0	tools/w4a8-fuse-chain/summarize_repair.py
+COMMIT 7575dfc943 fix(rocm): view the flat accumulator before the dtype copy
+
+6	4	csrc/rocm/moe_w4a8_gfx90a.cu
+COMMIT e95292c755 docs(w4a8): the fuse-chain campaigns's verdicts, including the two bugs its gate found
+
+40	0	research/w4a8-fuse-chain/EVIDENCE-INDEX.md
+270	0	research/w4a8-fuse-chain/REPORT.md
+COMMIT 9aed6f74ef perf(rocm): re-vendor the kernel with the whole-tile conversion
+
+5	1	csrc/rocm/moe_w4a8_gfx90a_kernel.hip
+1	1	tools/w4a8-fuse-chain/Dockerfile.fusechain
+COMMIT 0abf3aef31 perf(rocm): re-vendor the kernel with the fenced arrival vote
+
+7	0	csrc/rocm/moe_w4a8_gfx90a_kernel.hip
+1	1	tools/w4a8-fuse-chain/Dockerfile.fusechain
+COMMIT aec0d0b555 perf(rocm): take the W4A8 decode seam's casts and schedule into the kernels
+
+112	28	csrc/rocm/moe_w4a8_gfx90a.cu
+642	162	csrc/rocm/moe_w4a8_gfx90a_kernel.hip
+155	0	tools/w4a8-fuse-chain/Dockerfile.fusechain
+115	0	tools/w4a8-fuse-chain/build-fusechain.sh
+87	0	tools/w4a8-fuse-chain/verify_wave12_identity.py
+COMMIT 41f07d1d54 w4a8: map the decode fp32 and its cost before fusing anything
+
+50	0	research/w4a8-fuse-casts/EVIDENCE-INDEX.md
+355	0	research/w4a8-fuse-casts/REPORT.md
+46	0	research/w4a8-fuse-casts/evidence/analyze_full.py
+69	0	research/w4a8-fuse-casts/evidence/session/census.txt
+56	0	research/w4a8-fuse-casts/evidence/session/client-w4a8.log
+40	0	research/w4a8-fuse-casts/evidence/session/clocks-after.txt
+40	0	research/w4a8-fuse-casts/evidence/session/clocks-prof-loaded.txt
+1856	0	research/w4a8-fuse-casts/evidence/session/f1-c1.json
+1856	0	research/w4a8-fuse-casts/evidence/session/f2-c8.json
+90	0	research/w4a8-fuse-casts/evidence/session/greedy.json
+2204	0	research/w4a8-fuse-casts/evidence/session/kernel-census.json
+230	0	research/w4a8-fuse-casts/evidence/session/kernel-census.txt
+6	0	research/w4a8-fuse-casts/evidence/session/rocprof-canary.txt
+466	0	research/w4a8-fuse-casts/evidence/session/serve-w4a8-plain.log
+325	0	research/w4a8-fuse-casts/evidence/session/session.log
+145	0	research/w4a8-fuse-casts/evidence/step-budget-c1.json
+150	0	research/w4a8-fuse-casts/evidence/step_budget.py
+2	0	research/w4a8-fuse-casts/gpu-test/.gitignore
+252	0	research/w4a8-fuse-casts/gpu-test/analyze/account_c1.py
+350	0	research/w4a8-fuse-casts/gpu-test/gpu-test-session.sh
+156	0	research/w4a8-fuse-casts/gpu-test/job-template.yaml
+439	0	research/w4a8-fuse-casts/gpu-test/make_session.py
+241	0	research/w4a8-fuse-casts/gpu-test/payload/kernel_census.py
+173	0	research/w4a8-fuse-casts/gpu-test/payload/profile_client.py
+372	0	research/w4a8-fuse-casts/gpu-test/specs/done/qwen4-w4a8-c1f32-12-20261211T183550Z.toml
+372	0	research/w4a8-fuse-casts/gpu-test/specs/qwen4-w4a8-c1f32-12.toml
+COMMIT 745d9f5c30 docs(w4a8): point at the commands, not a frozen log
+
+6	3	tools/w4a8-dense-pathn/DENSE-PATHN-INTEGRATION.md
+COMMIT 5bc0432ea7 docs(w4a8): the numbers the gate actually printed, and one wrong subject
+
+56	5	tools/w4a8-dense-pathn/DENSE-PATHN-INTEGRATION.md
+COMMIT 849ae13142 docs(w4a8): commit the numerics spec that actually ran
+
+84	0	tools/w4a8-dense-pathn/sessions/pathn-num-2.toml
+COMMIT 9cf5bd5264 chore(w4a8): drop a path-N spec rendered with a placeholder image
+
+0	84	tools/w4a8-dense-pathn/sessions/pathn-num-1.toml
+COMMIT 0d047a43b6 docs(w4a8): the served A/B on both checkpoints, and the greedy battery
+
+71	2	tools/w4a8-dense-pathn/DENSE-PATHN-INTEGRATION.md
+23	0	tools/w4a8-dense-pathn/evidence-coh-4/coh-compare.log.txt
+10	0	tools/w4a8-dense-pathn/evidence-coh-4/coh-flag0.json
+10	0	tools/w4a8-dense-pathn/evidence-coh-4/coh-flag1.json
+49	0	tools/w4a8-dense-pathn/evidence-coh-4/session.log.txt
+40	0	tools/w4a8-dense-pathn/evidence-serve-w4a8/clocks-before.txt
+302	0	tools/w4a8-dense-pathn/evidence-serve-w4a8/session.log.txt
+16	1	tools/w4a8-dense-pathn/make_sessions.py
+16	0	tools/w4a8-dense-pathn/session/coh_compare.py
+62	0	tools/w4a8-dense-pathn/session/coh_template.toml.in
+44	0	tools/w4a8-dense-pathn/session/coherence.py
+84	0	tools/w4a8-dense-pathn/sessions/pathn-num-1.toml
+COMMIT 9c7cf66369 docs(w4a8): the path-N integration record, and its first two gates
+
+239	0	tools/w4a8-dense-pathn/DENSE-PATHN-INTEGRATION.md
+1	0	tools/w4a8-dense-pathn/evidence-build-42b3d6bea7/build-done-42b3d6bea7.txt
+1	0	tools/w4a8-dense-pathn/evidence-build-42b3d6bea7/build-start-42b3d6bea7.txt
+1	0	tools/w4a8-dense-pathn/evidence-build-42b3d6bea7/image-42b3d6bea7.txt
+9	0	tools/w4a8-dense-pathn/evidence-build-42b3d6bea7/provenance-42b3d6bea7.txt
+11	0	tools/w4a8-dense-pathn/evidence-build-42b3d6bea7/registry-digest-42b3d6bea7.txt
+1	0	tools/w4a8-dense-pathn/evidence-build-42b3d6bea7/tag-42b3d6bea7.txt
+116	0	tools/w4a8-dense-pathn/evidence-num-2/kernel-build.log.txt
+12	0	tools/w4a8-dense-pathn/evidence-num-2/provenance.txt
+72	0	tools/w4a8-dense-pathn/evidence-num-2/seam-numerics.log.txt
+283	0	tools/w4a8-dense-pathn/evidence-num-2/selftest-n-noscratch.log.txt
+143	0	tools/w4a8-dense-pathn/evidence-num-2/selftest-n.log.txt
+161	0	tools/w4a8-dense-pathn/evidence-num-2/session.log.txt
+196	0	tools/w4a8-dense-pathn/evidence-serve-bf16/aiperf-install.log.txt
+35	0	tools/w4a8-dense-pathn/evidence-serve-bf16/clk-digest.txt
+40	0	tools/w4a8-dense-pathn/evidence-serve-bf16/clocks-before.txt
+310	0	tools/w4a8-dense-pathn/evidence-serve-bf16/session.log.txt
+8	7	tools/w4a8-dense-pathn/make_sessions.py
+15	6	tools/w4a8-dense-pathn/session/seam_numerics.py
+6	2	tools/w4a8-dense-pathn/session/summarize.py
+462	0	tools/w4a8-dense-pathn/sessions/pathn-serve-bf16-2.toml
+462	0	tools/w4a8-dense-pathn/sessions/pathn-serve-w4a8-3.toml
+COMMIT 42b3d6bea7 build(w4a8): the path-N session generator
+
+471	0	tools/w4a8-dense-pathn/make_sessions.py
+55	0	tools/w4a8-dense-pathn/session/classify_trace.py
+39	0	tools/w4a8-dense-pathn/session/identity.py
+22	0	tools/w4a8-dense-pathn/session/probe_once.py
+97	0	tools/w4a8-dense-pathn/session/seam_numerics.py
+80	0	tools/w4a8-dense-pathn/session/summarize.py
+COMMIT b90f04c2c0 build(w4a8): the path-N image harness and its artifact gates
+
+139	0	tools/w4a8-dense-pathn/Dockerfile.pathn
+113	0	tools/w4a8-dense-pathn/build-pathn.sh
+96	0	tools/w4a8-dense-pathn/verify_pathn_identity.py
+COMMIT f99ba367c8 perf(rocm): route the n=6..8 dense bf16 linears to path N
+
+36	0	CMakeLists.txt
+189	0	csrc/rocm/dense_gemm_bf16_gfx90a.cu
+11	0	csrc/rocm/ops.h
+17	0	csrc/rocm/torch_bindings.cpp
+31	0	vllm/_custom_ops.py
+10	0	vllm/envs.py
+77	0	vllm/model_executor/layers/utils.py
+COMMIT 109301b2e5 feat(rocm): vendor the gfx90a dense bf16 MFMA kernel, path N
+
+3	0	.gitignore
+1923	0	csrc/rocm/dense_gemm_bf16_gfx90a_kernel.hip
+COMMIT 7471e222b7 docs(w4a8): fix the report's gate and spec rows
+
+3	3	tools/w4a8-m4-band/M4-BAND-REPORT.md
+COMMIT 0ba5426534 docs(w4a8): name the commits to read, not the moving tip
+
+6	3	tools/w4a8-m4-band/M4-BAND-REPORT.md
+COMMIT 65561b9972 docs(w4a8): make the report's merge record match the branch it landed on
+
+10	5	tools/w4a8-m4-band/M4-BAND-REPORT.md
+COMMIT 9bb830778a w4a8: say which band the wrapper ships, and gate it where it is written
+
+8	8	csrc/rocm/moe_w4a8_gfx90a.cu
+57	25	tools/w4a8-m4-band/M4-BAND-REPORT.md
+13	7	tools/w4a8-wave12/Dockerfile.wave12
+COMMIT 10968b5046 tools(w4a8): derive the serving ratio table from the aiperf exports
+
+114	0	tools/w4a8-m4-band/summarize.py
+COMMIT 8eebdde264 docs(w4a8): record the M<=4 band's gates, image and serving measurement
+
+303	0	tools/w4a8-m4-band/M4-BAND-REPORT.md
+1	0	tools/w4a8-m4-band/gpu-test/.gitignore
+350	0	tools/w4a8-m4-band/gpu-test/gpu-test-session.sh
+156	0	tools/w4a8-m4-band/gpu-test/job-template.yaml
+5	0	tools/w4a8-m4-band/make_e2e_session.py
+1149	0	tools/w4a8-m4-band/sessions/w4a8-m4-band-art-2.toml
+5	0	tools/w4a8-m4-band/sessions/{w4a8-m4-band-e2e-bf16-4.toml => w4a8-m4-band-e2e-bf16-12.toml}
+5	0	tools/w4a8-m4-band/sessions/{w4a8-m4-band-e2e-bf16-6.toml => w4a8-m4-band-e2e-bf16-14.toml}
+5	0	tools/w4a8-m4-band/sessions/{w4a8-m4-band-e2e-w4a8-3.toml => w4a8-m4-band-e2e-w4a8-11.toml}
+5	0	tools/w4a8-m4-band/sessions/{w4a8-m4-band-e2e-w4a8-5.toml => w4a8-m4-band-e2e-w4a8-13.toml}
+COMMIT 431af8b667 docs(w4a8): correct the report's bucket attribution in the summary
+
+9	7	DENSE-LINEAR-GATE-REPORT.md
+COMMIT 4a94370ab0 fix(rocm): keep LLMM1's 2..8-row domain when gating it on the weight cap
+
+52	29	DENSE-LINEAR-GATE-REPORT.md
+3	0	tests/model_executor/layers/test_lmhead_skinny_gemm_guard.py
+0	1	tools/w4a8-dense-gate/bench_dense_gate_graph.py
+11	8	vllm/model_executor/layers/utils.py
+COMMIT a164f16dc7 style(w4a8): lint the gate tooling
+
+86	42	tools/w4a8-dense-gate/analyze_gate.py
+41	13	tools/w4a8-dense-gate/bench_dense_gate.py
+75	15	tools/w4a8-dense-gate/bench_dense_gate_graph.py
+9	3	tools/w4a8-dense-gate/make_fix_session.py
+6	0	tools/w4a8-dense-gate/make_gate_session.py
+37	12	tools/w4a8-dense-gate/report_tables.py
+63	23	tools/w4a8-dense-gate/validate_dispatcher_fix.py
+COMMIT 6de675692e docs(w4a8): record the dense-linear gate and its verdict
+
+411	0	DENSE-LINEAR-GATE-REPORT.md
+71	0	tools/w4a8-dense-gate/report_tables.py
+COMMIT e9a1492340 tools(w4a8): generate the dispatcher-fix validation session
+
+58	1	tools/w4a8-dense-gate/make_fix_session.py
+COMMIT 2bca379910 fix(rocm): route a single row against an over-cap weight to LLMM1
+
+55	7	tests/model_executor/layers/test_lmhead_skinny_gemm_guard.py
+16	7	vllm/model_executor/layers/utils.py
+COMMIT d28386ef50 tools(w4a8): measure the dense-linear gate with graph replay
+
+253	0	tools/w4a8-dense-gate/analyze_gate.py
+33	13	tools/w4a8-dense-gate/bench_dense_gate.py
+424	0	tools/w4a8-dense-gate/bench_dense_gate_graph.py
+177	0	tools/w4a8-dense-gate/make_fix_session.py
+9	8	tools/w4a8-dense-gate/make_gate_session.py
+225	0	tools/w4a8-dense-gate/validate_dispatcher_fix.py
+COMMIT bea916c073 docs(w4a8): carry the M<=4 band's session specs and its image record
+
+419	0	tools/w4a8-m4-band/make_e2e_session.py
+409	0	tools/w4a8-m4-band/make_sessions.py
+282	0	tools/w4a8-m4-band/sessions/w4a8-m4-band-e2e-bf16-4.toml
+282	0	tools/w4a8-m4-band/sessions/w4a8-m4-band-e2e-bf16-6.toml
+282	0	tools/w4a8-m4-band/sessions/w4a8-m4-band-e2e-w4a8-3.toml
+282	0	tools/w4a8-m4-band/sessions/w4a8-m4-band-e2e-w4a8-5.toml
+198	0	tools/w4a8-m4-band/sessions/w4a8-m4-band-seam-2.toml
+1	0	tools/w4a8-wave12/evidence-7ad37d6a2e/build-done-7ad37d6a2e.txt
+1	0	tools/w4a8-wave12/evidence-7ad37d6a2e/build-start-7ad37d6a2e.txt
+1	0	tools/w4a8-wave12/evidence-7ad37d6a2e/image-7ad37d6a2e.txt
+8	0	tools/w4a8-wave12/evidence-7ad37d6a2e/provenance-7ad37d6a2e.txt
+100	0	tools/w4a8-wave12/evidence-7ad37d6a2e/push-7ad37d6a2e.txt
+11	0	tools/w4a8-wave12/evidence-7ad37d6a2e/registry-digest-7ad37d6a2e.txt
+1	0	tools/w4a8-wave12/evidence-7ad37d6a2e/tag-7ad37d6a2e.txt
+COMMIT c06b37b8e2 tools(w4a8): add the dense-linear shape gate microbenchmark
+
+497	0	tools/w4a8-dense-gate/bench_dense_gate.py
+91	0	tools/w4a8-dense-gate/make_gate_session.py
+COMMIT 7ad37d6a2e w4a8: gate the image on the GEMV band the tree ships
+
+8	5	tools/w4a8-wave12/Dockerfile.wave12
+COMMIT e31a489794 w4a8: widen the GEMV band from M==1 to M<=4
+
+21	20	csrc/rocm/moe_w4a8_gfx90a.cu
+COMMIT 31d37813d0 docs(w4a8): say how to reproduce the wave-15 sessions
+
+26	0	tools/w4a8-bm1/BM1-INTEGRATION.md
+223	0	tools/w4a8-bm1/sessions/w4a8-bm1-seam-12.toml
+161	0	tools/w4a8-bm1/sessions/w4a8-bm1-serve-4.toml
+COMMIT e4b9b5f486 docs(w4a8): record the wave-15 integration and its session evidence
+
+155	0	tools/w4a8-bm1/BM1-INTEGRATION.md
+80	0	tools/w4a8-bm1/evidence/session-art-8.log.txt
+84	0	tools/w4a8-bm1/evidence/session-seam-12.log.txt
+45	0	tools/w4a8-bm1/evidence/session-serve-4.log.txt
+231	152	tools/w4a8-bm1/make_sessions.py
+1	0	tools/w4a8-wave12/evidence-a95c896262/build-done-a95c896262.txt
+1	0	tools/w4a8-wave12/evidence-a95c896262/build-start-a95c896262.txt
+1	0	tools/w4a8-wave12/evidence-a95c896262/image-a95c896262.txt
+8	0	tools/w4a8-wave12/evidence-a95c896262/provenance-a95c896262.txt
+11	0	tools/w4a8-wave12/evidence-a95c896262/registry-digest-a95c896262.txt
+1	0	tools/w4a8-wave12/evidence-a95c896262/tag-a95c896262.txt
+1	0	tools/w4a8-wave12/evidence-be2a89ed95/build-start-be2a89ed95.txt
+9	0	tools/w4a8-wave12/evidence-be2a89ed95/failure-tail.txt
+8	0	tools/w4a8-wave12/evidence-be2a89ed95/provenance-be2a89ed95.txt
+COMMIT 6dcc55a307 fix(test): hand the op the packed layout it is actually given
+
+10	1	tests/kernels/moe/test_moe_w4a8_gfx90a_integration.py
+COMMIT e4c90a6c63 docs(w4a8): decompose the 444 dense GEMMs and price the levers
+
+653	0	DENSE-LINEAR-PROPOSAL.md
+4	0	SERVING-PROFILE.md
+256	0	tools/w4a8-prof/analyze_dense.py
+COMMIT a95c896262 fix(w4a8): pass the GEMM kernels' split-K arguments explicitly
+
+6	2	csrc/rocm/moe_w4a8_gfx90a.cu
+1	0	pyproject.toml
+486	0	tools/w4a8-bm1/make_sessions.py
+COMMIT be2a89ed95 docs(w4a8): point the kernel line references at the vendored wave-15 file
+
+10	8	tests/quantization/test_w4a8_int8_gfx90a_seam.py
+7	5	vllm/model_executor/layers/fused_moe/experts/w4a8_hip_gfx90a_moe.py
+2	2	vllm/model_executor/layers/fused_moe/oracle/w4a8_int8.py
+COMMIT a976b45771 feat(w4a8): run the wave-15 M=1 GEMV in the gfx90a MoE seam
+
+68	17	csrc/rocm/moe_w4a8_gfx90a.cu
+972	54	csrc/rocm/moe_w4a8_gfx90a_kernel.hip
+22	9	tools/w4a8-wave12/Dockerfile.wave12
+9	8	tools/w4a8-wave12/build-wave12.sh
+COMMIT 2a6818c89d docs(w4a8): show the backend line the A/B moved, not just the flag
+
+4	0	SERVING-PROFILE.md
+COMMIT 1ce99f8a20 docs(w4a8): decompose the serving step, and price the custom all-reduce
+
+317	0	SERVING-PROFILE.md
+34	3	tools/w4a8-prof/analyze_step.py
+25	20	tools/w4a8-prof/analyze_trace.py
+COMMIT b1acdad6c8 chore(w4a8): trace once, slice the decode windows out of it
+
+1	0	tools/w4a8-prof/.gitignore
+141	0	tools/w4a8-prof/analyze_step.py
+164	0	tools/w4a8-prof/analyze_trace.py
+110	123	tools/w4a8-prof/make_profile_session.py
+334	0	tools/w4a8-prof/specs/w4a8-prof-2.toml
+334	0	tools/w4a8-prof/specs/w4a8-prof-3.toml
+334	0	tools/w4a8-prof/specs/w4a8-prof-4.toml
+290	0	tools/w4a8-prof/specs/w4a8-prof-6.toml
+COMMIT 585c3de338 chore(w4a8): stage the session specs outside the submit target
+
+0	0	tools/w4a8-prof/{sessions => specs}/w4a8-prof-1.toml
+COMMIT 97ebc22af6 chore(w4a8): session harness for the serving-step decomposition
+
+409	0	tools/w4a8-prof/make_profile_session.py
+315	0	tools/w4a8-prof/sessions/w4a8-prof-1.toml
+COMMIT 5fe9218583 docs(w4a8): report the c=32 aggregate from both passes, not the one with a tail
+
+7	3	tools/w4a8-wave12/E2E-QWEN4-W4A8.md
+COMMIT b1cd48c136 docs(w4a8): record the delivery state and the superseded image tag
+
+11	0	tools/w4a8-wave12/E2E-QWEN4-W4A8.md
+COMMIT 657fdaee9e docs(w4a8): measure wave-12 in serving, and say what the kernel gain is worth
+
+243	0	tools/w4a8-wave12/E2E-QWEN4-W4A8.md
+1	0	tools/w4a8-wave12/evidence-987685cbd8/build-done-987685cbd8.txt
+1	0	tools/w4a8-wave12/evidence-987685cbd8/build-start-987685cbd8.txt
+1	0	tools/w4a8-wave12/evidence-987685cbd8/image-987685cbd8.txt
+8	0	tools/w4a8-wave12/evidence-987685cbd8/provenance-987685cbd8.txt
+100	0	tools/w4a8-wave12/evidence-987685cbd8/push-987685cbd8.txt
+11	0	tools/w4a8-wave12/evidence-987685cbd8/registry-digest-987685cbd8.txt
+1	0	tools/w4a8-wave12/evidence-987685cbd8/tag-987685cbd8.txt
+1	0	tools/w4a8-wave12/evidence-a3d1457d46/build-start-a3d1457d46.txt
+43	0	tools/w4a8-wave12/evidence-a3d1457d46/failure-tail.txt
+8	0	tools/w4a8-wave12/evidence-a3d1457d46/provenance-a3d1457d46.txt
+43	0	tools/w4a8-wave12/evidence-c8af9ecc87/failure-tail.txt
+43	0	tools/w4a8-wave12/evidence-fee30ffbd5/failure-tail.txt
+317	0	tools/w4a8-wave12/gpu-test/sessions/done/w4a8-e2e-bf16-1-20261210T191804Z.toml
+315	0	tools/w4a8-wave12/gpu-test/sessions/done/w4a8-e2e-bf16-p2-20261210T191804Z.toml
+318	0	tools/w4a8-wave12/gpu-test/sessions/done/w4a8-e2e-w4a8-4-20261210T181905Z.toml
+315	0	tools/w4a8-wave12/gpu-test/sessions/done/w4a8-e2e-w4a8-p2-20261210T191804Z.toml
+34	18	tools/w4a8-wave12/make_e2e_session.py
+COMMIT 987685cbd8 fix(w4a8): check the serve-time imports by their real module names
+
+2	2	tools/w4a8-wave12/Dockerfile.wave12
+COMMIT a3d1457d46 chore(w4a8): keep the harness out of the wheel build context
+
+5	1	tools/w4a8-wave12/build-wave12.sh
+COMMIT dda05db984 chore(w4a8): archive the superseded E2E session specs
+
+0	0	tools/w4a8-wave12/gpu-test/sessions/{w4a8-e2e-w4a8-1.toml => done/w4a8-e2e-w4a8-1-20261210T174342Z.toml}
+318	0	tools/w4a8-wave12/gpu-test/sessions/w4a8-e2e-w4a8-2.toml
+318	0	tools/w4a8-wave12/gpu-test/sessions/w4a8-e2e-w4a8-3.toml
+COMMIT 1ca150f3ac fix(w4a8): install the seam's orjson/tilelang pins in the serving image
+
+12	0	tools/w4a8-wave12/Dockerfile.wave12
+COMMIT ecbe26d22c chore(w4a8): E2E session harness for the wave-12 serving measurement
+
+3	0	pyproject.toml
+1	0	tools/w4a8-wave12/evidence-c8af9ecc87/build-done-c8af9ecc87.txt
+1	0	tools/w4a8-wave12/evidence-c8af9ecc87/build-start-c8af9ecc87.txt
+1	0	tools/w4a8-wave12/evidence-c8af9ecc87/image-c8af9ecc87.txt
+8	0	tools/w4a8-wave12/evidence-c8af9ecc87/provenance-c8af9ecc87.txt
+98	0	tools/w4a8-wave12/evidence-c8af9ecc87/push-c8af9ecc87.txt
+11	0	tools/w4a8-wave12/evidence-c8af9ecc87/registry-digest-c8af9ecc87.txt
+1	0	tools/w4a8-wave12/evidence-c8af9ecc87/tag-c8af9ecc87.txt
+0	0	tools/w4a8-wave12/gpu-test/sessions/{w4a8-e2e-0probe2.toml => done/w4a8-e2e-0probe2-20261210T173806Z.toml}
+28	0	tools/w4a8-wave12/gpu-test/sessions/done/w4a8-e2e-0probe3-20261210T173806Z.toml
+318	0	tools/w4a8-wave12/gpu-test/sessions/w4a8-e2e-w4a8-1.toml
+395	0	tools/w4a8-wave12/make_e2e_session.py
+COMMIT c8af9ecc87 chore(w4a8): build harness for the wave-12 serving image
+
+102	0	tools/w4a8-wave12/Dockerfile.wave12
+109	0	tools/w4a8-wave12/build-wave12.sh
+1	0	tools/w4a8-wave12/evidence-fee30ffbd5/build-start-fee30ffbd5.txt
+8	0	tools/w4a8-wave12/evidence-fee30ffbd5/provenance-fee30ffbd5.txt
+350	0	tools/w4a8-wave12/gpu-test/gpu-test-session.sh
+156	0	tools/w4a8-wave12/gpu-test/job-template.yaml
+28	0	tools/w4a8-wave12/gpu-test/sessions/done/w4a8-e2e-0probe-20261210T173554Z.toml
+28	0	tools/w4a8-wave12/gpu-test/sessions/w4a8-e2e-0probe2.toml
+87	0	tools/w4a8-wave12/verify_wave12_identity.py
+COMMIT 071af9df38 feat(w4a8): read the wave-12 kernel's V5 packed-weight layout
+
+118	35	csrc/rocm/moe_w4a8_gfx90a.cu
+2186	329	csrc/rocm/moe_w4a8_gfx90a_kernel.hip
+6	3	csrc/rocm/ops.h
+4	3	csrc/rocm/torch_bindings.cpp
+122	22	tests/quantization/test_w4a8_int8_gfx90a_seam.py
+9	2	vllm/_custom_ops.py
+10	1	vllm/model_executor/layers/fused_moe/experts/w4a8_hip_gfx90a_moe.py
+94	8	vllm/model_executor/layers/fused_moe/oracle/w4a8_int8.py
+COMMIT 0ed326bad0 Measure the one-card W4A8 arm: the weights fit, the engine refuses to start
+
+261	0	TP1-VS-TP2-REPORT.md
+124	0	tools/rebase-prep/w4a8-qwen4/evidence/tp1/aiperf-bf16-f1-c1/inputs.json
+37	0	tools/rebase-prep/w4a8-qwen4/evidence/tp1/aiperf-bf16-f1-c1/phase_manifest.json
+974	0	tools/rebase-prep/w4a8-qwen4/evidence/tp1/aiperf-bf16-f1-c1/phases/profiling/profile_export_aiperf.json
+1894	0	tools/rebase-prep/w4a8-qwen4/evidence/tp1/aiperf-bf16-f1-c1/phases/profiling/server_metrics.json
+974	0	tools/rebase-prep/w4a8-qwen4/evidence/tp1/aiperf-bf16-f1-c1/phases/warmup/profile_export_aiperf.json
+1893	0	tools/rebase-prep/w4a8-qwen4/evidence/tp1/aiperf-bf16-f1-c1/phases/warmup/server_metrics.json
+1856	0	tools/rebase-prep/w4a8-qwen4/evidence/tp1/aiperf-bf16-f1-c1/profile_export_aiperf.json
+83	0	tools/rebase-prep/w4a8-qwen4/evidence/tp1/aiperf-bf16-f1-c1/profile_export_console.txt
+4023	0	tools/rebase-prep/w4a8-qwen4/evidence/tp1/aiperf-bf16-f1-c1/server_metrics_export.json
+1924	0	tools/rebase-prep/w4a8-qwen4/evidence/tp1/aiperf-bf16-f2-c32/inputs.json
+37	0	tools/rebase-prep/w4a8-qwen4/evidence/tp1/aiperf-bf16-f2-c32/phase_manifest.json
+974	0	tools/rebase-prep/w4a8-qwen4/evidence/tp1/aiperf-bf16-f2-c32/phases/profiling/profile_export_aiperf.json
+1894	0	tools/rebase-prep/w4a8-qwen4/evidence/tp1/aiperf-bf16-f2-c32/phases/profiling/server_metrics.json
+974	0	tools/rebase-prep/w4a8-qwen4/evidence/tp1/aiperf-bf16-f2-c32/phases/warmup/profile_export_aiperf.json
+1893	0	tools/rebase-prep/w4a8-qwen4/evidence/tp1/aiperf-bf16-f2-c32/phases/warmup/server_metrics.json
+1856	0	tools/rebase-prep/w4a8-qwen4/evidence/tp1/aiperf-bf16-f2-c32/profile_export_aiperf.json
+83	0	tools/rebase-prep/w4a8-qwen4/evidence/tp1/aiperf-bf16-f2-c32/profile_export_console.txt
+4023	0	tools/rebase-prep/w4a8-qwen4/evidence/tp1/aiperf-bf16-f2-c32/server_metrics_export.json
+484	0	tools/rebase-prep/w4a8-qwen4/evidence/tp1/aiperf-bf16-f2-c8/inputs.json
+37	0	tools/rebase-prep/w4a8-qwen4/evidence/tp1/aiperf-bf16-f2-c8/phase_manifest.json
+974	0	tools/rebase-prep/w4a8-qwen4/evidence/tp1/aiperf-bf16-f2-c8/phases/profiling/profile_export_aiperf.json
+1894	0	tools/rebase-prep/w4a8-qwen4/evidence/tp1/aiperf-bf16-f2-c8/phases/profiling/server_metrics.json
+974	0	tools/rebase-prep/w4a8-qwen4/evidence/tp1/aiperf-bf16-f2-c8/phases/warmup/profile_export_aiperf.json
+1893	0	tools/rebase-prep/w4a8-qwen4/evidence/tp1/aiperf-bf16-f2-c8/phases/warmup/server_metrics.json
+1856	0	tools/rebase-prep/w4a8-qwen4/evidence/tp1/aiperf-bf16-f2-c8/profile_export_aiperf.json
+83	0	tools/rebase-prep/w4a8-qwen4/evidence/tp1/aiperf-bf16-f2-c8/profile_export_console.txt
+4023	0	tools/rebase-prep/w4a8-qwen4/evidence/tp1/aiperf-bf16-f2-c8/server_metrics_export.json
+974	0	tools/rebase-prep/w4a8-qwen4/evidence/tp1/aiperf-bf16-f3-isl734003/profile_export_aiperf.json
+83	0	tools/rebase-prep/w4a8-qwen4/evidence/tp1/aiperf-bf16-f3-isl734003/profile_export_console.txt
+2061	0	tools/rebase-prep/w4a8-qwen4/evidence/tp1/aiperf-bf16-f3-isl734003/server_metrics_export.json
+40	0	tools/rebase-prep/w4a8-qwen4/evidence/tp1/clocks-bf16-after.txt
+40	0	tools/rebase-prep/w4a8-qwen4/evidence/tp1/clocks-bf16-before.txt
+40	0	tools/rebase-prep/w4a8-qwen4/evidence/tp1/clocks-bf16-interactivity-loaded.txt
+40	0	tools/rebase-prep/w4a8-qwen4/evidence/tp1/clocks-bf16-throughput-loaded.txt
+40	0	tools/rebase-prep/w4a8-qwen4/evidence/tp1/clocks-w4a8-after.txt
+40	0	tools/rebase-prep/w4a8-qwen4/evidence/tp1/clocks-w4a8-before.txt
+50	0	tools/rebase-prep/w4a8-qwen4/evidence/tp1/extract.py
+9	0	tools/rebase-prep/w4a8-qwen4/evidence/tp1/gpu-sample-summary.txt
+11644	0	tools/rebase-prep/w4a8-qwen4/evidence/tp1/gpu-sample.txt
+348	0	tools/rebase-prep/w4a8-qwen4/evidence/tp1/gpu-test-sessions/qwen4-tp1-ab-1.toml
+300	0	tools/rebase-prep/w4a8-qwen4/evidence/tp1/patched-qwen4-tp1-ab-1.yaml
+505	0	tools/rebase-prep/w4a8-qwen4/evidence/tp1/rendered-qwen4-tp1-ab-1.yaml
+53	0	tools/rebase-prep/w4a8-qwen4/evidence/tp1/summarize_clocks.py
+46	23	tools/rebase-prep/w4a8-qwen4/make_ab_session.py
+8	2	tools/rebase-prep/w4a8-qwen4/submit_speed_session.sh
+COMMIT 9a6ffb579b Profile the W4A8 MoE path in serving: it is 2.5x slower than the Triton BF16 it replaces
+
+396	0	WHY-W4A8-SLOW-PROFILE.md
+411	0	tools/rebase-prep/w4a8-qwen4/analyze_profile.py
+45	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/README.md
+64	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/decode-1/aiperf-bf16-f1-c1/inputs.json
+37	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/decode-1/aiperf-bf16-f1-c1/phase_manifest.json
+974	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/decode-1/aiperf-bf16-f1-c1/phases/profiling/profile_export_aiperf.json
+1894	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/decode-1/aiperf-bf16-f1-c1/phases/profiling/server_metrics.json
+974	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/decode-1/aiperf-bf16-f1-c1/phases/warmup/profile_export_aiperf.json
+1893	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/decode-1/aiperf-bf16-f1-c1/phases/warmup/server_metrics.json
+1856	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/decode-1/aiperf-bf16-f1-c1/profile_export_aiperf.json
+83	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/decode-1/aiperf-bf16-f1-c1/profile_export_console.txt
+4023	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/decode-1/aiperf-bf16-f1-c1/server_metrics_export.json
+244	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/decode-1/aiperf-bf16-f2-c8/inputs.json
+37	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/decode-1/aiperf-bf16-f2-c8/phase_manifest.json
+974	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/decode-1/aiperf-bf16-f2-c8/phases/profiling/profile_export_aiperf.json
+1894	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/decode-1/aiperf-bf16-f2-c8/phases/profiling/server_metrics.json
+974	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/decode-1/aiperf-bf16-f2-c8/phases/warmup/profile_export_aiperf.json
+1893	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/decode-1/aiperf-bf16-f2-c8/phases/warmup/server_metrics.json
+1856	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/decode-1/aiperf-bf16-f2-c8/profile_export_aiperf.json
+83	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/decode-1/aiperf-bf16-f2-c8/profile_export_console.txt
+4023	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/decode-1/aiperf-bf16-f2-c8/server_metrics_export.json
+64	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/decode-1/aiperf-w4a8-f1-c1/inputs.json
+37	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/decode-1/aiperf-w4a8-f1-c1/phase_manifest.json
+974	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/decode-1/aiperf-w4a8-f1-c1/phases/profiling/profile_export_aiperf.json
+1894	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/decode-1/aiperf-w4a8-f1-c1/phases/profiling/server_metrics.json
+974	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/decode-1/aiperf-w4a8-f1-c1/phases/warmup/profile_export_aiperf.json
+1893	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/decode-1/aiperf-w4a8-f1-c1/phases/warmup/server_metrics.json
+1856	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/decode-1/aiperf-w4a8-f1-c1/profile_export_aiperf.json
+83	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/decode-1/aiperf-w4a8-f1-c1/profile_export_console.txt
+4023	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/decode-1/aiperf-w4a8-f1-c1/server_metrics_export.json
+244	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/decode-1/aiperf-w4a8-f2-c8/inputs.json
+37	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/decode-1/aiperf-w4a8-f2-c8/phase_manifest.json
+974	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/decode-1/aiperf-w4a8-f2-c8/phases/profiling/profile_export_aiperf.json
+1894	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/decode-1/aiperf-w4a8-f2-c8/phases/profiling/server_metrics.json
+974	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/decode-1/aiperf-w4a8-f2-c8/phases/warmup/profile_export_aiperf.json
+1893	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/decode-1/aiperf-w4a8-f2-c8/phases/warmup/server_metrics.json
+1856	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/decode-1/aiperf-w4a8-f2-c8/profile_export_aiperf.json
+83	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/decode-1/aiperf-w4a8-f2-c8/profile_export_console.txt
+4023	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/decode-1/aiperf-w4a8-f2-c8/server_metrics_export.json
+2407	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/decode-1/analysis.json
+40	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/decode-1/clocks-bf16-after.txt
+40	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/decode-1/clocks-bf16-interactivity-loaded.txt
+40	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/decode-1/clocks-bf16-interactivity-prof-loaded.txt
+40	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/decode-1/clocks-w4a8-after.txt
+40	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/decode-1/clocks-w4a8-interactivity-loaded.txt
+40	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/decode-1/clocks-w4a8-interactivity-prof-loaded.txt
+11111	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/decode-1/gpu-sample.txt
+83	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/decode-1/op_microbench.json
+3	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/decode-1/rocprof-canary.txt
+197	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/decode-1/rocprof-help.txt
+9	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/decode-1/rocprof-version.txt
+7186	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/mix-2/analysis.json
+40	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/mix-2/clocks-bf16-after.txt
+40	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/mix-2/clocks-bf16-interactivity-prof-loaded.txt
+40	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/mix-2/clocks-bf16-throughput-prof-loaded.txt
+40	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/mix-2/clocks-w4a8-after.txt
+40	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/mix-2/clocks-w4a8-interactivity-noprof-nograph-loaded.txt
+40	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/mix-2/clocks-w4a8-interactivity-prof-loaded.txt
+40	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/mix-2/clocks-w4a8-throughput-prof-loaded.txt
+83	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/mix-2/op_microbench-tp1.json
+83	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/mix-2/op_microbench-tp2.json
+3	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/mix-2/rocprof-canary.txt
+197	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/mix-2/rocprof-help.txt
+9	0	tools/rebase-prep/w4a8-qwen4/evidence/profile/mix-2/rocprof-version.txt
+454	0	tools/rebase-prep/w4a8-qwen4/make_profile_session.py
+164	0	tools/rebase-prep/w4a8-qwen4/profile_client.py
+606	0	tools/rebase-prep/w4a8-qwen4/sessions/qwen4-prof-decode-2.toml
+634	0	tools/rebase-prep/w4a8-qwen4/sessions/qwen4-prof-mix-2.toml
+157	0	tools/rebase-prep/w4a8-qwen4/w4a8_op_microbench.py
+COMMIT b2ffae43da Add static analysis of why the W4A8 arm loses to BF16 in serving
+
+397	0	WHY-W4A8-SLOW-STATIC.md
+COMMIT c4a34b2054 Measure Qwen4-35B-A3B speed on gfx90a: BF16 vs W4A8-int4
+
+353	195	SPEED-REPORT.md
+303	0	tools/rebase-prep/evidence/qwen4-bf1-final/gpu-test-sessions/qwen4-speed-ab-1.toml
+302	0	tools/rebase-prep/evidence/qwen4-bf1-final/gpu-test-sessions/qwen4-speed-f3-1.toml
+276	0	tools/rebase-prep/evidence/qwen4-bf1-final/patched-qwen4-speed-ab-1.yaml
+263	0	tools/rebase-prep/evidence/qwen4-bf1-final/patched-qwen4-speed-f3-1.yaml
+460	0	tools/rebase-prep/evidence/qwen4-bf1-final/rendered-qwen4-speed-ab-1.yaml
+459	0	tools/rebase-prep/evidence/qwen4-bf1-final/rendered-qwen4-speed-f3-1.yaml
+69	0	tools/rebase-prep/w4a8-qwen4/cli_probe.py
+205	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/ab-1/aiperf-bf16-f1-c1.log.txt
+1856	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/ab-1/aiperf-bf16-f1-c1/profile_export_aiperf.json
+327	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/ab-1/aiperf-bf16-f2-c32.log.txt
+1856	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/ab-1/aiperf-bf16-f2-c32/profile_export_aiperf.json
+225	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/ab-1/aiperf-bf16-f2-c8.log.txt
+1856	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/ab-1/aiperf-bf16-f2-c8/profile_export_aiperf.json
+191	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/ab-1/aiperf-bf16-f3-prefill.log.txt
+974	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/ab-1/aiperf-bf16-f3-prefill/profile_export_aiperf.json
+196	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/ab-1/aiperf-install.log.txt
+203	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/ab-1/aiperf-w4a8-f1-c1.log.txt
+1856	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/ab-1/aiperf-w4a8-f1-c1/profile_export_aiperf.json
+320	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/ab-1/aiperf-w4a8-f2-c32.log.txt
+1856	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/ab-1/aiperf-w4a8-f2-c32/profile_export_aiperf.json
+227	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/ab-1/aiperf-w4a8-f2-c8.log.txt
+1856	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/ab-1/aiperf-w4a8-f2-c8/profile_export_aiperf.json
+193	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/ab-1/aiperf-w4a8-f3-prefill.log.txt
+974	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/ab-1/aiperf-w4a8-f3-prefill/profile_export_aiperf.json
+40	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/ab-1/clocks-bf16-after.txt
+40	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/ab-1/clocks-bf16-before.txt
+40	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/ab-1/clocks-bf16-interactivity-loaded.txt
+40	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/ab-1/clocks-bf16-throughput-loaded.txt
+40	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/ab-1/clocks-w4a8-after.txt
+40	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/ab-1/clocks-w4a8-before.txt
+40	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/ab-1/clocks-w4a8-interactivity-loaded.txt
+40	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/ab-1/clocks-w4a8-throughput-loaded.txt
+7	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/ab-1/gpu-sample-summary.txt
+12751	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/ab-1/gpu-sample.txt
+996	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/ab-1/serve-bf16-interactivity.log.txt
+455	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/ab-1/serve-bf16-throughput.log.txt
+1071	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/ab-1/serve-w4a8-interactivity.log.txt
+473	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/ab-1/serve-w4a8-throughput.log.txt
+370	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/ab-1/session.log.txt
+204	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/f3-1/aiperf-bf16-f3-isl734003.log.txt
+974	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/f3-1/aiperf-bf16-f3-isl734003/profile_export_aiperf.json
+196	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/f3-1/aiperf-install.log.txt
+208	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/f3-1/aiperf-w4a8-f3-isl734003.log.txt
+974	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/f3-1/aiperf-w4a8-f3-isl734003/profile_export_aiperf.json
+40	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/f3-1/clocks-bf16-after.txt
+40	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/f3-1/clocks-bf16-before.txt
+40	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/f3-1/clocks-bf16-throughput-loaded.txt
+40	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/f3-1/clocks-w4a8-after.txt
+40	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/f3-1/clocks-w4a8-before.txt
+40	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/f3-1/clocks-w4a8-throughput-loaded.txt
+7	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/f3-1/gpu-sample-summary.txt
+9225	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/f3-1/gpu-sample.txt
+1150	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/f3-1/serve-bf16-throughput.log.txt
+1269	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/f3-1/serve-w4a8-throughput.log.txt
+230	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/f3-1/session.log.txt
+404	0	tools/rebase-prep/w4a8-qwen4/make_ab_session.py
+COMMIT f9ff23415b Measure Qwen4-35B-A3B speed on gfx90a, BF16 vs W4A8-int4 (draft)
+
+265	0	SPEED-REPORT.md
+212	0	tools/rebase-prep/evidence/qwen4-bf1-final/gpu-test-sessions/done/qwen4-speed-bf1-1-20261209T143704Z.toml
+208	0	tools/rebase-prep/evidence/qwen4-bf1-final/gpu-test-sessions/done/qwen4-speed-bf1-3-20261209T151952Z.toml
+228	0	tools/rebase-prep/evidence/qwen4-bf1-final/gpu-test-sessions/done/qwen4-speed-w4a8-1-20261209T151952Z.toml
+146	0	tools/rebase-prep/evidence/qwen4-bf1-final/gpu-test-sessions/qwen4-bf1-1.toml
+236	0	tools/rebase-prep/evidence/qwen4-bf1-final/gpu-test-sessions/qwen4-speed-bf1-2.toml
+246	0	tools/rebase-prep/evidence/qwen4-bf1-final/patched-qwen4-speed-bf1-2.yaml
+223	0	tools/rebase-prep/evidence/qwen4-bf1-final/patched-qwen4-speed-bf1-3.yaml
+239	0	tools/rebase-prep/evidence/qwen4-bf1-final/patched-qwen4-speed-w4a8-1.yaml
+390	0	tools/rebase-prep/evidence/qwen4-bf1-final/rendered-qwen4-speed-bf1-2.yaml
+362	0	tools/rebase-prep/evidence/qwen4-bf1-final/rendered-qwen4-speed-bf1-3.yaml
+382	0	tools/rebase-prep/evidence/qwen4-bf1-final/rendered-qwen4-speed-w4a8-1.yaml
+215	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/bf1-2/aiperf-f1-c1.log.txt
+1856	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/bf1-2/aiperf-f1-c1/profile_export_aiperf.json
+314	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/bf1-2/aiperf-f2-c32.log.txt
+1856	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/bf1-2/aiperf-f2-c32/profile_export_aiperf.json
+236	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/bf1-2/aiperf-f2-c8.log.txt
+1856	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/bf1-2/aiperf-f2-c8/profile_export_aiperf.json
+13	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/bf1-2/aiperf-f3-prefill.log.txt
+196	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/bf1-2/aiperf-install.log.txt
+40	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/bf1-2/clocks-after-forms.txt
+40	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/bf1-2/clocks-after-load.txt
+40	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/bf1-2/clocks-before.txt
+9	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/bf1-2/gpu-sample-summary.txt
+10578	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/bf1-2/gpu-sample.txt
+113	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/bf1-2/serve-key-lines.txt
+217	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/bf1-2/session.log.txt
+216	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/w4a8-1/aiperf-f1-c1.log.txt
+1856	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/w4a8-1/aiperf-f1-c1/profile_export_aiperf.json
+110	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/w4a8-1/aiperf-f2-c8.log.txt
+196	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/w4a8-1/aiperf-install.log.txt
+40	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/w4a8-1/clocks-after-load.txt
+40	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/w4a8-1/clocks-before.txt
+9	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/w4a8-1/gpu-sample-summary.txt
+6806	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/w4a8-1/gpu-sample.txt
+69	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/w4a8-1/serve-key-lines.txt
+116	0	tools/rebase-prep/w4a8-qwen4/evidence/speed/w4a8-1/session.log.txt
+307	0	tools/rebase-prep/w4a8-qwen4/make_speed_session.py
+96	0	tools/rebase-prep/w4a8-qwen4/mock_chat_server.py
+45	0	tools/rebase-prep/w4a8-qwen4/submit_speed_session.sh
+COMMIT 5eb663e8a5 Run Qwen4-35B-A3B in W4A8-int4 on gfx90a
+
+216	0	W4A8-QWEN4-RUN.md
+124	0	tools/rebase-prep/w4a8-qwen4/FORMAT.md
+74	0	tools/rebase-prep/w4a8-qwen4/analyze_probe.py
+308	0	tools/rebase-prep/w4a8-qwen4/contract_check.py
+23	0	tools/rebase-prep/w4a8-qwen4/evidence/analysis-qwen4-w4a8-4.txt
+91	0	tools/rebase-prep/w4a8-qwen4/evidence/roundtrip-qwen4.json
+1843	0	tools/rebase-prep/w4a8-qwen4/evidence/runreport-qwen4-w4a8-4.json
+129	0	tools/rebase-prep/w4a8-qwen4/evidence/session-qwen4-w4a8-4.log.txt
+73	0	tools/rebase-prep/w4a8-qwen4/evidence/verify-qwen4.json
+213	0	tools/rebase-prep/w4a8-qwen4/make_session.py
+28	0	tools/rebase-prep/w4a8-qwen4/patch_models_mount.py
+722	0	tools/rebase-prep/w4a8-qwen4/quantize_qwen4_w4a8.py
+123	0	tools/rebase-prep/w4a8-qwen4/qw4_probe.py
+335	0	tools/rebase-prep/w4a8-qwen4/session_harness.py
+1649	0	tools/rebase-prep/w4a8-qwen4/sessions/qwen4-w4a8-4.toml
+COMMIT 33cffceb8e test(seam): detect the CT scale-install landmine in the gfx90a method-stack test
+
+50	5	tests/kernels/moe/test_moe_w4a8_gfx90a_integration.py
+199	0	tools/rebase-prep/evidence/f-a-gate/mutation_check.py
+COMMIT 8622f84fbb docs(seam): record the executed Option-A seam merge (SEAM-MERGE-EXECUTED)
+
+433	0	SEAM-MERGE-PLAN.md
+COMMIT b6dde7d128 Add GPU validation of the Strategy-B merge (build, kernels, Qwen4, mhc/numa)
+
+455	0	GPU-VALIDATION-REPORT.md
+86	0	tools/rebase-prep/evidence/gpu-validation/Dockerfile.merged
+18	0	tools/rebase-prep/evidence/gpu-validation/Dockerfile.table.merged
+116	0	tools/rebase-prep/evidence/gpu-validation/build-conventions.md
+119	0	tools/rebase-prep/evidence/gpu-validation/build-merged.sh
+62	0	tools/rebase-prep/evidence/gpu-validation/evidence-3c66771cd6/build-3c66771cd6.log
+1	0	tools/rebase-prep/evidence/gpu-validation/evidence-3c66771cd6/build-done-3c66771cd6.txt
+1	0	tools/rebase-prep/evidence/gpu-validation/evidence-3c66771cd6/build-start-3c66771cd6.txt
+12	0	tools/rebase-prep/evidence/gpu-validation/evidence-3c66771cd6/build-table-3c66771cd6.log
+1	0	tools/rebase-prep/evidence/gpu-validation/evidence-3c66771cd6/image-3c66771cd6.txt
+6187	0	tools/rebase-prep/evidence/gpu-validation/evidence-3c66771cd6/int-gpu1-attempt2-session.log
+96	0	tools/rebase-prep/evidence/gpu-validation/evidence-3c66771cd6/int-gpu2-attempt1-session.log
+162	0	tools/rebase-prep/evidence/gpu-validation/evidence-3c66771cd6/int-gpu2-attempt2-session.log
+205	0	tools/rebase-prep/evidence/gpu-validation/evidence-3c66771cd6/int-gpu2-attempt3-session.log
+2715	0	tools/rebase-prep/evidence/gpu-validation/evidence-3c66771cd6/int-gpu3-attempt2-session.log
+9358	0	tools/rebase-prep/evidence/gpu-validation/evidence-3c66771cd6/int-gpu3-attempt3-session.log
+1716	0	tools/rebase-prep/evidence/gpu-validation/evidence-3c66771cd6/int-gpu3-session.log
+2753	0	tools/rebase-prep/evidence/gpu-validation/evidence-3c66771cd6/int-gpu4-session.log
+7	0	tools/rebase-prep/evidence/gpu-validation/evidence-3c66771cd6/provenance-3c66771cd6.txt
+102	0	tools/rebase-prep/evidence/gpu-validation/evidence-3c66771cd6/push-3c66771cd6.txt
+11	0	tools/rebase-prep/evidence/gpu-validation/evidence-3c66771cd6/registry-digest-3c66771cd6.txt
+1	0	tools/rebase-prep/evidence/gpu-validation/evidence-3c66771cd6/tag-3c66771cd6.txt
+140	0	tools/rebase-prep/evidence/gpu-validation/make_int_gpu3.py
+337	0	tools/rebase-prep/evidence/gpu-validation/make_sessions.py
+28	0	tools/rebase-prep/evidence/gpu-validation/render_patch.py
+59	0	tools/rebase-prep/evidence/gpu-validation/verify_merged_identity.py
+COMMIT 3c66771cd6 Document the executed Strategy-B merge (MERGE-EXECUTED)
+
+168	2	REBASE-PREP-REPORT.md
+8	0	tools/rebase-prep/evidence/merge-exec/report-commit-msg.txt
+COMMIT 11903fab15 State the merge direction explicitly and record the direction analysis
+
+63	10	REBASE-PREP-REPORT.md
+COMMIT 015671f81e Add rebase-prep assessment report and merge-tree conflict evidence
+
+287	0	REBASE-PREP-REPORT.md
+53	0	tools/rebase-prep/evidence/conflict-files-clean.txt
+309	0	tools/rebase-prep/evidence/merge-tree-full-output.txt
+COMMIT 45a3e865a5 Add Qwen4MoeForConditionalGeneration registration and config adapter
+
+139	0	tools/rebase-prep/qwen4_moe_reachability.py
+1	0	vllm/model_executor/models/config.py
+4	0	vllm/model_executor/models/registry.py
+12	0	vllm/transformers_utils/config.py
+COMMIT 5fbc04c1bf docs(integration): session #14 refutes the kernel-side verdict — the fault needs the wrapper environment (§6l)
+
+75	0	INTEGRATION-REPORT.md
+COMMIT 3c1c2402b5 docs(integration): classify the microcase fault KERNEL-side by offline parity audit (§6k)
+
+80	0	INTEGRATION-REPORT.md
+COMMIT d4b0d264fa docs(integration): apply operator routing D1/D2/D3 (§6j)
+
+85	18	INTEGRATION-REPORT.md
+COMMIT 3e452a95bf test(moe): restructure the W4A8 mutation test around emulation-predicted leverage
+
+43	17	tests/kernels/moe/test_moe_w4a8_gfx90a_integration.py
+COMMIT b97050dc44 docs(integration): record session #13 — three-way green, two reds triaged (§6i)
+
+94	2	INTEGRATION-REPORT.md
+COMMIT 7f195df94a docs(integration): record the allocation-size audit that pinned the second bug (§6h)
+
+85	12	INTEGRATION-REPORT.md
+COMMIT 4f67fc3e30 fix(rocm): size the W4A8 gfx90a MoE workspace in bytes, not slot count
+
+7	3	csrc/rocm/moe_w4a8_gfx90a.cu
+COMMIT 1cde930b90 docs(integration): record int-10b red and the dbg1 bisect (§6g)
+
+69	8	INTEGRATION-REPORT.md
+COMMIT 93bd0c691e docs: §6f session-script defect-class map + pre-flight; open items 3/8/9 updated
+
+49	12	INTEGRATION-REPORT.md
+COMMIT 807ebddd5e docs: decision-B wiring recorded (§6e); status line updated
+
+51	7	INTEGRATION-REPORT.md
+COMMIT ab6de40810 test: decision-B seam tests — all M through the kernel, kernel-convention bytes
+
+37	177	tests/kernels/moe/test_moe_w4a8_gfx90a_integration.py
+135	98	tests/quantization/test_w4a8_int8_gfx90a_seam.py
+COMMIT c1a0ea881c feat(rocm): decision B — the W4A8 HIP kernel serves ALL M, one kernel-convention buffer
+
+147	77	csrc/rocm/moe_w4a8_gfx90a.cu
+64	98	vllm/model_executor/layers/fused_moe/experts/w4a8_hip_gfx90a_moe.py
+22	15	vllm/model_executor/layers/fused_moe/oracle/w4a8_int8.py
+5	4	vllm/model_executor/layers/quantization/compressed_tensors/compressed_tensors_moe/compressed_tensors_moe_w4a8_int8.py
+COMMIT 9d04c5e08d docs: root-cause the numeric failure — the nibble-convention mismatch
+
+78	11	INTEGRATION-REPORT.md
+COMMIT c171ac81e6 feat(quant): parameterize the int4 packer by nibble convention (staged)
+
+137	0	tests/quantization/test_w4a8_int8_gfx90a_seam.py
+43	6	vllm/model_executor/layers/fused_moe/oracle/w4a8_int8.py
+COMMIT 65562d7ad8 docs+test: close the fault as a harness-pattern mystery; force-routing mutations; numeric-status line
+
+50	16	INTEGRATION-REPORT.md
+28	13	tests/kernels/moe/test_moe_w4a8_gfx90a_integration.py
+COMMIT 9b427fd00c test: the mutation tests must corrupt elements the routing selects
+
+12	6	tests/kernels/moe/test_moe_w4a8_gfx90a_integration.py
+COMMIT dade633bd2 docs: the data-path discipline lesson from the gpu8 bisect
+
+9	0	INTEGRATION-REPORT.md
+COMMIT 30c2b363c6 docs: fault-address register and the kernel's write-path proof
+
+38	0	INTEGRATION-REPORT.md
+COMMIT 37d9ba25bd docs: session-8 bisect results, the reference bug, and the flag-parity numbers
+
+41	26	INTEGRATION-REPORT.md
+COMMIT 53f3134a2c test: the references computed one gate/up pair per slot, not I pairs
+
+15	7	tests/kernels/moe/test_moe_w4a8_gfx90a_integration.py
+COMMIT c272d78d37 test: the references' gemm2 contraction was missing its transpose
+
+5	2	tests/kernels/moe/test_moe_w4a8_gfx90a_integration.py
+COMMIT 86fc1aa9e0 docs: gpu7 reproduced the fault; resource-profile capture corrected
+
+123	17	INTEGRATION-REPORT.md
+COMMIT e57179e354 build(rocm): compile the W4A8 wrapper TU at the campaign's -O3
+
+29	7	CMakeLists.txt
+COMMIT eaf9ba887e docs: W4A8 gfx90a integration report (phase A verified, phase B blocked)
+
+262	0	INTEGRATION-REPORT.md
+COMMIT 4cc71f0735 fix(rocm): the W4A8 wrapper's host body survives the host compile pass
+
+16	1	csrc/rocm/moe_w4a8_gfx90a.cu
+59	44	tests/kernels/moe/test_moe_w4a8_gfx90a_integration.py
+COMMIT d484e376aa test: fix the three GPU-suite defects found by session w4a8-int-gpu1
+
+18	8	tests/kernels/moe/test_moe_w4a8_gfx90a_integration.py
+COMMIT 6935d2738b test: compare the dispatch recorder against the fixed scale tensors
+
+4	2	tests/quantization/test_w4a8_int8_gfx90a_seam.py
+COMMIT 2677aa3358 test: fix three seam-test defects found by the in-image gate
+
+141	0	tests/kernels/moe/test_moe_w4a8_gfx90a_integration.py
+34	25	tests/quantization/test_w4a8_int8_gfx90a_seam.py
+COMMIT a0bb4ddba2 fix(rocm): make the W4A8 wrapper TU survive the fork's build flags
+
+6	0	CMakeLists.txt
+35	13	csrc/rocm/moe_w4a8_gfx90a.cu
+COMMIT 8b5caf85c5 test: gfx90a W4A8-Int8 seam — packing parity, selection, batch gate
+
+385	0	tests/kernels/moe/test_moe_w4a8_gfx90a_integration.py
+400	0	tests/quantization/test_w4a8_int8_gfx90a_seam.py
+COMMIT 70df1ac87c feat(quant): route the CT W4A8-Int8 MoE scheme to the gfx90a HIP kernel
+
+195	0	vllm/model_executor/layers/fused_moe/experts/w4a8_hip_gfx90a_moe.py
+130	13	vllm/model_executor/layers/fused_moe/oracle/w4a8_int8.py
+76	10	vllm/model_executor/layers/quantization/compressed_tensors/compressed_tensors_moe/compressed_tensors_moe_w4a8_int8.py
+COMMIT f44c7c34c5 feat(rocm): vendored gfx90a W4A8 MoE kernel with a torch-facing wrapper
+
+13	0	CMakeLists.txt
+305	0	csrc/rocm/moe_w4a8_gfx90a.cu
+3359	0	csrc/rocm/moe_w4a8_gfx90a_kernel.hip
+9	0	csrc/rocm/ops.h
+11	0	csrc/rocm/torch_bindings.cpp
+31	0	vllm/_custom_ops.py
+COMMIT c22e8f340d fix(engram): reclaim the /dev/shm a failed attempt left, or refuse with the numbers
+
+164	1	tests/models/test_dsv41_engram_diagnostics.py
+205	24	vllm/models/deepseek_v41/common/engram.py
+COMMIT cb29e8b2c1 perf(moe-finalize-ar): drop the reader's L2 from one CTA behind two grid barriers
+
+245	33	tests/model_executor/test_moe_finalize_ar.py
+39	1	vllm/model_executor/layers/fused_moe/moe_finalize_ar.py
+365	22	vllm/model_executor/layers/fused_moe/moe_finalize_ar_kernels.py
+COMMIT 2ff8eafb62 fix(moe-finalize-ar): one slot stride, and a wait that cannot lock in
+
+264	0	tests/model_executor/test_moe_finalize_ar.py
+33	8	vllm/model_executor/layers/fused_moe/moe_finalize_ar.py
+63	7	vllm/model_executor/layers/fused_moe/moe_finalize_ar_kernels.py
+COMMIT 220cd060e9 fix(moe-finalize-ar): acquire the payload, not just the flag
+
+70	0	tests/model_executor/test_moe_finalize_ar.py
+12	3	vllm/model_executor/layers/fused_moe/moe_finalize_ar_kernels.py
+COMMIT 242b2ddf7d feat(moe): give the fused finalize node a caller
+
+271	3	tests/model_executor/test_moe_finalize_ar.py
+54	6	vllm/model_executor/layers/fused_moe/experts/triton_moe_finalize_ar.py
+95	14	vllm/model_executor/layers/fused_moe/moe_finalize_ar.py
+110	42	vllm/model_executor/layers/fused_moe/moe_finalize_ar_kernels.py
+24	1	vllm/model_executor/layers/fused_moe/runner/moe_runner.py
+COMMIT fedd74ebcd fix(moe-finalize-ar): register the op once per process
+
+15	0	tests/model_executor/test_moe_finalize_ar.py
+18	0	vllm/model_executor/layers/fused_moe/moe_finalize_ar.py
+COMMIT 1f93e33237 fix(engram): name the cudart code when host registration fails
+
+188	0	tests/models/test_dsv41_engram_diagnostics.py
+79	5	vllm/models/deepseek_v41/common/engram.py
+COMMIT c44f71642f fix(moe-finalize-ar): poll a line we own, and push the epoch with an atomic
+
+34	6	tests/model_executor/test_moe_finalize_ar.py
+56	17	vllm/model_executor/layers/fused_moe/moe_finalize_ar.py
+76	61	vllm/model_executor/layers/fused_moe/moe_finalize_ar_kernels.py
+COMMIT acd1bd426d fix(moe-finalize-ar): reach the backend, compile both kernels, open the peers
+
+296	2	tests/model_executor/test_moe_finalize_ar.py
+20	5	vllm/model_executor/layers/fused_moe/moe_finalize_ar.py
+79	67	vllm/model_executor/layers/fused_moe/moe_finalize_ar_kernels.py
+8	4	vllm/model_executor/layers/fused_moe/oracle/int_wna16.py
+COMMIT 13dae7f3bb feat(mhc): count which seam branch each call takes, once per pass
+
+55	0	tests/kernels/mhc/test_mhc_branch_stats.py
+60	0	vllm/model_executor/kernels/mhc/branch_stats.py
+23	1	vllm/model_executor/layers/mhc.py
+COMMIT d89ebf8358 feat(moe): fuse the routed and shared all-reduces into one collective
+
+291	0	tests/model_executor/test_moe_finalize_ar.py
+4	0	vllm/config/kernel.py
+47	0	vllm/model_executor/layers/fused_moe/experts/triton_moe_finalize_ar.py
+443	0	vllm/model_executor/layers/fused_moe/moe_finalize_ar.py
+225	0	vllm/model_executor/layers/fused_moe/moe_finalize_ar_kernels.py
+11	1	vllm/model_executor/layers/fused_moe/oracle/int_wna16.py
+COMMIT 8ec92d1761 fix(numa): refuse the bindings that would silently do nothing
+
+4	0	setup.py
+164	1	tests/utils_/test_numa_utils.py
+37	0	vllm/config/parallel.py
+55	7	vllm/utils/numa_utils.py
+COMMIT 0b6eeaa0b6 fix(mhc): return the fused seam's four values the layer prefixes
+
+162	2	tests/kernels/mhc/test_mhc_kernels.py
+8	4	vllm/model_executor/kernels/mhc/fused_seam.py
+COMMIT d0642b5b01 feat(mhc): run the delayed seam as one fused Triton pass on gfx90a
+
+100	11	tests/kernels/mhc/test_mhc_kernels.py
+8	0	vllm/envs.py
+3	0	vllm/model_executor/kernels/mhc/__init__.py
+522	0	vllm/model_executor/kernels/mhc/fused_seam.py
+19	16	vllm/model_executor/layers/mhc.py
+5	5	vllm/models/deepseek_v41/amd/model.py
+COMMIT 49bbc0ffce feat(quant): requantize the last two MXFP8 linears to INT8, and make it the default
+
+127	19	tests/quantization/test_online_int8_dense.py
+9	5	vllm/envs.py
+36	8	vllm/models/deepseek_v41/quant_config.py
+COMMIT 9d05ab65cf feat(quant): requantize the five dense linears to INT8, wo_a included
+
+203	0	tests/kernels/test_dsv41_int8_wo_a_bmm_interpreted.py
+432	0	tests/quantization/test_online_int8_dense.py
+8	0	vllm/envs.py
+7	0	vllm/models/deepseek_v41/amd/rocm.py
+23	0	vllm/models/deepseek_v41/nvidia/model_state.py
+94	1	vllm/models/deepseek_v41/quant_config.py
+212	0	vllm/v1/attention/ops/dsv41_int8_wo_a_bmm.py
+81	0	vllm/v1/attention/ops/rocm_aiter_mla_sparse.py
+COMMIT 10f82d081e feat(quant): requantize the five dense linears to INT8, wo_a included
+
+203	0	tests/kernels/test_dsv41_int8_wo_a_bmm_interpreted.py
+432	0	tests/quantization/test_online_int8_dense.py
+8	0	vllm/envs.py
+7	0	vllm/models/deepseek_v41/amd/rocm.py
+23	0	vllm/models/deepseek_v41/nvidia/model_state.py
+94	1	vllm/models/deepseek_v41/quant_config.py
+212	0	vllm/v1/attention/ops/dsv41_int8_wo_a_bmm.py
+81	0	vllm/v1/attention/ops/rocm_aiter_mla_sparse.py
+COMMIT 0c99724f02 fix(rocm): score the prefill indexer's logits in column blocks
+
+455	0	tests/kernels/test_indexer_prefill_logits_blocks.py
+45	9	tests/kernels/test_indexer_prefill_topk.py
+11	0	vllm/envs.py
+108	16	vllm/v1/attention/ops/rocm_aiter_mla_sparse.py
+COMMIT 39afa76f4b feat(rocm): read the router weight in bf16 instead of copying it to fp32
+
+42	2	tests/kernels/test_rocm_fp32_router_gemm.py
+78	29	tests/kernels/test_router_gemv_dispatch.py
+32	28	tests/kernels/test_router_gemv_kernel_interpreted.py
+17	34	vllm/model_executor/layers/fused_moe/router/gate_linear.py
+29	5	vllm/model_executor/layers/fused_moe/router/rocm_fp32_router_gemm.py
+COMMIT 93319f98c6 feat(rocm): take the low-M fp32 router GEMV on gfx90a for DSV4.1
+
+20	6	tests/kernels/test_rocm_fp32_router_gemm.py
+358	0	tests/kernels/test_router_gemv_dispatch.py
+110	0	tests/kernels/test_router_gemv_kernel_interpreted.py
+122	13	vllm/model_executor/layers/fused_moe/router/gate_linear.py
+51	7	vllm/model_executor/layers/fused_moe/router/rocm_fp32_router_gemm.py
+COMMIT fd0a766114 feat(deepseek_v41): let DeepseekV41ForCausalLM be torch.compiled
+
+113	0	tests/models/test_deepseek_v41_compile_support.py
+14	0	vllm/models/deepseek_v41/amd/vl_model.py
+COMMIT 4900f6f75e fix(rocm): charge the indexer head factor only where it is needed
+
+136	11	tests/v1/attention/test_sparse_mla_backends.py
+52	33	vllm/v1/attention/backends/mla/indexer.py
+4	2	vllm/v1/attention/ops/rocm_aiter_mla_sparse.py
+COMMIT 344168a194 fix(rocm): charge the indexer heads to the prefill logits budget
+
+36	0	tests/v1/attention/test_sparse_mla_backends.py
+1	0	vllm/models/deepseek_v4/cpu/cpu_mla.py
+21	2	vllm/v1/attention/backends/mla/indexer.py
+4	0	vllm/v1/attention/backends/mla/rocm_paged_mxfp4_indexer.py
+49	4	vllm/v1/attention/ops/rocm_aiter_mla_sparse.py
+COMMIT 634d8aea0e feat(rocm): carry the one-shot AR+norm+quant kernel to TP=4
+
+252	72	tests/kernels/triton/test_ar_norm_quant.py
+9	7	vllm/compilation/passes/fusion/ar_norm_quant_fusion.py
+326	85	vllm/kernels/triton/ar_norm_quant.py
+COMMIT 1b6801a5e4 feat(rocm): let gfx90a take the sparse MLA decode split-K path
+
+28	1	vllm/v1/attention/ops/rocm_aiter_mla_sparse.py
+COMMIT 9b66832094 feat(quant): requantize checkpoint FP8 linears to INT8 PTPC at load time
+
+24	4	vllm/config/quantization.py
+2	0	vllm/model_executor/layers/quantization/online/base.py
+108	0	vllm/model_executor/layers/quantization/online/int8.py
+COMMIT e7ef0ee2a1 fix(custom-ar): let VLLM_CUSTOM_ALLREDUCE_ALGO=2stage reach the C++ dispatch
+
+37	3	vllm/distributed/device_communicators/custom_all_reduce.py
+8	0	vllm/envs.py
+COMMIT d5093bb17c test(config): pin why -cc mode=3 resolves to NONE on DeepSeek-V4.1
+
+271	0	tests/config/test_mode3_breakable_override.py
+COMMIT cd8e4b27c1 fix(rocm): localize the indexer's top-k indices, and keep it capture-safe
+
+56	14	tests/kernels/test_indexer_prefill_topk.py
+52	15	vllm/v1/attention/ops/indexer_prefill_topk.py
+COMMIT 2d30e94f47 feat(rocm): select the DSV4.1 prefill indexer's top-k without a dense score tensor
+
+445	0	tests/kernels/test_indexer_prefill_topk.py
+9	0	vllm/envs.py
+41	19	vllm/models/glm5next/amd/sparse_indexer.py
+223	0	vllm/v1/attention/ops/indexer_prefill_topk.py
+14	0	vllm/v1/attention/ops/rocm_aiter_mla_sparse.py
+COMMIT 0de6f46a70 feat(quant): requantize MXFP4 routed experts to INT4 W4A16 at load time
+
+23	1	docs/features/quantization/online.md
+736	0	tests/quantization/test_mxfp4_int4_requant.py
+6	0	vllm/config/quantization.py
+22	0	vllm/model_executor/layers/quantization/mxfp4.py
+462	0	vllm/model_executor/layers/quantization/mxfp4_int4_requant.py
+8	3	vllm/model_executor/layers/quantization/online/base.py
+9	0	vllm/model_executor/layers/quantization/utils/quant_utils.py
+24	0	vllm/models/deepseek_v41/quant_config.py
+COMMIT 63ffd52e7c fix(rocm): drop the transposition that double-permuted the indexer K tile
+
+111	17	tests/kernels/test_paged_mqa_logits_tiled.py
+6	4	vllm/v1/attention/ops/rocm_aiter_mla_sparse.py
+COMMIT c025d04bc2 test(rocm): compile the tiled indexer kernel, and make the mutation catch it
+
+211	0	tests/kernels/test_paged_mqa_logits_compiles.py
+6	3	vllm/v1/attention/ops/rocm_aiter_mla_sparse.py
+COMMIT b23b239199 feat(rocm): run the DSV4.1 sparse indexer on CDNA2
+
+229	0	tests/kernels/test_paged_mqa_logits_tiled.py
+255	0	tests/kernels/test_sparse_indexer_rocm_ref.py
+4	4	vllm/_aiter_ops.py
+6	1	vllm/model_executor/layers/sparse_attn_indexer.py
+254	0	vllm/v1/attention/backends/mla/sparse_indexer_rocm_ref.py
+95	12	vllm/v1/attention/ops/rocm_aiter_mla_sparse.py
+COMMIT aaa1e69dc2 test(moe-megakernel): dispatch guards — mutations killed + review gaps closed
+
+195	10	tests/kernels/moe/test_moe_megakernel.py
+COMMIT f39e446d23 fix(moe-megakernel): dispatch — adversarial-review hardening (mimo + deepseek)
+
+17	5	vllm/model_executor/layers/fused_moe/experts/triton_moe.py
+83	12	vllm/model_executor/layers/fused_moe/moe_megakernel.py
+COMMIT b20ed765c4 test(moe-megakernel): dispatch canary + pod-env hermeticity
+
+152	20	tests/kernels/moe/test_moe_megakernel.py
+COMMIT 0ec55be5cc feat(moe-megakernel): table — chain=standard mixed dispatch (c128 residue)
+
+44	60	vllm/model_executor/layers/fused_moe/configs/E=256,N=256,device_name=AMD_Instinct_MI210,dtype=int8_w8a8,megakernel-tree.json
+63	16	vllm/model_executor/layers/fused_moe/moe_megakernel.py
+COMMIT 96cca86f5d perf(moe-megakernel): zero-cost table-source counter — record in the launcher
+
+7	6	vllm/model_executor/layers/fused_moe/experts/triton_moe.py
+5	0	vllm/model_executor/layers/fused_moe/moe_megakernel.py
+COMMIT 1ddedc2f99 fix(moe-megakernel): tree table — adversarial-review dispositions (mimo + deepseek)
+
+154	19	tests/kernels/moe/test_moe_megakernel.py
+5	3	vllm/envs.py
+3	3	vllm/model_executor/layers/fused_moe/configs/E=256,N=256,device_name=AMD_Instinct_MI210,dtype=int8_w8a8,megakernel-tree.json
+5	1	vllm/model_executor/layers/fused_moe/experts/triton_moe.py
+172	47	vllm/model_executor/layers/fused_moe/moe_megakernel.py
+COMMIT b08000d084 test(moe-megakernel): add tree-forme-non-couverte coverage test
+
+49	0	tests/kernels/moe/test_moe_megakernel.py
+COMMIT 5478a53a32 test(moe-megakernel): table-M coverage guards + per-entry GPU gates
+
+427	40	tests/kernels/moe/test_moe_megakernel.py
+COMMIT d9ff376f86 feat(moe-megakernel): tree — M-indexed tile config table (shipped-table mechanism)
+
+8	0	vllm/envs.py
+62	0	vllm/model_executor/layers/fused_moe/configs/E=256,N=256,device_name=AMD_Instinct_MI210,dtype=int8_w8a8,megakernel-tree.json
+9	1	vllm/model_executor/layers/fused_moe/experts/triton_moe.py
+248	30	vllm/model_executor/layers/fused_moe/moe_megakernel.py
+COMMIT bb2ed38694 docs(moe-megakernel): tree — review wording dispositions (mimo/deepseek minors)
+
+14	5	tests/kernels/moe/test_moe_megakernel.py
+COMMIT 585c784f0c fix(moe-megakernel): tree — review dispositions (deepseek) — regime proof + tests
+
+93	10	tests/kernels/moe/test_moe_megakernel.py
+26	5	vllm/model_executor/layers/fused_moe/moe_megakernel.py
+COMMIT 3e9b5d7a97 perf(moe-megakernel): tree — tile-pass launch regime (pass2 BN2=128 @ M>=40)
+
+88	10	tests/kernels/moe/test_moe_megakernel.py
+39	14	vllm/model_executor/layers/fused_moe/moe_megakernel.py
+COMMIT 54b5f8d879 feat(moe-megakernel): tree — MID_BF16 mid_ws storage knob (bf16 post-silu)
+
+152	28	tests/kernels/moe/test_moe_megakernel.py
+34	11	vllm/model_executor/layers/fused_moe/moe_megakernel.py
+COMMIT 1a06589c67 fix(moe-megakernel): tree — adversarial review fixes (deepseek + mimo)
+
+148	18	tests/kernels/moe/test_moe_megakernel.py
+117	34	vllm/model_executor/layers/fused_moe/moe_megakernel.py
+COMMIT 16913a1dac perf(moe-megakernel): tree — per-token quant + full-I dot, regime-tuned launch
+
+79	27	tests/kernels/moe/test_moe_megakernel.py
+40	19	vllm/model_executor/layers/fused_moe/moe_megakernel.py
+COMMIT 47e0a0b715 feat(moe-megakernel): strategy tree — zero-atomic two-level reduction
+
+417	3	tests/kernels/moe/test_moe_megakernel.py
+15	2	vllm/model_executor/layers/fused_moe/experts/triton_moe.py
+325	2	vllm/model_executor/layers/fused_moe/moe_megakernel.py
+COMMIT c4449bc434 fix(moe-megakernel): quark 3-D scale layout silently muted the engine arm
+
+153	0	tests/kernels/moe/test_moe_megakernel.py
+7	9	vllm/model_executor/layers/fused_moe/experts/triton_moe.py
+48	0	vllm/model_executor/layers/fused_moe/moe_megakernel.py
+COMMIT f518371ec0 feat(moe-megakernel): INC-C — lm_head fp32 + shard-aware sampling (49/49 GPU)
+
+2100	0	tests/kernels/moe/test_moe_mk_sampling.py
+11	5	vllm/model_executor/layers/fused_moe/moe_megakernel_dense.py
+1216	0	vllm/model_executor/layers/fused_moe/moe_megakernel_sampling.py
+COMMIT 836088dc19 fix(moe-megakernel): mimo review — isolated mutations, formal acquire edge, contract wording
+
+29	24	tests/kernels/moe/test_moe_mk_gdn.py
+43	8	tests/kernels/moe/test_moe_mk_persistent.py
+4	1	vllm/model_executor/layers/fused_moe/moe_megakernel.py
+22	6	vllm/model_executor/layers/fused_moe/moe_megakernel_gdn.py
+9	2	vllm/model_executor/layers/fused_moe/moe_megakernel_persistent.py
+COMMIT f45cbababa fix(moe-megakernel): review fixes — silent-pass mutation test, slot guards, bounded spin
+
+48	21	tests/kernels/moe/test_moe_mk_gdn.py
+19	7	tests/kernels/moe/test_moe_mk_persistent.py
+9	0	vllm/model_executor/layers/fused_moe/moe_megakernel_gdn.py
+37	12	vllm/model_executor/layers/fused_moe/moe_megakernel_persistent.py
+COMMIT 0512e5a93e feat(moe-megakernel): INC-D v0 — persistent multi-layer loop, one launch for N layers
+
+272	0	tests/kernels/moe/test_moe_mk_persistent.py
+500	0	vllm/model_executor/layers/fused_moe/moe_megakernel_persistent.py
+COMMIT e191e61ae6 fix(moe-megakernel): gates must read os.environ — engine arm was silently mute
+
+42	6	vllm/model_executor/layers/fused_moe/moe_megakernel.py
+COMMIT d6c0a0fe65 feat(moe-megakernel): INC-B GDN decode fusion — conv+scan in one launch
+
+487	0	tests/kernels/moe/test_moe_mk_gdn.py
+592	0	vllm/model_executor/layers/fused_moe/moe_megakernel_gdn.py
+COMMIT 25bb7e0740 test(moe-megakernel): review fixes — kernel-backed topk test, ASM mutation gates
+
+14	3	tests/kernels/moe/test_mfma_dense_gemm.py
+61	3	tests/kernels/moe/test_moe_megakernel.py
+COMMIT d007e073b6 feat(moe-megakernel): INC-A dense GEMM — W8A8 MFMA kernel for the full-forward phases
+
+449	0	tests/kernels/moe/test_mfma_dense_gemm.py
+383	0	vllm/model_executor/layers/fused_moe/moe_megakernel_dense.py
+COMMIT 9373a68fa7 feat(moe-megakernel): INC-A MFMA tiles — v_dot4 -> v_mfma (K=16/instr)
+
+107	4	tests/kernels/moe/test_moe_megakernel.py
+65	20	vllm/model_executor/layers/fused_moe/moe_megakernel.py
+COMMIT 44c8138e6e fix(moe-megakernel): ping-pong slot buffers + review fixes (GLM/mimo adversarial reviews)
+
+148	74	tests/kernels/moe/test_moe_megakernel.py
+89	39	vllm/model_executor/layers/fused_moe/moe_megakernel.py
+COMMIT 8a0b1a63be fix(moe-megakernel): test reference shape fix + 8-call AR timing window (tour 2)
+
+17	9	tests/kernels/moe/test_moe_megakernel.py
+COMMIT fbc873c311 feat(moe-megakernel): INCREMENT 2+3 — norm+quant v2 prologue + in-kernel AR (tour 2)
+
+573	0	tests/kernels/moe/test_moe_megakernel.py
+20	0	vllm/envs.py
+21	0	vllm/model_executor/layers/fused_moe/experts/triton_moe.py
+448	35	vllm/model_executor/layers/fused_moe/moe_megakernel.py
+COMMIT aafa447c89 feat(moe-megakernel): INCREMENT 1 — router+topk absorbed in-kernel (tour 2)
+
+133	0	tests/kernels/moe/test_moe_megakernel.py
+230	59	vllm/model_executor/layers/fused_moe/moe_megakernel.py
+COMMIT 531f8f0039 fix(moe-megakernel): double chunk offset, LDS liveness, BM=16 pad — GPU-tested 12/12
+
+18	6	tests/kernels/moe/test_moe_megakernel.py
+42	25	vllm/model_executor/layers/fused_moe/moe_megakernel.py
+COMMIT 0ea3781d49 fix(moe-megakernel): define logger in triton_moe.py — fallback log line crash-looped workers
+
+31	0	tests/kernels/moe/test_moe_megakernel.py
+8	0	vllm/envs.py
+3	0	vllm/model_executor/layers/fused_moe/experts/triton_moe.py
+COMMIT 341af0facb feat(moe-megakernel): int8 output variant — interface contract for the v2' pattern
+
+59	0	vllm/model_executor/layers/fused_moe/moe_megakernel.py
+COMMIT 1a108457cc fix(moe-megakernel): cache3 row stride is stride(1) (flat pair rows)
+
+1	1	vllm/model_executor/layers/fused_moe/moe_megakernel.py
+COMMIT b68d5b319c feat(fused_moe): Qwen3MoEMegakernel — fused routed-MoE forward pass (gated)
+
+261	0	tests/kernels/moe/test_moe_megakernel.py
+11	0	vllm/envs.py
+129	0	vllm/model_executor/layers/fused_moe/experts/triton_moe.py
+488	0	vllm/model_executor/layers/fused_moe/moe_megakernel.py
+COMMIT 9f040a2c4d fix(compilation): the fused-GEMM motif must not require the dead x_s output
+
+64	0	tests/kernels/triton/test_ar_norm_quant.py
+103	2	vllm/compilation/passes/fusion/ar_norm_quant_fusion.py
+COMMIT 5b06a6aaea perf(kernels): gate the 3-way to its measured regime, two-stage chain above
+
+112	0	tests/kernels/triton/test_ar_norm_quant.py
+9	2	vllm/compilation/passes/fusion/ar_norm_quant_fusion.py
+107	50	vllm/kernels/triton/ar_norm_quant.py
+COMMIT d7c7120f64 feat(compilation): fused-GEMM motif for the 3-way — restore the fusion the megakernel silenced
+
+125	0	tests/kernels/triton/test_ar_norm_quant.py
+155	0	vllm/compilation/passes/fusion/ar_norm_quant_fusion.py
+COMMIT 14332cd329 feat(research): AR-vol gate VLLM_AR_VOL_MODE — logits all-gather wall probe
+
+8	0	vllm/envs.py
+23	0	vllm/model_executor/layers/logits_processor.py
+COMMIT 34a4a93c49 feat(research): AR retraction gates — WAIT B spin neutralization + no-barrier ceiling probe
+
+41	2	csrc/custom_all_reduce.cuh
+34	13	csrc/custom_collective_common.cuh
+14	0	vllm/envs.py
+COMMIT 97cbc4b265 fix(kernels): the skinny-N activation log used an undefined name (prod crash-loop)
+
+1	1	vllm/model_executor/layers/quantization/compressed_tensors/triton_scaled_mm.py
+COMMIT c0b8b13bee chore(kernels): one-shot activation logs for the 3 dispatch gates
+
+7	0	vllm/model_executor/layers/quantization/compressed_tensors/triton_scaled_mm.py
+8	0	vllm/model_executor/layers/utils.py
+10	0	vllm/third_party/flash_linear_attention/ops/fused_recurrent.py
+COMMIT 899f6f652d fix(kernels): bound the unit-output reduction to decode-sized batches (n<=512)
+
+9	1	vllm/model_executor/layers/utils.py
+COMMIT d2bb86d38e perf(kernels): scope the unit-output reduction to n>=5 + gate the packed-decode num_warps
+
+9	0	vllm/envs.py
+20	15	vllm/model_executor/layers/utils.py
+10	1	vllm/third_party/flash_linear_attention/ops/fused_recurrent.py
+COMMIT f68049c064 perf(kernels): skinny-N dispatch for the decode GEMMs (int8 tiles + unit-output reduction)
+
+19	0	vllm/envs.py
+23	4	vllm/model_executor/layers/quantization/compressed_tensors/triton_scaled_mm.py
+25	1	vllm/model_executor/layers/utils.py
+COMMIT 1c26f6bcd4 feat(research): gate-0 ring — log the MEAN waits and make the dump interval configurable
+
+16	5	vllm/distributed/device_communicators/custom_all_reduce.py
+6	0	vllm/envs.py
+COMMIT 7d66fe9f4c fix(research): gate-0 duty hook — close the step on the real path
+
+18	5	vllm/v1/worker/gpu/async_utils.py
+7	0	vllm/v1/worker/gpu/model_runner.py
+COMMIT 943b9f70e9 fix(research): gate-0 harness logging — stderr init line, tick calibration, rates
+
+4	2	csrc/custom_all_reduce.cuh
+25	2	vllm/distributed/device_communicators/custom_all_reduce.py
+COMMIT b3aba14160 feat(research): gate-0 async-AR harness — per-step AR spin mutation + timing ring
+
+126	4	csrc/custom_all_reduce.cuh
+21	0	csrc/custom_collective_common.cuh
+16	0	csrc/libtorch_stable/custom_all_reduce.cu
+2	0	csrc/libtorch_stable/ops.h
+4	0	csrc/libtorch_stable/torch_bindings.cpp
+10	0	vllm/_custom_ops.py
+81	0	vllm/distributed/device_communicators/custom_all_reduce.py
+24	0	vllm/envs.py
+51	1	vllm/v1/worker/gpu/async_utils.py
+COMMIT 91d887a812 fix(kernels): GLM review — the M>32 fallback ran the ASYMMETRIC quantizer
+
+45	4	tests/kernels/quantization/test_scaled_mm_fused_quant.py
+22	5	vllm/model_executor/layers/quantization/compressed_tensors/triton_scaled_mm.py
+COMMIT 2ab7fc9dfc feat(kernels): wall-measured regime gate (fused at M<=32, chain above)
+
+20	9	tests/kernels/quantization/test_scaled_mm_fused_quant.py
+0	25	vllm/model_executor/kernels/linear/scaled_mm/triton.py
+56	0	vllm/model_executor/layers/quantization/compressed_tensors/triton_scaled_mm.py
+COMMIT 36c7f0e9e7 fix(kernels): adversarial-review fixes (fallback contract, oracle test, gate)
+
+58	7	tests/kernels/quantization/test_scaled_mm_fused_quant.py
+2	0	vllm/model_executor/kernels/linear/scaled_mm/triton.py
+21	8	vllm/model_executor/layers/quantization/compressed_tensors/triton_scaled_mm.py
+COMMIT 9f3fbe1de3 fix(kernels): guard-free shape logging (SymInt comparisons crashed the engine)
+
+10	5	vllm/model_executor/kernels/linear/scaled_mm/triton.py
+COMMIT 2eeb107f8e test(kernels): decisive partial-K diagnostic (implied acc vs tail-free sums)
+
+17	9	tests/kernels/quantization/test_scaled_mm_fused_quant.py
+COMMIT 4a97682b54 fix(kernels): num_stages=2 (LDS budget) + partial-K mismatch diagnostics
+
+15	2	tests/kernels/quantization/test_scaled_mm_fused_quant.py
+9	4	vllm/model_executor/layers/quantization/compressed_tensors/triton_scaled_mm.py
+COMMIT 85bcc33cf0 perf(kernels): software-pipeline the quant/dot loop (tl.range num_stages=4)
+
+7	3	vllm/model_executor/layers/quantization/compressed_tensors/triton_scaled_mm.py
+COMMIT 94c53e633b perf(kernels): pipeline the absmax scan loop (tl.range num_stages=4)
+
+4	1	vllm/model_executor/layers/quantization/compressed_tensors/triton_scaled_mm.py
+COMMIT 1f9e3e2ffb feat(kernels): AMAX_SCAN ablation switch + exact fp64 contract reference
+
+6	4	tests/kernels/quantization/test_scaled_mm_fused_quant.py
+34	19	vllm/model_executor/layers/quantization/compressed_tensors/triton_scaled_mm.py
+COMMIT 8f1609c1f4 test(kernels): self-driving contract tests for the fused-quant GEMM
+
+83	19	tests/kernels/quantization/test_scaled_mm_fused_quant.py
+COMMIT 6cb94c9ccd feat(kernels): fuse dynamic per-token int8 quant into the scaled_mm prologue
+
+194	0	tests/kernels/quantization/test_scaled_mm_fused_quant.py
+11	0	vllm/envs.py
+78	12	vllm/model_executor/kernels/linear/scaled_mm/triton.py
+346	14	vllm/model_executor/layers/quantization/compressed_tensors/triton_scaled_mm.py
+COMMIT 6acfb6be66 feat(kernels): emit the normed value so multi-consumer sites become matchable
+
+21	0	tests/kernels/triton/test_ar_norm_quant.py
+27	18	vllm/compilation/passes/fusion/ar_norm_quant_fusion.py
+44	16	vllm/kernels/triton/ar_norm_quant.py
+COMMIT 02fefc1abf fix(kernels): bound the first fused call + accept symbolic rows (engine crash)
+
+5	2	vllm/compilation/passes/fusion/allreduce_rms_fusion.py
+8	2	vllm/compilation/passes/fusion/ar_norm_quant_fusion.py
+7	0	vllm/compilation/passes/fusion/rms_quant_fusion.py
+32	2	vllm/kernels/triton/ar_norm_quant.py
+COMMIT b8aecbaff5 fix(compilation): port the buffer-as-pattern-input quant matcher (v2 prereq)
+
+58	19	vllm/compilation/passes/fusion/matcher_utils.py
+COMMIT 3fb8cae2f3 fix(compilation): port the int8 alloc-conform guard to this lineage
+
+60	0	vllm/compilation/passes/fusion/rms_quant_fusion.py
+COMMIT a6954e81c8 fix: adversarial-review fixes (collective decision, flag semantics, guard breadth)
+
+228	2	tests/kernels/triton/test_ar_norm_quant.py
+31	3	vllm/compilation/passes/fusion/allreduce_rms_fusion.py
+19	11	vllm/compilation/passes/fusion/ar_norm_quant_fusion.py
+102	34	vllm/kernels/triton/ar_norm_quant.py
+COMMIT adf6873e99 fix(compilation): _decode_regime read the wrong all_reduce arg name
+
+38	7	tests/kernels/triton/test_ar_norm_quant.py
+5	1	vllm/compilation/passes/fusion/ar_norm_quant_fusion.py
+COMMIT 7643c67ea6 test(kernels): keep the pre-op residual in the 2-rank worker results
+
+3	1	tests/kernels/triton/test_ar_norm_quant.py
+COMMIT 89dace6c9a test(kernels): fix in-place residual reference race and 2-rank result transfer
+
+48	20	tests/kernels/triton/test_ar_norm_quant.py
+COMMIT a867fdfb4f fix(kernels): promote peer-pointer args to i64 in-kernel (JIT infers i32)
+
+83	67	tests/kernels/triton/test_ar_norm_quant.py
+9	5	vllm/kernels/triton/ar_norm_quant.py
+COMMIT 65a3751e84 test(kernels): ar_norm_quant contract, gfx90a codegen and pattern wiring tests
+
+480	0	tests/kernels/triton/test_ar_norm_quant.py
+COMMIT 5adbaee5f1 feat(compilation): Inductor fusion pass for the Triton AR+norm+quant (v2)
+
+82	19	vllm/compilation/passes/fusion/allreduce_rms_fusion.py
+398	0	vllm/compilation/passes/fusion/ar_norm_quant_fusion.py
+14	0	vllm/compilation/passes/pass_manager.py
+11	0	vllm/config/compilation.py
+8	0	vllm/config/vllm.py
+COMMIT baf7a1759d feat(kernels): Triton fused AR+add-RMSNorm+per-token int8 quant (3-way v2)
+
+593	0	vllm/kernels/triton/ar_norm_quant.py
+COMMIT afa500cb00 perf(fused_moe): add E=128,N=512 MI210 configs for EP=2 prefill (copies)
+
+159	0	vllm/model_executor/layers/fused_moe/configs/E=128,N=512,device_name=AMD_Instinct_MI210,dtype=int8_w8a8.json
+179	0	vllm/model_executor/layers/fused_moe/configs/E=128,N=512,device_name=AMD_Instinct_MI210.json
+COMMIT f6bd9f23b5 feat(triton_attn): BLOCK_M override for the int8 KV prefill reader
+
+8	0	vllm/envs.py
+9	0	vllm/v1/attention/ops/triton_unified_attention.py
+COMMIT f3f050b063 perf(fused_moe): prefill keys for the int8 w8a8 MI210 config tables
+
+166	118	vllm/model_executor/layers/fused_moe/configs/E=256,N=256,device_name=AMD_Instinct_MI210,dtype=int8_w8a8.json
+157	109	vllm/model_executor/layers/fused_moe/configs/E=256,N=512,device_name=AMD_Instinct_MI210,dtype=int8_w8a8.json
+COMMIT 7779b2b61f feat(fused_moe): open the int8 w8a8 oracle to the AITER CK grouped backend
+
+6	0	vllm/model_executor/layers/fused_moe/experts/rocm_aiter_moe.py
+29	3	vllm/model_executor/layers/fused_moe/oracle/int8.py
+COMMIT 3d3f5d1c35 fix(compilation): review fixes -- graph rewrite ordering, dead code, honest numerics note
+
+6	2	csrc/libtorch_stable/quantization/fused_kernels/fused_layernorm_dynamic_per_token_quant.cu
+4	3	vllm/compilation/passes/utility/noop_elimination.py
+30	15	vllm/compilation/passes/utility/normalize_auto_functionalized.py
+12	15	vllm/compilation/passes/vllm_inductor_pass.py
+COMMIT 7697f0e92c fix(compilation): make the int8 fusion patterns survive register_replacement's exact re-match
+
+17	3	vllm/compilation/passes/fusion/matcher_utils.py
+7	8	vllm/compilation/passes/fusion/rms_quant_fusion.py
+8	1	vllm/compilation/passes/vllm_inductor_pass.py
+COMMIT 141cc6b651 fix(compilation): canonicalise raw mutation calls too + precise site diagnostics
+
+6	2	vllm/compilation/passes/fusion/matcher_utils.py
+15	1	vllm/compilation/passes/fusion/rms_quant_fusion.py
+121	9	vllm/compilation/passes/utility/normalize_auto_functionalized.py
+COMMIT bf665b0e1d fix(compilation): clear the real w8a8 chain barrier + normaliser robustness
+
+24	1	vllm/compilation/passes/fusion/matcher_utils.py
+8	0	vllm/compilation/passes/utility/noop_elimination.py
+39	13	vllm/compilation/passes/utility/normalize_auto_functionalized.py
+COMMIT ca30a88efe style(compilation): use Any for the reconstructed v1 kwargs dict
+
+2	1	vllm/compilation/passes/utility/normalize_auto_functionalized.py
+COMMIT da53361a22 fix(compilation): make fusion patterns match the real torch>=2.13 graph form
+
+10	7	vllm/compilation/passes/fusion/matcher_utils.py
+8	7	vllm/compilation/passes/fusion/rms_quant_fusion.py
+7	0	vllm/compilation/passes/pass_manager.py
+170	0	vllm/compilation/passes/utility/normalize_auto_functionalized.py
+16	1	vllm/compilation/passes/vllm_inductor_pass.py
+COMMIT 04c528c617 fix(compilation): make the int8 norm->quant fusions match the real w8a8 graph
+
+30	11	csrc/libtorch_stable/quantization/fused_kernels/fused_layernorm_dynamic_per_token_quant.cu
+18	16	csrc/libtorch_stable/quantization/fused_kernels/layernorm_utils.cuh
+10	4	vllm/compilation/passes/fusion/act_quant_fusion.py
+54	19	vllm/compilation/passes/fusion/rms_quant_fusion.py
+36	1	vllm/compilation/passes/utility/noop_elimination.py
+COMMIT 935013f61c feat(compilation): per-motif pattern-match telemetry and fusion site census
+
+149	1	vllm/compilation/passes/fusion/matcher_utils.py
+114	0	vllm/compilation/passes/vllm_inductor_pass.py
+COMMIT b77a118c15 feat(serve): add --retry-after-on-overload for 429 + Retry-After on overload
+
+266	3	tests/v1/engine/test_admission_control.py
+14	0	vllm/config/scheduler.py
+6	0	vllm/engine/arg_utils.py
+4	1	vllm/entrypoints/generate/generative_scoring/api_router.py
+5	4	vllm/entrypoints/openai/chat_completion/api_router.py
+4	3	vllm/entrypoints/openai/completion/api_router.py
+4	4	vllm/entrypoints/openai/responses/api_router.py
+5	1	vllm/entrypoints/serve/__init__.py
+1	0	vllm/entrypoints/serve/engine/protocol.py
+26	0	vllm/entrypoints/serve/exception_handling/error_response.py
+2	4	vllm/entrypoints/serve/exception_handling/handlers/exception.py
+3	6	vllm/entrypoints/serve/exception_handling/handlers/vllm_error.py
+46	5	vllm/exceptions.py
+148	0	vllm/v1/engine/admission_control.py
+35	4	vllm/v1/engine/async_llm.py
+17	0	vllm/v1/engine/output_processor.py
+COMMIT 213066f272 fix(triton_attn): bound the exact i32->fp32 cast in the int8 QK branch
+
+17	1	vllm/v1/attention/ops/triton_unified_attention.py
+COMMIT 6a661ecce8 perf(triton_attn): native int8 QK^T branch for the per-token-head reader
+
+61	3	vllm/v1/attention/ops/triton_unified_attention.py
+COMMIT 95bc5248d6 fix(compilation): index auto_functionalized outputs by op schema in fusion matchers
+
+61	10	vllm/compilation/passes/fusion/matcher_utils.py
+COMMIT 28127e722f perf(rocm): num_warps=2 for the non-packed GDN fused_recurrent kernel
+
+9	1	vllm/third_party/flash_linear_attention/ops/fused_recurrent.py
+COMMIT 564b2c0d89 fix(rocm): keep wvSplitK off the pathological n=5 regime
+
+16	1	vllm/model_executor/layers/utils.py
+COMMIT 754912eb5c fix(triton_attn): make the 32-segment gate capture-aware and decidable
+
+140	26	vllm/v1/attention/backends/triton_attn.py
+COMMIT 985e8528ca fix(fusion): gate int8 act-quant patterns behind VLLM_FUSE_INT8_QUANT (default off)
+
+7	1	vllm/compilation/passes/fusion/act_quant_fusion.py
+13	5	vllm/compilation/passes/fusion/rms_quant_fusion.py
+COMMIT a9dd7242e0 fix(triton_attn): make the int4_delegate log entry decidable
+
+50	18	vllm/v1/attention/ops/triton_unified_attention.py
+COMMIT 256ba8bcf2 perf(triton_attn): 32 softmax segments for head_dim=256 int8 decode (3D path)
+
+55	0	vllm/v1/attention/backends/triton_attn.py
+COMMIT ed30ad9440 chore(triton_attn): log the effective tile config and the executed path
+
+118	28	vllm/v1/attention/ops/triton_unified_attention.py
+COMMIT 69ed6d35da chore(triton_attn): one-shot log of the prefill tile-config branch
+
+29	0	vllm/v1/attention/ops/triton_unified_attention.py
+COMMIT 6a2ce12fef perf(triton_attn): C3 tile config for head_dim=256 int8 prefill; large-head gate back to sm100
+
+50	16	vllm/v1/attention/ops/triton_unified_attention.py
+COMMIT 077d5b0589 feat(compilation): wire INT8 dynamic per-token act_quant/norm_quant fusions
+
+54	1	vllm/compilation/passes/fusion/act_quant_fusion.py
+76	0	vllm/compilation/passes/fusion/matcher_utils.py
+30	5	vllm/compilation/passes/fusion/rms_quant_fusion.py
+13	3	vllm/model_executor/kernels/linear/scaled_mm/aiter.py
+28	6	vllm/model_executor/kernels/linear/scaled_mm/cutlass.py
+18	7	vllm/model_executor/kernels/linear/scaled_mm/triton.py
+24	0	vllm/model_executor/layers/fused_moe/experts/triton_moe.py
+21	0	vllm/model_executor/layers/fusion/fused_act_quant.py
+10	1	vllm/model_executor/layers/quantization/compressed_tensors/schemes/compressed_tensors_w8a8_int8.py
+137	0	vllm/model_executor/layers/quantization/utils/int8_utils.py
+COMMIT 4dbbda2c3c perf(triton_attn): enable tuned large-head config on gfx90a
+
+25	2	vllm/v1/attention/ops/triton_unified_attention.py
+COMMIT afbdec4930 perf(fused_moe): add large-M (512..4096) tuned configs for E=256,N=256 bf16 on MI210
+
+45	1	vllm/model_executor/layers/fused_moe/configs/E=256,N=256,device_name=AMD_Instinct_MI210.json
+COMMIT d866cf0bfd fix(rust-frontend): accept max_num_queued_reqs and mm_processor_cache_gb as no-ops
+
+6	2	rust/src/cmd/src/cli/unsupported.rs
+COMMIT 167ee64a2c perf(rocm): real tuned int8 W8A8 fused MoE config E=256,N=512 for MI210 (TP=1)
+
+20	29	vllm/model_executor/layers/fused_moe/configs/E=256,N=512,device_name=AMD_Instinct_MI210,dtype=int8_w8a8.json
+COMMIT 805a8d8dd9 perf(rocm): tuned bf16 fused MoE config E=256,N=256 for MI210 (TP=2 shard)
+
+135	0	vllm/model_executor/layers/fused_moe/configs/E=256,N=256,device_name=AMD_Instinct_MI210.json
+COMMIT 1cba684344 perf(rocm): add N=512 MI210 int8 W8A8 fused MoE config (port of N=256 tiles)
+
+120	0	vllm/model_executor/layers/fused_moe/configs/E=256,N=512,device_name=AMD_Instinct_MI210,dtype=int8_w8a8.json
+COMMIT 93e0bfa299 perf(rocm): BM=16 tile for triton_scaled_mm at M<=32 (decode INT8 GEMM)
+
+3	1	vllm/model_executor/layers/quantization/compressed_tensors/triton_scaled_mm.py
+COMMIT 102350d21b feat: prompt_progress streaming reporting (upstream PR #40371, hardened revision)
+
+212	0	tests/entrypoints/openai/test_return_progress.py
+18	0	vllm/entrypoints/generate/base/protocol.py
+4	0	vllm/entrypoints/openai/chat_completion/protocol.py
+35	0	vllm/entrypoints/openai/chat_completion/serving.py
+4	0	vllm/entrypoints/openai/completion/protocol.py
+39	0	vllm/entrypoints/openai/completion/serving.py
+2	0	vllm/outputs.py
+5	0	vllm/sampling_params.py
+22	2	vllm/v1/core/sched/scheduler.py
+3	0	vllm/v1/engine/__init__.py
+12	1	vllm/v1/engine/output_processor.py
+4	3	vllm/v1/metrics/stats.py
+COMMIT 6a2c31765d [Bugfix] Omit null fields in streaming tool call deltas
+
+53	0	tests/entrypoints/openai/test_tool_calls_serialization.py
+12	0	vllm/entrypoints/generate/base/protocol.py
+COMMIT d62fc7ef03 [ROCm] Add tuned int8 W8A8 fused MoE config + fix config lookup
+
+94	25	benchmarks/kernels/benchmark_moe.py
+4	0	vllm/model_executor/layers/fused_moe/config.py
+120	0	vllm/model_executor/layers/fused_moe/configs/E=256,N=256,device_name=AMD_Instinct_MI210,dtype=int8_w8a8.json
+1	0	vllm/model_executor/layers/fused_moe/fused_moe.py
+COMMIT 28b7937aaa [Bugfix] Wrap triton_scaled_mm in a custom op for torch.compile safety
+
+89	1	vllm/model_executor/layers/quantization/compressed_tensors/triton_scaled_mm.py
+COMMIT 8164095d93 [ROCm] Enable INT8 W8A8 fused MoE on gfx90a
+
+11	0	vllm/model_executor/layers/fused_moe/experts/rocm_aiter_moe.py
+COMMIT f2879d92d1 [ROCm] Add gfx90a to custom/quick all-reduce allowlists
+
+1	1	vllm/distributed/device_communicators/quick_all_reduce.py
+1	1	vllm/platforms/rocm.py
+COMMIT 8f07fa188f [ROCm] Use system-scope release/acquire barriers for custom all-reduce on CDNA2
+
+24	0	csrc/custom_collective_common.cuh
+COMMIT 192e5fbbd3 [ROCm] Enable fp16-overflow mode register on gfx90a quick-reduce
+
+4	1	csrc/quickreduce/base.h
+COMMIT 16728b9b3f [ROCm] Add VLLM_ROCM_USE_AITER_NATIVE_MOE to opt out of gfx90a Triton E2E MoE fast path
+
+61	8	vllm/_aiter_ops.py
+8	0	vllm/envs.py
+COMMIT 1d11697db1 Route gfx90a AITER MoE through Triton E2E fallback
+
+60	0	vllm/_aiter_ops.py
+8	3	vllm/model_executor/layers/fused_moe/oracle/unquantized.py
+COMMIT b28c96555b Enable safer ROCm AITER paths on gfx90a
+
+9	3	vllm/_aiter_ops.py
+4	1	vllm/model_executor/layers/fused_moe/router/aiter_shared_routed_fused_moe_router.py
+3	2	vllm/model_executor/layers/fused_moe/router/fused_topk_router.py
+2	0	vllm/model_executor/layers/mamba/gdn/qwen_gdn_linear_attn.py
+6	0	vllm/v1/attention/backends/triton_attn.py
+6	0	vllm/v1/sample/ops/topk_topp_sampler.py
+COMMIT 6ed4d78fed test(moe-megakernel): dispatch guards — mutations killed + review gaps closed
+
+195	10	tests/kernels/moe/test_moe_megakernel.py
+COMMIT bf60ba6378 fix(moe-megakernel): dispatch — adversarial-review hardening (mimo + deepseek)
+
+17	5	vllm/model_executor/layers/fused_moe/experts/triton_moe.py
+83	12	vllm/model_executor/layers/fused_moe/moe_megakernel.py
+COMMIT a772c35dec test(moe-megakernel): dispatch canary + pod-env hermeticity
+
+152	20	tests/kernels/moe/test_moe_megakernel.py
+COMMIT 4e080d5e3c feat(moe-megakernel): table — chain=standard mixed dispatch (c128 residue)
+
+44	60	vllm/model_executor/layers/fused_moe/configs/E=256,N=256,device_name=AMD_Instinct_MI210,dtype=int8_w8a8,megakernel-tree.json
+63	16	vllm/model_executor/layers/fused_moe/moe_megakernel.py
+COMMIT be570c6021 perf(moe-megakernel): zero-cost table-source counter — record in the launcher
+
+7	6	vllm/model_executor/layers/fused_moe/experts/triton_moe.py
+5	0	vllm/model_executor/layers/fused_moe/moe_megakernel.py
+COMMIT 53abb2bb5d fix(moe-megakernel): tree table — adversarial-review dispositions (mimo + deepseek)
+
+154	19	tests/kernels/moe/test_moe_megakernel.py
+5	3	vllm/envs.py
+3	3	vllm/model_executor/layers/fused_moe/configs/E=256,N=256,device_name=AMD_Instinct_MI210,dtype=int8_w8a8,megakernel-tree.json
+5	1	vllm/model_executor/layers/fused_moe/experts/triton_moe.py
+172	47	vllm/model_executor/layers/fused_moe/moe_megakernel.py
+COMMIT dfad18db87 test(moe-megakernel): add tree-forme-non-couverte coverage test
+
+49	0	tests/kernels/moe/test_moe_megakernel.py
+COMMIT a4fe7b5d0c test(moe-megakernel): table-M coverage guards + per-entry GPU gates
+
+427	40	tests/kernels/moe/test_moe_megakernel.py
+COMMIT 688a1342ef feat(moe-megakernel): tree — M-indexed tile config table (shipped-table mechanism)
+
+8	0	vllm/envs.py
+62	0	vllm/model_executor/layers/fused_moe/configs/E=256,N=256,device_name=AMD_Instinct_MI210,dtype=int8_w8a8,megakernel-tree.json
+9	1	vllm/model_executor/layers/fused_moe/experts/triton_moe.py
+248	30	vllm/model_executor/layers/fused_moe/moe_megakernel.py
+COMMIT c13c0bc6dc docs(moe-megakernel): tree — review wording dispositions (mimo/deepseek minors)
+
+14	5	tests/kernels/moe/test_moe_megakernel.py
+COMMIT 3653559166 fix(moe-megakernel): tree — review dispositions (deepseek) — regime proof + tests
+
+93	10	tests/kernels/moe/test_moe_megakernel.py
+26	5	vllm/model_executor/layers/fused_moe/moe_megakernel.py
+COMMIT e7825ab06f perf(moe-megakernel): tree — tile-pass launch regime (pass2 BN2=128 @ M>=40)
+
+88	10	tests/kernels/moe/test_moe_megakernel.py
+39	14	vllm/model_executor/layers/fused_moe/moe_megakernel.py
+COMMIT f87b22d4ee feat(moe-megakernel): tree — MID_BF16 mid_ws storage knob (bf16 post-silu)
+
+152	28	tests/kernels/moe/test_moe_megakernel.py
+34	11	vllm/model_executor/layers/fused_moe/moe_megakernel.py
+COMMIT 8cb5b566b6 fix(moe-megakernel): tree — adversarial review fixes (deepseek + mimo)
+
+148	18	tests/kernels/moe/test_moe_megakernel.py
+117	34	vllm/model_executor/layers/fused_moe/moe_megakernel.py
+COMMIT 966b3804dc perf(moe-megakernel): tree — per-token quant + full-I dot, regime-tuned launch
+
+79	27	tests/kernels/moe/test_moe_megakernel.py
+40	19	vllm/model_executor/layers/fused_moe/moe_megakernel.py
+COMMIT a12e482a01 feat(moe-megakernel): strategy tree — zero-atomic two-level reduction
+
+417	3	tests/kernels/moe/test_moe_megakernel.py
+15	2	vllm/model_executor/layers/fused_moe/experts/triton_moe.py
+325	2	vllm/model_executor/layers/fused_moe/moe_megakernel.py
+COMMIT 06d240d67e fix(moe-megakernel): quark 3-D scale layout silently muted the engine arm
+
+153	0	tests/kernels/moe/test_moe_megakernel.py
+7	9	vllm/model_executor/layers/fused_moe/experts/triton_moe.py
+48	0	vllm/model_executor/layers/fused_moe/moe_megakernel.py
+COMMIT 1c8f13e4d1 feat(moe-megakernel): INC-C — lm_head fp32 + shard-aware sampling (49/49 GPU)
+
+2100	0	tests/kernels/moe/test_moe_mk_sampling.py
+11	5	vllm/model_executor/layers/fused_moe/moe_megakernel_dense.py
+1216	0	vllm/model_executor/layers/fused_moe/moe_megakernel_sampling.py
+COMMIT 8c7b1ae700 fix(moe-megakernel): mimo review — isolated mutations, formal acquire edge, contract wording
+
+29	24	tests/kernels/moe/test_moe_mk_gdn.py
+43	8	tests/kernels/moe/test_moe_mk_persistent.py
+4	1	vllm/model_executor/layers/fused_moe/moe_megakernel.py
+22	6	vllm/model_executor/layers/fused_moe/moe_megakernel_gdn.py
+9	2	vllm/model_executor/layers/fused_moe/moe_megakernel_persistent.py
+COMMIT 2ff8186538 fix(moe-megakernel): review fixes — silent-pass mutation test, slot guards, bounded spin
+
+48	21	tests/kernels/moe/test_moe_mk_gdn.py
+19	7	tests/kernels/moe/test_moe_mk_persistent.py
+9	0	vllm/model_executor/layers/fused_moe/moe_megakernel_gdn.py
+37	12	vllm/model_executor/layers/fused_moe/moe_megakernel_persistent.py
+COMMIT 01ca85095e feat(moe-megakernel): INC-D v0 — persistent multi-layer loop, one launch for N layers
+
+272	0	tests/kernels/moe/test_moe_mk_persistent.py
+500	0	vllm/model_executor/layers/fused_moe/moe_megakernel_persistent.py
+COMMIT 471c420acc fix(moe-megakernel): gates must read os.environ — engine arm was silently mute
+
+42	6	vllm/model_executor/layers/fused_moe/moe_megakernel.py
+COMMIT b7cae67d5e feat(moe-megakernel): INC-B GDN decode fusion — conv+scan in one launch
+
+487	0	tests/kernels/moe/test_moe_mk_gdn.py
+592	0	vllm/model_executor/layers/fused_moe/moe_megakernel_gdn.py
+COMMIT e3be966843 test(moe-megakernel): review fixes — kernel-backed topk test, ASM mutation gates
+
+14	3	tests/kernels/moe/test_mfma_dense_gemm.py
+61	3	tests/kernels/moe/test_moe_megakernel.py
+COMMIT b9f3744718 feat(moe-megakernel): INC-A dense GEMM — W8A8 MFMA kernel for the full-forward phases
+
+449	0	tests/kernels/moe/test_mfma_dense_gemm.py
+383	0	vllm/model_executor/layers/fused_moe/moe_megakernel_dense.py
+COMMIT fc272c6657 feat(moe-megakernel): INC-A MFMA tiles — v_dot4 -> v_mfma (K=16/instr)
+
+107	4	tests/kernels/moe/test_moe_megakernel.py
+65	20	vllm/model_executor/layers/fused_moe/moe_megakernel.py
+COMMIT 3a5f01c1e1 fix(moe-megakernel): ping-pong slot buffers + review fixes (GLM/mimo adversarial reviews)
+
+148	74	tests/kernels/moe/test_moe_megakernel.py
+89	39	vllm/model_executor/layers/fused_moe/moe_megakernel.py
+COMMIT 6f486547a8 fix(moe-megakernel): test reference shape fix + 8-call AR timing window (tour 2)
+
+17	9	tests/kernels/moe/test_moe_megakernel.py
+COMMIT 25b1814da1 feat(moe-megakernel): INCREMENT 2+3 — norm+quant v2 prologue + in-kernel AR (tour 2)
+
+573	0	tests/kernels/moe/test_moe_megakernel.py
+20	0	vllm/envs.py
+21	0	vllm/model_executor/layers/fused_moe/experts/triton_moe.py
+448	35	vllm/model_executor/layers/fused_moe/moe_megakernel.py
+COMMIT 3e0cc34831 feat(moe-megakernel): INCREMENT 1 — router+topk absorbed in-kernel (tour 2)
+
+133	0	tests/kernels/moe/test_moe_megakernel.py
+230	59	vllm/model_executor/layers/fused_moe/moe_megakernel.py
+COMMIT 015371aab3 fix(moe-megakernel): double chunk offset, LDS liveness, BM=16 pad — GPU-tested 12/12
+
+18	6	tests/kernels/moe/test_moe_megakernel.py
+42	25	vllm/model_executor/layers/fused_moe/moe_megakernel.py
+COMMIT f86a0d1dba fix(moe-megakernel): define logger in triton_moe.py — fallback log line crash-looped workers
+
+31	0	tests/kernels/moe/test_moe_megakernel.py
+8	0	vllm/envs.py
+3	0	vllm/model_executor/layers/fused_moe/experts/triton_moe.py
+COMMIT ceeb7e59fa feat(moe-megakernel): int8 output variant — interface contract for the v2' pattern
+
+59	0	vllm/model_executor/layers/fused_moe/moe_megakernel.py
+COMMIT 7d81384cf5 fix(moe-megakernel): cache3 row stride is stride(1) (flat pair rows)
+
+1	1	vllm/model_executor/layers/fused_moe/moe_megakernel.py
+COMMIT 63cb7e019e feat(fused_moe): Qwen3MoEMegakernel — fused routed-MoE forward pass (gated)
+
+261	0	tests/kernels/moe/test_moe_megakernel.py
+11	0	vllm/envs.py
+129	0	vllm/model_executor/layers/fused_moe/experts/triton_moe.py
+488	0	vllm/model_executor/layers/fused_moe/moe_megakernel.py
+COMMIT 1d8fc19b2f fix(compilation): the fused-GEMM motif must not require the dead x_s output
+
+64	0	tests/kernels/triton/test_ar_norm_quant.py
+103	2	vllm/compilation/passes/fusion/ar_norm_quant_fusion.py
+COMMIT 6bf1ce8277 perf(kernels): gate the 3-way to its measured regime, two-stage chain above
+
+112	0	tests/kernels/triton/test_ar_norm_quant.py
+9	2	vllm/compilation/passes/fusion/ar_norm_quant_fusion.py
+107	50	vllm/kernels/triton/ar_norm_quant.py
+COMMIT a1a8e3cc51 feat(compilation): fused-GEMM motif for the 3-way — restore the fusion the megakernel silenced
+
+125	0	tests/kernels/triton/test_ar_norm_quant.py
+155	0	vllm/compilation/passes/fusion/ar_norm_quant_fusion.py
+COMMIT 0e660f07be feat(research): AR-vol gate VLLM_AR_VOL_MODE — logits all-gather wall probe
+
+8	0	vllm/envs.py
+23	0	vllm/model_executor/layers/logits_processor.py
+COMMIT 574b43a0bc feat(research): AR retraction gates — WAIT B spin neutralization + no-barrier ceiling probe
+
+41	2	csrc/custom_all_reduce.cuh
+34	13	csrc/custom_collective_common.cuh
+14	0	vllm/envs.py
+COMMIT 33a6fc8b6d fix(kernels): the skinny-N activation log used an undefined name (prod crash-loop)
+
+1	1	vllm/model_executor/layers/quantization/compressed_tensors/triton_scaled_mm.py
+COMMIT 6c43d38d98 chore(kernels): one-shot activation logs for the 3 dispatch gates
+
+7	0	vllm/model_executor/layers/quantization/compressed_tensors/triton_scaled_mm.py
+8	0	vllm/model_executor/layers/utils.py
+10	0	vllm/third_party/flash_linear_attention/ops/fused_recurrent.py
+COMMIT 0364181d2b fix(kernels): bound the unit-output reduction to decode-sized batches (n<=512)
+
+9	1	vllm/model_executor/layers/utils.py
+COMMIT 9db8c4857a perf(kernels): scope the unit-output reduction to n>=5 + gate the packed-decode num_warps
+
+9	0	vllm/envs.py
+20	15	vllm/model_executor/layers/utils.py
+10	1	vllm/third_party/flash_linear_attention/ops/fused_recurrent.py
+COMMIT 5a7bcd21bd perf(kernels): skinny-N dispatch for the decode GEMMs (int8 tiles + unit-output reduction)
+
+19	0	vllm/envs.py
+23	4	vllm/model_executor/layers/quantization/compressed_tensors/triton_scaled_mm.py
+25	1	vllm/model_executor/layers/utils.py
+COMMIT a090260c72 feat(research): gate-0 ring — log the MEAN waits and make the dump interval configurable
+
+16	5	vllm/distributed/device_communicators/custom_all_reduce.py
+6	0	vllm/envs.py
+COMMIT 0026f962f4 fix(research): gate-0 duty hook — close the step on the real path
+
+18	5	vllm/v1/worker/gpu/async_utils.py
+7	0	vllm/v1/worker/gpu/model_runner.py
+COMMIT caa528d802 fix(research): gate-0 harness logging — stderr init line, tick calibration, rates
+
+4	2	csrc/custom_all_reduce.cuh
+25	2	vllm/distributed/device_communicators/custom_all_reduce.py
+COMMIT 7d8bcdb652 feat(research): gate-0 async-AR harness — per-step AR spin mutation + timing ring
+
+126	4	csrc/custom_all_reduce.cuh
+21	0	csrc/custom_collective_common.cuh
+16	0	csrc/libtorch_stable/custom_all_reduce.cu
+2	0	csrc/libtorch_stable/ops.h
+4	0	csrc/libtorch_stable/torch_bindings.cpp
+10	0	vllm/_custom_ops.py
+81	0	vllm/distributed/device_communicators/custom_all_reduce.py
+24	0	vllm/envs.py
+51	1	vllm/v1/worker/gpu/async_utils.py
+COMMIT 19057255eb fix(kernels): GLM review — the M>32 fallback ran the ASYMMETRIC quantizer
+
+45	4	tests/kernels/quantization/test_scaled_mm_fused_quant.py
+22	5	vllm/model_executor/layers/quantization/compressed_tensors/triton_scaled_mm.py
+COMMIT 082894a659 feat(kernels): wall-measured regime gate (fused at M<=32, chain above)
+
+20	9	tests/kernels/quantization/test_scaled_mm_fused_quant.py
+0	25	vllm/model_executor/kernels/linear/scaled_mm/triton.py
+56	0	vllm/model_executor/layers/quantization/compressed_tensors/triton_scaled_mm.py
+COMMIT 22d8b6e0e3 fix(kernels): adversarial-review fixes (fallback contract, oracle test, gate)
+
+58	7	tests/kernels/quantization/test_scaled_mm_fused_quant.py
+2	0	vllm/model_executor/kernels/linear/scaled_mm/triton.py
+21	8	vllm/model_executor/layers/quantization/compressed_tensors/triton_scaled_mm.py
+COMMIT cd33d784de fix(kernels): guard-free shape logging (SymInt comparisons crashed the engine)
+
+10	5	vllm/model_executor/kernels/linear/scaled_mm/triton.py
+COMMIT 70751b045a test(kernels): decisive partial-K diagnostic (implied acc vs tail-free sums)
+
+17	9	tests/kernels/quantization/test_scaled_mm_fused_quant.py
+COMMIT 581710f8c5 fix(kernels): num_stages=2 (LDS budget) + partial-K mismatch diagnostics
+
+15	2	tests/kernels/quantization/test_scaled_mm_fused_quant.py
+9	4	vllm/model_executor/layers/quantization/compressed_tensors/triton_scaled_mm.py
+COMMIT 81bf3b160c perf(kernels): software-pipeline the quant/dot loop (tl.range num_stages=4)
+
+7	3	vllm/model_executor/layers/quantization/compressed_tensors/triton_scaled_mm.py
+COMMIT 04c498a700 perf(kernels): pipeline the absmax scan loop (tl.range num_stages=4)
+
+4	1	vllm/model_executor/layers/quantization/compressed_tensors/triton_scaled_mm.py
+COMMIT 61d36887a9 feat(kernels): AMAX_SCAN ablation switch + exact fp64 contract reference
+
+6	4	tests/kernels/quantization/test_scaled_mm_fused_quant.py
+34	19	vllm/model_executor/layers/quantization/compressed_tensors/triton_scaled_mm.py
+COMMIT 4b308406f1 test(kernels): self-driving contract tests for the fused-quant GEMM
+
+83	19	tests/kernels/quantization/test_scaled_mm_fused_quant.py
+COMMIT a1b07c1465 feat(kernels): fuse dynamic per-token int8 quant into the scaled_mm prologue
+
+194	0	tests/kernels/quantization/test_scaled_mm_fused_quant.py
+11	0	vllm/envs.py
+78	12	vllm/model_executor/kernels/linear/scaled_mm/triton.py
+346	14	vllm/model_executor/layers/quantization/compressed_tensors/triton_scaled_mm.py
+COMMIT 542394a7e5 feat(kernels): emit the normed value so multi-consumer sites become matchable
+
+21	0	tests/kernels/triton/test_ar_norm_quant.py
+27	18	vllm/compilation/passes/fusion/ar_norm_quant_fusion.py
+44	16	vllm/kernels/triton/ar_norm_quant.py
+COMMIT 3b2c1207fc fix(kernels): bound the first fused call + accept symbolic rows (engine crash)
+
+5	2	vllm/compilation/passes/fusion/allreduce_rms_fusion.py
+8	2	vllm/compilation/passes/fusion/ar_norm_quant_fusion.py
+7	0	vllm/compilation/passes/fusion/rms_quant_fusion.py
+32	2	vllm/kernels/triton/ar_norm_quant.py
+COMMIT 566f03ea02 fix(compilation): port the buffer-as-pattern-input quant matcher (v2 prereq)
+
+58	19	vllm/compilation/passes/fusion/matcher_utils.py
+COMMIT ec876abbfc fix(compilation): port the int8 alloc-conform guard to this lineage
+
+60	0	vllm/compilation/passes/fusion/rms_quant_fusion.py
+COMMIT db960262e7 fix: adversarial-review fixes (collective decision, flag semantics, guard breadth)
+
+228	2	tests/kernels/triton/test_ar_norm_quant.py
+31	3	vllm/compilation/passes/fusion/allreduce_rms_fusion.py
+19	11	vllm/compilation/passes/fusion/ar_norm_quant_fusion.py
+102	34	vllm/kernels/triton/ar_norm_quant.py
+COMMIT 6f03483220 fix(compilation): _decode_regime read the wrong all_reduce arg name
+
+38	7	tests/kernels/triton/test_ar_norm_quant.py
+5	1	vllm/compilation/passes/fusion/ar_norm_quant_fusion.py
+COMMIT f0552ccfe5 test(kernels): keep the pre-op residual in the 2-rank worker results
+
+3	1	tests/kernels/triton/test_ar_norm_quant.py
+COMMIT 213f2620ae test(kernels): fix in-place residual reference race and 2-rank result transfer
+
+48	20	tests/kernels/triton/test_ar_norm_quant.py
+COMMIT 8bdc8e100d fix(kernels): promote peer-pointer args to i64 in-kernel (JIT infers i32)
+
+83	67	tests/kernels/triton/test_ar_norm_quant.py
+9	5	vllm/kernels/triton/ar_norm_quant.py
+COMMIT 6ddcc8e6a0 test(kernels): ar_norm_quant contract, gfx90a codegen and pattern wiring tests
+
+480	0	tests/kernels/triton/test_ar_norm_quant.py
+COMMIT eca09af36e feat(compilation): Inductor fusion pass for the Triton AR+norm+quant (v2)
+
+82	19	vllm/compilation/passes/fusion/allreduce_rms_fusion.py
+398	0	vllm/compilation/passes/fusion/ar_norm_quant_fusion.py
+14	0	vllm/compilation/passes/pass_manager.py
+11	0	vllm/config/compilation.py
+8	0	vllm/config/vllm.py
+COMMIT 6551cd2626 feat(kernels): Triton fused AR+add-RMSNorm+per-token int8 quant (3-way v2)
+
+593	0	vllm/kernels/triton/ar_norm_quant.py
+COMMIT 3391a3daa7 perf(fused_moe): add E=128,N=512 MI210 configs for EP=2 prefill (copies)
+
+159	0	vllm/model_executor/layers/fused_moe/configs/E=128,N=512,device_name=AMD_Instinct_MI210,dtype=int8_w8a8.json
+179	0	vllm/model_executor/layers/fused_moe/configs/E=128,N=512,device_name=AMD_Instinct_MI210.json
+COMMIT 7f40669e3b feat(triton_attn): BLOCK_M override for the int8 KV prefill reader
+
+8	0	vllm/envs.py
+9	0	vllm/v1/attention/ops/triton_unified_attention.py
+COMMIT 42df2e9fb3 perf(fused_moe): prefill keys for the int8 w8a8 MI210 config tables
+
+166	118	vllm/model_executor/layers/fused_moe/configs/E=256,N=256,device_name=AMD_Instinct_MI210,dtype=int8_w8a8.json
+157	109	vllm/model_executor/layers/fused_moe/configs/E=256,N=512,device_name=AMD_Instinct_MI210,dtype=int8_w8a8.json
+COMMIT 51584510de feat(fused_moe): open the int8 w8a8 oracle to the AITER CK grouped backend
+
+6	0	vllm/model_executor/layers/fused_moe/experts/rocm_aiter_moe.py
+29	3	vllm/model_executor/layers/fused_moe/oracle/int8.py
+COMMIT c8ec6fce49 fix(compilation): review fixes -- graph rewrite ordering, dead code, honest numerics note
+
+6	2	csrc/libtorch_stable/quantization/fused_kernels/fused_layernorm_dynamic_per_token_quant.cu
+4	3	vllm/compilation/passes/utility/noop_elimination.py
+30	15	vllm/compilation/passes/utility/normalize_auto_functionalized.py
+12	15	vllm/compilation/passes/vllm_inductor_pass.py
+COMMIT 7ab440c937 fix(compilation): make the int8 fusion patterns survive register_replacement's exact re-match
+
+17	3	vllm/compilation/passes/fusion/matcher_utils.py
+7	8	vllm/compilation/passes/fusion/rms_quant_fusion.py
+8	1	vllm/compilation/passes/vllm_inductor_pass.py
+COMMIT 563e1309fc fix(compilation): canonicalise raw mutation calls too + precise site diagnostics
+
+6	2	vllm/compilation/passes/fusion/matcher_utils.py
+15	1	vllm/compilation/passes/fusion/rms_quant_fusion.py
+121	9	vllm/compilation/passes/utility/normalize_auto_functionalized.py
+COMMIT 48072cb298 fix(compilation): clear the real w8a8 chain barrier + normaliser robustness
+
+24	1	vllm/compilation/passes/fusion/matcher_utils.py
+8	0	vllm/compilation/passes/utility/noop_elimination.py
+39	13	vllm/compilation/passes/utility/normalize_auto_functionalized.py
+COMMIT 2b9d8207b1 style(compilation): use Any for the reconstructed v1 kwargs dict
+
+2	1	vllm/compilation/passes/utility/normalize_auto_functionalized.py
+COMMIT 1dc543511f fix(compilation): make fusion patterns match the real torch>=2.13 graph form
+
+10	7	vllm/compilation/passes/fusion/matcher_utils.py
+8	7	vllm/compilation/passes/fusion/rms_quant_fusion.py
+7	0	vllm/compilation/passes/pass_manager.py
+170	0	vllm/compilation/passes/utility/normalize_auto_functionalized.py
+16	1	vllm/compilation/passes/vllm_inductor_pass.py
+COMMIT 11ca3f1fa0 fix(compilation): make the int8 norm->quant fusions match the real w8a8 graph
+
+30	11	csrc/libtorch_stable/quantization/fused_kernels/fused_layernorm_dynamic_per_token_quant.cu
+18	16	csrc/libtorch_stable/quantization/fused_kernels/layernorm_utils.cuh
+10	4	vllm/compilation/passes/fusion/act_quant_fusion.py
+54	19	vllm/compilation/passes/fusion/rms_quant_fusion.py
+36	1	vllm/compilation/passes/utility/noop_elimination.py
+COMMIT 0bc6895d44 feat(compilation): per-motif pattern-match telemetry and fusion site census
+
+149	1	vllm/compilation/passes/fusion/matcher_utils.py
+114	0	vllm/compilation/passes/vllm_inductor_pass.py
+COMMIT 1abae61e6e feat(serve): add --retry-after-on-overload for 429 + Retry-After on overload
+
+266	3	tests/v1/engine/test_admission_control.py
+14	0	vllm/config/scheduler.py
+6	0	vllm/engine/arg_utils.py
+4	1	vllm/entrypoints/generate/generative_scoring/api_router.py
+5	4	vllm/entrypoints/openai/chat_completion/api_router.py
+4	3	vllm/entrypoints/openai/completion/api_router.py
+4	4	vllm/entrypoints/openai/responses/api_router.py
+5	1	vllm/entrypoints/serve/__init__.py
+1	0	vllm/entrypoints/serve/engine/protocol.py
+26	0	vllm/entrypoints/serve/exception_handling/error_response.py
+2	4	vllm/entrypoints/serve/exception_handling/handlers/exception.py
+3	6	vllm/entrypoints/serve/exception_handling/handlers/vllm_error.py
+46	5	vllm/exceptions.py
+148	0	vllm/v1/engine/admission_control.py
+35	4	vllm/v1/engine/async_llm.py
+17	0	vllm/v1/engine/output_processor.py
+COMMIT 81d5f411d6 fix(triton_attn): bound the exact i32->fp32 cast in the int8 QK branch
+
+17	1	vllm/v1/attention/ops/triton_unified_attention.py
+COMMIT 67acd16dc7 perf(triton_attn): native int8 QK^T branch for the per-token-head reader
+
+61	3	vllm/v1/attention/ops/triton_unified_attention.py
+COMMIT d7ad0b43a6 fix(compilation): index auto_functionalized outputs by op schema in fusion matchers
+
+61	10	vllm/compilation/passes/fusion/matcher_utils.py
+COMMIT 16575705a1 perf(rocm): num_warps=2 for the non-packed GDN fused_recurrent kernel
+
+9	1	vllm/third_party/flash_linear_attention/ops/fused_recurrent.py
+COMMIT eb6d6c38d8 fix(rocm): keep wvSplitK off the pathological n=5 regime
+
+16	1	vllm/model_executor/layers/utils.py
+COMMIT e81629ab88 fix(triton_attn): make the 32-segment gate capture-aware and decidable
+
+140	26	vllm/v1/attention/backends/triton_attn.py
+COMMIT 4361870c7a fix(fusion): gate int8 act-quant patterns behind VLLM_FUSE_INT8_QUANT (default off)
+
+7	1	vllm/compilation/passes/fusion/act_quant_fusion.py
+13	5	vllm/compilation/passes/fusion/rms_quant_fusion.py
+COMMIT cf3ab1b446 fix(triton_attn): make the int4_delegate log entry decidable
+
+50	18	vllm/v1/attention/ops/triton_unified_attention.py
+COMMIT e659c55d70 perf(triton_attn): 32 softmax segments for head_dim=256 int8 decode (3D path)
+
+55	0	vllm/v1/attention/backends/triton_attn.py
+COMMIT a7804d5dec chore(triton_attn): log the effective tile config and the executed path
+
+118	28	vllm/v1/attention/ops/triton_unified_attention.py
+COMMIT f5c3c29fd2 chore(triton_attn): one-shot log of the prefill tile-config branch
+
+29	0	vllm/v1/attention/ops/triton_unified_attention.py
+COMMIT 0e3a47f5be perf(triton_attn): C3 tile config for head_dim=256 int8 prefill; large-head gate back to sm100
+
+50	16	vllm/v1/attention/ops/triton_unified_attention.py
+COMMIT 2f3851f9df feat(compilation): wire INT8 dynamic per-token act_quant/norm_quant fusions
+
+54	1	vllm/compilation/passes/fusion/act_quant_fusion.py
+76	0	vllm/compilation/passes/fusion/matcher_utils.py
+30	5	vllm/compilation/passes/fusion/rms_quant_fusion.py
+13	3	vllm/model_executor/kernels/linear/scaled_mm/aiter.py
+28	6	vllm/model_executor/kernels/linear/scaled_mm/cutlass.py
+18	7	vllm/model_executor/kernels/linear/scaled_mm/triton.py
+24	0	vllm/model_executor/layers/fused_moe/experts/triton_moe.py
+21	0	vllm/model_executor/layers/fusion/fused_act_quant.py
+10	1	vllm/model_executor/layers/quantization/compressed_tensors/schemes/compressed_tensors_w8a8_int8.py
+137	0	vllm/model_executor/layers/quantization/utils/int8_utils.py
+COMMIT c4e32f4731 perf(triton_attn): enable tuned large-head config on gfx90a
+
+25	2	vllm/v1/attention/ops/triton_unified_attention.py
+COMMIT 9ffab6fa7f perf(fused_moe): add large-M (512..4096) tuned configs for E=256,N=256 bf16 on MI210
+
+45	1	vllm/model_executor/layers/fused_moe/configs/E=256,N=256,device_name=AMD_Instinct_MI210.json
+COMMIT d358335be0 fix(rust-frontend): accept max_num_queued_reqs and mm_processor_cache_gb as no-ops
+
+6	2	rust/src/cmd/src/cli/unsupported.rs
+COMMIT cad530bfe0 perf(rocm): real tuned int8 W8A8 fused MoE config E=256,N=512 for MI210 (TP=1)
+
+20	29	vllm/model_executor/layers/fused_moe/configs/E=256,N=512,device_name=AMD_Instinct_MI210,dtype=int8_w8a8.json
+COMMIT de3972d52a perf(rocm): tuned bf16 fused MoE config E=256,N=256 for MI210 (TP=2 shard)
+
+135	0	vllm/model_executor/layers/fused_moe/configs/E=256,N=256,device_name=AMD_Instinct_MI210.json
+COMMIT b65c71c765 perf(rocm): add N=512 MI210 int8 W8A8 fused MoE config (port of N=256 tiles)
+
+120	0	vllm/model_executor/layers/fused_moe/configs/E=256,N=512,device_name=AMD_Instinct_MI210,dtype=int8_w8a8.json
+COMMIT a782aa1890 perf(rocm): BM=16 tile for triton_scaled_mm at M<=32 (decode INT8 GEMM)
+
+3	1	vllm/model_executor/layers/quantization/compressed_tensors/triton_scaled_mm.py
+COMMIT bc20893694 feat: prompt_progress streaming reporting (upstream PR #40371, hardened revision)
+
+212	0	tests/entrypoints/openai/test_return_progress.py
+18	0	vllm/entrypoints/generate/base/protocol.py
+4	0	vllm/entrypoints/openai/chat_completion/protocol.py
+35	0	vllm/entrypoints/openai/chat_completion/serving.py
+4	0	vllm/entrypoints/openai/completion/protocol.py
+39	0	vllm/entrypoints/openai/completion/serving.py
+2	0	vllm/outputs.py
+5	0	vllm/sampling_params.py
+22	2	vllm/v1/core/sched/scheduler.py
+3	0	vllm/v1/engine/__init__.py
+12	1	vllm/v1/engine/output_processor.py
+4	3	vllm/v1/metrics/stats.py
+COMMIT 396fe2e84b [Bugfix] Omit null fields in streaming tool call deltas
+
+53	0	tests/entrypoints/openai/test_tool_calls_serialization.py
+12	0	vllm/entrypoints/generate/base/protocol.py
+COMMIT 2a09d57dde [ROCm] Add tuned int8 W8A8 fused MoE config + fix config lookup
+
+94	25	benchmarks/kernels/benchmark_moe.py
+4	0	vllm/model_executor/layers/fused_moe/config.py
+120	0	vllm/model_executor/layers/fused_moe/configs/E=256,N=256,device_name=AMD_Instinct_MI210,dtype=int8_w8a8.json
+1	0	vllm/model_executor/layers/fused_moe/fused_moe.py
+COMMIT 1ceb14ed14 [Bugfix] Wrap triton_scaled_mm in a custom op for torch.compile safety
+
+89	1	vllm/model_executor/layers/quantization/compressed_tensors/triton_scaled_mm.py
+COMMIT 99197bf031 [ROCm] Enable INT8 W8A8 fused MoE on gfx90a
+
+11	0	vllm/model_executor/layers/fused_moe/experts/rocm_aiter_moe.py
+COMMIT 6816e7446b [ROCm] Add gfx90a to custom/quick all-reduce allowlists
+
+1	1	vllm/distributed/device_communicators/quick_all_reduce.py
+1	1	vllm/platforms/rocm.py
+COMMIT 993756e112 [ROCm] Use system-scope release/acquire barriers for custom all-reduce on CDNA2
+
+24	0	csrc/custom_collective_common.cuh
+COMMIT f84fe2ecaf [ROCm] Enable fp16-overflow mode register on gfx90a quick-reduce
+
+4	1	csrc/quickreduce/base.h
+COMMIT 0502a961e5 [ROCm] Add VLLM_ROCM_USE_AITER_NATIVE_MOE to opt out of gfx90a Triton E2E MoE fast path
+
+61	8	vllm/_aiter_ops.py
+8	0	vllm/envs.py
+COMMIT b2afbf9935 Route gfx90a AITER MoE through Triton E2E fallback
+
+60	0	vllm/_aiter_ops.py
+8	3	vllm/model_executor/layers/fused_moe/oracle/unquantized.py
+COMMIT 04f97ac884 Enable safer ROCm AITER paths on gfx90a
+
+9	3	vllm/_aiter_ops.py
+4	1	vllm/model_executor/layers/fused_moe/router/aiter_shared_routed_fused_moe_router.py
+3	2	vllm/model_executor/layers/fused_moe/router/fused_topk_router.py
+2	0	vllm/model_executor/layers/mamba/gdn/qwen_gdn_linear_attn.py
+6	0	vllm/v1/attention/backends/triton_attn.py
+6	0	vllm/v1/sample/ops/topk_topp_sampler.py

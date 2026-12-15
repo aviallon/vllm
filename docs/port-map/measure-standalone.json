@@ -1,0 +1,1928 @@
+{
+ "feat/ar/fused-ar-norm-quant": [
+  {
+   "commit": "993756e112",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "6551cd2626",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "eca09af36e",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/compilation/passes/fusion/allreduce_rms_fusion.py",
+    "vllm/config/compilation.py"
+   ]
+  },
+  {
+   "commit": "6ddcc8e6a0",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "8bdc8e100d",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "213f2620ae",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "f0552ccfe5",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "6f03483220",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "db960262e7",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "3b2c1207fc",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/compilation/passes/fusion/rms_quant_fusion.py"
+   ]
+  },
+  {
+   "commit": "542394a7e5",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "7d8bcdb652",
+   "state": "conflict",
+   "conflicts": [
+    "csrc/libtorch_stable/ops.h",
+    "csrc/libtorch_stable/torch_bindings.cpp",
+    "vllm/envs.py",
+    "vllm/v1/worker/gpu/async_utils.py"
+   ]
+  },
+  {
+   "commit": "caa528d802",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "0026f962f4",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "a090260c72",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "574b43a0bc",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "0e660f07be",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "6bf1ce8277",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "1d8fc19b2f",
+   "state": "conflict",
+   "conflicts": [
+    "tests/kernels/triton/test_ar_norm_quant.py",
+    "vllm/compilation/passes/fusion/ar_norm_quant_fusion.py"
+   ]
+  },
+  {
+   "commit": "8f07fa188f",
+   "state": "conflict",
+   "conflicts": [
+    "csrc/custom_collective_common.cuh"
+   ]
+  },
+  {
+   "commit": "baf7a1759d",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/kernels/triton/ar_norm_quant.py"
+   ]
+  },
+  {
+   "commit": "5adbaee5f1",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/compilation/passes/fusion/allreduce_rms_fusion.py",
+    "vllm/compilation/passes/fusion/ar_norm_quant_fusion.py",
+    "vllm/config/compilation.py"
+   ]
+  },
+  {
+   "commit": "65a3751e84",
+   "state": "conflict",
+   "conflicts": [
+    "tests/kernels/triton/test_ar_norm_quant.py"
+   ]
+  },
+  {
+   "commit": "a867fdfb4f",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "89dace6c9a",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "7643c67ea6",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "adf6873e99",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "a6954e81c8",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "02fefc1abf",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "6acfb6be66",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "b3aba14160",
+   "state": "conflict",
+   "conflicts": [
+    "csrc/custom_all_reduce.cuh",
+    "vllm/distributed/device_communicators/custom_all_reduce.py",
+    "vllm/envs.py"
+   ]
+  },
+  {
+   "commit": "943b9f70e9",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "7d66fe9f4c",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "1c26f6bcd4",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "34a4a93c49",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "14332cd329",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "5b06a6aaea",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "9f040a2c4d",
+   "state": "conflict",
+   "conflicts": [
+    "tests/kernels/triton/test_ar_norm_quant.py",
+    "vllm/compilation/passes/fusion/ar_norm_quant_fusion.py"
+   ]
+  },
+  {
+   "commit": "e7ef0ee2a1",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "634d8aea0e",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "c717f7c6ea",
+   "state": "conflict",
+   "conflicts": [
+    "tools/w4a8-c8-harvest/build-overlay-hcar.sh",
+    "tools/w4a8-c8-harvest/overlay_gate_hcar.py",
+    "vllm/envs.py"
+   ]
+  },
+  {
+   "commit": "ce2e662a96",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "75ab820b7c",
+   "state": "conflict",
+   "conflicts": [
+    "tools/w4a8-c8-harvest/make_session_hcar.py"
+   ]
+  }
+ ],
+ "feat/attn/dsv41-indexer": [
+  {
+   "commit": "b23b239199",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/_aiter_ops.py",
+    "vllm/model_executor/layers/sparse_attn_indexer.py",
+    "vllm/v1/attention/ops/rocm_aiter_mla_sparse.py"
+   ]
+  },
+  {
+   "commit": "c025d04bc2",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "63ffd52e7c",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "2d30e94f47",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/models/glm5next/amd/sparse_indexer.py"
+   ]
+  },
+  {
+   "commit": "cd8e4b27c1",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "1b6801a5e4",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "344168a194",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/models/deepseek_v4/cpu/cpu_mla.py",
+    "vllm/v1/attention/backends/mla/indexer.py",
+    "vllm/v1/attention/backends/mla/rocm_paged_mxfp4_indexer.py"
+   ]
+  },
+  {
+   "commit": "4900f6f75e",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "0c99724f02",
+   "state": "clean",
+   "conflicts": []
+  }
+ ],
+ "feat/attn/triton-unified-int8": [
+  {
+   "commit": "c4e32f4731",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/v1/attention/ops/triton_unified_attention.py"
+   ]
+  },
+  {
+   "commit": "0e3a47f5be",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "f5c3c29fd2",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "a7804d5dec",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "e659c55d70",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/v1/attention/backends/triton_attn.py"
+   ]
+  },
+  {
+   "commit": "cf3ab1b446",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "e81629ab88",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "67acd16dc7",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "81d5f411d6",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "7f40669e3b",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/envs.py"
+   ]
+  },
+  {
+   "commit": "4dbbda2c3c",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/v1/attention/ops/triton_unified_attention.py"
+   ]
+  },
+  {
+   "commit": "6a2ce12fef",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "69ed6d35da",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "ed30ad9440",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "256ba8bcf2",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/v1/attention/backends/triton_attn.py"
+   ]
+  },
+  {
+   "commit": "a9dd7242e0",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "754912eb5c",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "6a661ecce8",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "213066f272",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "f6bd9f23b5",
+   "state": "clean",
+   "conflicts": []
+  }
+ ],
+ "feat/docs/qwen4-parser": [
+  {
+   "commit": "99bf5ee625",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "be5d555f96",
+   "state": "clean",
+   "conflicts": []
+  }
+ ],
+ "feat/mhc/fused-seam": [
+  {
+   "commit": "c717f7c6ea",
+   "state": "conflict",
+   "conflicts": [
+    "tools/w4a8-c8-harvest/build-overlay-hcar.sh",
+    "tools/w4a8-c8-harvest/overlay_gate_hcar.py",
+    "vllm/envs.py"
+   ]
+  },
+  {
+   "commit": "ce2e662a96",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "75ab820b7c",
+   "state": "conflict",
+   "conflicts": [
+    "tools/w4a8-c8-harvest/make_session_hcar.py"
+   ]
+  },
+  {
+   "commit": "16575705a1",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "6c43d38d98",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/model_executor/layers/quantization/compressed_tensors/triton_scaled_mm.py",
+    "vllm/model_executor/layers/utils.py",
+    "vllm/third_party/flash_linear_attention/ops/fused_recurrent.py"
+   ]
+  },
+  {
+   "commit": "28127e722f",
+   "state": "empty",
+   "conflicts": []
+  },
+  {
+   "commit": "c0b8b13bee",
+   "state": "empty",
+   "conflicts": []
+  },
+  {
+   "commit": "d0642b5b01",
+   "state": "conflict",
+   "conflicts": [
+    "tests/kernels/mhc/test_mhc_kernels.py",
+    "vllm/model_executor/kernels/mhc/__init__.py",
+    "vllm/model_executor/layers/mhc.py",
+    "vllm/models/deepseek_v41/amd/model.py"
+   ]
+  },
+  {
+   "commit": "0b6eeaa0b6",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "13dae7f3bb",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "fd2f94b4fc",
+   "state": "conflict",
+   "conflicts": [
+    "tools/w4a8-c8-harvest/build-overlay-hcar.sh",
+    "tools/w4a8-c8-harvest/overlay_gate_hcar.py",
+    "vllm/envs.py"
+   ]
+  },
+  {
+   "commit": "02287e1129",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "eaf01b1fc2",
+   "state": "conflict",
+   "conflicts": [
+    "tools/w4a8-c8-harvest/make_session.py",
+    "tools/w4a8-c8-harvest/make_session_hcar.py"
+   ]
+  },
+  {
+   "commit": "5960bd4ea5",
+   "state": "clean",
+   "conflicts": []
+  }
+ ],
+ "feat/moe/aiter-gfx90a-paths": [
+  {
+   "commit": "f84fe2ecaf",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "6816e7446b",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "99197bf031",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/model_executor/layers/fused_moe/experts/rocm_aiter_moe.py"
+   ]
+  },
+  {
+   "commit": "192e5fbbd3",
+   "state": "empty",
+   "conflicts": []
+  },
+  {
+   "commit": "f2879d92d1",
+   "state": "empty",
+   "conflicts": []
+  },
+  {
+   "commit": "8164095d93",
+   "state": "empty",
+   "conflicts": []
+  }
+ ],
+ "feat/moe/mi210-config-tables": [
+  {
+   "commit": "2a09d57dde",
+   "state": "conflict",
+   "conflicts": [
+    "benchmarks/kernels/benchmark_moe.py"
+   ]
+  },
+  {
+   "commit": "b65c71c765",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "de3972d52a",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "cad530bfe0",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "9ffab6fa7f",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "42df2e9fb3",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "3391a3daa7",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "d62fc7ef03",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/model_executor/layers/fused_moe/configs/E=256,N=256,device_name=AMD_Instinct_MI210,dtype=int8_w8a8.json"
+   ]
+  },
+  {
+   "commit": "1cba684344",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/model_executor/layers/fused_moe/configs/E=256,N=512,device_name=AMD_Instinct_MI210,dtype=int8_w8a8.json"
+   ]
+  },
+  {
+   "commit": "805a8d8dd9",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/model_executor/layers/fused_moe/configs/E=256,N=256,device_name=AMD_Instinct_MI210.json"
+   ]
+  },
+  {
+   "commit": "167ee64a2c",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "afbdec4930",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "f3f050b063",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "afa500cb00",
+   "state": "empty",
+   "conflicts": []
+  }
+ ],
+ "feat/moe/plugin-hooks": [
+  {
+   "commit": "04f97ac884",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/model_executor/layers/fused_moe/router/aiter_shared_routed_fused_moe_router.py",
+    "vllm/model_executor/layers/fused_moe/router/fused_topk_router.py",
+    "vllm/v1/sample/ops/topk_topp_sampler.py"
+   ]
+  },
+  {
+   "commit": "b2afbf9935",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "0502a961e5",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/_aiter_ops.py"
+   ]
+  },
+  {
+   "commit": "b28c96555b",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/_aiter_ops.py"
+   ]
+  },
+  {
+   "commit": "1d11697db1",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "16728b9b3f",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "d6afcbdd64",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/model_executor/layers/fused_moe/oracle/w4a8_int8.py"
+   ]
+  },
+  {
+   "commit": "291cf5650d",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/model_executor/layers/fused_moe/experts/w4a8_hip_gfx90a_moe.py",
+    "vllm/model_executor/layers/quantization/compressed_tensors/compressed_tensors_moe/compressed_tensors_moe_w4a8_int8.py"
+   ]
+  }
+ ],
+ "feat/moe/qwen4-model-registration": [
+  {
+   "commit": "45a3e865a5",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/model_executor/models/config.py",
+    "vllm/transformers_utils/config.py"
+   ]
+  }
+ ],
+ "feat/moe/w4a8-hip-gfx90a": [
+  {
+   "commit": "f44c7c34c5",
+   "state": "conflict",
+   "conflicts": [
+    "CMakeLists.txt",
+    "csrc/rocm/ops.h",
+    "csrc/rocm/torch_bindings.cpp",
+    "vllm/_custom_ops.py"
+   ]
+  },
+  {
+   "commit": "8b5caf85c5",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "a0bb4ddba2",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "2677aa3358",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "6935d2738b",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "d484e376aa",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "4cc71f0735",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "e57179e354",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "c272d78d37",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "53f3134a2c",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "9b427fd00c",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "65562d7ad8",
+   "state": "conflict",
+   "conflicts": [
+    "INTEGRATION-REPORT.md"
+   ]
+  },
+  {
+   "commit": "c171ac81e6",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/model_executor/layers/fused_moe/oracle/w4a8_int8.py"
+   ]
+  },
+  {
+   "commit": "c1a0ea881c",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/model_executor/layers/fused_moe/experts/w4a8_hip_gfx90a_moe.py",
+    "vllm/model_executor/layers/quantization/compressed_tensors/compressed_tensors_moe/compressed_tensors_moe_w4a8_int8.py"
+   ]
+  },
+  {
+   "commit": "ab6de40810",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "4f67fc3e30",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "3e452a95bf",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "33cffceb8e",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "071af9df38",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "ecbe26d22c",
+   "state": "conflict",
+   "conflicts": [
+    "pyproject.toml",
+    "tools/w4a8-wave12/gpu-test/sessions/done/w4a8-e2e-0probe2-20261210T173806Z.toml"
+   ]
+  },
+  {
+   "commit": "a976b45771",
+   "state": "conflict",
+   "conflicts": [
+    "tools/w4a8-wave12/Dockerfile.wave12",
+    "tools/w4a8-wave12/build-wave12.sh"
+   ]
+  },
+  {
+   "commit": "be2a89ed95",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "a95c896262",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "6dcc55a307",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "e31a489794",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "2bca379910",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/model_executor/layers/utils.py"
+   ]
+  },
+  {
+   "commit": "9bb830778a",
+   "state": "conflict",
+   "conflicts": [
+    "tools/w4a8-m4-band/M4-BAND-REPORT.md",
+    "tools/w4a8-wave12/Dockerfile.wave12"
+   ]
+  },
+  {
+   "commit": "aec0d0b555",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "0abf3aef31",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "9aed6f74ef",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "7575dfc943",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "056e421556",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/envs.py"
+   ]
+  }
+ ],
+ "feat/perf/dense-path-n": [
+  {
+   "commit": "eb6d6c38d8",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/model_executor/layers/utils.py"
+   ]
+  },
+  {
+   "commit": "5a7bcd21bd",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/envs.py",
+    "vllm/model_executor/layers/quantization/compressed_tensors/triton_scaled_mm.py"
+   ]
+  },
+  {
+   "commit": "9db8c4857a",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/third_party/flash_linear_attention/ops/fused_recurrent.py"
+   ]
+  },
+  {
+   "commit": "0364181d2b",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "564b2c0d89",
+   "state": "empty",
+   "conflicts": []
+  },
+  {
+   "commit": "f68049c064",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/envs.py",
+    "vllm/model_executor/layers/utils.py"
+   ]
+  },
+  {
+   "commit": "d2bb86d38e",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "899f6f652d",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "4a94370ab0",
+   "state": "conflict",
+   "conflicts": [
+    "DENSE-LINEAR-GATE-REPORT.md",
+    "tests/model_executor/layers/test_lmhead_skinny_gemm_guard.py",
+    "tools/w4a8-dense-gate/bench_dense_gate_graph.py",
+    "vllm/model_executor/layers/utils.py"
+   ]
+  },
+  {
+   "commit": "109301b2e5",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "f99ba367c8",
+   "state": "conflict",
+   "conflicts": [
+    "CMakeLists.txt",
+    "csrc/rocm/ops.h",
+    "csrc/rocm/torch_bindings.cpp",
+    "vllm/_custom_ops.py"
+   ]
+  },
+  {
+   "commit": "c439f2398b",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "6994d676c6",
+   "state": "clean",
+   "conflicts": []
+  }
+ ],
+ "feat/perf/moe-finalize-ar": [
+  {
+   "commit": "d89ebf8358",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/config/kernel.py",
+    "vllm/model_executor/layers/fused_moe/oracle/int_wna16.py"
+   ]
+  },
+  {
+   "commit": "acd1bd426d",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "c44f71642f",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "fedd74ebcd",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "242b2ddf7d",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "220cd060e9",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "2ff8eafb62",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "cb29e8b2c1",
+   "state": "clean",
+   "conflicts": []
+  }
+ ],
+ "feat/perf/moe-megakernel": [
+  {
+   "commit": "a1a8e3cc51",
+   "state": "conflict",
+   "conflicts": [
+    "tests/kernels/triton/test_ar_norm_quant.py",
+    "vllm/compilation/passes/fusion/ar_norm_quant_fusion.py"
+   ]
+  },
+  {
+   "commit": "63cb7e019e",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/envs.py"
+   ]
+  },
+  {
+   "commit": "7d81384cf5",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "ceeb7e59fa",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "f86a0d1dba",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "015371aab3",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "3e0cc34831",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "25b1814da1",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "6f486547a8",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "3a5f01c1e1",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "fc272c6657",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "b9f3744718",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "e3be966843",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "b7cae67d5e",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "471c420acc",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "01ca85095e",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "2ff8186538",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "8c7b1ae700",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "1c8f13e4d1",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "06d240d67e",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "a12e482a01",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "966b3804dc",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "8cb5b566b6",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "f87b22d4ee",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "e7825ab06f",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "3653559166",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "c13c0bc6dc",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "688a1342ef",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "a4fe7b5d0c",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "dfad18db87",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "53abb2bb5d",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "be570c6021",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "4e080d5e3c",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "a772c35dec",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "bf60ba6378",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "6ed4d78fed",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "d7c7120f64",
+   "state": "empty",
+   "conflicts": []
+  },
+  {
+   "commit": "b68d5b319c",
+   "state": "conflict",
+   "conflicts": [
+    "tests/kernels/moe/test_moe_megakernel.py",
+    "vllm/envs.py",
+    "vllm/model_executor/layers/fused_moe/moe_megakernel.py"
+   ]
+  },
+  {
+   "commit": "1a108457cc",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "341af0facb",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "0ea3781d49",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/model_executor/layers/fused_moe/experts/triton_moe.py"
+   ]
+  },
+  {
+   "commit": "531f8f0039",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "aafa447c89",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "fbc873c311",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "8a0b1a63be",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "44c8138e6e",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "9373a68fa7",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "d007e073b6",
+   "state": "conflict",
+   "conflicts": [
+    "tests/kernels/moe/test_mfma_dense_gemm.py",
+    "vllm/model_executor/layers/fused_moe/moe_megakernel_dense.py"
+   ]
+  },
+  {
+   "commit": "25bb7e0740",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "d6c0a0fe65",
+   "state": "conflict",
+   "conflicts": [
+    "tests/kernels/moe/test_moe_mk_gdn.py",
+    "vllm/model_executor/layers/fused_moe/moe_megakernel_gdn.py"
+   ]
+  },
+  {
+   "commit": "e191e61ae6",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "0512e5a93e",
+   "state": "conflict",
+   "conflicts": [
+    "tests/kernels/moe/test_moe_mk_persistent.py",
+    "vllm/model_executor/layers/fused_moe/moe_megakernel_persistent.py"
+   ]
+  },
+  {
+   "commit": "f45cbababa",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "836088dc19",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "f518371ec0",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "c4449bc434",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "47e0a0b715",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "16913a1dac",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "1a06589c67",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "54b5f8d879",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "3e9b5d7a97",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "585c784f0c",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "bb2ed38694",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "d9ff376f86",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/model_executor/layers/fused_moe/configs/E=256,N=256,device_name=AMD_Instinct_MI210,dtype=int8_w8a8,megakernel-tree.json"
+   ]
+  },
+  {
+   "commit": "5478a53a32",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "b08000d084",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "1ddedc2f99",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "96cca86f5d",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "0ec55be5cc",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "b20ed765c4",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "f39e446d23",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "aaa1e69dc2",
+   "state": "clean",
+   "conflicts": []
+  }
+ ],
+ "feat/perf/moe-triton-chain": [
+  {
+   "commit": "93319f98c6",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/model_executor/layers/fused_moe/router/gate_linear.py",
+    "vllm/model_executor/layers/fused_moe/router/rocm_fp32_router_gemm.py"
+   ]
+  },
+  {
+   "commit": "39afa76f4b",
+   "state": "conflict",
+   "conflicts": [
+    "tests/kernels/test_rocm_fp32_router_gemm.py"
+   ]
+  },
+  {
+   "commit": "a8a2dc98a6",
+   "state": "conflict",
+   "conflicts": [
+    "csrc/moe/topk_softmax_kernels.cu",
+    "pyproject.toml"
+   ]
+  },
+  {
+   "commit": "c372553ea5",
+   "state": "conflict",
+   "conflicts": [
+    "csrc/rocm/moe_w4a8_gfx90a.cu"
+   ]
+  },
+  {
+   "commit": "6c1c6a70b7",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/envs.py",
+    "vllm/model_executor/models/qwen3_moe.py"
+   ]
+  },
+  {
+   "commit": "e9c823779c",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/model_executor/layers/fused_moe/router/gate_linear.py",
+    "vllm/model_executor/layers/fused_moe/router/rocm_fp32_router_gemm.py"
+   ]
+  },
+  {
+   "commit": "eb84a9040a",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/_aiter_ops.py",
+    "vllm/model_executor/layers/fused_moe/router/aiter_shared_routed_fused_moe_router.py",
+    "vllm/model_executor/layers/fused_moe/router/fused_topk_router.py"
+   ]
+  }
+ ],
+ "feat/perf/numa-worker": [
+  {
+   "commit": "8ec92d1761",
+   "state": "conflict",
+   "conflicts": [
+    "tests/utils_/test_numa_utils.py",
+    "vllm/utils/numa_utils.py"
+   ]
+  }
+ ],
+ "feat/quant/dsv41-requant": [
+  {
+   "commit": "0de6f46a70",
+   "state": "conflict",
+   "conflicts": [
+    "docs/features/quantization/online.md",
+    "vllm/config/quantization.py",
+    "vllm/model_executor/layers/quantization/mxfp4.py",
+    "vllm/model_executor/layers/quantization/online/base.py",
+    "vllm/models/deepseek_v41/quant_config.py"
+   ]
+  },
+  {
+   "commit": "d5093bb17c",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "9b66832094",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "fd0a766114",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "10f82d081e",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/envs.py",
+    "vllm/v1/attention/ops/rocm_aiter_mla_sparse.py"
+   ]
+  },
+  {
+   "commit": "9d05ab65cf",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/models/deepseek_v41/quant_config.py"
+   ]
+  },
+  {
+   "commit": "49bbc0ffce",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/models/deepseek_v41/quant_config.py"
+   ]
+  },
+  {
+   "commit": "1f93e33237",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/models/deepseek_v41/common/engram.py"
+   ]
+  },
+  {
+   "commit": "c22e8f340d",
+   "state": "clean",
+   "conflicts": []
+  }
+ ],
+ "feat/quant/w4a8-oracle": [
+  {
+   "commit": "51584510de",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/model_executor/layers/fused_moe/experts/rocm_aiter_moe.py"
+   ]
+  },
+  {
+   "commit": "7779b2b61f",
+   "state": "empty",
+   "conflicts": []
+  },
+  {
+   "commit": "70df1ac87c",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/model_executor/layers/fused_moe/oracle/w4a8_int8.py"
+   ]
+  }
+ ],
+ "feat/quant/w8a8-inductor-fusions": [
+  {
+   "commit": "1ceb14ed14",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/model_executor/layers/quantization/compressed_tensors/triton_scaled_mm.py"
+   ]
+  },
+  {
+   "commit": "a782aa1890",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "2f3851f9df",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/model_executor/kernels/linear/scaled_mm/aiter.py",
+    "vllm/model_executor/kernels/linear/scaled_mm/triton.py",
+    "vllm/model_executor/layers/fused_moe/experts/triton_moe.py"
+   ]
+  },
+  {
+   "commit": "4361870c7a",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "d7ad0b43a6",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/compilation/passes/fusion/matcher_utils.py"
+   ]
+  },
+  {
+   "commit": "0bc6895d44",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "11ca3f1fa0",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "1dc543511f",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "2b9d8207b1",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "48072cb298",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "563e1309fc",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "7ab440c937",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "c8ec6fce49",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "ec876abbfc",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "566f03ea02",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "a1b07c1465",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "4b308406f1",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "61d36887a9",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "04c498a700",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "81bf3b160c",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "581710f8c5",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "70751b045a",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "cd33d784de",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "22d8b6e0e3",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "082894a659",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "19057255eb",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "33a6fc8b6d",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/model_executor/layers/quantization/compressed_tensors/triton_scaled_mm.py"
+   ]
+  },
+  {
+   "commit": "28b7937aaa",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/model_executor/layers/quantization/compressed_tensors/triton_scaled_mm.py"
+   ]
+  },
+  {
+   "commit": "93e0bfa299",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "077d5b0589",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/compilation/passes/fusion/act_quant_fusion.py",
+    "vllm/compilation/passes/fusion/matcher_utils.py",
+    "vllm/compilation/passes/fusion/rms_quant_fusion.py",
+    "vllm/model_executor/kernels/linear/scaled_mm/triton.py"
+   ]
+  },
+  {
+   "commit": "985e8528ca",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "95bc5248d6",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "935013f61c",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/compilation/passes/vllm_inductor_pass.py"
+   ]
+  },
+  {
+   "commit": "04c528c617",
+   "state": "conflict",
+   "conflicts": [
+    "csrc/quantization/fused_kernels/fused_layernorm_dynamic_per_token_quant.cu",
+    "vllm/compilation/passes/utility/noop_elimination.py"
+   ]
+  },
+  {
+   "commit": "da53361a22",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/compilation/passes/utility/normalize_auto_functionalized.py"
+   ]
+  },
+  {
+   "commit": "ca30a88efe",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "bf665b0e1d",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "141cc6b651",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "7697f0e92c",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "3d3f5d1c35",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "3fb8cae2f3",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "b8aecbaff5",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "6cb94c9ccd",
+   "state": "conflict",
+   "conflicts": [
+    "tests/kernels/quantization/test_scaled_mm_fused_quant.py"
+   ]
+  },
+  {
+   "commit": "8f1609c1f4",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "1f9e3e2ffb",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "94c53e633b",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "85bcc33cf0",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "4a97682b54",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "2eeb107f8e",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "9f3fbe1de3",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "36c7f0e9e7",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "2ab7fc9dfc",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "91d887a812",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "97cbc4b265",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/model_executor/layers/quantization/compressed_tensors/triton_scaled_mm.py"
+   ]
+  }
+ ],
+ "feat/serve/overload-retry-after": [
+  {
+   "commit": "396fe2e84b",
+   "state": "clean",
+   "conflicts": []
+  },
+  {
+   "commit": "1abae61e6e",
+   "state": "conflict",
+   "conflicts": [
+    "tests/v1/engine/test_admission_control.py",
+    "vllm/v1/engine/async_llm.py",
+    "vllm/v1/engine/output_processor.py"
+   ]
+  },
+  {
+   "commit": "6a2c31765d",
+   "state": "empty",
+   "conflicts": []
+  },
+  {
+   "commit": "b77a118c15",
+   "state": "empty",
+   "conflicts": []
+  }
+ ],
+ "feat/serve/prompt-progress": [
+  {
+   "commit": "bc20893694",
+   "state": "conflict",
+   "conflicts": [
+    "vllm/v1/core/sched/scheduler.py",
+    "vllm/v1/engine/output_processor.py"
+   ]
+  },
+  {
+   "commit": "102350d21b",
+   "state": "empty",
+   "conflicts": []
+  }
+ ],
+ "feat/serve/rust-frontend": [
+  {
+   "commit": "d358335be0",
+   "state": "conflict",
+   "conflicts": [
+    "rust/src/cmd/src/cli/unsupported.rs"
+   ]
+  },
+  {
+   "commit": "d866cf0bfd",
+   "state": "empty",
+   "conflicts": []
+  },
+  {
+   "commit": "50dac112aa",
+   "state": "conflict",
+   "conflicts": [
+    "pyproject.toml",
+    "rust/src/engine-core-client/src/protocol/output.rs",
+    "rust/src/engine-core-client/src/tests/client.rs",
+    "rust/src/engine-core-client/src/tests/python_compat.py",
+    "vllm/v1/engine/__init__.py"
+   ]
+  }
+ ]
+}
