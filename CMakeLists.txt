@@ -1928,6 +1928,8 @@ if(VLLM_GPU_LANG STREQUAL "HIP")
     # wheel's build log proves which optimization level shipped.
     get_target_property(_VLLM_W4A8_OPTS _rocm_C_w4a8 COMPILE_OPTIONS)
     message(STATUS "W4A8 gfx90a TU compile options: ${_VLLM_W4A8_OPTS}")
+  endif()
+
   # The dense bf16 GEMM (path N) is the same shape of artifact: a vendored
   # gfx90a/CDNA2-only campaign kernel, byte-frozen and sha256-gated in the image
   # build, compiled as its own OBJECT library at the campaign's -O3.
@@ -2007,6 +2009,7 @@ if(VLLM_GPU_LANG STREQUAL "HIP")
   if(VLLM_ROCM_HAS_W4A8_GFX90A)
     target_compile_definitions(_rocm_C PRIVATE VLLM_ROCM_W4A8_GFX90A)
     target_link_libraries(_rocm_C PRIVATE _rocm_C_w4a8)
+  endif()
   if(VLLM_ROCM_HAS_DENSE_GEMM_GFX90A)
     target_compile_definitions(_rocm_C PRIVATE VLLM_ROCM_DENSE_GEMM_GFX90A)
     target_link_libraries(_rocm_C PRIVATE _rocm_C_dense_gemm)
