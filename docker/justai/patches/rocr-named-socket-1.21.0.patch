@@ -1,0 +1,49 @@
+diff --git a/projects/rocr-runtime/runtime/hsa-runtime/core/runtime/runtime.cpp b/projects/rocr-runtime/runtime/hsa-runtime/core/runtime/runtime.cpp
+index 13eb2ac..df5b770 100644
+--- a/projects/rocr-runtime/runtime/hsa-runtime/core/runtime/runtime.cpp
++++ b/projects/rocr-runtime/runtime/hsa-runtime/core/runtime/runtime.cpp
+@@ -1607,7 +1607,7 @@ hsa_status_t Runtime::IPCCreate(void* ptr, size_t len, hsa_amd_ipc_memory_t* han
+     // the server while we were waiting for the old thread to exit.
+     if (ipc_sock_server_conns_.empty() && !ipc_sock_server_thread_) {
+       char socketName[IPC_SOCK_SERVER_NAME_LENGTH];
+-      snprintf(socketName, sizeof(socketName), "xhsa%i", handle->handle[2]);
++      snprintf(socketName, sizeof(socketName), "/dev/shm/xhsa%i", handle->handle[2]);
+ 
+       ipc_sock_server_fd_ = os::CreateIPCServer(socketName, 1);
+       assert(ipc_sock_server_fd_ != os::INVALID_SOCKET_VALUE &&
+@@ -1636,7 +1636,7 @@ int Runtime::IPCClientImport(uint32_t conn_handle, uint64_t dmabuf_fd_handle, un
+                              HSAuint32* nodes, void** importAddress, HSAuint64* importSize,
+                              bool isDmabufSysmem, uint32_t shared_handle) {
+   char socketName[IPC_SOCK_SERVER_NAME_LENGTH];
+-  snprintf(socketName, IPC_SOCK_SERVER_NAME_LENGTH, "xhsa%i", conn_handle);
++  snprintf(socketName, IPC_SOCK_SERVER_NAME_LENGTH, "/dev/shm/xhsa%i", conn_handle);
+   std::chrono::milliseconds timeout(10000);
+   std::chrono::milliseconds retryInterval(1);
+   os::IPCSocket socket_fd = os::ConnectToIPCServer(socketName, timeout, retryInterval);
+diff --git a/projects/rocr-runtime/runtime/hsa-runtime/core/util/lnx/os_linux.cpp b/projects/rocr-runtime/runtime/hsa-runtime/core/util/lnx/os_linux.cpp
+index 0cfde3d..27ab3a5 100644
+--- a/projects/rocr-runtime/runtime/hsa-runtime/core/util/lnx/os_linux.cpp
++++ b/projects/rocr-runtime/runtime/hsa-runtime/core/util/lnx/os_linux.cpp
+@@ -953,7 +953,12 @@ IPCSocket CreateIPCServer(const char* name, int backlog) {
+   memset(&address, 0, sizeof(address));
+   address.sun_family = AF_UNIX;
+   strncpy(address.sun_path, name, sizeof(address.sun_path) - 1);
+-  address.sun_path[0] = 0;  // abstract namespace
++  // NOT the abstract namespace: a filesystem name under /dev/shm, so a socket
++  // created in one pod is reachable from another (abstract sockets live in the
++  // network namespace, which pods do not share). A stale file left by a dead
++  // process would make bind() fail; pids are HOST pids here (hostPID), so the
++  // name cannot collide and unlinking is safe.
++  unlink(address.sun_path);
+ 
+   if (bind(fd, (struct sockaddr*)&address, sizeof(address)) != 0) {
+     close(fd);
+@@ -981,7 +986,7 @@ IPCSocket ConnectToIPCServer(const char* name, std::chrono::milliseconds timeout
+   memset(&address, 0, sizeof(address));
+   address.sun_family = AF_UNIX;
+   strncpy(address.sun_path, name, sizeof(address.sun_path) - 1);
+-  address.sun_path[0] = 0;  // abstract namespace
++  // Filesystem name under /dev/shm — see CreateIPCServer.
+ 
+   auto deadline = std::chrono::steady_clock::now() + timeout;
+   while (std::chrono::steady_clock::now() < deadline) {
