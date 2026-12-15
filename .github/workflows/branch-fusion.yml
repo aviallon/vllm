@@ -1,32 +1,52 @@
 name: branch-fusion
 
-# One gate, no third-party service. A branch is "mergeable" only if it still
-# lands on the upstream tag the release is based on, if its stack lands with it,
-# and if the release can fold every declared branch in order. Declared pytest
-# selections run after the merge checks.
+# One gate, no third-party service, and the pipeline that turns a red gate into
+# an issue. A branch is "mergeable" only if it still lands on the upstream tag
+# the release is based on, if its stack lands with it, and if the release can
+# fold every declared branch in order. Declared pytest selections run after the
+# merge checks.
 #
-# Why a tag trigger: a new upstream release is exactly when our branches stop
-# applying cleanly, and that is the moment worth knowing about -- not the next
-# time someone happens to rebase.
+# THE JOB SPLIT IS A SECURITY BOUNDARY, not an organisation:
 #
-# See docs/BRANCHING.md. The logic lives in scripts/check_branch_fusion.py, so
-# this file stays a shell: it can be (and is) reproduced locally.
+#   release   contents: write   the overlay's own script, no candidate code
+#   gate      contents: read    runs the candidate tree's merge answers
+#   candidate contents: read    builds and TESTS the candidate: untrusted code
+#   advance   contents: write   pushes a sha it received, runs nothing
+#   report    issues:   write   writes issues from JSON, runs no candidate code
+#
+# The test jobs run tests, ruff, cmake and `import vllm` from branches and tags we
+# do not control, so they hold no write permission and no secret, and their
+# `actions/checkout` does not persist the token into `.git/config` (a test can
+# read that with `git config`). Only the two jobs that write hold `contents:
+# write`, and neither of them ever checks out or executes the candidate. The
+# inference token exists in exactly one step, the one that asks the model for the
+# issue block.
+#
+# There is deliberately no `pull_request` or `pull_request_target` trigger: a
+# `pull_request_target` run gets the base repository's token and secrets while
+# executing the fork's code, which is the "pwn request" pattern. Everything here
+# runs on our own refs.
+#
+# See docs/BRANCHING.md. The logic lives in scripts/, so this file stays a shell:
+# it can be (and is) reproduced locally.
 
 on:
   push:
-    # The one arm that works whatever the repository's default branch is: the
+    # The arm that works whatever the repository's default branch is: the
     # workflow file and the manifest are both on `justai/ci`, so a push there
     # runs the gate against them. That is how a change to the gate is tested.
     branches: ["justai/ci"]
-    # The tag arm only fires if this file is on the repository's DEFAULT branch:
-    # a tag push runs the workflow of the tagged commit, which is the release and
-    # does not carry it. `justai/ci` is an orphan branch, so today it does not
-    # fire; flipping the fork's default branch to `justai/ci` is a repository
-    # setting (operator decision) and makes it, and `schedule` below, work.
+    # Our own release tags. A tag push runs the workflow of the tagged commit,
+    # which is the release and does not carry this file; the default branch being
+    # `justai/ci`, GitHub runs this copy instead. It gates, it never writes.
     tags: ["v*"]
-  # Upstream drift also happens without a new tag (a force-push, a cherry-pick),
-  # and a fortnight of silence on the merge checks is not a signal.
   schedule:
+    # Every six hours: "did upstream publish a tag that has no release branch?".
+    # Cheap when the answer is no -- the run stops after `release`, nothing is
+    # cloned twice, no test runs.
+    - cron: "0 */6 * * *"
+    # Weekly, the drift check: upstream moves without a tag too (a force-push, a
+    # cherry-pick), and a fortnight of silence on the merge checks is not a signal.
     - cron: "0 5 * * 3"
   workflow_dispatch:
     inputs:
@@ -42,25 +62,128 @@ on:
         description: "Run the pytest selections declared in the manifest"
         type: boolean
         default: true
+      apply:
+        description: "Create the release branch and advance the release if the fold is green"
+        type: boolean
+        default: false
 
+# Least privilege at the workflow level; each job that needs more says so.
 permissions:
   contents: read
 
 concurrency:
-  group: branch-fusion-${{ github.ref }}
-  cancel-in-progress: true
+  # The event name is part of the group so a push (frequent, harmless to cancel)
+  # never cancels a scheduled run that is midway through a push of its own.
+  group: branch-fusion-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 env:
   UPSTREAM_URL: https://github.com/vllm-project/vllm.git
-  # Bumped by hand when the release branch changes (a new upstream tag is a new
-  # release branch). A repository variable wins, so it can be flipped without a
-  # commit if the branch has to be recreated.
-  TARGET_TAG: ${{ github.event.inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+  # The cron line that only exists to notice a new upstream tag, compared with
+  # `github.event.schedule` to tell the two schedules apart.
+  SIX_HOURLY: "0 */6 * * *"
 
 jobs:
+  # -------------------------------------------------------------------------
+  # 1. Does the newest upstream release have its branch?
+  # -------------------------------------------------------------------------
+  release:
+    name: upstream release
+    # Writes a branch and one commit. Runs only the overlay's own script, on our
+    # own refs: no candidate tree is checked out here, nothing from a feature
+    # branch executes.
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      tag: ${{ steps.detect.outputs.tag }}
+      release: ${{ steps.detect.outputs.release }}
+      needed: ${{ steps.detect.outputs.needed }}
+      run_gate: ${{ steps.detect.outputs.run_gate }}
+      apply: ${{ steps.detect.outputs.apply }}
+    steps:
+      - name: Check out the branch that carries the manifest
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ vars.GATE_REF || 'justai/ci' }}
+          fetch-depth: 0
+
+      - name: Python env
+        run: |
+          python3 --version
+          python3 -m venv .gate-venv
+          .gate-venv/bin/python -m pip install --quiet --upgrade pip pyyaml
+
+      - name: Identity of the manifest commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Detect the release, and move it if the tag is new
+        id: detect
+        env:
+          EVENT: ${{ github.event_name }}
+          CRON: ${{ github.event.schedule }}
+          TAG_INPUT: ${{ github.event.inputs.tag }}
+          APPLY_INPUT: ${{ github.event.inputs.apply }}
+          GATE_REF: ${{ vars.GATE_REF || 'justai/ci' }}
+        run: |
+          set -o pipefail
+          # `--apply` is a permission, not a command: the script decides whether
+          # anything is needed, and the flag only lets it write when it is.
+          apply=false
+          if [ "$EVENT" = "schedule" ]; then apply=true; fi
+          if [ "$EVENT" = "workflow_dispatch" ] && [ "$APPLY_INPUT" = "true" ]; then
+            apply=true
+          fi
+          args=(--upstream "$UPSTREAM_URL" --json release.json
+                --summary-markdown "$GITHUB_STEP_SUMMARY")
+          if [ -n "$TAG_INPUT" ]; then args+=(--tag "$TAG_INPUT"); fi
+          if [ "$apply" = "true" ]; then
+            args+=(--apply --push-ref "$GATE_REF")
+          fi
+          set -x
+          .gate-venv/bin/python scripts/ci_release_branch.py "${args[@]}"
+          code=$?
+          set +x
+          # The outputs are written even when the script refused a push: the
+          # report job reads release.json and opens an issue about it.
+          needed=false
+          if [ -f release.json ]; then
+            for key in tag release needed; do
+              echo "$key=$(jq -r ".$key" release.json)" >> "$GITHUB_OUTPUT"
+            done
+            needed=$(jq -r .needed release.json)
+          fi
+          # The six-hourly run exists to notice a new tag; when there is none,
+          # the gate has nothing new to say (the weekly run checks drift).
+          run=true
+          if [ "$EVENT" = "schedule" ] && [ "$CRON" = "$SIX_HOURLY" ] \
+             && [ "$needed" != "true" ]; then
+            run=false
+          fi
+          echo "run_gate=$run" >> "$GITHUB_OUTPUT"
+          echo "apply=$apply" >> "$GITHUB_OUTPUT"
+          exit $code
+
+      - name: Keep the release state
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-state
+          path: release.json
+          if-no-files-found: warn
+
+  # -------------------------------------------------------------------------
+  # 2. The merge/test gate. Untrusted tree, read-only token.
+  # -------------------------------------------------------------------------
   gate:
-    # A self-hosted ROCm runner is only needed for the tests that declare
-    # needs_gpu: true. Everything else, merge checks included, runs here.
+    name: gate
+    needs: release
+    if: needs.release.outputs.run_gate == 'true'
+    permissions:
+      contents: read
     runs-on: ${{ vars.FUSION_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 90
     steps:
@@ -75,6 +198,9 @@ jobs:
           # merge-tree needs the history to find merge bases, and the tags it
           # compares against; a shallow clone cannot answer "does it still apply".
           fetch-depth: 0
+          # The selections below are the candidate tree's, i.e. code we did not
+          # write today. A token in .git/config is a token that code can read.
+          persist-credentials: false
 
       - name: Python env
         run: |
@@ -82,41 +208,48 @@ jobs:
           python3 -m venv .gate-venv
           .gate-venv/bin/python -m pip install --quiet --upgrade pip pyyaml pytest
 
+      - name: Test the pipeline's own scripts
+        # The reporter decides which issues are opened; a bug in it is a silent
+        # notification failure, so it is tested before it is trusted.
+        run: .gate-venv/bin/python -m pytest scripts/tests -q
+
       # The declared selections import the test suite's own conftest, which needs
       # `tblib` and `torch`: a venv of pytest and pyyaml is an environment gap,
       # not a verdict. The integration image is the ROCm image the release is
-      # built in (30 GB: `torch` 2.14 + ROCm 10.1, `hipcc`, `cmake`, `ninja`), so
-      # it is not built on a hosted runner -- it is built once on a machine that
-      # has the disk and named by the `FUSION_INTEGRATION_IMAGE` repository
-      # variable. Without it the run says so and the compile check reports SKIP:
-      # a check that cannot run states that instead of passing.
+      # built in (30 GB: `torch` + ROCm, `hipcc`, `cmake`, `ninja`), so it is not
+      # built on a hosted runner -- it is built once on a machine that has the
+      # disk and named by the `FUSION_INTEGRATION_IMAGE` repository variable.
       - name: Decide what proves this run
         run: |
           if [ -n "${{ vars.FUSION_INTEGRATION_IMAGE }}" ]; then
             echo "CONTAINER_ARGS=--container ${{ vars.FUSION_INTEGRATION_IMAGE }}" >> "$GITHUB_ENV"
           else
-            echo "CONTAINER_ARGS=--no-container --no-compile" >> "$GITHUB_ENV"
+            echo "CONTAINER_ARGS=--no-container" >> "$GITHUB_ENV"
             {
               echo "### No integration image"
               echo ""
               echo "\(FUSION_INTEGRATION_IMAGE\) is unset, so the selections ran in a"
-              echo "bare venv (they SKIP on \`torch\`) and the compile check did not run."
-              echo "Build \`docker/integration/Dockerfile\` once and set the variable."
+              echo "bare venv and SKIP on \`torch\`. The gate compiles nothing (that is"
+              echo "the candidate's check); build \`docker/integration/Dockerfile\` once"
+              echo "and set the variable."
             } >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Merge and test gate
         env:
+          TAG: ${{ needs.release.outputs.tag }}
           PLUGIN_ROOT: ${{ vars.PLUGIN_PATH }}
         run: |
           set -o pipefail
-          args=(--remote "$UPSTREAM_URL" --summary-markdown "$GITHUB_STEP_SUMMARY")
-          if [ -n "$TARGET_TAG" ]; then args+=(--tag "$TARGET_TAG"); fi
+          args=(--remote "$UPSTREAM_URL" --summary-markdown "$GITHUB_STEP_SUMMARY"
+                --json gate.json)
+          if [ -n "$TAG" ]; then args+=(--tag "$TAG"); fi
           if [ "${{ github.event.inputs.strict }}" = "true" ]; then args+=(--strict); fi
           if [ "${{ github.event.inputs.run_tests }}" = "false" ]; then
             echo "tests disabled by the dispatch input"
           else
-            args+=(--tests --skip-gpu $CONTAINER_ARGS)
+            read -r -a image <<< "$CONTAINER_ARGS"
+            args+=(--tests --skip-gpu "${image[@]}")
             if [ -n "$PLUGIN_ROOT" ]; then args+=(--plugin-root "$PLUGIN_ROOT"); fi
           fi
           set -x
@@ -136,21 +269,37 @@ jobs:
             echo "  clone; see docs/BRANCHING.md (\`plugin_repo\`)."
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Keep the gate's report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: gate-report
+          path: gate.json
+          if-no-files-found: warn
+
+  # -------------------------------------------------------------------------
+  # 3. The release candidate: build the fold, prove it, hand it over.
+  # -------------------------------------------------------------------------
+  #
   # What the next release would actually be. The gate above asks whether each
   # branch still merges; this asks whether the fold of all of them works, and
   # proves it by running the declared selections on the *candidate* tree in a
-  # throwaway worktree.
+  # throwaway worktree -- i.e. by executing that tree's code, which is why this
+  # job has no write permission and no secret.
   #
-  # Dry run only: nothing is pushed and the release does not move. Advancing a
-  # release is a human act on a checkout the maintainer owns, so this workflow
-  # reports the candidate (`would apply ... -> <sha>`) and stops there. There is
-  # no `apply` dispatch input on purpose: applying needs a push credential this
-  # workflow does not have, and a release ref rewritten by CI is exactly the
-  # kind of automated change nobody reviews.
+  # `--apply --no-push` records the decision and the candidate ref locally, and
+  # pushes nothing: the commit that was tested leaves as a git bundle artifact,
+  # and `advance` (trusted, executes nothing) pushes exactly that sha.
   candidate:
-    needs: gate
+    name: candidate
+    needs: release
+    if: needs.release.outputs.run_gate == 'true'
+    permissions:
+      contents: read
     runs-on: ${{ vars.FUSION_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 90
+    outputs:
+      green: ${{ steps.fold.outputs.green }}
     steps:
       - name: Check out the ref that carries the manifest and the tool
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -158,6 +307,7 @@ jobs:
           ref: ${{ vars.GATE_REF || 'justai/ci' }}
           # The fold needs the branch commits and the merge bases behind them.
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Python env
         run: |
@@ -169,31 +319,78 @@ jobs:
           .gate-venv/bin/python -m pip install --quiet --upgrade pip pyyaml pytest \
             ruff==0.17.2
 
+      # The fold refuses to advance a branch this checkout does not own, and a
+      # checkout of `justai/ci` owns only that one: the release is taken from
+      # origin, as a local branch it may fast-forward in the privacy of this job.
+      - name: Give the fold its release branch
+        env:
+          RELEASE: ${{ needs.release.outputs.release }}
+        run: |
+          git fetch --no-tags origin "+refs/heads/$RELEASE:refs/remotes/origin/$RELEASE"
+          git update-ref "refs/heads/$RELEASE" "refs/remotes/origin/$RELEASE"
+
       # Same image as the gate: a candidate proven by a different interpreter
       # than the one the gate used would be a second, unrelated measurement.
       - name: Decide what proves this run
         run: |
+          container="--no-container --no-compile"
           if [ -n "${{ vars.FUSION_INTEGRATION_IMAGE }}" ]; then
-            echo "CONTAINER_ARGS=--container ${{ vars.FUSION_INTEGRATION_IMAGE }}" >> "$GITHUB_ENV"
-          else
-            echo "CONTAINER_ARGS=--no-container --no-compile" >> "$GITHUB_ENV"
+            container="--container ${{ vars.FUSION_INTEGRATION_IMAGE }}"
           fi
+          echo "CONTAINER_ARGS=$container" >> "$GITHUB_ENV"
+
 
       - name: Build the release candidate and prove it
+        id: fold
         env:
+          TAG: ${{ needs.release.outputs.tag }}
+          RELEASE: ${{ needs.release.outputs.release }}
+          PLAN: ${{ needs.release.outputs.apply }}
           PLUGIN_ROOT: ${{ vars.PLUGIN_PATH }}
         run: |
           set -o pipefail
+          read -r -a image <<< "$CONTAINER_ARGS"
           args=(--remote "$UPSTREAM_URL" --venv .gate-venv --json candidate.json
-                --summary-markdown "$GITHUB_STEP_SUMMARY" $CONTAINER_ARGS)
-          if [ -n "$TARGET_TAG" ]; then args+=(--base "$TARGET_TAG"); fi
+                --summary-markdown "$GITHUB_STEP_SUMMARY" "${image[@]}"
+                --release "$RELEASE")
+          if [ -n "$TAG" ]; then args+=(--base "$TAG"); fi
           if [ "${{ github.event.inputs.run_tests }}" = "false" ]; then
             echo "tests disabled by the dispatch input"
             args+=(--no-tests)
           fi
           if [ -n "$PLUGIN_ROOT" ]; then args+=(--plugin-root "$PLUGIN_ROOT"); fi
+          if [ "$PLAN" = "true" ]; then
+            # Records the candidate ref and moves the *local* release ref; the
+            # push is `advance`'s business, so this job never needs a token.
+            args+=(--apply --no-push)
+          else
+            args+=(--dry-run)
+          fi
           set -x
           .gate-venv/bin/python scripts/integrate_release.py "${args[@]}"
+          code=$?
+          set +x
+          if [ -f candidate.json ]; then
+            green=$(jq -r .green candidate.json)
+            tip=$(jq -r .candidate candidate.json)
+            cand=$(jq -r .candidate_ref candidate.json)
+            old=$(jq -r .release_sha candidate.json)
+            {
+              echo "green=$green"
+              echo "tip=$tip"
+              echo "old=$old"
+            } >> "$GITHUB_OUTPUT"
+            # The bundle carries the fold commits and nothing else: the release
+            # tip is their prerequisite, and every repository they reach has it.
+            # A fold that added nothing (tip == old) has nothing to hand over.
+            if [ "$PLAN" = "true" ] && [ "$code" = "0" ] && [ -n "$cand" ] \
+               && [ "$tip" != "$old" ]; then
+              git bundle create "$RUNNER_TEMP/candidate.bundle" \
+                "refs/heads/$cand" "^$old"
+              cp "$RUNNER_TEMP/candidate.bundle" candidate.bundle
+            fi
+          fi
+          exit $code
 
       - name: Note what this run could not do
         if: always()
@@ -214,5 +411,195 @@ jobs:
             echo "- the image has vllm's declared dependencies and torch (CPU), not a"
             echo "  built vllm: a selection that needs the compiled extensions cannot"
             echo "  run here and must declare \`needs_gpu: true\`."
-            echo "- nothing was applied: this job never moves the release."
+            echo "- this job holds \`contents: read\` and no secret: what it proved"
+            echo "  leaves as an artifact, and \`advance\` pushes it."
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the candidate's report and the commit it tested
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: candidate-report
+          path: |
+            candidate.json
+            candidate.bundle
+          if-no-files-found: warn
+
+  # -------------------------------------------------------------------------
+  # 4. Advance the release, if and only if the fold is green.
+  # -------------------------------------------------------------------------
+  advance:
+    name: advance
+    needs: [release, candidate]
+    if: >-
+      needs.release.outputs.apply == 'true'
+      && needs.candidate.outputs.green == 'true'
+      && needs.release.outputs.release != ''
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the branch that carries the overlay
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ vars.GATE_REF || 'justai/ci' }}
+          fetch-depth: 1
+
+      - name: Take the commit the candidate job tested
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: candidate-report
+          path: candidate
+
+      - name: Push it, as a fast-forward or not at all
+        env:
+          RELEASE: ${{ needs.release.outputs.release }}
+        run: |
+          set -o pipefail
+          old=$(jq -r .release_sha candidate/candidate.json)
+          tip=$(jq -r .candidate candidate/candidate.json)
+          if [ -z "$tip" ] || [ "$tip" = "$old" ]; then
+            echo "nothing to advance: the fold added no commit"
+            exit 0
+          fi
+          if [ "$(jq -r .green candidate/candidate.json)" != "true" ]; then
+            echo "::error::the candidate is not green; the release is left alone"
+            exit 1
+          fi
+          # What origin carries now must be what the candidate was folded onto;
+          # anything else and this run is racing a maintainer.
+          git fetch --no-tags --depth=1 origin \
+            "+refs/heads/$RELEASE:refs/remotes/origin/$RELEASE"
+          have=$(git rev-parse "refs/remotes/origin/$RELEASE")
+          if [ "$have" != "$old" ]; then
+            echo "::error::$RELEASE is at $have, the candidate was built on $old"
+            exit 1
+          fi
+          # The bundle is the tested commit: fetch it by the ref it recorded, and
+          # check the object is the sha the report named before pushing anything.
+          git fetch --no-tags candidate/candidate.bundle \
+            "+refs/heads/*:refs/remotes/bundle/*"
+          got=$(git rev-parse "refs/remotes/bundle/$(jq -r .candidate_ref candidate/candidate.json)")
+          if [ "$got" != "$tip" ]; then
+            echo "::error::the artifact carries $got, the report named $tip"
+            exit 1
+          fi
+          # No --force: a push that is not a fast-forward is refused by the
+          # server, which is the only check that cannot be talked out of it.
+          set -x
+          git push origin "$got:refs/heads/$RELEASE"
+          echo "advanced $RELEASE: $old -> $got" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Say what was pushed, or that it was refused
+        if: always()
+        run: |
+          {
+            echo "### Release advance"
+            echo ""
+            if [ -f candidate/candidate.json ]; then
+              echo "- candidate: \`$(jq -r .candidate candidate/candidate.json | cut -c1-10)\`"
+              echo "- folded onto: \`$(jq -r .fold_base candidate/candidate.json | cut -c1-10)\`"
+              echo "- green: \`$(jq -r .green candidate/candidate.json)\`"
+            fi
+            echo "- a refused push is reported here and never forced: this job"
+            echo "  pushes the sha it was given and executes nothing."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # -------------------------------------------------------------------------
+  # 5. One issue per failing branch, written by the model, deduplicated.
+  # -------------------------------------------------------------------------
+  report:
+    name: branch issues
+    needs: [release, gate, candidate, advance]
+    if: >-
+      always() && (needs.release.result != 'success'
+      || needs.gate.result == 'failure'
+      || needs.candidate.result == 'failure'
+      || needs.advance.result == 'failure')
+    permissions:
+      issues: write
+      # The reports are artifacts; nothing here checks anything out.
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out the overlay (the scripts that write the issues)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ vars.GATE_REF || 'justai/ci' }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Collect the reports the other jobs left
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        continue-on-error: true
+        with:
+          pattern: "*"
+          path: artifacts
+          merge-multiple: true
+
+      - name: Node for the agent
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+
+      - name: Install the agent, pinned
+        # A floating version is a CI that changes behaviour on someone else's
+        # release day. 1.5.2 is the version whose `--print --tools ''` was
+        # measured; bump it deliberately, with that measurement redone.
+        run: npm install --global @earendil-works/pi-coding-agent@1.5.2
+
+      - name: Write one short block per failing branch
+        env:
+          # Exactly one step carries the inference token, and it runs only the
+          # overlay's own script on JSON files: no candidate code, no checkout of
+          # one, no tool available to the model (`--tools ''`).
+          JUSTAI_INFERENCE_TOKEN: ${{ secrets.JUSTAI_INFERENCE_TOKEN }}
+          GATE_RESULT: ${{ needs.gate.result }}
+          CANDIDATE_RESULT: ${{ needs.candidate.result }}
+          RELEASE_RESULT: ${{ needs.release.result }}
+          ADVANCE_RESULT: ${{ needs.advance.result }}
+        run: |
+          set -o pipefail
+          args=(--summary-markdown "$GITHUB_STEP_SUMMARY"
+                --facts-out facts.json --blocks-out blocks.json)
+          for name in gate candidate release; do
+            # The report is the job's own; a job that died before writing one is
+            # named as a failure of the run rather than silently skipped.
+            if [ -f "artifacts/$name.json" ]; then
+              args+=(--report "artifacts/$name.json")
+            else
+              case "$name" in
+                gate) result="$GATE_RESULT" ;;
+                candidate) result="$CANDIDATE_RESULT" ;;
+                release) result="$RELEASE_RESULT" ;;
+              esac
+              if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
+                args+=(--absent "$name=the $name job failed before writing its report ($result)")
+              fi
+            fi
+          done
+          if [ "$ADVANCE_RESULT" = "failure" ]; then
+            args+=(--absent "advance=the advance job failed (the push was refused; read its log)")
+          fi
+          set -x
+          python3 scripts/ci_failure_block.py "${args[@]}"
+
+      - name: Open, comment on or reopen the issues
+        env:
+          # The write token of this job, and nothing else: no model token, no
+          # docker, no candidate. `gh` is pinned to the repository by --repo.
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TAG: ${{ needs.release.outputs.tag }}
+        run: |
+          set -o pipefail
+          args=(--facts facts.json --blocks blocks.json --apply
+                --repo "$GITHUB_REPOSITORY" --run-url "$RUN_URL"
+                --summary-markdown "$GITHUB_STEP_SUMMARY"
+                --json issues.json)
+          if [ -n "$TAG" ]; then args+=(--tag "$TAG"); fi
+          set -x
+          python3 scripts/ci_report_issues.py "${args[@]}"
