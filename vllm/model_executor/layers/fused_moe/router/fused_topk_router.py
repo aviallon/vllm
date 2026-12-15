@@ -108,7 +108,8 @@ def dispatch_topk_softmax_func(
     `rocm_aiter_ops.is_topk_routing_enabled()` has been closed for this device
     by a plugin, which pins the launch to vLLM's own launcher. The tensors are
     optional: without them the launch cannot be judged and the legacy launcher
-    is used.
+    is used. Whether this device keeps vLLM's own launcher is the gate's
+    answer, not this file's: the router names no device.
     """
     if use_rocm_aiter and rocm_aiter_ops.is_topk_routing_enabled():
         if (
