@@ -527,3 +527,22 @@ branches:
       reads git state the container cannot see -- the candidate is a linked
       worktree mounted alone, so its `.git` file points outside the mount -- and
       none of them imports vllm.
+
+  - name: feat/docs/agents-justai
+    domain: docs
+    status: ready
+    order: 160
+    depends_on: []
+    tests: []
+    notes: >-
+      `AGENTS.justai.md`, the fork-local agent file, beside upstream's untouched
+      `AGENTS.md`: the five rules our agents work under -- a gfx90a
+      specialisation is a minimal hook plus the plugin, our kernels come first
+      and a conflict keeps both, upstream enters by merge and a deployed commit
+      is never rebased, `gfx90a` is development only while production builds a
+      tag of a release branch, and the pipeline plus the four image gates decide
+      a release -- each with its pointer (`docs/BRANCHING.md`,
+      `~/Programing/INTEGRATION-PROTOCOL.md`). A new file, so it conflicts with
+      nothing at any upstream pass, and nothing else in the tree moves. No
+      selection: a document has no test, and the gate's own three checks read
+      the tree it lands in.
