@@ -1,0 +1,7 @@
+# independent registry read, taken after the build's own digest proof
+# run-at: 2026-12-15T11:41:01+01:00
+v0.35.0-e54aa5aa44-justai4 -> sha256:02c1a70fbf7f8a0e706dda09a6aa31ae5a2a0bc54f5d1012ade454900ba17ef7
+release-e54aa5aa44-justai4 -> sha256:02c1a70fbf7f8a0e706dda09a6aa31ae5a2a0bc54f5d1012ade454900ba17ef7
+
+# for comparison, the justai3 image: same tree, WITHOUT the plugin
+v0.35.0-c83edda7dc-justai3 -> sha256:edb1250847d73e179cd8728bf591871c07b763c85cf1a226a956f7619f922c36

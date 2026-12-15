@@ -1,0 +1,13 @@
+image:        y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.35.0-e54aa5aa44-justai4   (= release-e54aa5aa44-justai4, local vllm-gfx90a:release-e54aa5aa44-plugin)
+release:      release/v0.35.0+justai1 @ e54aa5aa44 (v0.35.0 + 13 features)
+tree built:   release/v0.35.0+justai1 @ e54aa5aa449a43010c635ac9c2f8ee8862e277ea (the release tip; c83edda7dc + docs)
+docs only:     2 files changed, 61 insertions(+), 1 deletion(-)
+kernels:      moe_w4a8_gfx90a_kernel.hip  sha256 6fe54103... (W4A8 MoE gfx90a)
+              dense_gemm_bf16_gfx90a_kernel.hip sha256 07050040... (dense path N)
+rust:         vllm-rs rebuilt from this tree in ubuntu:22.04 (glibc 2.35)
+plugin:       vllm-gfx90a-plugin 0.1.0 from 14fe5779af (wheel 76f6063ff50276d8ee85ba3cf11348e1d521c0b6ce4e1d463dc2680128deb9a6)
+              installed with pip --no-deps into /usr/bin/python3 3.14; entry point
+              [vllm.general_plugins] gfx90a = vllm_gfx90a_plugin:register
+base image:   docker.io/vllm/vllm-openai-rocm@sha256:9a3186ce74fc4fa5a71a2921312188826c0f66593c33d289f4c6de79616a3e93
+VLLM_VERSION 0.35.0+e54aa5aa44   MAX_JOBS 8   PYTORCH_ROCM_ARCH=gfx90a
+built-at:     2026-12-15T11:25:06+01:00

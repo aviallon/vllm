@@ -1,0 +1,22 @@
+MUTATION TWIN -- the same release TREE (c83edda7dc) and the same image, WITHOUT the plugin wheel.
+run-at: 2026-12-15T11:24:50+01:00
+Every assertion about the tree passes; the plugin assertions and the cold load must FAIL.
+
+vllm: 0.35.0+c83edda7dc
+Traceback (most recent call last):
+  File "/tmp/load.py", line 39, in <module>
+    import vllm_gfx90a_plugin
+ModuleNotFoundError: No module named 'vllm_gfx90a_plugin'
+LOAD RC=1
+vllm version OK: 0.35.0+c83edda7dc
+tree identity OK: 20 files match git cat-file blob HEAD:<path>
+op schemas OK (W4A8 MoE + path N x3)
+routing table OK: 11 shapes, band 6..8, exclusions absent
+hc-ar fused seam OK (Triton kernel + entry point + fused_seam module)
+row-gate fusion OK (kernel + entry point, VLLM_ROWGATE_FUSION default 1)
+qwen4 OK (model in the registry, tool parser importable)
+Traceback (most recent call last):
+  File "/opt/verify_release_identity.py", line 148, in <module>
+    import vllm_gfx90a_plugin
+ModuleNotFoundError: No module named 'vllm_gfx90a_plugin'
+GATE RC=1

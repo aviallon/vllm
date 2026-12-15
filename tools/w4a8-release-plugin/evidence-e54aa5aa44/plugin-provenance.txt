@@ -1,0 +1,54 @@
+# plugin provenance -- vllm-gfx90a-plugin, built into the image of v0.35.0+e54aa5aa44
+repo:   /home/aviallon/Programing/Pro/vllm-gfx90a-plugin
+HEAD:   14fe5779af0fc4bfad0243fe1b081dcd40d86f92
+branch: main
+clean:  0 modified/untracked entries
+
+## commits (newest first)
+14fe5779af0fc4bfad0243fe1b081dcd40d86f92  2026-12-15  feat(router): serve the bf16 logits this model actually asks for
+58cdd140cb05e3d05a07fb1fa4db5c96c8e0d02f  2026-12-15  feat(router): tune the deployed model's shape, and name what gates it
+35eb6302d032e895fb7f84430f41991e1d335323  2026-12-15  fix: stay inert when the tree has no AITER routing gate
+82cbc8d5fa9ca371a398187ef29e48ac7fbb1ba9  2026-12-14  docs: candidate ①b, the AITER routing gate, next to candidate ①
+
+## pyproject surfaces that matter
+[project]
+name = "vllm-gfx90a-plugin"
+version = "0.1.0"
+description = "Out-of-tree gfx90a (MI210) specialisations for vLLM, loaded through vLLM's plugin API"
+readme = "README.md"
+requires-python = ">=3.10"
+# vLLM and torch come from the environment this plugs into: pinning them here
+# would make the wheel a second source of truth for the runtime, and the plugin
+# is loaded *inside* a process that already has both.
+dependencies = []
+
+[project.entry-points."vllm.general_plugins"]
+gfx90a = "vllm_gfx90a_plugin:register"
+
+## the repo's dist/ wheel was STALE -- this is what rebuilding from HEAD changed
+--- __init__.py: dist/ vs HEAD
+--- gate_linear.py: dist/ vs HEAD
+--- /home/aviallon/.cache/tmp/distchk.3dAy/vllm_gfx90a_plugin/gate_linear.py	2020-02-02 00:00:00.000000000 +0100
++++ /dev/fd/63	2026-12-15 11:30:44.029317336 +0100
+@@ -65,11 +65,11 @@
+ ) -> torch.Tensor:
+     """The fused mm the op falls back to, at the dtype the layer asked for.
+ 
+-    `out_dtype` is spelled out rather than left to the operands because the
+-    default bf16 GEMM is free to reduce in bf16
+-    (`allow_bf16_reduced_precision_reduction`), while naming it accumulates in
+-    fp32 and rounds once — the domain the kernel keeps, and the one whose
+-    logits the routing decision was validated against.
++    `out_dtype` is spelled out rather than left to the operands: a bf16 GEMM is
++    allowed to reduce in bf16 (`allow_bf16_reduced_precision_reduction`), and
++    this op's whole claim is one rounding from an fp32 accumulator. Naming the
++    output dtype makes the fallback's arithmetic the same statement as the
++    kernel's, and makes the op's dtype independent of the default.
+     """
+     return torch.mm(x, weight.T, out_dtype=out_dtype)
+ 
+--- router_gemv.py: dist/ vs HEAD
+--- topk_routing.py: dist/ vs HEAD
+
+wheel used by the build: sha256 76f6063ff50276d8ee85ba3cf11348e1d521c0b6ce4e1d463dc2680128deb9a6 (built from an archive of this HEAD, hatchling, py3-none-any)
+0.1.0
