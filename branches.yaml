@@ -253,7 +253,7 @@ branches:
 
   - name: feat/ar/gfx90a-custom-ar
     domain: ar
-    status: ready
+    status: merged
     order: 85
     depends_on: [feat/build/gfx90a-enablement]
     tests:
