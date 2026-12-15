@@ -276,6 +276,27 @@ branches.yaml -> fold in `order` -> candidate (linear squashes)
    nothing about the candidate, and a candidate proven as a tree is not proven
    as a checkout. The run removes the worktree and the container's scratch dir,
    and reports what it measured (`cleanup:` line).
+
+   Three checks run there **before** any selection, whatever the manifest
+   declares, with the tool's own copies of them rather than the candidate's, so
+   that a candidate cannot weaken the gate that judges it:
+
+   * `scripts/check_conditionals.py` — every `#if/#ifdef/#ifndef` of `csrc/`
+     and every `if()/endif()` of the cmake files closes (413 files, 0.1 s);
+   * `scripts/check_missing_modules.py` — every `from vllm.<pkg> import <name>`
+     of the `.py` files the range touches names a module or a re-export the tree
+     has;
+   * `ruff check --select F821` over `vllm/` — no path calls a name that is
+     never imported. Without ruff it reports SKIP with that reason rather than
+     passing silently.
+
+   They exist because a green candidate carried all three: the integration image
+   imports vllm without its compiled extensions and never runs cmake, so a build
+   file whose conditionals do not balance passes it, and a model module that
+   imports a file the tree does not ship is only reached from a model, which
+   needs a device. They run outside the image because the import scan reads the
+   range's own diff, and the candidate is a linked worktree mounted alone, so
+   its `.git` file points outside the mount; none of them imports vllm.
 3. **Decide.** Every step clean and every selection green -> the release
    fast-forwards to the candidate. A conflict, a failing selection, or a
    non-fast-forward -> the release does not move, the conflicted paths and the
@@ -347,7 +368,9 @@ Rules that are not obvious:
 * **`needs_gpu: true` selections are skipped** unless `--gpu` is given, and the
   report says so. The smoke is graded too: `import vllm` in a venv that carries
   only pytest and pyyaml fails on `torch`, and that is reported as SKIP naming
-  the missing module, not as a candidate defect. A green whose smoke was skipped
+  the missing module, not as a candidate defect. `--no-smoke` skips the smoke
+  *and* the three default checks above, which is the one way to build a
+  candidate without them. A green whose smoke was skipped
   prints `proven by 0/1 declared selections ... nothing else was proven`, which
   is a far weaker claim than a green with a real import — read that line.
 * **The image has no compiled extensions.** `import vllm` tolerates the absence
