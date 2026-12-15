@@ -159,6 +159,8 @@ if TYPE_CHECKING:
     VLLM_FP8_MOE_REQUANT_ACT: Literal["a8w4", "a4w4", "a16w4"] = "a8w4"
     VLLM_ROCM_AITER_MOE_DISPATCH_POLICY: int = 0
     VLLM_ROCM_USE_AITER_MOE_A4W4_DSV4: bool | None = None
+    VLLM_MHC_FUSED_SEAM: str = ""
+    VLLM_HC_AR_FUSION: bool = True
     VLLM_ROCM_USE_AITER_MOE_SITUV2: Literal["auto", "a4w4", "a8w4", "a16w4"] = "auto"
     VLLM_ROCM_USE_AITER_RMSNORM: bool = True
     VLLM_ROCM_USE_AITER_MLA: bool = True
@@ -1440,6 +1442,26 @@ environment_variables: dict[str, Callable[[], Any]] = {
     "VLLM_ROCM_USE_AITER_MOE_A4W4_DSV4": lambda: maybe_convert_bool(
         os.getenv("VLLM_ROCM_USE_AITER_MOE_A4W4_DSV4")
     ),
+    # Fuse the delayed mHC seam (post + pre + the collapse's RMSNorm) into two
+    # Triton launches instead of the four aiter kernels plus a separate RMSNorm.
+    #    "" (default) = on for ROCm when the shape allows
+    #    "1"          = force on
+    #    "0"          = force off, i.e. the previous path: an A/B switch, so the
+    #                   two arms differ by this variable and nothing else
+    "VLLM_MHC_FUSED_SEAM": lambda: os.getenv("VLLM_MHC_FUSED_SEAM", ""),
+    # Fuse a row-parallel projection's all-reduce with the Qwen4Exp HC
+    # combine + grouped Gemma RMSNorm that consumes it: one launch instead of
+    # two per layer, and the reduced tensor never round-trips HBM.
+    # Default ON (operator decision, 2026-12-13): the fused kernel is bit-
+    # identical to the chain it replaces, the census shows it takes over both
+    # launches count for count, and it removes 2.56 us of kernel time a site
+    # (10.08 against 8.48 + 4.16) and 41 launches a step. Wall time is neutral
+    # within the pod-to-pod spread (+/-0.4 % at c=1, sign unstable across
+    # sessions; inside the scatter at c=8), which is exactly the case the repo's
+    # rule names: a path proved used and neutral becomes the default, and the
+    # switch exists so the control arm stays one character away.
+    # (research/w4a8-c8-harvest/REPORT-ITEM2.md section 4)
+    "VLLM_HC_AR_FUSION": lambda: bool(int(os.getenv("VLLM_HC_AR_FUSION", "1") or 0)),
     # MoE sorting dispatch policy for AITER fused MoE kernels.
     #   0 = auto (default): single-pass for small batches, multi-pass
     #       for large batches
