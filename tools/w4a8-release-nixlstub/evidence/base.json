@@ -1,0 +1,20 @@
+{
+ "vllm_version": "0.35.0+c35e338b18",
+ "envs.py": "57a14ae8b8a68b66c2f1b64e8b13d6e8f8d3c8087be743d436b8915e812c3ef6",
+ "_custom_ops.py": "ac8f8f7d0e51088fb3e510f0ee1143f7e56992ce556b7bad10bba50f344fcf29",
+ "kernels/triton/ar_norm_quant.py": "65c4fdd556b5b0ceebbfa5bbe352f79e08d39a17883e377ce2d7347c6f135549",
+ "kernels/triton/fused_sigmoid_gate_mul.py": "3c8faaa40ad0ff2850fcdd0e0ed289b18b85085d57c31a2c5d566ee6a1d338f9",
+ "model_executor/layers/utils.py": "cbb5b017488d55ff28bc762f32e373215ff80a7c2e7fe009d648a08333b7d407",
+ "model_executor/layers/mhc.py": "3f342bc4222ce90660b8a9834e990c3458c207b9c4e0d35d0570666a1e02dbb7",
+ "model_executor/kernels/mhc/fused_seam.py": "cb276ecc8d55442ec6914b583f59989dbc26639ea301fcd41647a8c777170675",
+ "model_executor/models/qwen3_moe.py": "1a8c4a207c3f7f4342738d131b16c925aa115a90f7333d299f615466d7fa1e20",
+ "model_executor/layers/fused_moe/modular_kernel.py": "5f5c0f5032bf17413fca9b93cd437b35d75fef3bad25dcee1f62e1e6bf7460cd",
+ "models/qwen4_exp/amd/model.py": "06f01f6a212da9e999b54819cbd01ab30d0147694f2e817beaa9747035228054",
+ "models/qwen4_exp/amd/hyperconnection.py": "333ebf6e6701bd2de05dc66b388454d5caa0d0942241d0f1183cae51836c5132",
+ "models/qwen4_exp/amd/ops/hc_ar.py": "fe0d330a87c3bc21ae4033454e37a8e16eb866c330f7b1e519cada4379067e1d",
+ "tool_parsers/qwen4_engine_tool_parser.py": "d99d1e787472fc86d7b10c56c851c44c51a00f727c2a57a52924802604e5fe1b",
+ "distributed/device_communicators/quick_all_reduce.py": "db96672258e57f776fec3b447bccb7bd9bdcbc735ef553e9660808299975d47a",
+ "dist_count": 312,
+ "dist_hash": "0d3353693c992b4c0c4891907803e9503ac0b693c393714d5296fe2b36a8c350",
+ "import_nixl": "FAIL ModuleNotFoundError: No module named 'nixl'"
+}

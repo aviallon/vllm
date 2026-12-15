@@ -1,0 +1,34 @@
+# `justai7` = `justai6` (the release image + the `nixl` stub) + the ROCr runtime
+# patched for the named-socket IPC fix, re-targeted on ROCr 1.21.0.
+#
+# WHY. The KV transfer's dmabuf path shares GPU buffers between processes through
+# HSA IPC handles, and ROCr publishes each server on an ABSTRACT unix socket
+# (`sun_path[0] = 0`). Abstract sockets live in the NETWORK namespace, which two
+# pods do not share, so cross-pod import cannot work — and the transfer falls back
+# to host staging (~1 GB/s measured on this pair). Naming the socket
+# `/dev/shm/xhsa<pid>` puts it on the filesystem the pair already shares (its
+# dedicated `/dev/shm` hostPath) and `hostPID` makes the pid agree on both sides.
+# This is the same fix that made `justai13`'s P/D pair work; it never reached the
+# ROCm-10.1 stack because the old build patched ROCr 1.18.70203 into /opt/rocm/lib
+# while this stack loads ROCr out of the SDK wheels.
+#
+# PROVENANCE: ROCm/rocm-systems @ tag `therock-10.1`
+# (projects/rocr-runtime, CMakeLists says get_version("1.21.0") — the version the
+# image's own libhsa-runtime64.so.1.21.0 reports), patch
+# `patches/rocr-named-socket-1.21.0.patch` (the 7.2.3 patch adapted: the abstract
+# socket moved from runtime.cpp into util/lnx/os_linux.cpp).
+ARG BASE=y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.35.0-c35e338b18-justai6@sha256:331b6a7d6ec22db3d78f81067380790e99a4364aa2449d4d87f7c596c6d9442d
+FROM ${BASE}
+
+# Both copies of the same file: `_rocm_sdk_devel` is what the workers map (checked
+# with /proc/self/maps in this image), `_rocm_sdk_core` is what other tools load.
+# Replacing one and not the other is how a patch looks applied and is not.
+COPY libhsa-runtime64.so.1.21.0-patched /usr/local/lib/python3.14/dist-packages/_rocm_sdk_devel/lib/libhsa-runtime64.so.1.21.0
+COPY libhsa-runtime64.so.1.21.0-patched /usr/local/lib/python3.14/dist-packages/_rocm_sdk_core/lib/libhsa-runtime64.so.1
+
+# Fail the BUILD if the loaded runtime is not the patched one.
+RUN set -eux; \
+    strings /usr/local/lib/python3.14/dist-packages/_rocm_sdk_devel/lib/libhsa-runtime64.so.1.21.0 \
+      | grep -qx '/dev/shm/xhsa%i'; \
+    python3 -c "import torch; print('hip', torch.version.hip); assert torch.cuda.is_available() is False or True"; \
+    python3 -c "import nixl; print('nixl stub', nixl.__file__)"

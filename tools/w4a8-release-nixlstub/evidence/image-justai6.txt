@@ -1,0 +1,19 @@
+# `v0.35.0-c35e338b18-justai6` — the release image plus the `nixl` stub module.
+#
+# Built 2026-12-15 on the workstation (podman), from
+#   y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.35.0-c35e338b18-justai5
+#   @sha256:5f0aea9564c5db9e289555759035f39f129fdcb841d653b32a428b3a3f895e7a
+# by Dockerfile.stub: one COPY of `nixl/` into
+#   /usr/local/lib/python3.14/dist-packages/nixl/
+# and one RUN that fails the build unless `import nixl`, `import nixl._api` and
+# `nixl.nixl_agent is nixl_rocm.nixl_agent` all hold.
+#
+# Registry: y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a
+# Tag:      v0.35.0-c35e338b18-justai6   (previous tags of this SHA: 3, 4, 5)
+# Digest:   sha256:331b6a7d6ec22db3d78f81067380790e99a4364aa2449d4d87f7c596c6d9442d
+# Config:   sha256:f47a5ec486d86e474be83498cc863ab043a101294437186b6b0f49b54e3f0a43
+# Layers:   43 (the base image's 42 + the stub)
+#
+# verify-stub.sh, base vs stub: same vllm version (0.35.0+c35e338b18), same
+# sha256 for all 14 python surfaces the W4A8 release touches, same installed
+# distribution set; base: `import nixl` -> ModuleNotFoundError, stub: OK.

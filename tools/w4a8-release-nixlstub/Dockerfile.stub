@@ -1,0 +1,22 @@
+# The release image of `release/v0.35.0+justai1` (c35e338b18) PLUS the `nixl`
+# stub module — no rebuild, because a python package changes none of the
+# compiled code the full build produces.
+#
+# WHY NOT A FULL REBUILD through ../w4a8-release-clean/Dockerfile.release:
+# that path compiles vLLM's ROCm extensions on this workstation (hours). The
+# delta here is one file in an existing dist-packages directory, and the proof
+# that the rest is untouched is `verify-stub.sh` — a manifest of the python
+# surfaces and the engine's own `vllm.__version__`, compared against the base
+# image, not a claim.
+ARG BASE=y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.35.0-c35e338b18-justai5@sha256:5f0aea9564c5db9e289555759035f39f129fdcb841d653b32a428b3a3f895e7a
+FROM ${BASE}
+
+# The image's interpreter is 3.14 and its packages live here (checked in the
+# image, not assumed: `python3 -c "import nixl_rocm; print(nixl_rocm.__file__)"`).
+COPY nixl/ /usr/local/lib/python3.14/dist-packages/nixl/
+
+# Fail the BUILD, not the pod, if the stub does not do its one job.
+RUN python3 -c "import nixl, nixl._api, nixl_rocm; \
+print('nixl stub ok ->', nixl.__file__); \
+assert nixl.nixl_agent is nixl_rocm.nixl_agent" \
+ && python3 -c "import vllm; print('vllm', vllm.__version__)"
