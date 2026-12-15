@@ -270,29 +270,98 @@ the full report, `--summary-markdown` a table for `$GITHUB_STEP_SUMMARY`.
 
 Triggers, and why each one exists:
 
-* `push: branches: ["justai/ci"]` — the overlay's own branch. This is the arm
-  that fires whatever the repository's default branch is, and it is how a change
-  to the gate is tested.
-* `push: tags: ["v*"]` — a new upstream release is the moment our branches stop
-  applying; the run tests the tag that was pushed.
-* `workflow_dispatch` — run it on demand against any tag (`tag` input), with
-  `strict` and `run_tests` toggles.
-* `schedule` (weekly) — upstream drift also happens without a tag, and two
-  weeks of silence is not a signal.
+* `push: branches: ["justai/ci"]` — the overlay's own branch. It is how a change
+  to the gate is tested, and it never writes: a change to the gate must not move
+  a release.
+* `push: tags: ["v*"]` — our tags. A tag push runs the workflow of the tagged
+  commit, which is the release and does not carry this file, so GitHub runs this
+  copy (the default branch is `justai/ci`); it gates, it does not write.
+* `schedule`, **every six hours** — "has upstream published a release tag that
+  has no release branch yet?". When the answer is no, the run stops after the
+  first job: no second clone, no test, nothing written. That cadence is a
+  choice, not a limit: detecting a tag is one `git ls-remote`, so it costs
+  nothing to ask six times a day, and upstream tags land at arbitrary hours.
+* `schedule`, **weekly** (`0 5 * * 3`) — the drift check. Upstream moves without
+  a tag too (a force-push, a cherry-pick), and a fortnight of silence on the
+  merge checks is not a signal.
+* `workflow_dispatch` — on demand, against any tag (`tag` input), with
+  `strict`, `run_tests` and `apply` toggles.
 
-**The tag and `schedule` arms do not fire today, and that is structural**:
-GitHub reads `schedule` and `workflow_dispatch` from the repository's *default
-branch*, and a tag push runs the workflow of the tagged commit — which is the
-release, and the release does not carry this file. `justai/ci` is an orphan
-branch, so until the fork's default branch is `justai/ci` (a repository
-setting, and an operator decision) the only trigger that works is a push to
-`justai/ci`. The tag run is then a `workflow_dispatch`-equivalent a maintainer
-starts on a checkout; the script is the same one, which is why nothing is lost
-but the automation.
+`schedule` and `workflow_dispatch` are read from the repository's **default
+branch**, so both only fire because the fork's default branch is `justai/ci`
+(it is; published a tag or a workflow on an orphan branch is invisible
+otherwise). `GATE_REF` overrides the ref the jobs check out, which is how a
+change to the gate is tested before it is pushed — but it does not move the
+manifest commit, which goes where `GATE_REF` says (`--push-ref`).
 
-It uses `actions/checkout` (pinned by commit, as the other workflows in this
-repository do) and the runner's own `python3` in a throwaway venv. No third-party
-service, no SaaS, no secret: everything else is `git`, a container and `pytest`.
+### The jobs, and why the permissions are split
+
+The four things this pipeline does have four different privileges, and mixing
+them is how a CI ends up executing a feature branch's code with a write token:
+
+| job | permissions | runs | may it execute the candidate? |
+|---|---|---|---|
+| `release` | `contents: write` | `scripts/ci_release_branch.py` | no — overlay only |
+| `gate` | `contents: read` | `check_branch_fusion.py` (merge answers, selections) | yes |
+| `candidate` | `contents: read` | `integrate_release.py --apply --no-push` | yes |
+| `advance` | `contents: write` | `git fetch` from an artifact, `git push` | no |
+| `report` | `issues: write`, `contents: read` | `ci_failure_block.py`, `ci_report_issues.py` | no |
+
+Why it matters, in one sentence each:
+
+* the two jobs that run a tree we do not control (`gate`, `candidate`) hold
+  `contents: read`, **no secret**, and `actions/checkout` with
+  `persist-credentials: false` — otherwise the token sits in `.git/config` and a
+  test can read it with `git config`;
+* `advance` is the only thing that pushes the fold: it receives a **git bundle**
+  artifact plus the report, fetches the commit the candidate job tested, checks
+  the sha it pushes is the sha that was reported, and pushes it **without
+  `--force`**. It executes nothing;
+* `report` writes to the tracker with an `issues: write` token and reads JSON
+  artifacts. The inference token exists in exactly one step, the one that asks
+  the model for the issue block;
+* there is **no `pull_request` or `pull_request_target` trigger**, on purpose.
+  `pull_request_target` runs with the base repository's token and secrets while
+  executing a fork's code — the "pwn request" pattern. Nothing here ever does
+  that.
+
+`actions/checkout` is pinned by commit, and the runner's own `python3` is used
+in a throwaway venv. No third-party service, no SaaS; everything else is `git`,
+a container and `pytest`.
+
+### A new upstream tag becomes a release candidate
+
+The `release` job asks one question, and `scripts/ci_release_branch.py` answers
+it from the upstream remote's own refs (one `git ls-remote`, no token, no rate
+limit): **the newest final tag** (`vX.Y.Z`; an `rc`, `dev` or `.post` tag is not
+a release and is skipped) against `branches.yaml`.
+
+When that tag has no `release/<tag>+justai1`:
+
+1. the branch is created at the tag commit and pushed;
+2. `release:` and `upstream_tag:` are rewritten in `branches.yaml`, committed as
+   `[CI] Move the release to <tag> (JUSTAI)` by `github-actions[bot]`, and
+   pushed to the branch that carries the manifest. Nothing else in the file is
+   touched — the comment header that says what each field means belongs to the
+   file, and a tool that round-tripped the YAML would delete it.
+
+Then the gate and the candidate run against that tag, and the candidate job folds
+the manifest in order and proves the result. **Green** — the fold is a
+fast-forward on the release branch, `advance` pushes it, and that is the release
+candidate: nothing else has to be done by hand. **Red** — a conflict, a selection
+that fails, one of the default checks, the compile check — the release does not
+move, and the failing branches get issues (below). Nothing is ever forced: a push
+that is not a fast-forward is refused by the server, and a red candidate does not
+even reach `advance`.
+
+A manifest whose entries are all `merged` is reported as such, because the fold
+only takes `active`/`ready`: a new release branch folds nothing until the
+branches it should carry are re-declared. That is a decision about content, and
+the `release` job says it in the step summary rather than guessing it.
+
+`--apply` is a **permission, not a command**: a scheduled run passes it, and the
+script still writes nothing when nothing is needed. A `workflow_dispatch` writes
+only with `apply: true`.
 
 The tools execute the selections **inside** the integration image: `docker run`,
 not a job-level `container:`, because a `container:` job replaces the runner
@@ -305,9 +374,8 @@ variable is unset the run says so in the step summary, the selections run in a
 bare venv (where a `torch` import is a SKIP, not a verdict) and the compile
 check reports SKIP. A check that cannot run states that instead of passing.
 
-The ref it checks out is `justai/ci`, the branch carrying `branches.yaml` and
-the gate. `GATE_REF` overrides it, which is how a change to the gate is tested
-before it is pushed there. Getting this wrong is not subtle — the run fails on a
+The ref every job checks out is `justai/ci`, the branch carrying `branches.yaml`,
+the gate and the reporter. Getting it wrong is not subtle: the run fails on a
 missing script.
 
 Two limits, and they are structural rather than temporary:
@@ -324,6 +392,71 @@ Two limits, and they are structural rather than temporary:
      only if the mirror is one-way and automated);
   3. give the workflow a read-only Forgejo token. This is a secret decision and
      needs the operator; the gate does not implement it.
+
+### The issues: one per failing branch, and never two
+
+A red run opens a GitHub issue per failing branch, because the log of a red run
+is read by nobody on the day it matters and the branch's owner reads their own
+issues.
+
+* **Title** is the deduplication key: `justai-ci: <branch> fails on <tag>`, and
+  `justai-ci: pipeline fails on <tag>` when the run itself failed with no branch
+  to blame (a refused advance, a candidate check, a report that never got
+  written). No date, no sha: the same branch failing on the same tag is the same
+  issue.
+* **Label** is `justai-ci`, created on first use.
+* **Body** is the short block below, a rule, at most three machine lines (the
+  stage and the release, the conflicted paths or the failing selection, the run),
+  and a hidden marker carrying the failure signature.
+* **Deduplication** is by exact title, read from the repository rather than from
+  a search index (which lags). An **open** issue with the same signature is left
+  alone — a six-hourly pass must not comment on what it already said. An open
+  issue whose signature changed gets **one** comment: the failure moved, and
+  saying so once is the difference between an issue and a tombstone. A **closed**
+  issue whose failure comes back is commented and reopened.
+* Nothing is written without `--apply`, like every other tool here: a run
+  without it prints what it would create.
+
+The block is written by a model on the inference at `inference.justai.fr`
+(`qwen/qwen4-35b-a3b`, one model, Bearer auth), through the `pi` CLI, with the
+"not-a-coding-agent" flags of the day:
+
+```sh
+PI_CODING_AGENT_DIR=<temp dir with models.json> \
+  pi --print --no-session --model justai/qwen/qwen4-35b-a3b --tools '' "<prompt>"
+```
+
+* The model sees **only** the bounded facts `scripts/ci_failure_block.py`
+  extracted from the JSON reports (branch, stage, tag, reasons, conflicted paths,
+  failing selections, and the last lines of the failing selection's output). It
+  never sees a checkout, and `--tools ''` gives it no tool: a red run summarises
+  itself, it does not browse.
+* Its answer is **validated, not repaired**: bullets only (3 to 5, at most 6),
+  no code fence, no markup, no link, at most 600 characters per line; anything
+  else is dropped. A model that answers a URL or an `<img>` was not answering
+  this question.
+* When the model is unreachable (token, quota, timeout), the block is built from
+  the machine facts instead and the issue says which of the two it is. **A red
+  run always produces an issue**: a notification that depended on a model being
+  up is a notification that disappears exactly when it is needed.
+* The block is **never** called when nothing fails, and the whole job does not
+  run at all on a green run.
+
+The secret is `JUSTAI_INFERENCE_TOKEN` (repository secret), and it exists in
+exactly one step's `env:`; the `models.json` it points at names the key as
+`$JUSTAI_INFERENCE_TOKEN`, which `pi` interpolates from the environment, so the
+token is never written to a file.
+
+What this pipeline needs that is not code:
+
+* **issues enabled on the fork.** `aviallon/vllm` has them disabled
+  (`has_issues: false`), so the reporter's write is refused by GitHub and the job
+  says so and turns red (exit 3) instead of failing silently. Enabling them is a
+  repository setting, i.e. an operator decision, and the reporter never works
+  around a refusal.
+* `JUSTAI_INFERENCE_TOKEN` in the repository secrets, and nothing else: the
+  push uses the run's own `GITHUB_TOKEN`, and no branch protection is in the way
+  (a refused push is reported, never forced).
 
 ### Pushing a branch that carries a workflow
 
@@ -544,7 +677,16 @@ Rules that are not obvious:
 * The tool needs `pyyaml` for the manifest, like the gate: run it from the same
   `nix shell` expression, or from a venv that has it.
 
-In CI the workflow's second job (`candidate`) runs this in **dry run** only,
-after the gate, on the tag that was pushed. The release never moves from a
-workflow, on purpose: advancing it is a maintainer's act on a checkout with a
-push credential, and a release ref rewritten by CI is a change nobody reviewed.
+In CI the `candidate` job runs this with `--apply --no-push`: it builds the fold,
+proves it, and hands the commit over as a git bundle artifact without any push
+credential. The `advance` job — which executes nothing — pushes exactly that sha,
+without `--force`, and only when the candidate is green and the run may write (a
+scheduled run with an unhandled tag, or a dispatch with `apply: true`). A push
+that is not a fast-forward is refused by the server; a red candidate never gets a
+push at all. On a push to `justai/ci` the candidate still runs, in dry run, and
+moves nothing.
+
+Why the split, when one job could do both: building the candidate runs the
+candidate's own tests, ruff and cmake, and a token in that job is a token the
+code under test can spend. Splitting the decision from the push costs one
+artifact and no credential.
