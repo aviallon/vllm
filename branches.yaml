@@ -144,6 +144,34 @@ branches:
       rocprofv3 census, the degenerescence runs and the aiperf c=1/8/64 + 16 k
       prefill still need gfx90a.
 
+  - name: feat/quant/w4a8-oracle
+    domain: quant
+    status: ready
+    order: 50
+    depends_on:
+      - feat/moe/w4a8-hip-gfx90a
+    tests:
+      - path: tests/quantization/test_w4a8_int8_gfx90a_seam.py
+        k: weight_layout or tiled_layout or select or priority_backends
+        needs_gpu: true
+    notes: >-
+      The oracle side of the same kernel, of which only one commit was still
+      outstanding. The w4a8 half needed nothing: `70df1ac87c` (the gfx90a
+      selection in the oracle and the CT method that packs the buffer) rode
+      order 40, and so did `071af9df38`'s `w4a8_weight_layout()` /
+      `VLLM_W4A8_WEIGHT_LAYOUT`, which the port-map classifies under
+      `w4a8-hip-gfx90a`. What lands here is `7779b2b61f`, the int8 w8a8 oracle's
+      opening to AITER's CK grouped backend: `Int8MoeBackend.AITER` and
+      `AiterInt8ChannelExperts`, reachable only when `VLLM_ROCM_USE_AITER=1`
+      and `VLLM_ROCM_USE_AITER_MOE=1`, the priority list unchanged otherwise, so
+      the shipping arm keeps TritonExperts. On v0.35.0 upstream split
+      `AiterExperts` into one leaf per quant type, so the int8 pair rides a leaf
+      of its own rather than being appended to one combined list. The declared
+      selection carries the port-map's `needs_gpu`, so the container skips it
+      and proves nothing about it: the AITER path's numerics, and whether CK's
+      i8 instance wants the shuffled w13 that the fp8 leaves repack, still need
+      gfx90a.
+
   - name: feat/perf/dense-path-n
     domain: perf
     status: merged
