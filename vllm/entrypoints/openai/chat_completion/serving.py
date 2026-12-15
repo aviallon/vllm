@@ -16,6 +16,7 @@ from vllm.entrypoints.generate.base.protocol import (
     DeltaMessage,
     FunctionCall,
     PerRequestMetrics,
+    PromptProgress,
     RequestResponseMetadata,
 )
 from vllm.entrypoints.generate.base.serving import (
@@ -594,6 +595,38 @@ class OpenAIServingChat(GenerateBaseServing):
                     num_prompt_tokens = len(res.prompt_token_ids)
                     if res.encoder_prompt_token_ids is not None:
                         num_prompt_tokens += len(res.encoder_prompt_token_ids)
+
+                # A progress output carries no tokens and precedes the prefill's
+                # final chunk, so it must not count as the first chunk.
+                if (
+                    request.return_progress
+                    and res.num_computed_tokens is not None
+                    and not res.outputs[0].token_ids
+                ):
+                    start_time = (
+                        res.metrics.arrival_time
+                        if res.metrics is not None
+                        else created_time
+                    )
+                    cached_tokens = res.num_cached_tokens or 0
+                    yield ChatCompletionStreamResponse(
+                        id=request_id,
+                        object=chunk_object_type,
+                        created=created_time,
+                        model=model_name,
+                        choices=[],
+                        prompt_progress=PromptProgress(
+                            total=num_prompt_tokens,
+                            cache=(
+                                cached_tokens
+                                if self.enable_prompt_tokens_details
+                                else 0
+                            ),
+                            processed=res.num_computed_tokens,
+                            time_ms=int((time.time() - start_time) * 1000),
+                        ),
+                    )
+                    continue
 
                 # We need to do it here, because if there are exceptions in
                 # the result_generator, it needs to be sent as the FIRST
