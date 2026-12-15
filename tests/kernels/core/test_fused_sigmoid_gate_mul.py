@@ -4,7 +4,10 @@
 import pytest
 import torch
 
-from vllm.kernels.triton.fused_sigmoid_gate_mul import fused_sigmoid_gate_mul
+from vllm.kernels.triton.fused_sigmoid_gate_mul import (
+    fused_rowgate_sigmoid_mul,
+    fused_sigmoid_gate_mul,
+)
 from vllm.platforms import current_platform
 from vllm.utils.torch_utils import set_random_seed
 
@@ -71,6 +74,45 @@ def test_fused_sigmoid_gate_mul_fallback_noncontiguous():
 
     result = fused_sigmoid_gate_mul(x, gate)
     expected = x * torch.sigmoid(gate)
+
+    torch.testing.assert_close(result, expected, atol=0.0, rtol=0.0)
+
+
+@requires_cuda
+@pytest.mark.parametrize("shape", SHAPES)
+@pytest.mark.parametrize("dtype", DTYPES)
+@torch.inference_mode()
+def test_fused_rowgate_sigmoid_mul_matches_eager_exactly(
+    shape: tuple[int, int], dtype: torch.dtype
+):
+    """The shared-expert gate must be bit-identical to `sigmoid(g) * out`.
+
+    The fused kernel rounds the gate to its own dtype before the product
+    because that is what the eager chain materializes, so equality is exact
+    and the assertion is equality, not a tolerance.
+    """
+    set_random_seed(13)
+    num_tokens, hidden = shape
+    x = torch.randn(num_tokens, hidden, dtype=dtype, device="cuda")
+    # Scale the gate to exercise both tails of the sigmoid.
+    gate = torch.randn(num_tokens, 1, dtype=dtype, device="cuda") * 4
+
+    result = fused_rowgate_sigmoid_mul(x, gate)
+    reference = torch.sigmoid(gate) * x
+
+    if result.numel() > 0:
+        assert result.data_ptr() != x.data_ptr()
+    torch.testing.assert_close(result, reference, atol=0.0, rtol=0.0)
+
+
+@torch.inference_mode()
+def test_fused_rowgate_sigmoid_mul_fallback_row_gate_shape():
+    """A gate that is not (num_tokens, 1) takes the eager fallback."""
+    x = torch.randn(4, 8, dtype=torch.float32)
+    gate = torch.randn(4, 8, dtype=torch.float32)
+
+    result = fused_rowgate_sigmoid_mul(x, gate)
+    expected = torch.sigmoid(gate) * x
 
     torch.testing.assert_close(result, expected, atol=0.0, rtol=0.0)
 
