@@ -4,6 +4,7 @@
 
 import torch
 
+from vllm import envs
 from vllm.platforms import current_platform
 from vllm.triton_utils import tl, triton
 
@@ -37,6 +38,91 @@ def _fused_sigmoid_gate_mul_kernel(
         out.to(out_ptr.dtype.element_ty),
         mask=mask,
     )
+
+
+@triton.jit
+def _fused_rowgate_sigmoid_mul_kernel(
+    x_ptr,
+    gate_ptr,
+    out_ptr,
+    hidden,
+    x_stride_t,
+    gate_stride_t,
+    out_stride_t,
+    BLOCK: tl.constexpr,
+):
+    row = tl.program_id(0).to(tl.int64)
+    offs = tl.program_id(1) * BLOCK + tl.arange(0, BLOCK)
+    mask = offs < hidden
+
+    # One gate per row (the shared-expert gate). The gate is rounded to its own
+    # dtype before the product because that is what the unfused chain
+    # materializes, so this is bit-identical to `x * sigmoid(gate)`.
+    g = tl.load(gate_ptr + row * gate_stride_t)
+    s = tl.sigmoid(g.to(tl.float32)).to(x_ptr.dtype.element_ty).to(tl.float32)
+    x = tl.load(x_ptr + row * x_stride_t + offs, mask=mask, other=0.0)
+    tl.store(
+        out_ptr + row * out_stride_t + offs,
+        (x.to(tl.float32) * s).to(out_ptr.dtype.element_ty),
+        mask=mask,
+    )
+
+
+def fused_rowgate_sigmoid_mul(x: torch.Tensor, gate: torch.Tensor) -> torch.Tensor:
+    """Compute `x * sigmoid(gate)` with one gate value per row, in one kernel.
+
+    This is the shared-expert gate of Qwen3-family MoEs (`F.sigmoid(g) * out`
+    with `g` of shape (num_tokens, 1)), which the unfused chain spends two
+    launches on. Falls back to the eager sequence unless both inputs are 2-D
+    CUDA tensors with `gate` of shape (num_tokens, 1) and `x` unit-stride.
+
+    Args:
+        x: (num_tokens, hidden) tensor to scale.
+        gate: (num_tokens, 1) pre-sigmoid gate.
+
+    Returns:
+        A fresh (num_tokens, hidden) tensor with x's dtype and device.
+
+    """
+    if (
+        not envs.VLLM_ROWGATE_FUSION
+        or x.ndim != 2
+        or gate.ndim != 2
+        or gate.shape[1] != 1
+        or gate.shape[0] != x.shape[0]
+        or x.dtype != gate.dtype
+        or x.stride(1) != 1
+        or not x.is_cuda
+    ):
+        return torch.sigmoid(gate) * x
+
+    num_tokens, hidden = x.shape
+    out = torch.empty_like(x)
+    if num_tokens == 0 or hidden == 0:
+        return out
+
+    if hidden <= 1024:
+        block = triton.next_power_of_2(hidden)
+        num_warps = 4
+    elif hidden <= 4096:
+        block = 1024
+        num_warps = 4
+    else:
+        block = 2048
+        num_warps = 8
+
+    _fused_rowgate_sigmoid_mul_kernel[(num_tokens, triton.cdiv(hidden, block))](
+        x,
+        gate,
+        out,
+        hidden,
+        x.stride(0),
+        gate.stride(0),
+        out.stride(0),
+        BLOCK=block,
+        num_warps=num_warps,
+    )
+    return out
 
 
 def fused_sigmoid_gate_mul(
