@@ -322,7 +322,7 @@ branches:
 
   - name: feat/build/rust-frontend
     domain: build
-    status: ready
+    status: merged
     order: 100
     depends_on: [feat/moe/qwen4-moe]
     tests:
@@ -351,7 +351,7 @@ branches:
 
   - name: feat/build/prompt-progress
     domain: build
-    status: ready
+    status: merged
     order: 110
     depends_on: [feat/build/rust-frontend]
     tests:
