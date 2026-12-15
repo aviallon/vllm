@@ -78,6 +78,17 @@ void rdna_prefill_attn(int64_t config, torch::Tensor& q,
                        const std::optional<torch::Tensor>& plan,
                        const std::optional<torch::Tensor>& query_start_loc,
                        int64_t head_group);
+// gfx90a W4A8 MoE (the vendored campaign kernel, wrapper in
+// moe_w4a8_gfx90a.cu). All M; see the wrapper header for the layout contract
+// (interleaved w13 rows, fp32 group-128 scales, packed-weight layout selected
+// by weight_layout: 0 = V1 row-major, 1 = V2 tile-transposed, 4 = V5 with a
+// per-region pad of wpad bytes).
+void moe_w4a8_moe_gfx90a(
+    at::Tensor& out, const at::Tensor& x, const at::Tensor& topk_ids,
+    const at::Tensor& topk_weights, const at::Tensor& w13,
+    const at::Tensor& w13_scale, const at::Tensor& w2,
+    const at::Tensor& w2_scale, int64_t topk, int64_t weight_layout,
+    int64_t wpad);
 
 // gfx90a dense bf16 GEMM (the vendored campaign kernel, wrapper in
 // dense_gemm_bf16_gfx90a.cu): x [n, K] bf16, w [M, K] bf16, out [n, M] bf16,
