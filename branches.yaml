@@ -409,3 +409,61 @@ branches:
       through both paths and compares them; it is the whole claim made here (no
       tokenizer, no server, no device), and it discriminates: the same test fails
       10 of its 17 cases on the same tree with the two fixes reverted.
+
+  - name: feat/build/overload-retry-after
+    domain: build
+    status: ready
+    order: 130
+    depends_on: []
+    tests:
+      - path: tests/v1/engine/test_admission_control.py
+        k: >-
+          estimator or (retry_after and not check_admission) or
+          json_error_response
+      - path: tests/v1/engine/test_admission_control.py
+        k: check_admission
+        needs_gpu: true
+      - path: tests/entrypoints/openai/test_tool_calls_serialization.py
+    notes: >-
+      `--retry-after-on-overload`: an admission-control rejection
+      (`max_num_queued_reqs` / `max_num_queued_tokens`) becomes HTTP 429 with an
+      estimated `Retry-After`. The JSON error carries the header, the SSE error
+      payload — whose HTTP 200 is already on the wire — carries
+      `error.retry_after`, and the field rides every JSON body for symmetry. The
+      estimate is `RetryAfterEstimator` in the API server process, fed by the
+      `OutputProcessor` as requests leave prefill and finish
+      (`(prefill_backlog / prefill_rate + num_in_flight / completion_rate) *
+      1.1`), clamped to 1..300 s and falling back to 30 s when no rate is known;
+      off by default, which leaves statuses, messages and the null field as they
+      were. The second half is the streaming tool-call delta fix of the same
+      surface: `DeltaFunctionCall` and `DeltaToolCall` drop None fields, so a
+      continuation delta no longer carries `"function": {"name": null}`. 18
+      files, +670/-35. The port-map's 4 commits are two distinct patches, each
+      present twice in the fork's history with the same patch-id, so each pair is
+      one pick; 3 files conflict, all resolved additively — the two rejection
+      sites keep upstream's `_record_admission_rejection()` next to the new
+      `retry_after` argument, and `_finish_request` keeps upstream's
+      parent-request bookkeeping before `_observe_request_done()`. The prefill
+      feed is the one shape that is not a pick: the fork counted the prompt work
+      inside the `is_prefilling` block, which order 110 rewrote to gate
+      partial-prefill chunks, so the two features collide at fold time (measured:
+      `integrate_release` stopped on `output_processor.py`). It now lives in
+      `_observe_prefill_tokens`, called per output from `_update_stats_from_output`,
+      with the fork's rule (one observation per request, at the output that
+      leaves prefill) and its cached-token precedence (remote prefill, then
+      `prefill_stats`, then the flat count) — read from the output, since
+      `RequestState.observe_prefill` refreshes the state later in the same step.
+      The fork's own feed test pins exactly that fallback and passes. The new
+      tool-call test imports the delta models from
+      `vllm.entrypoints.generate.base.protocol`, where v0.35.0 keeps them (the
+      fork's `vllm.entrypoints.openai.engine.protocol` is gone). The selection is
+      narrowed by `k` because this file's engine-dependent cases cannot run in a
+      CPU container at all: on the release tree before this port the same file
+      gives 20 failed / 31 passed out of `vllm/platforms/cpu.py` ("vLLM on x86
+      CPUs requires Triton"), and that is what the three `check_admission` cases
+      hit too. What the container proves is the estimator's arithmetic, both
+      clamps, the staleness fallback, both feeds, the 503/429 mapping and the
+      header/body rendering (18 cases), plus the tool-call serialization (7
+      cases, the new one failing if its serializer is reverted). The three cases
+      that build a real `AsyncLLM`, and the HTTP surface itself, still need
+      gfx90a.
