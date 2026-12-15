@@ -12,6 +12,7 @@ from .flashinfer_mega import (
     mega_mhc_supported,
     mhc_fused_post_pre_flashinfer_mega,
 )
+from .fused_seam import mhc_fused_seam_supports, mhc_fused_seam_triton
 from .tilelang import (
     mhc_fused_post_pre_tilelang,
     mhc_post_tilelang,
@@ -24,6 +25,8 @@ __all__ = [
     "mhc_pre_aiter",
     "mhc_pre_delayed_aiter",
     "mhc_fused_post_pre_delayed_rms_norm_aiter",
+    "mhc_fused_seam_triton",
+    "mhc_fused_seam_supports",
     "mhc_post_aiter",
     "mhc_fused_post_pre_aiter",
     "mhc_pre_cpu",
