@@ -120,6 +120,8 @@ TORCH_LIBRARY_EXPAND(TORCH_EXTENSION_NAME, rocm_ops) {
       "Tensor? plan=None, Tensor? query_start_loc=None, int head_group=0) -> "
       "()");
   rocm_ops.impl("rdna_prefill_attn", torch::kCUDA, &rdna_prefill_attn);
+#endif
+
 #ifdef VLLM_ROCM_W4A8_GFX90A
   // Fused W4A8 (int4 group-128 weights x dynamic per-token int8 activations)
   // MoE for gfx90a/MI210, all M (the vendored campaign kernel; see
