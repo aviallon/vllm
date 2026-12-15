@@ -1016,6 +1016,9 @@ def as_json(plan: Plan, mode: str) -> str:
                     "files": list(s.files),
                     "error": s.error,
                     "tests": s.tests,
+                    # Why this step is red, in the tool's own words: the issue
+                    # writer reads this instead of re-deriving a verdict.
+                    "failure": s.failing(),
                 }
                 for s in plan.steps
             ],
@@ -1203,7 +1206,12 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     )
     parser.add_argument("--worktree-root", type=Path, default=None)
     parser.add_argument("--test-timeout", type=int, default=1800)
-    parser.add_argument("--json", type=Path, default=None)
+    parser.add_argument(
+        "--json",
+        type=Path,
+        default=None,
+        help="write the full report, the per-step verdict included",
+    )
     parser.add_argument("--summary-markdown", type=Path, default=None)
     args = parser.parse_args(argv)
     if args.apply and args.dry_run:
@@ -1320,6 +1328,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"integrate: {exc}", file=sys.stderr)
         text = render(plan, mode)
         print(text)
+        # The report is written even when the run died: the step that reports
+        # the failure reads this file, and a step that produced no file is a
+        # failure nobody can describe.
+        if args.json:
+            args.json.write_text(as_json(plan, mode) + "\n", encoding="utf-8")
         return 1 if wrote else 2
 
     text = render(plan, mode)

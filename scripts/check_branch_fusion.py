@@ -828,7 +828,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--plugin-root", type=Path, default=None)
     parser.add_argument("--test-timeout", type=int, default=1800)
     parser.add_argument("--strict", action="store_true", help="unlisted pushes fail")
-    parser.add_argument("--json", type=Path, default=None)
+    parser.add_argument(
+        "--json",
+        type=Path,
+        default=None,
+        help="write the full report, the per-branch verdict included",
+    )
     parser.add_argument("--summary-markdown", type=Path, default=None)
     args = parser.parse_args(argv)
 
@@ -1005,6 +1010,11 @@ def main(argv: list[str] | None = None) -> int:
                             "versus_tag": _merge_dict(r.versus_tag),
                             "stack": [_merge_dict(m) for m in r.stack],
                             "tests": r.tests,
+                            # The verdict per branch, not only the flat list
+                            # below: one issue per failing branch is written
+                            # from this by scripts/ci_report_issues.py, and
+                            # recomputing it there would be a second opinion.
+                            "failures": r.failing(),
                         }
                         for r in reports
                     ],
