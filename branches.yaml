@@ -146,7 +146,7 @@ branches:
 
   - name: feat/quant/w4a8-oracle
     domain: quant
-    status: ready
+    status: merged
     order: 50
     depends_on:
       - feat/moe/w4a8-hip-gfx90a
