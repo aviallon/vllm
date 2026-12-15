@@ -114,11 +114,45 @@ index, no checkout),
 reports how many it kept out, and a conflict between two older copies of
 `branches.yaml` — a file no feature touches — cannot stop a fold.
 
-`status: merged` is written by the tool, not by hand: after a green fold and the
-fast-forward, `integrate_release.py --apply` rewrites the folded entries and
-commits that **on the CI branch** (`[CI] Mark the folded branches merged
-(JUSTAI)`). The manifest's bookkeeping is not a feature, so it never lands in
-the release's history.
+### The fold's own marker: the manifest does not have to be up to date
+
+`status:` is what a branch **is for**, not what the release holds. What decides
+that is a git trailer, written into the commit the branch becomes:
+
+```
+[Doc] Add the fork-local agent file (JUSTAI)
+
+`AGENTS.justai.md`, beside upstream's untouched `AGENTS.md`: the five rules our
+agents work under, each with its pointer.
+
+Justai-Branch: feat/docs/agents-justai
+```
+
+`integrate_release.py` appends that line with `git interpret-trailers`, so it
+lands in the message's **trailer block** — beside an `Assisted-by:` if the body
+already ends with one, never glued onto the prose — and reads it back with
+`git log --format='%(trailers:key=Justai-Branch,valueonly)'`, which looks at the
+trailer block and nowhere else: a body paragraph that happens to mention
+`Justai-Branch: feat/x` is not a claim (a `grep` over `%B` would say it was).
+
+A branch whose name appears there **is in the release**, so the fold skips it —
+no merge attempt, no commit — whatever the manifest still says about it, `ready`
+included. That is the whole point: `branches.yaml` stays declarative (order,
+subjects, selections), nothing writes a status back to it, and folding the same
+manifest twice folds nothing the second time. The gate skips those branches the
+same way, from the same trailer.
+
+Two consequences worth knowing:
+
+* a commit made by hand, or by a build older than this mechanism, carries no
+  marker: the fold re-attempts that branch, and the empty-diff guard reports it
+  `already applied` when its content is there. Re-attempting is not free — a
+  rebuilt release re-merges against the branches' own bases and can conflict on
+  content it already has (measured: `feat/perf/dense-path-n`, 5 files) — which
+  is exactly why the marker, not the diff, is what makes the fold idempotent.
+* the marker lives in the release's history, so it survives only as long as
+  that history does. A release rewritten from the tag carries no markers and
+  everything is folded again.
 
 ## `.git/machete`: generated, never versioned
 
@@ -216,7 +250,9 @@ What it does, in order:
 2. **Merge each declared branch into that tag** with
    `git merge-tree --write-tree --stdin --name-only`: one process for all of
    them, no commit, no index, no working tree touched. A conflict is fatal for
-   `active`/`ready` and lists the conflicted files.
+   `active`/`ready` and lists the conflicted files. A branch the release's
+   history carries a `Justai-Branch` trailer for is not merged at all: it is in
+   the release, and the report says so instead of re-checking it.
 3. **Merge each stack edge** the same way.
 4. **Fold the release**, in `order`, by materialising each intermediate merge
    as an unreferenced commit (`git commit-tree`): this is the only check that
@@ -327,10 +363,11 @@ question: **what exactly would the next release be, and does that thing work?**
 `scripts/integrate_release.py` answers both in one pass:
 
 ```text
-branches.yaml -> fold in `order` -> candidate (one commit per feature)
+branches.yaml -> fold in `order` -> candidate (one commit per feature,
+                                    each with its `Justai-Branch` trailer)
               -> its declared selections, on the candidate tree
               -> fast-forward, or nothing
-              -> the folded entries become `merged`, committed on the CI branch
+              -> nothing is written back: the markers say what is in it
 ```
 
 It is run **from a checkout of `justai/ci`**: that is where the manifest and the
@@ -350,6 +387,9 @@ are read from the same object database.
      change already landed under another branch, leaves one subject for one
      feature, not two; `v0.35.0+justai1` carried `6b8a7e5381`, an empty
      `squash feat/moe/qwen4-moe`, for exactly that.
+   * a branch whose name is already a `Justai-Branch` trailer of the history
+     being folded onto is skipped, without a merge and without a commit: it is
+     in the release, and the manifest saying `ready` does not change that.
    * the `overlay:` paths are removed from each branch's tree before the merge,
      so a branch cut from an older release does not put the manifest and the
      gate back into a release that carries neither.
@@ -395,11 +435,14 @@ are read from the same object database.
    non-fast-forward -> the release does not move, the conflicted paths and the
    failing selections are printed, and the candidate ref is left behind for
    inspection.
-4. **Record.** After a fast-forward, the branches that were folded become
-   `status: merged` in the manifest and the tool commits that on the branch the
-   manifest lives on (`--no-mark-merged` opts out). It refuses rather than
-   guesses: the file must be the tracked one of the current checkout and it must
-   be clean, because the commit is `-- <path>`.
+4. **Nothing is written back.** The release's history records itself: every
+   commit the fold wrote carries `Justai-Branch: <branch>`, so the next run
+   reads what is in the release from the release rather than from a file that
+   has to be kept current. A second `--apply` on the same manifest therefore
+   writes no commit, and no `[CI] Mark the folded branches merged (JUSTAI)`
+   commit exists to write: the manifest stays declarative, and its `status:`
+   lines are a human's bookkeeping (`merged` is still read by the gate and the
+   layout, and is still skipped).
 
 The image is built once per machine (`docker/integration/Dockerfile`) and is
 **the image the release itself is built in**: `vllm/vllm-openai-rocm`, pinned by

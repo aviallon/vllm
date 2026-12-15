@@ -10,6 +10,13 @@ For every branch whose status is `active` or `ready` it answers three questions:
 
 Then it runs the pytest selections the manifest declares for each branch.
 
+One thing is skipped before any of that: a branch the release's own history
+carries a `Justai-Branch` trailer for is **in** the release, whatever the
+manifest still says about it, so checking it again would be checking a feature
+that is already folded. The manifest stays declarative — `order`, `commit:`,
+the selections — and its `status:` is no longer what decides whether a branch
+is in the release (`fold_markers`).
+
 The merge checks are `git merge-tree --write-tree --stdin`: no commit, no index,
 no working tree is touched, and N merges are answered by one process. Objects
 are read from the repository, so nothing here can corrupt the checkout.
@@ -109,6 +116,101 @@ def resolve_ref(name: str) -> str | None:
         ):
             return candidate
     return None
+
+
+#: The trailer every fold commit carries: which manifest branch it came from.
+#:
+#: It is the release's own statement of what is in it, so nothing has to keep a
+#: second copy of that fact up to date. `branches.yaml`'s `status:` says what a
+#: branch is for; this trailer says whether the feature is already folded, and a
+#: branch that carries it is skipped however stale the manifest is.
+BRANCH_TRAILER = "Justai-Branch"
+
+
+def branch_trailer(name: str) -> str:
+    """Return the trailer line a fold commit of `name` carries."""
+    return f"{BRANCH_TRAILER}: {name}"
+
+
+def with_branch_trailer(message: str, name: str) -> str:
+    """Append the branch trailer to a commit message, in its trailer block.
+
+    `git interpret-trailers` decides where that block is, and that is the whole
+    point: a message whose last paragraph already carries trailers
+    (`Assisted-by: ...`) gets the line appended to it, while one whose last
+    paragraph is prose gets a block of its own, separated by a blank line. A
+    line glued onto the body is not a trailer, and `%(trailers:key=...)` would
+    read nothing from it.
+
+    Args:
+        message: the commit message, subject and body.
+        name: the manifest branch the commit was folded from.
+
+    Returns:
+        The message with `Justai-Branch: <name>` in its trailer block.
+
+    Raises:
+        GateError: git refuses to write the trailer.
+
+    """
+    done = git(
+        "interpret-trailers",
+        "--trailer",
+        branch_trailer(name),
+        stdin=message.rstrip("\n") + "\n",
+        check=False,
+    )
+    if done.returncode != 0:
+        raise GateError(
+            f"cannot write the {BRANCH_TRAILER} trailer for {name}: "
+            + (done.stderr.strip() or f"git interpret-trailers exit {done.returncode}")
+        )
+    return str(done.stdout)
+
+
+def fold_markers(release: str) -> frozenset[str]:
+    """Return the branch names the history of `release` says are in it.
+
+    Read as a **trailer**, never as a grep: `%(trailers:key=...)` looks only at
+    a commit's trailer block, so a body paragraph that happens to mention
+    `Justai-Branch: feat/x` is not a claim. (Measured on a scratch repository:
+    `grep` over `%B` matched such a decoy, the trailer parse did not.)
+
+    Args:
+        release: the commit the fold starts from; its whole history is read, so
+            a branch marked by an earlier fold is found however far back it is.
+
+    Returns:
+        The branch names found; empty when the history carries none.
+
+    """
+    out = git_out(
+        "log", f"--format=%x1e%(trailers:key={BRANCH_TRAILER},valueonly)", release
+    )
+    return frozenset(record.strip() for record in out.split("\x1e") if record.strip())
+
+
+def release_markers(manifest: Manifest) -> tuple[frozenset[str], str]:
+    """Return the branches the release's history already holds, and its ref.
+
+    The release ref is resolved like a branch ref (origin first, then this
+    checkout), because a checkout of the CI branch carries the manifest and not
+    necessarily the release. An unreadable release returns an empty set and an
+    empty ref: the caller says so rather than silently deciding from the
+    manifest alone, which is the behaviour this marker exists to replace.
+
+    Args:
+        manifest: the manifest, for the release ref's name.
+
+    Returns:
+        The marked branch names, and the ref they were read from (empty when
+        the release is not in this checkout).
+
+    """
+    ref = resolve_ref(manifest.release)
+    if ref is None:
+        return frozenset(), ""
+    return fold_markers(ref), ref
 
 
 def release_version(tag: str) -> tuple[int, int, int] | None:
@@ -631,11 +733,17 @@ def unlisted_branches(manifest: Manifest) -> list[str]:
 
 
 def markdown(
-    reports: list[StepReport], summary: str, tag: str, runner: str = ""
+    reports: list[StepReport],
+    summary: str,
+    tag: str,
+    runner: str = "",
+    in_release: Iterable[branch_manifest.Branch] = (),
+    marker_ref: str = "",
 ) -> str:
     """Render the report as markdown, for a log or for $GITHUB_STEP_SUMMARY."""
     lines = [f"## branch-fusion against `{tag}`", ""]
-    if not reports:
+    already = list(in_release)
+    if not reports and not already:
         lines += ["Nothing to check: the manifest declares no active branch.", ""]
     for report in reports:
         head = (
@@ -667,6 +775,12 @@ def markdown(
             )
             for tail_line in str(test.get("tail", "")).splitlines()[-6:]:
                 lines.append(f"        {tail_line}")
+    for branch in already:
+        lines.append(
+            f"- `{branch.name}` — {branch.domain}, {branch.status}, "
+            f"order {branch.order}: already in the release "
+            f"(`{BRANCH_TRAILER}` in `{marker_ref}`), not re-checked"
+        )
     inspected = [r for r in reports if r.tests]
     if inspected:
         passed = sum(1 for r in inspected for t in r.tests if t["outcome"] == "PASS")
@@ -738,7 +852,17 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     tag_title = f"{tag} ({tag_commit[:10]})"
 
-    checked = manifest.checked()
+    marked, marked_ref = release_markers(manifest)
+    declared = manifest.checked()
+    checked = tuple(b for b in declared if b.name not in marked)
+    in_release = tuple(b for b in declared if b.name in marked)
+    if declared and not marked_ref:
+        print(
+            f"warning: `{manifest.release}` is not in this checkout, so a branch is "
+            f"skipped only when the manifest says `merged` (no `{BRANCH_TRAILER}` "
+            "marker could be read)",
+            file=sys.stderr,
+        )
     reports: list[StepReport] = []
     by_name: dict[str, StepReport] = {}
     branch_refs: dict[str, str] = {}
@@ -846,7 +970,16 @@ def main(argv: list[str] | None = None) -> int:
         f"{len(checked)} declared active, {len(present)} pushed, {clean} clean, "
         f"{len(failures)} failure(s)"
     )
-    text = markdown(reports, counted, tag_title, runner.describe() if runner else "")
+    if in_release:
+        counted += f"; {len(in_release)} already in the release"
+    text = markdown(
+        reports,
+        counted,
+        tag_title,
+        runner.describe() if runner else "",
+        in_release,
+        marked_ref,
+    )
     print(text)
     if args.summary_markdown:
         args.summary_markdown.write_text(text, encoding="utf-8")
@@ -860,6 +993,8 @@ def main(argv: list[str] | None = None) -> int:
                     "tag_commit": tag_commit,
                     "manifest": str(args.manifest),
                     "release": manifest.release,
+                    "marker_ref": marked_ref,
+                    "already_in_release": [b.name for b in in_release],
                     "branches": [
                         {
                             "name": r.name,

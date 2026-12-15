@@ -309,49 +309,6 @@ def _overlay_from_raw(raw: object) -> tuple[str, ...]:
     return tuple(raw)
 
 
-def set_status(path: str | Path, names: Iterable[str], status: str) -> str:
-    """Rewrite the `status:` line of the named branches, and nothing else.
-
-    The fold moves the branches it folded to `merged` in the manifest, which
-    lives on the CI branch: the release therefore carries no manifest update
-    commit, and its history stays one commit per feature. Rewriting the lines
-    rather than re-serialising the YAML keeps every comment of this file -- it
-    is documentation as much as data -- and the caller reloads the result, so a
-    rewrite that misses an entry is an error rather than a silent no-op.
-
-    Args:
-        path: manifest file to rewrite.
-        names: branches whose status changes.
-        status: the status they get.
-
-    Returns:
-        The new text of the manifest.
-
-    Raises:
-        ManifestError: a name is not declared, or has no status line.
-
-    """
-    wanted = set(names)
-    lines = Path(path).read_text(encoding="utf-8").splitlines(keepends=True)
-    entry = re.compile(r"^(?P<indent>\s*)- name:\s*(?P<name>\S+)\s*$")
-    status_line = re.compile(r"^(?P<indent>\s*)status:\s*\S+\s*$")
-    current, changed, indent = "", set(), ""
-    for index, line in enumerate(lines):
-        found = entry.match(line.rstrip("\n"))
-        if found:
-            current, indent = found.group("name"), found.group("indent")
-            continue
-        if current in wanted and status_line.match(line.rstrip("\n")):
-            lines[index] = f"{indent}  status: {status}\n"
-            changed.add(current)
-    missing = wanted - changed
-    if missing:
-        raise ManifestError(
-            f"no status line to rewrite for {', '.join(sorted(missing))}"
-        )
-    return "".join(lines)
-
-
 def _check_acyclic(branches: Iterable[Branch]) -> None:
     by_name = {b.name: b for b in branches}
     for start in by_name:
@@ -453,5 +410,4 @@ __all__ = [
     "layout",
     "load",
     "primary_parent",
-    "set_status",
 ]

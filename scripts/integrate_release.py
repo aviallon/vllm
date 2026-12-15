@@ -25,13 +25,15 @@ Three rules shape that history, and they are the manifest's, not the tool's:
   holds the manifest; a feature branch cut from an older release carries an
   older copy of it, and that copy is kept out instead of being folded back.
 
-After a green fold and a fast-forward, the branches that were folded become
-`merged` **in the manifest**, committed on the branch the manifest lives on:
-the release's log is the record of the features, and a status update is not a
-feature. The declared pytest selections then run **on the
-candidate tree** -- in a throwaway worktree detached at that commit, with a
-throwaway interpreter -- because a candidate that is only proven as a tree is
-not proven as a checkout. Four checks run on it before them, whatever it
+Each fold commit carries a `Justai-Branch: <name>` trailer, and the fold skips
+every branch whose name already appears in the release's history: the release
+says what is in it, so `branches.yaml`'s `status:` does not have to be kept up
+to date, and running the same fold twice folds nothing the second time. Nothing
+is written back to the manifest, which stays what it declared itself to be:
+the order, the subjects, the selections. The declared pytest selections then
+run **on the candidate tree** -- in a throwaway worktree detached at that
+commit, with a throwaway interpreter -- because a candidate that is only proven
+as a tree is not proven as a checkout. Four checks run on it before them, whatever it
 declares: build conditionals, missing modules, undefined names (see
 `default_checks`) and a real `cmake` configure plus compilation of the units the
 range touches (`compile_check`, in the ROCm integration image). They are the
@@ -128,11 +130,15 @@ def commit_message(branch: branch_manifest.Branch) -> str:
     composed it from `notes` produced `squash <name>: <a paragraph>` -- a
     message that named neither the kind of change nor the area it touched.
 
+    The one thing the tool adds is the `Justai-Branch` trailer: it is what makes
+    the fold idempotent, so it cannot live in a file the fold would have to
+    trust to be current.
+
     Args:
         branch: the entry being folded.
 
     Returns:
-        The full commit message.
+        The full commit message, trailer block included.
 
     Raises:
         IntegrationError: the entry declares no subject.
@@ -143,7 +149,7 @@ def commit_message(branch: branch_manifest.Branch) -> str:
             f"{branch.name} declares no `commit:` subject, so the release commit "
             "would have no message; write it in the manifest first"
         )
-    return branch.message
+    return gate.with_branch_trailer(branch.message, branch.name)
 
 
 # ---------------------------------------------------------------------------
@@ -225,13 +231,35 @@ def proposed_branch(
 
 
 def fold_set(
-    manifest: branch_manifest.Manifest, proposed: branch_manifest.Branch | None
-) -> tuple[list[branch_manifest.Branch], list[str]]:
-    """Return the branches to fold, in integration order, and any warnings."""
+    manifest: branch_manifest.Manifest,
+    proposed: branch_manifest.Branch | None,
+    marked: frozenset[str] = frozenset(),
+) -> tuple[list[branch_manifest.Branch], list[str], list[branch_manifest.Branch]]:
+    """Return the branches to fold, any warnings, and those already in the release.
+
+    A branch whose name `marked` holds is in the release already, whatever the
+    manifest's `status:` says: it is skipped without a merge attempt and without
+    a commit, which is what makes a second run fold nothing.
+
+    Args:
+        manifest: the parsed manifest.
+        proposed: the entry offered with `--branch`, if any.
+        marked: the branch names the release's history carries.
+
+    Returns:
+        The branches to fold in integration order, the warnings to print, and
+        the branches skipped because the release already holds them.
+
+    """
     warnings: list[str] = []
-    entries = list(manifest.checked())
+    declared = list(manifest.checked())
+    in_release = [b for b in declared if b.name in marked]
+    entries = [b for b in declared if b.name not in marked]
     if proposed is not None:
-        if proposed.is_done:
+        if proposed.name in marked:
+            if proposed.name not in {b.name for b in in_release}:
+                in_release.append(proposed)
+        elif proposed.is_done:
             warnings.append(
                 f"--branch {proposed.name} is declared {proposed.status}: "
                 "its content is not folded, the manifest already accounts for it"
@@ -240,7 +268,7 @@ def fold_set(
             entries = [b for b in entries if b.name != proposed.name]
             entries.append(proposed)
     entries.sort(key=lambda b: (b.order, b.name))
-    return entries, warnings
+    return entries, warnings, in_release
 
 
 # ---------------------------------------------------------------------------
@@ -777,6 +805,7 @@ class Plan:
     candidate_ref: str
     tip: str
     steps: list[Step]
+    in_release: list[branch_manifest.Branch] = field(default_factory=list)
     reference: str = ""
     smoke: list[dict[str, object]] = field(default_factory=list)
     cleanup: dict[str, object] = field(default_factory=dict)
@@ -786,7 +815,6 @@ class Plan:
     applied: str = ""
     pushed: str = ""
     refused: str = ""
-    manifest_update: str = ""
     tests_requested: bool = True
 
     def failures(self) -> list[str]:
@@ -843,7 +871,13 @@ def render(plan: Plan, mode: str) -> str:
     ]
     if not plan.steps:
         lines.append(
-            "Nothing to fold: the manifest declares no `active`/`ready` branch."
+            "Nothing to fold: no declared branch is waiting for this release."
+        )
+    for branch in plan.in_release:
+        lines.append(
+            f"- `{branch.name}` (order {branch.order}, {branch.status}): already in "
+            f"the release (`{gate.BRANCH_TRAILER}` in `{short(plan.start)}`'s "
+            "history), not folded again"
         )
     for step in plan.steps:
         where = f"`{step.ref}`" if step.ref else "missing"
@@ -925,8 +959,10 @@ def render(plan: Plan, mode: str) -> str:
                 f"`{short(plan.release_sha)}` -> `{short(plan.tip)}` "
                 "(dry run: nothing written)"
             )
-        if plan.manifest_update:
-            lines.append(f"- {plan.manifest_update}")
+        lines.append(
+            f"- `branches.yaml` is not written back: the `{gate.BRANCH_TRAILER}` "
+            "trailer in the release's history says what is in it"
+        )
         lines.append(f"proven by {plan.proven()}")
     else:
         lines.append(
@@ -983,12 +1019,12 @@ def as_json(plan: Plan, mode: str) -> str:
                 }
                 for s in plan.steps
             ],
+            "in_release": [b.name for b in plan.in_release],
             "smoke": plan.smoke,
             "cleanup": plan.cleanup,
             "applied": plan.applied,
             "pushed": plan.pushed,
             "refused": plan.refused,
-            "manifest_update": plan.manifest_update,
         },
         indent=2,
         default=str,
@@ -1044,93 +1080,6 @@ def fast_forward(
     if done.returncode != 0:
         return moved, "", f"the push to {push_remote} failed: {done.stderr.strip()}"
     return moved, f"{push_remote}/{release_ref.split('/')[-1]}", ""
-
-
-#: What the manifest write-back commit says. One subject, one short body.
-MARK_MERGED_SUBJECT = "[CI] Mark the folded branches merged (JUSTAI)"
-MARK_MERGED_BODY = (
-    "The manifest lives on this branch, so the fold's status update is a commit\n"
-    "here: the release carries one commit per feature and nothing else."
-)
-
-
-def manifest_update(
-    path: Path, names: list[str], *, sign: bool
-) -> tuple[str, str]:
-    """Move the folded branches to `merged` in the manifest, and commit that.
-
-    The release's log is the one place a feature is recorded, so the manifest's
-    bookkeeping cannot be a commit there: it would be one more subject in the
-    log for something that is not a feature. It is a commit on this branch --
-    the one that carries the manifest -- instead, which is also what keeps the
-    manifest honest when the next run starts.
-
-    Refuses rather than guesses: the file has to be the tracked one in this
-    checkout and it has to be clean, because the commit is `-- <path>` and an
-    uncommitted edit next to the rewrite would ride along in it.
-
-    Args:
-        path: the manifest file, inside this checkout.
-        names: the branches to mark.
-        sign: sign the commit (falls back to unsigned, and says so).
-
-    Returns:
-        The new commit's id and what the caller can print about it.
-
-    Raises:
-        IntegrationError: the manifest is not the tracked, clean file of this
-            checkout, or git refuses the commit.
-    """
-    if not names:
-        return "", "no branch was folded, so the manifest does not change"
-    root = Path(gate.git_out("rev-parse", "--show-toplevel")).resolve()
-    file = path.resolve()
-    if root not in file.parents:
-        raise IntegrationError(
-            f"{file} is not in this checkout ({root}), so the manifest of the branch "
-            "that carries it cannot be updated from here"
-        )
-    relative = file.relative_to(root).as_posix()
-    tracked = gate.git("ls-files", "--error-unmatch", "--", relative, check=False)
-    if tracked.returncode != 0:
-        raise IntegrationError(f"{relative} is not tracked in this checkout")
-    dirty = gate.git("status", "--porcelain", "--", relative, check=False).stdout
-    if dirty.strip():
-        raise IntegrationError(
-            f"{relative} has uncommitted changes; commit them first, the write-back "
-            "commits that file alone"
-        )
-    original = file.read_text(encoding="utf-8")
-    before = set(branch_manifest.load(file).by_name)
-    file.write_text(branch_manifest.set_status(file, names, "merged"), encoding="utf-8")
-    after = branch_manifest.load(file)
-    not_marked = [n for n in names if after.by_name[n].status != "merged"]
-    if not_marked or set(after.by_name) != before:
-        file.write_text(original, encoding="utf-8")
-        raise IntegrationError(f"the rewrite did not mark {not_marked}: undone")
-    message = f"{MARK_MERGED_SUBJECT}\n\n{MARK_MERGED_BODY}"
-    assisted = os.environ.get("INTEGRATE_ASSISTED_BY", "").strip()
-    if assisted:
-        message += f"\n\nAssisted-by: {assisted}"
-    signed, why = ("", "")
-    if sign:
-        done = gate.git("commit", "-S", "-m", message, "--", relative, check=False)
-        if done.returncode == 0:
-            signed = "signed"
-        else:
-            why = done.stderr.strip().splitlines()[-1] if done.stderr.strip() else ""
-    if not signed:
-        done = gate.git("commit", "-m", message, "--", relative, check=False)
-        if done.returncode != 0:
-            raise IntegrationError(
-                f"cannot commit the manifest write-back: {done.stderr.strip()}"
-            )
-    sha = rev("HEAD")
-    how = signed or ("unsigned (signing failed: " + why + ")" if why else "unsigned")
-    return sha, (
-        f"{len(names)} branch(es) marked merged in {relative}, committed as "
-        f"`{short(sha)}` ({how})"
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -1250,11 +1199,6 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         "--sign", action="store_true", help="sign the fold commits (needs a tty)"
     )
     parser.add_argument(
-        "--no-mark-merged",
-        action="store_true",
-        help="leave the manifest's statuses alone after a green apply",
-    )
-    parser.add_argument(
         "--keep-worktree", action="store_true", help="keep the candidate worktree"
     )
     parser.add_argument("--worktree-root", type=Path, default=None)
@@ -1291,13 +1235,14 @@ def main(argv: list[str] | None = None) -> int:
         release_sha = rev(release_ref)
         base, base_sha = resolve_base(args, manifest)
         proposed = proposed_branch(manifest, args.branch) if args.branch else None
-        entries, warnings = fold_set(manifest, proposed)
         if is_ancestor(base_sha, release_sha):
             start = release_sha
             reason = f"the release tip, which `{base}` is an ancestor of"
         else:
             start = base_sha
             reason = f"the base itself: `{base}` is not an ancestor of the release"
+        marked = gate.fold_markers(start)
+        entries, warnings, in_release = fold_set(manifest, proposed, marked)
         ident = ident_from_config()
         reference = args.merge_base_ref or manifest.release
         steps, tip = build_candidate(
@@ -1317,6 +1262,7 @@ def main(argv: list[str] | None = None) -> int:
         base_sha=base_sha,
         start=start,
         start_reason=reason,
+        in_release=in_release,
         reference=args.merge_base_ref or manifest.release,
         candidate_ref="",
         tip=tip,
@@ -1370,16 +1316,6 @@ def main(argv: list[str] | None = None) -> int:
                 plan.applied = moved
                 plan.pushed = pushed
                 plan.refused = refused
-                if moved:
-                    if args.no_mark_merged:
-                        plan.manifest_update = (
-                            "--no-mark-merged was given: the manifest keeps its statuses"
-                        )
-                    else:
-                        folded = [s.name for s in steps if s.folded()]
-                        _, plan.manifest_update = manifest_update(
-                            Path(args.manifest), folded, sign=args.sign
-                        )
     except (IntegrationError, gate.GateError, subprocess.CalledProcessError) as exc:
         print(f"integrate: {exc}", file=sys.stderr)
         text = render(plan, mode)

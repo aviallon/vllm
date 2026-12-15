@@ -67,6 +67,8 @@
 #   status     (str)  active   - under development, pushed, gate is FATAL
 #                     ready    - finished, waiting for integration, FATAL
 #                     merged   - already squashed into `release`, gate SKIPS it
+#                                (bookkeeping: what decides is the release's own
+#                                `Justai-Branch` trailer, not this line)
 #                     parked   - abandoned, kept with an epitaph, gate SKIPS it
 #                     blocked  - known-broken, gate REPORTS it but does not fail
 #   order      (int)  integration order in `release`, ascending. Two features
@@ -96,21 +98,29 @@
 #                     stacked `[Tag]`s with no space between them, one space,
 #                     the description, then the fork's ` (JUSTAI)` marker. No
 #                     `(#NNNN)`: that is an upstream PR number, and our release
-#                     is not that PR. The fold uses it verbatim.
+#                     is not that PR. The fold uses it verbatim, as the first
+#                     line of the commit.
 #   body       (str)  optional; the rest of that commit's message (multi-line,
 #                     folded). Say what the diff cannot: why the change exists
-#                     and what it costs. Also used verbatim.
+#                     and what it costs. Also used verbatim, below the subject;
+#                     the fold appends its own trailer after it, in the message's
+#                     trailer block.
 #
 # ---------------------------------------------------------------------------
 # WHAT A FOLD DOES WITH THIS FILE
 # ---------------------------------------------------------------------------
 # `scripts/integrate_release.py --apply` folds the `active`/`ready` branches in
-# `order`, one commit per branch carrying its `commit:`/`body:`; a branch whose
-# merge changes no path creates no commit (reported "already applied") so one
-# feature cannot leave two subjects in the log. After a green fold and the
-# fast-forward, the tool rewrites the folded entries to `status: merged` here and
-# commits that on this branch - the manifest's bookkeeping is not a feature, so
-# it never lands in the release's history.
+# `order`, one commit per branch carrying its `commit:`/`body:` plus a
+# `Justai-Branch: <name>` trailer; a branch whose merge changes no path creates
+# no commit (reported "already applied") so one feature cannot leave two subjects
+# in the log.
+#
+# That trailer is what makes the fold idempotent, and it is why this file does
+# not have to be up to date: a branch whose name is in the release's history is
+# in the release, so it is skipped - no merge attempt, no commit - whether or not
+# anyone rewrote its `status:` to `merged`. Running the same fold twice folds
+# nothing the second time, and `check_branch_fusion.py` skips those branches the
+# same way. Nothing writes this file back.
 #
 # `.git/machete` is generated from this file and is NOT versioned (git-machete
 # accepts no other path than <git-common-dir>/machete).
