@@ -348,3 +348,39 @@ branches:
       declared selection is the CPU test that pins the field order and the two
       last wire slots; the container has no cargo, so it never builds `vllm-rs`
       and the Rust rebuild is the release image's job.
+
+  - name: feat/build/prompt-progress
+    domain: build
+    status: ready
+    order: 110
+    depends_on: [feat/build/rust-frontend]
+    tests:
+      - path: tests/entrypoints/openai/test_return_progress.py
+        needs_gpu: true
+      - path: tests/test_sampling_params.py
+      - path: tests/test_outputs.py
+    notes: >-
+      `prompt_progress` on the OpenAI streaming endpoints: a request that sets
+      `return_progress` gets an engine output per partial prefill chunk, and the
+      chat and completion generators turn it into a `prompt_progress` chunk
+      (`total`, `cache`, `processed`, `time_ms`) whose `cache` honours
+      `--enable-prompt-tokens-details` — the flag and the billing-visible
+      cached-token count with it, both already in this release: the Python arg
+      and the Rust CLI have had it since v0.35.0, so nothing of it is ported. 1
+      commit lands, 11 files, +363/-6. The port-map's twelfth file is the
+      `EngineCoreOutput` field pair itself, which order 100 appends: two branches
+      declaring the same two slots would be the historical bug twice over, and
+      the port-map's "engine first, then the wire" is exactly that split. What
+      stops on a v0.35.0 base is not a pick but a rewrite — upstream moved the
+      prefill bookkeeping into `RequestState.observe_prefill` and
+      `request.take_prefill_stats()`, so the progress counters ride those seams
+      instead of the fork's inline `prefill_stats` reads and `finalize()` still
+      runs once on the prefill's last chunk; and `SamplingParams` clones by
+      `deepcopy` rather than through the explicit `from_optional` list the fork's
+      commit patched, so `return_progress` is declared there too, which is where
+      the OpenAI request builders pass it. The declared feature test starts two
+      servers with a real tokenizer, so it is `needs_gpu` and the container skips
+      it; the two CPU selections prove the new `SamplingParams` field and the new
+      `RequestOutput` argument leave the existing contract intact, and the
+      streaming behaviour itself — chunk monotonicity, the cache disclosure under
+      the flag, and the absence of progress without it — still needs gfx90a.
