@@ -12,23 +12,31 @@
 # ROCm-10.1 stack because the old build patched ROCr 1.18.70203 into /opt/rocm/lib
 # while this stack loads ROCr out of the SDK wheels.
 #
-# PROVENANCE: ROCm/rocm-systems @ tag `therock-10.1`
-# (projects/rocr-runtime, CMakeLists says get_version("1.21.0") — the version the
-# image's own libhsa-runtime64.so.1.21.0 reports), patch
-# `patches/rocr-named-socket-1.21.0.patch` (the 7.2.3 patch adapted: the abstract
-# socket moved from runtime.cpp into util/lnx/os_linux.cpp).
+# PROVENANCE: ROCm/rocm-systems @ 4baa0670543683461635633d59c1f665c82a9fd8
+# (`projects/rocr-runtime`, `get_version("1.21.0")`), i.e. the commit the image's own
+# runtime was built from — its embedded `ROCR BUILD ID: "1.21.0-local-build-4baa067"`
+# names it. `therock-10.1`/`therock-10.2` do NOT define `hsa_amd_signal_create_v2`
+# and an image built from them dies on `import torch`.
+# patch `patches/rocr-named-socket-1.21.0.patch` (the 7.2.3 patch adapted: the
+# abstract socket moved from runtime.cpp into util/lnx/os_linux.cpp).
 ARG BASE=y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.35.0-c35e338b18-justai6@sha256:331b6a7d6ec22db3d78f81067380790e99a4364aa2449d4d87f7c596c6d9442d
 FROM ${BASE}
 
 # Both copies of the same file: `_rocm_sdk_devel` is what the workers map (checked
 # with /proc/self/maps in this image), `_rocm_sdk_core` is what other tools load.
 # Replacing one and not the other is how a patch looks applied and is not.
-COPY libhsa-runtime64.so.1.21.0-patched /usr/local/lib/python3.14/dist-packages/_rocm_sdk_devel/lib/libhsa-runtime64.so.1.21.0
-COPY libhsa-runtime64.so.1.21.0-patched /usr/local/lib/python3.14/dist-packages/_rocm_sdk_core/lib/libhsa-runtime64.so.1
+COPY out/libhsa-runtime64.so.1.21.0-patched /usr/local/lib/python3.14/dist-packages/_rocm_sdk_devel/lib/libhsa-runtime64.so.1.21.0
+COPY out/libhsa-runtime64.so.1.21.0-patched /usr/local/lib/python3.14/dist-packages/_rocm_sdk_core/lib/libhsa-runtime64.so.1
 
-# Fail the BUILD if the loaded runtime is not the patched one.
+# Fail the BUILD if the loaded runtime is not the patched one, or if it is not the
+# commit the wheel's own runtime came from (the build id the ROCr CMake embeds).
 RUN set -eux; \
-    strings /usr/local/lib/python3.14/dist-packages/_rocm_sdk_devel/lib/libhsa-runtime64.so.1.21.0 \
-      | grep -qx '/dev/shm/xhsa%i'; \
-    python3 -c "import torch; print('hip', torch.version.hip); assert torch.cuda.is_available() is False or True"; \
+    for f in \
+      /usr/local/lib/python3.14/dist-packages/_rocm_sdk_devel/lib/libhsa-runtime64.so.1.21.0 \
+      /usr/local/lib/python3.14/dist-packages/_rocm_sdk_core/lib/libhsa-runtime64.so.1 ; do \
+      strings "$f" | grep -qx '/dev/shm/xhsa%i'; \
+      strings "$f" | grep -q 'ROCR BUILD ID: "1.21.0-local-build-4baa067054-dirty"'; \
+      nm -D --defined-only "$f" | grep -q 'hsa_amd_signal_create_v2@@ROCR_1'; \
+    done; \
+    python3 -c "import torch; print('hip', torch.version.hip)"; \
     python3 -c "import nixl; print('nixl stub', nixl.__file__)"
