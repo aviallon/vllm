@@ -384,3 +384,28 @@ branches:
       `RequestOutput` argument leave the existing contract intact, and the
       streaming behaviour itself — chunk monotonicity, the cache disclosure under
       the flag, and the absence of progress without it — still needs gfx90a.
+
+  - name: feat/build/qwen4-parser
+    domain: build
+    status: ready
+    order: 120
+    depends_on: [feat/moe/qwen4-moe]
+    tests:
+      - path: tests/parser/engine/test_qwen4_tool_reasoning.py
+    notes: >-
+      `--reasoning-parser qwen4` / `--tool-call-parser qwen4` agreeing between the
+      streaming and the single-pass serving paths: two fixes in the Python parser
+      engine. `parser_engine.py`'s single pass now flushes what the streaming path
+      defers, so the text a model emits after its last tool call is no longer
+      dropped while the same output streamed keeps it; `abstract_parser.py`'s
+      delegating parser cuts the tool phase's token ids at the first reasoning end
+      in the delta rather than at a later `</think>`, so an implicit end that is
+      itself content keeps the call's opening token and the call leaves the
+      content. 2 commits land, 3 files, +283/-9, 0 conflicts, 0 empty picks: the
+      one M1 feature that ports onto v0.35.0 unchanged. The Python side only — the
+      `qwen4` renderer and parsers the Rust frontend carries arrived at order 20
+      and this branch touches nothing under `rust/`, so the two coexist without
+      meeting. The declared selection is the CPU test that replays each shape
+      through both paths and compares them; it is the whole claim made here (no
+      tokenizer, no server, no device), and it discriminates: the same test fails
+      10 of its 17 cases on the same tree with the two fixes reverted.
