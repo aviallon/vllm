@@ -1,0 +1,28 @@
+-- 1737_kernel_trace.csv: 1408 matched dispatches of the census set
+-- 1738_kernel_trace.csv: 0 matched dispatches of the census set
+
+=== census n16: 2 rank(s), 9 expected kernels ===
+verdict      wanted           count  kernel (reason)
+OK           >=1                120  _hc_combine_norm_ar_kernel  -- the hc-ar fused seam (rows <= FUSE_MAX_ROWS = 32, so decode is in regime)
+OK           >=1                249  _fused_rowgate_sigmoid_mul_kernel  -- the fused row gate (VLLM_ROWGATE_FUSION defaults to 1)
+OK           ==0                  0  dense_gemm_n_kernel  -- dense path N, routed at n = 6..8 -- n=8 is INSIDE the band
+OK           >=1                258  moe_gemm_w4a8_kernel  -- the W4A8 MoE gfx90a kernel
+OK           >=1                120  moe_prep_decode_kernel  -- the MoE decode prep kernel
+OK           >=1                290  cross_device_reduce  -- the custom all-reduce (TP=2)
+OK           1..44635           371  _hc_combine_norm_kernel  -- the two-launch chain: still used off the AR sites, so it must REMAIN but drop once the AR sites move to the fused kernel
+                              44264  (moved off the chain vs 44635 in prod)
+OK           ==0                  0  sigmoid_kernel_cuda  -- the eager row gate's sigmoid, replaced by the fused op
+OK           ==0                  0  nocast<MulFunctor  -- the eager row gate's mul, replaced by the fused op
+
+per-rank counts (a census is two-way: both ranks must agree):
+   [120, 0]  DISAGREE  _hc_combine_norm_ar_kernel
+   [249, 0]  DISAGREE  _fused_rowgate_sigmoid_mul_kernel
+   [0, 0]  agree  dense_gemm_n_kernel
+   [258, 0]  DISAGREE  moe_gemm_w4a8_kernel
+   [120, 0]  DISAGREE  moe_prep_decode_kernel
+   [290, 0]  DISAGREE  cross_device_reduce
+   [371, 0]  DISAGREE  _hc_combine_norm_kernel
+   [0, 0]  agree  sigmoid_kernel_cuda
+   [0, 0]  agree  nocast<MulFunctor
+
+CENSUS n16: 6 FINDING(s)

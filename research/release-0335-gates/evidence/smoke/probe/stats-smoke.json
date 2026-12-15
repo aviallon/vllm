@@ -1,0 +1,23 @@
+{
+ "mode": "stats",
+ "tag": "smoke",
+ "records": {
+  "1": {
+   "n": 1,
+   "ok": 1,
+   "total": 1,
+   "reps": [
+    {
+     "ok": 1,
+     "n": 1,
+     "rows": [
+      {
+       "want": "144",
+       "text": "\n\n144"
+      }
+     ]
+    }
+   ]
+  }
+ }
+}

@@ -1,0 +1,56 @@
+-- 1737_kernel_trace.csv: 139103 dispatches, 211 kernels
+   --- gate kernels (median is the per-call cost):
+        249 med=    2.56us mean=     7.87us p99=    30.08us  _fused_rowgate_sigmoid_mul_kernel
+        120 med=   11.52us mean=    11.46us p99=    12.96us  _hc_combine_norm_ar_kernel
+        371 med=    7.52us mean=    74.86us p99=   311.68us  _hc_combine_norm_kernel
+        129 med=    1.92us mean=     4.58us p99=    12.32us  moe_hist_kernel(int const*, int*, int)
+        129 med=    4.48us mean=     5.88us p99=    12.32us  moe_scatter_kernel(int const*, int*, int*, int*, int)
+        129 med=   10.88us mean=    10.90us p99=    12.48us  moe_schedule_kernel(int const*, int*, int*, int*, int*, int*, int*, in
+        129 med=   20.96us mean=    29.37us p99=    45.92us  void moe_act_quant_kernel<__hip_bfloat16>(__hip_bfloat16 const*, signe
+         80 med=  113.84us mean=   115.96us p99=   139.20us  void moe_gemm_w4a8_kernel<16, 1, 4, 64, 0, 1, 128, 0>(signed char cons
+         80 med=   84.64us mean=    82.75us p99=   102.24us  void moe_gemm_w4a8_kernel<16, 2, 4, 64, 0, 1, 128, 0>(signed char cons
+         98 med= 1060.97us mean=  1048.79us p99=  1397.29us  void moe_gemm_w4a8_kernel<64, 0, 8, 64, 2, 1, 64, 0>(signed char const
+        120 med=   14.24us mean=    14.12us p99=    15.36us  void moe_prep_decode_kernel<__hip_bfloat16>(__hip_bfloat16 const*, sig
+        290 med=   23.84us mean=    28.26us p99=   206.08us  void vllm::cross_device_reduce_1stage<__hip_bfloat16, 2>(vllm::RankDat
+   --- busiest by count:
+      41438 med=  186.88us mean=   185.94us p99=   192.80us  void at::native::vectorized_elementwise_kernel<4, at::native::FillFunc
+      32998 med=    3.84us mean=     4.41us p99=     6.72us  __amd_rocclr_copyBuffer
+      18440 med=   14.56us mean=    15.01us p99=    21.28us  chunk_fwd_kernel_o
+      15613 med=    9.12us mean=     8.98us p99=    13.12us  chunk_scaled_dot_kkt_fwd_kernel
+       6403 med=   27.36us mean=    27.13us p99=    37.28us  merge_16x16_to_64x64_inverse_kernel
+       4712 med=   17.92us mean=    18.68us p99=    48.80us  recompute_w_u_fwd_kernel
+       4483 med=   13.12us mean=    18.57us p99=    50.40us  chunk_gated_delta_rule_fwd_kernel_h_blockdim64
+       2572 med=    3.36us mean=     3.07us p99=     5.28us  chunk_local_cumsum_scalar_kernel
+        736 med=    1.28us mean=     1.86us p99=    13.92us  void at::native::vectorized_elementwise_kernel<8, at::native::FillFunc
+        505 med=    1.60us mean=     2.98us p99=     8.48us  _hc_silu_kernel
+        505 med=    6.40us mean=    34.24us p99=   156.16us  _hc_gate_mix_kernel
+        382 med=    8.00us mean=     7.07us p99=    14.56us  void wvSplitK_hf_sml_<__hip_bfloat16, 64, 1, 16, 8, 4, 2>(int, int, in
+-- 1738_kernel_trace.csv: 92832 dispatches, 77 kernels
+   --- gate kernels (median is the per-call cost):
+   --- busiest by count:
+      31621 med=    3.84us mean=     4.39us p99=     5.44us  __amd_rocclr_copyBuffer
+      26232 med=  186.56us mean=   186.46us p99=   192.32us  void at::native::vectorized_elementwise_kernel<4, at::native::FillFunc
+      15431 med=    8.96us mean=     8.71us p99=    12.32us  chunk_scaled_dot_kkt_fwd_kernel
+       6284 med=   27.36us mean=    27.01us p99=    35.52us  merge_16x16_to_64x64_inverse_kernel
+       4613 med=   17.60us mean=    17.28us p99=    39.36us  recompute_w_u_fwd_kernel
+       2409 med=    3.20us mean=     2.93us p99=     4.00us  chunk_local_cumsum_scalar_kernel
+       2170 med=   13.12us mean=    13.69us p99=    26.88us  chunk_gated_delta_rule_fwd_kernel_h_blockdim64
+       1897 med=   15.84us mean=    14.40us p99=    17.12us  chunk_fwd_kernel_o
+        538 med=    1.28us mean=     1.38us p99=     2.56us  void at::native::vectorized_elementwise_kernel<8, at::native::FillFunc
+        160 med=  274.96us mean=   312.08us p99=   565.45us  void at::native::elementwise_kernel_manual_unroll<128, 8, at::native::
+         91 med=    2.56us mean=     5.15us p99=    62.40us  __amd_rocclr_fillBufferUnAligned
+         84 med=    5.20us mean=     5.92us p99=     9.28us  void at::native::vectorized_elementwise_kernel<4, at::native::FillFunc
+
+== per-rank counts of the gate kernels (a census is two-way: both ranks must agree) ==
+   [249, 0]                                                     _fused_rowgate_sigmoid_mul_kernel
+   [120, 0]                                                     _hc_combine_norm_ar_kernel
+   [371, 0]                                                     _hc_combine_norm_kernel
+   [129, 0]                                                     moe_hist_kernel(int const*, int*, int)
+   [129, 0]                                                     moe_scatter_kernel(int const*, int*, int*, int*, int)
+   [129, 0]                                                     moe_schedule_kernel(int const*, int*, int*, int*, int*, in
+   [129, 0]                                                     void moe_act_quant_kernel<__hip_bfloat16>(__hip_bfloat16 c
+   [80, 0]                                                      void moe_gemm_w4a8_kernel<16, 1, 4, 64, 0, 1, 128, 0>(sign
+   [80, 0]                                                      void moe_gemm_w4a8_kernel<16, 2, 4, 64, 0, 1, 128, 0>(sign
+   [98, 0]                                                      void moe_gemm_w4a8_kernel<64, 0, 8, 64, 2, 1, 64, 0>(signe
+   [120, 0]                                                     void moe_prep_decode_kernel<__hip_bfloat16>(__hip_bfloat16
+   [290, 0]                                                     void vllm::cross_device_reduce_1stage<__hip_bfloat16, 2>(v

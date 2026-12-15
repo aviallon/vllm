@@ -1,0 +1,221 @@
+# syntax=docker/dockerfile:1
+#
+# The image of `release/v0.35.0+justai1` (= a9df98d830): upstream v0.35.0 plus the
+# thirteen merged features, compiled from that tree.
+#
+# Two things the campaign Dockerfile could not carry over:
+#
+#   * the base. `pyproject.toml` pins `torch == 2.14.0`, and the campaign base
+#     (2026-10-12, vllm 0.31.1rc0) carries 2.12 -- the wheel's `_C` is compiled
+#     against the base's own torch, so a 0.35.0 tree cannot be built there. The
+#     base here is the 2026-12-13 nightly (vllm 0.35.0rc1.dev892+g5a571ad7f),
+#     which is also the nearest published build carrying `qwen4_exp`.
+#   * `vllm-rs`. The nightly has no cargo, so the Rust frontend is built in its
+#     own Ubuntu 22.04 stage (the base's glibc is 2.35) and installed where
+#     `envs._resolve_rust_cli_path()` looks for it. The tree changed the Rust
+#     frontend's output protocol (feat/build/rust-frontend), so the binary the
+#     previous image shipped is not this one.
+#
+# Every artifact the campaign gates by sha256 is gated here too, re-pinned to
+# what THIS tree contains: the rebase to v0.35.0 changed both kernels.
+
+ARG NIGHTLY=docker.io/vllm/vllm-openai-rocm@sha256:9a3186ce74fc4fa5a71a2921312188826c0f66593c33d289f4c6de79616a3e93
+ARG RUST_BASE=docker.io/library/ubuntu:22.04
+
+# ---------------------------------------------------------------------------
+# rustbuilder -- `vllm-rs` against the RUNTIME image's glibc.
+# ---------------------------------------------------------------------------
+FROM ${RUST_BASE} AS rustbuilder
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    CARGO_HOME=/cargo \
+    RUSTUP_HOME=/rustup \
+    PATH=/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+# `rust-toolchain.toml` at the tree's root names channel 1.95 and lives outside
+# the `rust/` directory that gets copied, so the toolchain is named here.
+ARG RUST_TOOLCHAIN=1.95
+RUN apt-get update -qq \
+ && apt-get install -y -qq --no-install-recommends \
+      curl ca-certificates gcc g++ libc6-dev make perl pkg-config binutils \
+ && rm -rf /var/lib/apt/lists/* \
+ && curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+      | sh -s -- -y --default-toolchain "${RUST_TOOLCHAIN}" --profile minimal \
+ && rustc --version && cargo --version
+
+# The context is the tree archived under `vllm/`, so the workspace arrives at
+# `vllm/rust/`.
+COPY vllm/rust/ /src/rust/
+ARG VLLM_RS_BUILD_VERSION=0.0.0+unknown
+ENV VLLM_RS_BUILD_VERSION=${VLLM_RS_BUILD_VERSION}
+
+# `protox` compiles the .proto files in pure Rust, so no protoc binary is needed.
+RUN cd /src/rust \
+ && cargo build --release --bin vllm-rs --features native-tls-vendored \
+ && install -m 0755 /src/rust/target/release/vllm-rs /opt/vllm-rs \
+ && /opt/vllm-rs --version
+
+# Gate -- the binary must not need a newer glibc than the runtime image's 2.35.
+RUN set -eux; \
+    NEEDED=$(readelf --dyn-syms --wide /opt/vllm-rs \
+               | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1 | sed 's/GLIBC_//'); \
+    echo "highest glibc symbol required: ${NEEDED}"; \
+    printf '%s\n2.35\n' "${NEEDED}" | sort -V | tail -1 | grep -qx 2.35 \
+      || { echo "FATAL: vllm-rs needs glibc ${NEEDED} > 2.35, it will not start in the runtime image"; exit 1; }
+
+# ---------------------------------------------------------------------------
+# builder -- compile ONLY the vLLM wheel (setup.py bdist_wheel).
+# ---------------------------------------------------------------------------
+FROM ${NIGHTLY} AS builder
+
+ARG VLLM_VERSION=0.35.0+SHA10PLACEHOLDER
+ENV VLLM_VERSION_OVERRIDE=${VLLM_VERSION}
+ENV PYTORCH_ROCM_ARCH=gfx90a
+# Rust frontend NOT built here: no cargo in the nightly, and setuptools-rust is
+# optional while VLLM_REQUIRE_RUST_FRONTEND is unset. The binary comes from the
+# rustbuilder stage and is installed into the package by the final stage.
+ARG MAX_JOBS=8
+ENV MAX_JOBS=${MAX_JOBS}
+
+# triton_kernels: pinned to the tree's own cmake pin.
+ARG ROCM_TRITON_KERNELS_COMMIT=3ef5021860f07f76820cce2e4c8e92d5e834bf39
+ENV TRITON_KERNELS_SRC_DIR=/opt/rocm-triton-kernels
+RUN curl -fsSL --retry 3 \
+      "https://codeload.github.com/ROCm/triton/tar.gz/${ROCM_TRITON_KERNELS_COMMIT}" \
+      -o /tmp/rocm-triton.tar.gz \
+ && mkdir -p "${TRITON_KERNELS_SRC_DIR}" \
+ && tar -xzf /tmp/rocm-triton.tar.gz -C "${TRITON_KERNELS_SRC_DIR}" --strip-components=4 \
+      "triton-${ROCM_TRITON_KERNELS_COMMIT}/python/triton_kernels/triton_kernels" \
+ && test -f "${TRITON_KERNELS_SRC_DIR}/__init__.py" \
+ && rm -f /tmp/rocm-triton.tar.gz
+
+COPY vllm/ /src/vllm/
+
+# Gate 1 -- the two campaign artifacts, byte for byte as this tree has them.
+RUN set -eux; \
+    cd /src/vllm; \
+    echo "6fe54103bf4cce7a283743014bbc8b56ff0e9795f95fbb1318319b8f41e74f44  csrc/rocm/moe_w4a8_gfx90a_kernel.hip" | sha256sum -c -; \
+    echo "07050040918a5d6416dc3cbe87dcbd6d70771aa7915d7cc81f1ce10d47539c89  csrc/rocm/dense_gemm_bf16_gfx90a_kernel.hip" | sha256sum -c -; \
+    grep -q 'moe_gemm_w4a8_kernel' csrc/rocm/moe_w4a8_gfx90a_kernel.hip; \
+    grep -q 'dense_gemm_n_kernel' csrc/rocm/dense_gemm_bf16_gfx90a_kernel.hip; \
+    grep -q 'static const NPlanRow kPlanN\[\]' csrc/rocm/dense_gemm_bf16_gfx90a_kernel.hip; \
+    echo "kernel artifacts OK (MoE + dense-path-N sha256, symbols, plan table)"
+
+# Gate 2 -- the release is the tree the features live in. Every file below is the
+# one python surface of an integrated feature; a candidate missing one of them is
+# not this release, and it is cheaper to learn that here than after the compile.
+#
+# `vllm/kernels/triton/ar_norm_quant.py` is the one file the release tree does NOT
+# have and does not compile against: `hc_ar.py` imports it at module level and
+# `hyperconnection.py` imports `hc_ar` unconditionally, so an image built from
+# a9df98d830 alone loads no Qwen4 model at all (ImportError, not a fallback --
+# `VLLM_HC_AR_FUSION` defaults to 1). This gate refuses that tree on purpose.
+RUN set -eux; \
+    cd /src/vllm; \
+    test -f vllm/models/qwen4_exp/amd/ops/hc_ar.py; \
+    grep -q '_hc_combine_norm_ar_kernel' vllm/models/qwen4_exp/amd/ops/hc_ar.py; \
+    grep -q 'def hc_combine_norm_ar' vllm/models/qwen4_exp/amd/ops/hc_ar.py; \
+    grep -q 'from vllm.kernels.triton import ar_norm_quant' vllm/models/qwen4_exp/amd/ops/hc_ar.py; \
+    test -f vllm/kernels/triton/ar_norm_quant.py; \
+    grep -q '_norm_quant_int8_kernel' vllm/kernels/triton/ar_norm_quant.py; \
+    test -f vllm/model_executor/kernels/mhc/fused_seam.py; \
+    grep -q 'VLLM_MHC_FUSED_SEAM' vllm/model_executor/layers/mhc.py; \
+    test -f vllm/kernels/triton/fused_sigmoid_gate_mul.py; \
+    grep -q '_fused_rowgate_sigmoid_mul_kernel' vllm/kernels/triton/fused_sigmoid_gate_mul.py; \
+    test -f vllm/tool_parsers/qwen4_engine_tool_parser.py; \
+    grep -q 'VLLM_CUSTOM_ALLREDUCE_ALGO' vllm/envs.py; \
+    grep -q 'VLLM_ROCM_DENSE_GEMM_PATH_N' vllm/envs.py; \
+    grep -q '"Qwen4MoeForConditionalGeneration"' vllm/model_executor/models/registry.py; \
+    grep -q 'rust_frontend\|VLLM_RUST_FRONTEND_PATH' vllm/envs.py; \
+    echo "release content gates OK (hc-ar seam, rowgate, custom AR, path N, qwen4 model+parser, rust env)"
+
+# Gate 3 -- the build wiring: one OBJECT lib per gfx90a artifact, gfx90a only.
+RUN set -eux; \
+    cd /src/vllm; \
+    grep -q '_rocm_C_dense_gemm OBJECT' CMakeLists.txt; \
+    grep -q 'VLLM_ROCM_HAS_DENSE_GEMM_GFX90A ON' CMakeLists.txt; \
+    grep -q 'csrc/rocm/moe_w4a8_gfx90a.cu' CMakeLists.txt; \
+    grep -q 'dense_gemm_bf16_gfx90a_prewarm' vllm/_custom_ops.py; \
+    grep -q 'moe_w4a8_moe_gfx90a' csrc/rocm/torch_bindings.cpp; \
+    echo "build wiring gates OK"
+
+# Gate 4 -- the tree's CMakeLists nests. `cmake` does not diagnose a missing
+# `endif()` where it is missing: on a9df98d830 it reported "Flow control
+# statements are not properly nested" 300 lines away, inside another feature's
+# section, and the wheel never configured. Two closers were dropped when the
+# W4A8 and dense-path-N blocks were integrated beside each other.
+COPY check_cmake_nesting.py /opt/check_cmake_nesting.py
+COPY check_sources_nesting.py /opt/check_sources_nesting.py
+RUN python3 /opt/check_cmake_nesting.py /src/vllm/CMakeLists.txt
+# Gate 5 -- the same defect class in the sources. `torch_bindings.cpp` lost the
+# `#endif` that closes its RDNA-attention block when the W4A8 registration was
+# inserted after it; clang then reports "expected '}' at end of input" at the
+# file's first line and nothing about the site.
+RUN python3 /opt/check_sources_nesting.py /src/vllm/csrc /src/vllm/cmake \
+      /src/vllm/CMakeLists.txt
+
+# Gate 6 -- no undefined name anywhere in `vllm/`. Gate 2 covers unresolved
+# modules and gate 5 covers nesting, but `set_kernel_parameter(...)` was CALLED
+# without its import: the wheel built, every earlier gate passed, and the
+# NameError appeared at model load on the GPU (measured 2026-12-15, session
+# release0335-census). ruff's F821 is the instrument for that class.
+ARG RUFF_VERSION=0.17.7
+RUN python3 -m pip install --no-cache-dir "ruff==${RUFF_VERSION}" \
+ && ruff --version \
+ && ruff check --no-cache --isolated --select F821 /src/vllm/vllm
+
+RUN mkdir -p /out/wheels && cd /src/vllm \
+ && python3 setup.py bdist_wheel --dist-dir /out/wheels \
+ && ls -la /out/wheels
+
+# ---------------------------------------------------------------------------
+# final -- the nightly, with dist-packages/vllm replaced by our wheel, the
+# rebuilt vllm-rs, and numactl (the prod flag set uses --numa-bind? no; the
+# campaign images carry it and the launcher script probes for it).
+# ---------------------------------------------------------------------------
+FROM ${NIGHTLY} AS final
+
+ARG VLLM_VERSION=0.35.0+SHA10PLACEHOLDER
+
+RUN apt-get update -qq \
+ && apt-get install -y --no-install-recommends numactl \
+ && apt-get clean \
+ && rm -rf /var/lib/apt/lists/* \
+ && command -v numactl
+
+COPY --from=builder /out/wheels/ /tmp/wheels/
+# The base is 0.35.0rc1.dev892, i.e. NEWER than the tree's v0.35.0 tag, and pip
+# reports three conflicts with the tree's declared pins:
+#
+#   transformers   tree wants >=5.16.1,<5.26.0; the base has 5.27.0
+#   tilelang       tree wants 0.1.10;                the base has 0.1.15
+#   apache-tvm-ffi tree wants 0.1.11;                the base has 0.1.12
+#
+# transformers is the one the qwen4 model and its tool parser sit on, and
+# 5.27 is outside the range the tree declares, so it is installed back inside
+# that range. tilelang/tvm-ffi keep the base's versions: the campaign's seam
+# decision pinned 0.1.15 + 0.1.12 and every image since has served on them, so
+# moving them would change two things at once.
+#
+# orjson is the only declared requirement the base does not carry at all
+# (checked against the base's own 306 distributions, not assumed).
+RUN python3 -m pip uninstall -y vllm \
+ && python3 -m pip install --no-deps --no-cache-dir /tmp/wheels/*.whl \
+ && python3 -m pip install --no-cache-dir "transformers>=5.16.1,<5.26.0" orjson==3.13.0 \
+ && python3 -c "import transformers, orjson; print('transformers', transformers.__version__, 'orjson', orjson.__version__)" \
+ && rm -rf /tmp/wheels /root/.cache/pip
+
+COPY --from=rustbuilder /opt/vllm-rs /opt/vllm-rs
+COPY verify_release_identity.py /opt/verify_release_identity.py
+COPY manifest.sha256 /opt/manifest.sha256
+
+RUN set -eux; \
+    PKG=$(python3 -c 'import importlib.util, os; print(os.path.dirname(importlib.util.find_spec("vllm").origin))'); \
+    install -m 0755 /opt/vllm-rs "$PKG/vllm-rs"; \
+    ln -sf "$PKG/vllm-rs" /usr/local/bin/vllm-rs; \
+    "$PKG/vllm-rs" --version
+
+RUN HIP_VISIBLE_DEVICES= ROCR_VISIBLE_DEVICES= \
+      python3 /opt/verify_release_identity.py "${VLLM_VERSION}"
+
+WORKDIR /app

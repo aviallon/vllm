@@ -1,0 +1,10 @@
+image:        y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.35.0-a9df98d830-justai1   (= release-a9df98d830-justai1, local vllm-gfx90a:release-cffc173495)
+release:      release/v0.35.0+justai1 @ a9df98d830 (v0.35.0 + 13 features)
+tree built:   fix/v0.35.0-justai1-restore-ar-norm-quant @ cffc173495aa9c065ffbb1c2786b9c26df5c8be7 (release + the restored module)
+restored:     vllm/kernels/triton/ar_norm_quant.py sha256 65c4fdd5... from d1e03a04e5
+kernels:      moe_w4a8_gfx90a_kernel.hip  sha256 6fe54103... (W4A8 MoE gfx90a)
+              dense_gemm_bf16_gfx90a_kernel.hip sha256 07050040... (dense path N)
+rust:         vllm-rs rebuilt from this tree in ubuntu:22.04 (glibc 2.35)
+base image:   docker.io/vllm/vllm-openai-rocm@sha256:9a3186ce74fc4fa5a71a2921312188826c0f66593c33d289f4c6de79616a3e93
+VLLM_VERSION 0.35.0+a9df98d830   MAX_JOBS 8   PYTORCH_ROCM_ARCH=gfx90a
+built-at:     2026-12-15T04:17:02+01:00

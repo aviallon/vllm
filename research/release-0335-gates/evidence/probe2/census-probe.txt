@@ -1,0 +1,15 @@
+-- 1030_kernel_trace.csv: 5855 matched dispatches of the census set
+-- 1031_kernel_trace.csv: 5855 matched dispatches of the census set
+
+=== census probe: 2 rank(s), 3 expected kernels ===
+verdict      wanted           count  kernel (reason)
+OK           >=1               7918  dense_gemm_n_kernel  -- dense path N on an eager 8-row call -- the predicate's own band
+OK           >=1               1920  _hc_combine_norm_ar_kernel  -- the hc-ar fused seam on an eager 8-row call (rows <= 32)
+OK           >=1               1872  _hc_combine_norm_kernel  -- the two-launch chain, which must remain for the sites the seam does not take
+
+per-rank counts (a census is two-way: both ranks must agree):
+   [3959, 3959]  agree  dense_gemm_n_kernel
+   [960, 960]  agree  _hc_combine_norm_ar_kernel
+   [936, 936]  agree  _hc_combine_norm_kernel
+
+CENSUS probe: PASS

@@ -1,0 +1,992 @@
+--- 2026-12-15T05:40:44Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:40:49Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:40:54Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:40:59Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:41:04Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:41:09Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:41:14Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:41:19Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:41:24Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:41:29Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:41:34Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:41:39Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:41:44Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:41:49Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:41:54Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:41:59Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:42:04Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:42:09Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:42:14Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:42:19Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:42:24Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:42:29Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:42:34Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:42:39Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:42:44Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:42:49Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:42:54Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:42:59Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:43:04Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:43:09Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:43:14Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:43:19Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:43:24Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:43:29Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:43:34Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:43:39Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:43:44Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:43:49Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:43:54Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:43:59Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:44:04Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:44:09Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:44:14Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:44:19Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:44:24Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:44:29Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:44:34Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:44:39Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:44:44Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:44:49Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:44:54Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:44:59Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:45:04Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:45:09Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:45:14Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:45:19Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:45:24Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:45:29Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:45:34Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:45:39Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:45:44Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:45:49Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:45:54Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:45:59Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:46:04Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:46:09Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:46:14Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:46:19Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:46:24Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:46:29Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:46:34Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:46:39Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:46:44Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:46:49Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:46:54Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:46:59Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:47:04Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:47:09Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:47:14Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:47:19Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:47:24Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:47:29Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:47:34Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:47:39Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:47:44Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:47:49Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:47:54Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:47:59Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:48:04Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:48:09Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:48:14Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:48:19Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:48:24Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:48:29Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:48:34Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:48:39Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:48:44Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:48:49Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:48:54Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:48:59Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:49:04Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:49:09Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:49:14Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:49:19Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:49:24Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:49:29Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:49:34Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:49:39Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:49:44Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:49:49Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:49:54Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:49:59Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:50:04Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:50:09Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:50:14Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:50:19Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:50:24Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:50:29Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:50:34Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:50:39Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:50:44Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:50:49Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:50:54Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:50:59Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:51:04Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:51:09Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:51:14Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:51:19Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:51:24Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:51:29Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:51:34Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:51:39Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:51:44Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:51:49Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:51:54Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:51:59Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:52:04Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:52:09Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:52:14Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:52:19Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:52:24Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:52:29Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:52:35Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:52:40Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:52:45Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:52:50Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:52:55Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:53:00Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:53:05Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:53:10Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:53:15Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:53:20Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:53:25Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:53:30Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:53:35Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:53:40Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:53:45Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:53:50Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:53:55Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:54:00Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:54:05Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:54:10Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:54:15Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:54:20Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:54:25Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:54:30Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:54:35Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:54:40Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:54:45Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:54:50Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:54:55Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:55:00Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:55:05Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:55:10Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:55:15Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:55:20Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:55:25Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:55:30Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:55:35Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:55:40Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:55:45Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:55:50Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:55:55Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:56:00Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:56:05Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:56:10Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:56:15Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:56:20Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:56:25Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:56:30Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:56:35Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:56:40Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:56:45Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:56:50Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:56:55Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:57:00Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:57:05Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:57:10Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:57:15Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:57:20Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:57:25Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:57:30Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:57:35Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:57:40Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:57:45Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:57:50Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:57:55Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:58:00Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:58:05Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:58:10Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:58:15Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:58:20Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:58:25Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:58:30Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:58:35Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:58:40Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:58:45Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:58:50Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:58:55Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:59:00Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:59:05Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:59:10Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:59:15Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:59:20Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:59:25Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:59:30Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:59:35Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:59:40Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:59:45Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:59:50Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T05:59:55Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:00:00Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:00:05Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:00:10Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:00:15Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:00:20Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:00:25Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:00:30Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:00:35Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:00:40Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:00:45Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:00:50Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:00:55Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:01:00Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:01:05Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:01:10Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:01:15Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:01:20Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:01:25Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:01:30Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:01:35Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:01:40Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:01:45Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:01:50Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:01:55Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:02:00Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:02:05Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:02:10Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:02:15Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:02:20Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:02:25Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:02:30Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:02:35Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:02:40Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:02:45Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:02:50Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:02:55Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:03:00Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:03:05Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:03:10Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:03:15Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:03:20Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:03:25Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:03:30Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:03:35Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:03:40Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:03:45Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:03:50Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:03:55Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:04:00Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:04:05Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:04:10Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:04:15Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:04:20Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:04:25Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:04:30Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:04:35Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:04:40Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:04:45Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:04:50Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:04:55Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:05:00Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:05:05Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:05:10Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:05:15Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:05:20Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:05:25Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:05:30Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:05:35Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:05:40Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:05:45Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:05:50Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:05:55Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:06:00Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:06:05Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:06:10Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:06:15Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:06:20Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:06:25Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:06:30Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:06:35Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:06:40Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:06:45Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:06:50Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:06:55Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:07:00Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:07:05Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:07:10Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:07:15Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:07:20Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:07:25Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:07:30Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:07:35Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:07:40Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:07:45Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:07:50Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:07:55Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:08:00Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:08:05Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:08:10Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:08:15Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:08:20Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:08:25Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:08:30Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:08:35Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:08:40Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:08:45Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:08:50Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:08:55Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:09:00Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:09:05Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:09:10Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:09:15Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:09:20Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:09:25Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:09:30Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:09:35Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:09:40Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:09:45Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:09:50Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:09:55Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:10:00Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:10:05Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:10:10Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:10:15Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:10:20Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:10:25Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:10:30Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:10:35Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:10:40Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:10:45Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:10:50Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:10:55Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:11:00Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:11:05Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:11:10Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:11:15Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:11:20Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:11:25Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:11:30Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:11:35Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:11:40Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:11:45Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:11:50Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:11:55Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:12:00Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:12:05Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:12:10Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:12:15Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:12:20Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:12:25Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:12:30Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:12:35Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:12:40Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:12:45Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:12:51Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:12:56Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:13:01Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:13:06Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:13:11Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:13:16Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:13:21Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:13:26Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:13:31Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:13:36Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:13:41Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:13:46Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:13:51Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:13:56Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:14:01Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:14:06Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:14:11Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:14:16Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:14:21Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:14:26Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:14:31Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:14:36Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:14:41Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:14:46Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:14:51Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:14:56Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:15:01Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:15:06Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:15:11Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:15:16Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:15:21Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:15:26Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:15:31Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:15:36Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:15:41Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:15:46Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:15:51Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:15:56Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:16:01Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:16:06Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:16:11Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:16:16Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:16:21Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:16:26Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:16:31Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:16:36Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:16:41Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:16:46Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:16:51Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:16:56Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:17:01Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:17:06Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:17:11Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:17:16Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:17:21Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:17:26Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:17:31Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:17:36Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:17:41Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:17:46Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:17:51Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:17:56Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:18:01Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:18:06Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:18:11Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:18:16Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:18:21Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:18:26Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:18:31Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:18:36Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:18:41Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:18:46Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:18:51Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:18:56Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:19:01Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:19:06Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:19:11Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:19:16Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:19:21Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:19:26Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:19:31Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:19:36Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:19:41Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:19:46Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:19:51Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:19:56Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:20:01Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:20:06Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:20:11Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:20:16Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:20:21Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:20:26Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:20:31Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:20:36Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:20:41Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:20:46Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:20:51Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:20:56Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:21:01Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:21:06Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:21:11Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:21:16Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:21:21Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:21:26Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:21:31Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:21:36Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:21:41Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:21:46Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:21:51Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:21:56Z
+/bin/bash: line 1134: rocm-smi: command not found
+--- 2026-12-15T06:22:01Z
+/bin/bash: line 1134: rocm-smi: command not found

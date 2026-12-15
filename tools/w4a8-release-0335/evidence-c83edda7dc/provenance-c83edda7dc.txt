@@ -1,0 +1,11 @@
+image:        y3992984.c1.gra9.container-registry.ovh.net/brio/vllm-gfx90a:v0.35.0-c83edda7dc-justai3   (= release-c83edda7dc-justai3, local vllm-gfx90a:release-c83edda7dc)
+release:      release/v0.35.0+justai1 @ c83edda7dc (v0.35.0 + 13 features)
+tree built:   release/v0.35.0+justai1 @ c83edda7dc6bb414ae9a1c391d9974cf20edb206 (release + the restored module)
+restored:     vllm/kernels/triton/ar_norm_quant.py sha256 65c4fdd5... from d1e03a04e5
+repaired:     CMakeLists.txt 2 missing endif() + torch_bindings.cpp 1 missing #endif
+kernels:      moe_w4a8_gfx90a_kernel.hip  sha256 6fe54103... (W4A8 MoE gfx90a)
+              dense_gemm_bf16_gfx90a_kernel.hip sha256 07050040... (dense path N)
+rust:         vllm-rs rebuilt from this tree in ubuntu:22.04 (glibc 2.35)
+base image:   docker.io/vllm/vllm-openai-rocm@sha256:9a3186ce74fc4fa5a71a2921312188826c0f66593c33d289f4c6de79616a3e93
+VLLM_VERSION 0.35.0+c83edda7dc   MAX_JOBS 8   PYTORCH_ROCM_ARCH=gfx90a
+built-at:     2026-12-15T07:19:33+01:00
