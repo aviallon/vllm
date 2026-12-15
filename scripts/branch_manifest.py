@@ -19,12 +19,28 @@ import yaml
 
 DOMAINS = ("moe", "quant", "ar", "attn", "build", "ci", "docs", "perf")
 
-#: Statuses for which a merge conflict or a failing test is fatal in the gate.
+#: Statuses the gate checks, for which a merge conflict or a failing test is
+#: fatal, and which the fold considers.
+#:
+#: There is no "this one is already in the release" status, and there must not be:
+#: that is not a fact about the branch, it is a fact about *a release*, and the
+#: release states it itself -- a `Justai-Branch: <name>` trailer in its history.
+#: A status would be a second copy of that fact, written by hand, wrong the day a
+#: release branch is cut from a new tag (where nothing is folded yet). So the
+#: fold and the gate subtract what the release's history marks, and a `ready`
+#: branch is folded again on a release that does not hold it.
 FATAL_STATUSES = frozenset({"active", "ready"})
-#: Statuses the gate does not even look at (the branch is over).
-DONE_STATUSES = frozenset({"merged", "parked"})
+#: The branch is over and abandoned: never folded, never checked.
+PARKED_STATUSES = frozenset({"parked"})
 #: Status the gate reports without failing: a known-broken branch is a fact.
 WARN_STATUSES = frozenset({"blocked"})
+#: Statuses a `.git/machete` reader is told not to rebase (`rebase=no`): a
+#: finished branch waiting for its squash, and an abandoned one. Rebasing either
+#: would rewrite the content an integration is about to take.
+FROZEN_STATUSES = frozenset({"ready", "parked"})
+#: A status this file used to accept. It is refused by name below, so a file that
+#: still carries one is told why rather than silently reinterpreted.
+RETIRED_STATUS = "merged"
 
 TEST_REPOS = frozenset({"fork", "plugin"})
 
@@ -90,8 +106,12 @@ class Branch:
         return self.status in FATAL_STATUSES
 
     @property
-    def is_done(self) -> bool:
-        return self.status in DONE_STATUSES
+    def is_parked(self) -> bool:
+        return self.status in PARKED_STATUSES
+
+    @property
+    def is_frozen(self) -> bool:
+        return self.status in FROZEN_STATUSES
 
 
 @dataclass(frozen=True)
@@ -110,11 +130,18 @@ class Manifest:
         return tuple(b for b in self.branches if b.is_fatal)
 
     def checked(self) -> tuple[Branch, ...]:
-        """Branches the gate must verify, in integration order."""
+        """Branches the gate and the fold consider, in integration order.
+
+        This is the manifest's *candidate* set, not its verdict: both users then
+        subtract what the release's history says it already holds
+        (`check_branch_fusion.fold_markers`). Nothing here decides that a branch
+        is in the release -- only its trailer does.
+        """
         return tuple(sorted(self.fatal(), key=_sort_key))
 
-    def skipped(self) -> tuple[Branch, ...]:
-        return tuple(sorted((b for b in self.branches if b.is_done), key=_sort_key))
+    def parked(self) -> tuple[Branch, ...]:
+        """Branches that are over; neither tool looks at them."""
+        return tuple(sorted((b for b in self.branches if b.is_parked), key=_sort_key))
 
 
 def _sort_key(branch: Branch) -> tuple[int, str]:
@@ -166,7 +193,14 @@ def _branch_from_raw(raw: object, index: int) -> Branch:
             f"domain field ({domain}) disagree"
         )
     status = raw.get("status", "active")
-    known = FATAL_STATUSES | DONE_STATUSES | WARN_STATUSES
+    known = FATAL_STATUSES | PARKED_STATUSES | WARN_STATUSES
+    if status == RETIRED_STATUS:
+        raise ManifestError(
+            f"{name}: status `{RETIRED_STATUS}` is not part of the schema. Whether a "
+            "branch is in the release is a `Justai-Branch` trailer in that release's "
+            "history, not a line here; declare what the branch is (`ready` when it "
+            "is finished and waiting for its squash)"
+        )
     if status not in known:
         raise ManifestError(f"{name}: status must be one of {sorted(known)}")
     order = raw.get("order", 1000)
@@ -335,14 +369,15 @@ def annotation(branch: Branch) -> str:
 
     git-machete reads `push=no` / `rebase=no` / `slide-out=no` as qualifiers and
     treats the rest as free text, so the domain and the status are written as
-    plain words and a parked or merged branch is told to be left alone.
+    plain words, and a finished (`ready`) or abandoned (`parked`) branch gets
+    `rebase=no` rather than being rebased under a moving parent.
     """
     words = [branch.domain, branch.status]
     if branch.tests:
         words.append(f"tests={len(branch.tests)}")
     if len(branch.depends_on) > 1:
         words.append("merge=" + ",".join(branch.depends_on[1:]))
-    if branch.is_done:
+    if branch.is_frozen:
         words.append("rebase=no")
     return " ".join(words)
 

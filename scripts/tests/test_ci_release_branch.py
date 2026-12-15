@@ -34,7 +34,7 @@ overlay:
 branches:
   - name: feat/moe/qwen4-moe
     domain: moe
-    status: merged
+    status: ready
     order: 20
 """
 

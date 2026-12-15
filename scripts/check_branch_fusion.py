@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Merge and test gate for the branches declared in `branches.yaml`.
 
-For every branch whose status is `active` or `ready` it answers three questions:
+For every branch whose status is `active` or `ready` — the set the fold also
+takes, `parked` and `blocked` aside — it answers three questions:
 
 1. does the branch still merge into the upstream tag the release is based on?
 2. does the whole stack still merge (parent and child landing together)?
@@ -14,8 +15,15 @@ One thing is skipped before any of that: a branch the release's own history
 carries a `Justai-Branch` trailer for is **in** the release, whatever the
 manifest still says about it, so checking it again would be checking a feature
 that is already folded. The manifest stays declarative — `order`, `commit:`,
-the selections — and its `status:` is no longer what decides whether a branch
-is in the release (`fold_markers`).
+the selections — and its `status:` is not what decides whether a branch is in
+the release (`fold_markers`).
+
+This is also why there is no "already in the release" status in the manifest: it
+would be a hand-written second copy of a fact the release states itself, and it
+would be wrong exactly when it matters — on the release branch cut from a new
+tag, where nothing is folded yet. There a `ready` branch is checked and folded
+again, and a conflict, or a selection it no longer passes, is reported and
+becomes an issue.
 
 The merge checks are `git merge-tree --write-tree --stdin`: no commit, no index,
 no working tree is touched, and N merges are answered by one process. Objects
@@ -863,9 +871,9 @@ def main(argv: list[str] | None = None) -> int:
     in_release = tuple(b for b in declared if b.name in marked)
     if declared and not marked_ref:
         print(
-            f"warning: `{manifest.release}` is not in this checkout, so a branch is "
-            f"skipped only when the manifest says `merged` (no `{BRANCH_TRAILER}` "
-            "marker could be read)",
+            f"warning: `{manifest.release}` is not in this checkout, so no "
+            f"`{BRANCH_TRAILER}` marker could be read: every declared branch is "
+            "checked, including the ones a release may already hold",
             file=sys.stderr,
         )
     reports: list[StepReport] = []
@@ -972,8 +980,8 @@ def main(argv: list[str] | None = None) -> int:
 
     clean = len(present) - len([r for r in present if r.failing() != []])
     counted = (
-        f"{len(checked)} declared active, {len(present)} pushed, {clean} clean, "
-        f"{len(failures)} failure(s)"
+        f"{len(declared)} declared for the fold, {len(checked)} to check, "
+        f"{len(present)} pushed, {clean} clean, {len(failures)} failure(s)"
     )
     if in_release:
         counted += f"; {len(in_release)} already in the release"

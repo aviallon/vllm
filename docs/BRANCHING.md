@@ -57,7 +57,7 @@ overlay:                         # paths the release never carries
 branches:
   - name: feat/moe/moe-mk        # feat/<domain>/<slug> or parking/<slug>
     domain: moe                  # must match the name
-    status: ready                # active ready merged parked blocked
+    status: ready                # active ready parked blocked
     commit: "[Perf][MoE][ROCm] Route the router through one GEMM (JUSTAI)"
     body: >-                     # optional; what the diff cannot say
       One paragraph, wrapped.
@@ -91,15 +91,22 @@ The release `v0.35.0+justai1` was built before this field existed: its subjects
 were `squash <branch>: <the first line of notes>`, which named neither the kind
 of change nor the area it touched.
 
-Status decides what the gate does with the branch:
+Status says what a branch **is for**; it never decides what a release holds (its
+`Justai-Branch` trailer does, below). There are four statuses and no fifth, and
+in particular no "already in the release" one:
 
-| status | gate | meaning |
-|---|---|---|
-| `active` | fatal | being developed, pushed, must still merge |
-| `ready` | fatal | finished, waiting for its squash |
-| `merged` | skipped | already squashed into the release; `rebase=no` in the layout |
-| `parked` | skipped | abandoned; needs an `epitaph`; `rebase=no` in the layout |
-| `blocked` | reported | known broken, does not paint the gate red |
+| status | fold | gate | meaning |
+|---|---|---|---|
+| `active` | folded | fatal | being developed, pushed, must still merge |
+| `ready` | folded | fatal | finished, waiting for its squash; `rebase=no` in the layout |
+| `parked` | never | skipped | abandoned; needs an `epitaph`; `rebase=no` in the layout |
+| `blocked` | never | reported | known broken, does not paint the gate red |
+
+"Already folded" is not a status because it is not a property of the branch: it
+is a property of *one release*, and the release states it itself. A status would
+be a hand-written second copy of that fact — stale the moment a release branch is
+cut from a new tag, where nothing is folded yet, and it is that release the fold
+must fill. The loader refuses `status: merged` by name for this reason.
 
 `depends_on` is the only way to express a stack. The gate tests every edge, and
 it also tests the whole set folded in `order` — two features that each merge
@@ -142,6 +149,14 @@ subjects, selections), nothing writes a status back to it, and folding the same
 manifest twice folds nothing the second time. The gate skips those branches the
 same way, from the same trailer.
 
+The converse is what a new tag depends on, and it is the same sentence read the
+other way: the trailer is the **only** exclusion, so a branch whose name is not
+in the release's history is folded. On `release/v0.36.0+justai1` — cut from the
+tag, with the tag's history and no fold commit of its own — there is no trailer
+for any of the fourteen entries of the manifest, so all fourteen are folded.
+Nothing else could have that effect: the manifest holds no "already there"
+status, so the only thing the fold has to consult is the release it is building.
+
 Two consequences worth knowing:
 
 * a commit made by hand, or by a build older than this mechanism, carries no
@@ -177,7 +192,7 @@ the domain and the status:
 
 ```
 release/v0.35.0+justai1
-    feat/ci/branches-manifest  ci merged rebase=no
+    feat/ci/branches-manifest  ci ready rebase=no
     feat/moe/moe-mk  moe active tests=1
         feat/quant/w4a8-bm1  quant active tests=2
     parking/ar/rms-quant-v2  ar parked rebase=no
@@ -250,9 +265,12 @@ What it does, in order:
 2. **Merge each declared branch into that tag** with
    `git merge-tree --write-tree --stdin --name-only`: one process for all of
    them, no commit, no index, no working tree touched. A conflict is fatal for
-   `active`/`ready` and lists the conflicted files. A branch the release's
-   history carries a `Justai-Branch` trailer for is not merged at all: it is in
-   the release, and the report says so instead of re-checking it.
+   `active` and `ready` alike, and lists the conflicted files. A branch the
+   release's history carries a `Justai-Branch` trailer for is not merged at all:
+   it is in the release, and the report says so instead of re-checking it. On a
+   release branch cut from a new tag nothing is marked yet, so everything is
+   checked — that run is the one that proves a new tag is foldable by all
+   fourteen branches at once.
 3. **Merge each stack edge** the same way.
 4. **Fold the release**, in `order`, by materialising each intermediate merge
    as an unreferenced commit (`git commit-tree`): this is the only check that
@@ -354,10 +372,12 @@ move, and the failing branches get issues (below). Nothing is ever forced: a pus
 that is not a fast-forward is refused by the server, and a red candidate does not
 even reach `advance`.
 
-A manifest whose entries are all `merged` is reported as such, because the fold
-only takes `active`/`ready`: a new release branch folds nothing until the
-branches it should carry are re-declared. That is a decision about content, and
-the `release` job says it in the step summary rather than guessing it.
+How many entries the fold would take is reported in the step summary, and on a
+fresh release branch that is **all** of them: the branch has the tag's history
+and no fold commit, so it marks nothing, so every `active`/`ready` entry is
+folded onto it. That is what makes the automatic release candidate carry the
+same fourteen features as the previous one — the count is taken from the
+release being built, never from a status.
 
 `--apply` is a **permission, not a command**: a scheduled run passes it, and the
 script still writes nothing when nothing is needed. A `workflow_dispatch` writes
@@ -485,9 +505,13 @@ Several `feat/*` branches pushed to `origin` (the plugin docs, the port-map, the
 weight-contract work) are not declared either; they are archives, not work in
 progress, and they warn the same way.
 
-After a fold, every folded entry is `status: merged`, so the gate reports
-nothing to check and the fold has nothing to do until the next release branch
-re-declares its features.
+After a fold, the release's history carries one `Justai-Branch` trailer per
+entry: on that release branch the gate has nothing to check and the fold has
+nothing to add, because the trailers say so. Nothing is written back to the
+manifest — the entries keep saying what the branches are (`ready`), not where
+they landed. On the next release branch (cut from a new tag) the trailers are
+gone and every entry is folded again, which is the whole reason the fact lives
+in the release and not in this file.
 
 ## Building a release (procedural)
 
@@ -507,8 +531,9 @@ It is run **from a checkout of `justai/ci`**: that is where the manifest and the
 tools are, and the refs it folds (the release, the feature branches, the tag)
 are read from the same object database.
 
-1. **Fold.** Every `active`/`ready` branch is folded in `order` onto the
-   release's tip: `git merge-tree` decides each step and `git commit-tree`
+1. **Fold.** Every `active`/`ready` branch the release does not mark is folded in
+   `order` onto the release's tip: `git merge-tree` decides each step and
+   `git commit-tree`
    materialises it as a commit with **one** parent and the message the manifest
    declares for that branch (`commit:`, then `body:`). That is the linear
    history `git merge --squash` + `git commit` leaves behind, written with no
@@ -574,8 +599,9 @@ are read from the same object database.
    has to be kept current. A second `--apply` on the same manifest therefore
    writes no commit, and no `[CI] Mark the folded branches merged (JUSTAI)`
    commit exists to write: the manifest stays declarative, and its `status:`
-   lines are a human's bookkeeping (`merged` is still read by the gate and the
-   layout, and is still skipped).
+   lines say what a branch is, never where it landed. The skip is the release's
+   trailer — which is why the same manifest folds nothing on this release and
+   everything on the next one.
 
 The image is built once per machine (`docker/integration/Dockerfile`) and is
 **the image the release itself is built in**: `vllm/vllm-openai-rocm`, pinned by

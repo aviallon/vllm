@@ -7,8 +7,8 @@ defaults to true), so the manifest cannot be that file: it is versioned, one
 per ref, while `.git/machete` is a local cache of it. This script is the bridge.
 
 Indentation comes from `depends_on`; the annotation of each branch carries its
-domain and its status, plus `rebase=no` for a parked or merged branch so that
-`git machete traverse` leaves dead branches alone.
+domain and its status, plus `rebase=no` for a finished (`ready`) or parked branch
+so that `git machete traverse` leaves settled branches alone.
 
 Usage:
     python scripts/branches_machete.py            # write <git-common-dir>/machete

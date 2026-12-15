@@ -67,11 +67,18 @@
 #   domain     (str)  one of: moe quant ar attn build ci docs perf
 #   status     (str)  active   - under development, pushed, gate is FATAL
 #                     ready    - finished, waiting for integration, FATAL
-#                     merged   - already squashed into `release`, gate SKIPS it
-#                                (bookkeeping: what decides is the release's own
-#                                `Justai-Branch` trailer, not this line)
 #                     parked   - abandoned, kept with an epitaph, gate SKIPS it
 #                     blocked  - known-broken, gate REPORTS it but does not fail
+#
+#                     There is no "already in the release" status, deliberately.
+#                     That is not a fact about the branch, it is a fact about one
+#                     release, and the release says it itself: a
+#                     `Justai-Branch: <name>` trailer in its history. A status
+#                     would be a second copy of it -- written by hand, stale the
+#                     moment a release branch is cut from a new tag. A `ready`
+#                     branch the release marks is skipped (it is in there); the
+#                     same `ready` branch on a release that does not mark it is
+#                     folded again, which is exactly what a new tag must do.
 #   order      (int)  integration order in `release`, ascending. Two features
 #                     that must land in a given sequence get increasing orders.
 #   depends_on (list) names of branches this one is stacked on: the gate tests
@@ -114,14 +121,17 @@
 # `order`, one commit per branch carrying its `commit:`/`body:` plus a
 # `Justai-Branch: <name>` trailer; a branch whose merge changes no path creates
 # no commit (reported "already applied") so one feature cannot leave two subjects
-# in the log.
+# in the log. `parked` is never folded and `blocked` is reported, not folded.
 #
-# That trailer is what makes the fold idempotent, and it is why this file does
-# not have to be up to date: a branch whose name is in the release's history is
-# in the release, so it is skipped - no merge attempt, no commit - whether or not
-# anyone rewrote its `status:` to `merged`. Running the same fold twice folds
-# nothing the second time, and `check_branch_fusion.py` skips those branches the
-# same way. Nothing writes this file back.
+# That trailer is what makes the fold idempotent, and it is the ONLY exclusion:
+# a branch whose name is in the release's history is in the release, so it is
+# skipped - no merge attempt, no commit - and running the same fold twice folds
+# nothing the second time. `check_branch_fusion.py` skips those branches the same
+# way, from the same trailer. The converse matters as much: on a release branch
+# cut from a new upstream tag the history is the tag's, so no trailer exists and
+# every `active`/`ready` branch is folded - which is how a new tag gets all of
+# this file's features instead of an empty release. Nothing writes this file
+# back, and nothing here records "already folded": that lives in the release.
 #
 # `.git/machete` is generated from this file and is NOT versioned (git-machete
 # accepts no other path than <git-common-dir>/machete).
@@ -152,7 +162,7 @@ overlay:
 branches:
   - name: feat/moe/qwen4-moe
     domain: moe
-    status: merged
+    status: ready
     commit: "[Model][MoE] Add Qwen4MoEForConditionalGeneration (JUSTAI)"
     body: >-
       Replays upstream #71659 on v0.35.0: the model, its registry entry, its
@@ -174,7 +184,7 @@ branches:
 
   - name: feat/moe/w4a8-hip-gfx90a
     domain: moe
-    status: merged
+    status: ready
     commit: "[Kernel][MoE][ROCm] Port the gfx90a W4A8 int8 MoE kernel (JUSTAI)"
     body: >-
       The vendored campaign kernel, its torch-facing wrapper
@@ -212,7 +222,7 @@ branches:
 
   - name: feat/quant/w4a8-oracle
     domain: quant
-    status: merged
+    status: ready
     commit: "[Quantization][MoE] Open the int8 w8a8 oracle to AITER (JUSTAI)"
     body: >-
       `Int8MoeBackend.AITER` and `AiterInt8ChannelExperts`, reachable only with
@@ -245,7 +255,7 @@ branches:
 
   - name: feat/perf/dense-path-n
     domain: perf
-    status: merged
+    status: ready
     commit: "[Perf][Kernel][ROCm] Route narrow-N dense GEMMs to gfx90a (JUSTAI)"
     body: >-
       A vendored CDNA2 MFMA kernel and the measured 11-shape routing table that
@@ -268,7 +278,7 @@ branches:
 
   - name: feat/perf/hc-ar-fused-seam
     domain: perf
-    status: merged
+    status: ready
     commit: "[Perf][ROCm] Fuse the HC all-reduce and the mHC seam (JUSTAI)"
     body: >-
       The attention projection's all-reduce folded into the HC combine and the
@@ -304,7 +314,7 @@ branches:
 
   - name: feat/perf/moe-triton-chain
     domain: perf
-    status: merged
+    status: ready
     commit: "[Perf][MoE][ROCm] Add row-wise router top-k and row gate (JUSTAI)"
     body: >-
       The row-wise router top-k (`selectTopkRow`) and the shared-expert row gate
@@ -342,7 +352,7 @@ branches:
 
   - name: feat/ar/gfx90a-custom-ar
     domain: ar
-    status: merged
+    status: ready
     commit: "[ROCm][Custom AllReduce] Use system-scope barriers on gfx90a (JUSTAI)"
     body: >-
       CDNA2's custom and quick all-reduce allowlists take gfx90a, their barriers
@@ -380,7 +390,7 @@ branches:
 
   - name: feat/build/gfx90a-enablement
     domain: build
-    status: merged
+    status: ready
     commit: "[ROCm][Build] Enable the gfx90a paths AITER is safe on (JUSTAI)"
     body: >-
       `is_aiter_found_and_supported` widens from CDNA3 to every gfx9, and the
@@ -428,7 +438,7 @@ branches:
 
   - name: feat/build/rust-frontend
     domain: build
-    status: merged
+    status: ready
     commit: "[Frontend][Rust Frontend] Append two token-count output fields (JUSTAI)"
     body: >-
       `num_computed_tokens` and `num_cached_tokens`, appended last so
@@ -463,7 +473,7 @@ branches:
 
   - name: feat/build/prompt-progress
     domain: build
-    status: merged
+    status: ready
     commit: "[Feature][Frontend] Report prompt progress on the SSE stream (JUSTAI)"
     body: >-
       A request that sets `return_progress` gets a `prompt_progress` chunk per
@@ -505,7 +515,7 @@ branches:
 
   - name: feat/build/qwen4-parser
     domain: build
-    status: merged
+    status: ready
     commit: "[Bugfix][Frontend] Align the qwen4 parsers across both paths (JUSTAI)"
     body: >-
       The single pass now flushes what the streaming path defers, so text after
@@ -536,7 +546,7 @@ branches:
 
   - name: feat/build/overload-retry-after
     domain: build
-    status: merged
+    status: ready
     commit: "[Feature][Frontend] Reject overload with 429 and Retry-After (JUSTAI)"
     body: >-
       `--retry-after-on-overload` turns an admission-control rejection into HTTP
@@ -600,7 +610,7 @@ branches:
 
   - name: feat/build/justai1-defects
     domain: build
-    status: merged
+    status: ready
     commit: "[Bugfix][Build] Repair the four defects justai1 shipped (JUSTAI)"
     body: >-
       The restored `ar_norm_quant.py` the Qwen4 seam imports at module level, the
@@ -638,7 +648,7 @@ branches:
 
   - name: feat/docs/agents-justai
     domain: docs
-    status: merged
+    status: ready
     commit: "[Doc] Add the fork-local agent file (JUSTAI)"
     body: >-
       `AGENTS.justai.md`, beside upstream's untouched `AGENTS.md`: the five rules

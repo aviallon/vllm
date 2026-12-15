@@ -6,11 +6,13 @@ the declared selections still pass?" against the checkout it runs in. This tool
 answers the next question: **what exactly would the next release be, and does
 that thing work?**
 
-It folds every branch the manifest declares `active` or `ready`, in `order`,
-onto the release tip: one linear squash commit per branch, decided by
-`git merge-tree` and materialised by `git commit-tree`, so no working tree is
-touched and the release branch is never moved to build a candidate. The squash
-chain's tip is the candidate.
+It folds every branch the manifest declares `active` or `ready` and the release
+being built does not already hold, in `order`, onto the release tip: one linear
+squash commit per branch, decided by `git merge-tree` and materialised by
+`git commit-tree`, so no working tree is touched and the release branch is never
+moved to build a candidate. The squash chain's tip is the candidate. `parked` is
+left out (the branch is abandoned) and so is `blocked` (it is reported, not
+folded).
 
 Three rules shape that history, and they are the manifest's, not the tool's:
 
@@ -28,7 +30,11 @@ Three rules shape that history, and they are the manifest's, not the tool's:
 Each fold commit carries a `Justai-Branch: <name>` trailer, and the fold skips
 every branch whose name already appears in the release's history: the release
 says what is in it, so `branches.yaml`'s `status:` does not have to be kept up
-to date, and running the same fold twice folds nothing the second time. Nothing
+to date, and running the same fold twice folds nothing the second time. That
+trailer is the *only* exclusion, and the manifest has no status that pretends to
+be one. A release branch cut from a new tag has no history to carry a marker, so
+every declared branch is folded there -- which is how a new upstream tag gets all
+fourteen features and not an empty chain. Nothing
 is written back to the manifest, which stays what it declared itself to be:
 the order, the subjects, the selections. The declared pytest selections then
 run **on the candidate tree** -- in a throwaway worktree detached at that
@@ -239,7 +245,10 @@ def fold_set(
 
     A branch whose name `marked` holds is in the release already, whatever the
     manifest's `status:` says: it is skipped without a merge attempt and without
-    a commit, which is what makes a second run fold nothing.
+    a commit, which is what makes a second run fold nothing. The converse is the
+    half that matters on a new tag: a branch the history does *not* mark is
+    folded -- on a release branch cut from a fresh tag, no trailer exists yet,
+    and any other rule of thumb would fold nothing at all.
 
     Args:
         manifest: the parsed manifest.
@@ -259,10 +268,10 @@ def fold_set(
         if proposed.name in marked:
             if proposed.name not in {b.name for b in in_release}:
                 in_release.append(proposed)
-        elif proposed.is_done:
+        elif proposed.is_parked:
             warnings.append(
                 f"--branch {proposed.name} is declared {proposed.status}: "
-                "its content is not folded, the manifest already accounts for it"
+                "an abandoned branch is not folded, whatever the release holds"
             )
         else:
             entries = [b for b in entries if b.name != proposed.name]

@@ -20,10 +20,12 @@ It reads the latest **final** tag from the upstream URL (`vX.Y.Z`; an `rc`,
 clone, so a fork whose tags lag still sees the release. Nothing is written
 without `--apply`, and a refused push is reported, never forced.
 
-A manifest whose entries are all `merged` is reported as such: the fold only
-takes `active`/`ready` entries, so a new release folds nothing until the
-branches it should carry are re-declared. That is a decision about content, not
-a step of this tool; the warning says how many entries are in that state.
+How many entries the fold would take is reported. The fold skips a branch only
+when the release's own history carries its `Justai-Branch` trailer, and the
+branch this tool has just created is the tag, so it marks nothing and every
+`active`/`ready` entry is folded onto it. That is what makes this step give the
+next release the previous one's features instead of an empty branch. This tool
+never decides what a release carries; it says what the next fold would.
 
 Exit status: 0 the release state is known (needed or not), 2 unusable manifest,
 repository or option, including a refused push.
@@ -197,7 +199,7 @@ def markdown(state: dict[str, object]) -> str:
         lines.append(f"- manifest commit `{applied['manifest_commit'][:10]}`")
     if state.get("refused"):
         lines.append(f"- **refused**: {state['refused']}")
-    lines.append(f"- declared `active`/`ready`: {state['declared_active']}")
+    lines.append(f"- branches the fold takes: {state['fold_branches']}")
     for warning in state["warnings"]:
         lines.append(f"- warning: {warning}")
     return "\n".join(lines) + "\n"
@@ -218,7 +220,7 @@ def main(argv: list[str] | None = None) -> int:
         "needed": False,
         "reasons": [],
         "applied": {"branch_created": "", "manifest_commit": ""},
-        "declared_active": 0,
+        "fold_branches": 0,
         "warnings": [],
         "refused": "",
     }
@@ -227,7 +229,7 @@ def main(argv: list[str] | None = None) -> int:
         manifest = branch_manifest.load(args.manifest)
         state["manifest_release"] = manifest.release
         state["manifest_tag"] = manifest.upstream_tag
-        state["declared_active"] = len(manifest.checked())
+        state["fold_branches"] = len(manifest.checked())
         tag = args.tag or latest_final_tag(args.upstream)
         state["tag"] = tag
         tag_commit = gate.ensure_tag(tag, args.upstream, fetch=not args.no_fetch)
@@ -239,8 +241,8 @@ def main(argv: list[str] | None = None) -> int:
         state["needed"] = bool(reasons)
         if not manifest.checked():
             state["warnings"].append(
-                "no entry is `active`/`ready`: a new release branch folds nothing "
-                "until the branches it should carry are re-declared"
+                "no entry is `active` or `ready`: a new release branch folds "
+                "nothing at all"
             )
         if state["needed"] and args.apply:
             applied = state["applied"]
