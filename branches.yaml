@@ -467,3 +467,63 @@ branches:
       cases, the new one failing if its serializer is reverted). The three cases
       that build a real `AsyncLLM`, and the HTTP surface itself, still need
       gfx90a.
+
+  - name: feat/build/justai1-defects
+    domain: build
+    status: ready
+    order: 140
+    depends_on: []
+    tests: []
+    notes: >-
+      Four of the five defects `a9df98d830` shipped, repaired into the release
+      rather than bolted beside it. F1: `vllm/kernels/triton/ar_norm_quant.py` restored
+      verbatim (sha256 `65c4fdd556b5…`) -- `models/qwen4_exp/amd/ops/hc_ar.py`
+      imports it at module level and reads `FUSE_MAX_ROWS` off it, the file is on
+      the v0.31 campaign lineage and not on `v0.35.0`, and the fused seam is on by
+      default, so no Qwen4 model imports at all without it. F2: the two `endif()`
+      the W4A8 OBJECT-library block lost when the dense-path-N fold landed inside
+      it, which is what makes `cmake` refuse `CMakeLists.txt` ("flow control
+      statements are not properly nested"); both are the closers the feature
+      branch `dense-pathn-integration-v1` already carries. F3: the `#endif` of
+      `#ifdef VLLM_ROCM_RDNA_ATTN` that `csrc/rocm/torch_bindings.cpp` lost when
+      the W4A8 MoE registration was inserted into that block, which is
+      "unterminated #ifdef" at `:100` and `expected '}' at end of input` at `:59`.
+      F5: the `set_kernel_parameter` import `compressed_tensors_moe_w4a8_int8.py`
+      calls at `:274`; without it `process_weights_after_loading` raises
+      `NameError` and the model loads its weights and then dies, so no serve
+      starts. F4 (`numa_wrapper.sh` not in `package_data`) is deliberately left
+      alone: it is inherited from the base, `--numa-bind` is not in the production
+      flag set, and it is a packaging change of its own. The branch is cut from
+      the release tip, not from `v0.35.0`, because the three closers only mean
+      anything beside the two features that lost them; the four commits are
+      verbatim from `fix/v0.35.0-justai1-restore-ar-norm-quant` (`cffc173495`,
+      `5fe91ad4e1`, `f34e12e7c9`, `679121cad5`), which stays as the record of what
+      they were found on.
+
+  - name: feat/ci/release-checks
+    domain: ci
+    status: ready
+    order: 150
+    depends_on: [feat/build/justai1-defects]
+    tests: []
+    notes: >-
+      The candidate gate learns the three defect classes it structurally could
+      not see, so the five defects above cannot be shipped again by a green run.
+      `docker/integration/Dockerfile` never runs `cmake` and imports `vllm`
+      without its compiled extensions, so a build file whose conditionals do not
+      balance and a module whose import names a file the tree does not ship both
+      pass it, and a name a rarely executed path calls without importing it is
+      invisible to every test that does not reach that path. `integrate_release.py`
+      therefore runs three checks on every candidate, whatever the manifest
+      declares, with this tree's own copies of them so a candidate cannot weaken
+      the gate that judges it: `scripts/check_conditionals.py` balances the
+      `#if/#endif` of `csrc/` and the `if()/endif()` of every `CMakeLists.txt` and
+      `*.cmake` (F2, F3 -- 4 700 files, one second); `scripts/check_missing_modules.py`
+      resolves every `from vllm.<pkg> import <name>` of the .py files the candidate
+      touches against the tree it is in (F1); `ruff check --select F821` over
+      `vllm/` names a call to a name that is never imported (F5), and reports
+      SKIP with its reason where ruff is not installed rather than passing
+      silently. They run outside the integration image because two of them read
+      git state the container cannot see -- the candidate is a linked worktree
+      mounted alone, so its `.git` file points outside the mount -- and none of
+      them imports vllm.
