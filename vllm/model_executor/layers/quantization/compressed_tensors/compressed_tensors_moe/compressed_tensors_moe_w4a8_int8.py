@@ -36,6 +36,7 @@ from vllm.model_executor.utils import (
     move_parameter,
     replace_parameter,
     retire_parameter,
+    set_kernel_parameter,
     set_weight_attrs,
 )
 
