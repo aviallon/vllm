@@ -97,7 +97,7 @@ branches:
 
   - name: feat/moe/qwen4-moe
     domain: moe
-    status: ready
+    status: merged
     order: 20
     depends_on: []
     tests:
@@ -114,7 +114,7 @@ branches:
 
   - name: feat/perf/dense-path-n
     domain: perf
-    status: ready
+    status: merged
     order: 60
     depends_on: []
     tests:
