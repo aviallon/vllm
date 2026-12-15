@@ -111,7 +111,7 @@ features that lost them). Each commit is one of:
 | release after the repairs | `release/v0.35.0+justai1` @ **`c83edda7dc`** (signed), pushed |
 | the repairs as a feature | `feat/build/justai1-defects` @ `f1275b3298`, four commits, `merged` |
 | the gate hardening as a feature | `feat/ci/release-checks` @ `d095f7347b`, `merged` |
-| the candidate the fold produced | `e544bc1372` then `588938d4c8` (re-signed after the fold), tree `4210df9d` |
+| the candidate the fold produced | `d17d5673c5` (tree `4210df9d`), green; re-signed squash by squash as `e544bc1372` then `588938d4c8`, same tree; then `c83edda7dc`, which only adds the manifest's `merged` marking (tree `0c81e9c9`) |
 | the shipped code tree | **byte-identical to `679121cad5`** — `git diff` over `vllm/`, `csrc/`, `cmake/`, `CMakeLists.txt`, `rust/`, `setup.py`, `pyproject.toml`, `requirements/`, `docker/` is empty. Only `branches.yaml`, `docs/BRANCHING.md`, `scripts/` and the workflow differ |
 
 The fold is `scripts/integrate_release.py --apply --no-push`, green:
