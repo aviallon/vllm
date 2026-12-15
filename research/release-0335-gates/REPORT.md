@@ -269,7 +269,7 @@ image §3.5 and §7 rest on.
 
 ---
 
-## 3. The four gates
+## 3. The gates
 
 ### 3.1 The numerics gates (in-process, on the GPU)
 
@@ -503,6 +503,14 @@ reported so a later arm can be compared to it, not as a delta.
   and then could not decode, and this release's `feat/build/rust-frontend` is
   exactly the protocol change meant to fix that. Verifying it needs its own
   session.
+* **The decode step at n = 8 was never traced two-way.** §3.5 shows both
+  predicates take the 8-row shape on an eager call, and the n = 8 decode trace
+  that was taken has three empty CSVs. So the release's decode at n = 8 is
+  covered by §3.3's battery (23/24 and coherent) and by the n = 16 census, not by
+  a kernel census of its own.
+* **c = 8 has no production reference.** `justai150`'s figures are c = 1, c = 16,
+  c = 64 and the prefill; nothing at 8 streams was ever measured on it, so §4's
+  c=8 row is a number for a later arm, not a delta.
 
 ---
 
