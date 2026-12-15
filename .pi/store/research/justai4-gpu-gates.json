@@ -1,0 +1,47 @@
+{
+  "namespace": "research",
+  "key": "justai4-gpu-gates",
+  "value": {
+    "image": "v0.35.0-e54aa5aa44-justai4",
+    "digest": "sha256:02c1a70fbf7f8a0e706dda09a6aa31ae5a2a0bc54f5d1012ade454900ba17ef7",
+    "report": "research/release-0335-plugin-gates/REPORT.md",
+    "commit": "02c2d419f3 (branch c8-micro-win-harvest, pushed)",
+    "sessions": [
+      "release-plugin-census",
+      "release-plugin-probe",
+      "release-plugin-probe2",
+      "release-plugin-degen",
+      "release-plugin-bench",
+      "release-plugin-j3c1"
+    ],
+    "verdicts": {
+      "identity": "PASS vllm 0.35.0+e54aa5aa44, plugin loaded by vLLM loader (GateLinear->Gfx90aGateLinear, op defined, ON_GFX90A, shape (2048,256))",
+      "numerics": "PASS rowgate bit-identical M=1..32; hc-ar 48 cases 0 ULP, mutation 2592 ULP",
+      "census_probe": "PASS two-way: _gfx90a_router_gemv_kernel 960/rank = topkGating 960/rank; wvSplitK 6645->6045 (-600), dense_gemm_n 3959->3599 (-360), sum -960",
+      "census_n16": "PASS one-sided (rank1 empty): router 120, dense_gemm_n 0 (correct), seam 120 @11.44us, router 4.80us/call",
+      "census_n8": "router 782, path N 401 rank0 / 0 rank1 (coverage asymmetry, resolved by probe)",
+      "degen": "n=1 3/3 n=2 6/6 n=4 9/12 n=8 21/24 n=16 43/48, all misses 19*21->409, longgen COHERENT",
+      "aiperf": "c8 -0.0%, c16 -0.4%, c64 -0.3%, prefill -0.0% vs justai3; c=1 -1.3% same-day pair (96.68 vs 97.91), -3.5% vs morning baseline"
+    },
+    "not_verified": [
+      "rust frontend as server",
+      "W4A8 MoE external numeric reference",
+      "per-rank agreement n=16",
+      "c=64 TTFT attribution",
+      "c1 mechanism"
+    ]
+  },
+  "tags": [
+    "vllm",
+    "justai4",
+    "gpu-gates",
+    "plugin"
+  ],
+  "createdAt": 1797339371207,
+  "updatedAt": 1797339371207,
+  "provenance": {
+    "agent": "sub-504",
+    "name": "worker",
+    "mode": "subagent"
+  }
+}
