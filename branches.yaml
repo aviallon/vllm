@@ -188,3 +188,33 @@ branches:
       (`VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION`) and the int8 skinny-N tile
       override. The kernel needs gfx90a; the routing decision and the workspace
       sizing contract are proven on CPU by the declared selection.
+
+  - name: feat/perf/hc-ar-fused-seam
+    domain: perf
+    status: ready
+    order: 70
+    depends_on: []
+    tests:
+      - path: tests/kernels/mhc/test_mhc_kernels.py
+        needs_gpu: true
+      - path: tests/kernels/mhc/test_mhc_branch_stats.py
+        needs_gpu: true
+    notes: >-
+      Qwen4's hyperconnection seam: `models/qwen4_exp/amd/ops/hc_ar.py` fuses the
+      attention projection's all-reduce into the HC combine and the grouped
+      RMSNorm that consumes it (`VLLM_HC_AR_FUSION`, default on since justai149),
+      and `kernels/mhc/fused_seam.py` runs the delayed mHC seam as two Triton
+      launches instead of aiter's four kernels plus a separate RMSNorm
+      (`VLLM_MHC_FUSED_SEAM`, empty = on for ROCm). 12 files land of the
+      port-map's 14: the three one-shot "ACTIVE" logs of that map instrument
+      gates order 60 introduces (`layers/utils.py`, `triton_scaled_mm.py`, the
+      packed-decode num_warps), which is a logical conflict on a v0.35.0 base
+      rather than a pick, so those two commits stay out; the campaign's
+      `tools/w4a8-c8-harvest/` harness, image recipe and evidence scripts stay
+      out as they do at every order. The seam's gate is wider than aiter's: on
+      gfx950/gfx942 it takes the delayed site when the shape tiles, and the aiter
+      path stays reachable with `VLLM_MHC_FUSED_SEAM=0` — only gfx90a is
+      measured here. Both declared selections are `needs_gpu`, so the container
+      imports the modules and proves nothing else: the numerics against the
+      four-kernel reference, the two-launch census, the bit-identical `out` and
+      the one-ULP `y` still need gfx90a.
