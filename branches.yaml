@@ -82,3 +82,20 @@ branches:
       Plumbing: this manifest, the .git/machete generator, the merge/test gate
       and the single workflow that runs it. Squashed into the release first,
       because everything else is tested by it.
+
+  - name: feat/moe/qwen4-moe
+    domain: moe
+    status: ready
+    order: 20
+    depends_on: []
+    tests:
+      - path: tests/models/test_registry.py
+        k: Qwen4Moe
+    notes: >-
+      Upstream #71659 (`937ab3837e`, merged upstream 2026-12-05), replayed as the
+      PR's own four commits on `v0.35.0`: `Qwen4MoeForConditionalGeneration` in
+      the model registry with its `qwen4_moe` config adapter, and the `qwen4`
+      renderer and parsers in the Rust frontend. The Rust half is ported onto
+      `v0.35.0`'s `DynTokenizer`/`Partial` API, which the PR predates: 5 of its
+      95 files conflict, all under `rust/`. No `model` domain exists in the
+      schema, so the domain is `moe` (the checkpoint is an MoE).
