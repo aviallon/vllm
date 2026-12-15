@@ -368,10 +368,12 @@ branches:
     status: ready
     commit: "[ROCm][Build] Enable the gfx90a paths AITER is safe on (JUSTAI)"
     body: >-
-      `is_aiter_found_and_supported` widens from CDNA3 to every gfx9, and each
-      path AITER is unsafe on for CDNA2 vetoes itself there: the GDN Triton
-      decode fast path, the fused RoPE+KV-cache update and the routing top-k.
-      Plus the fp16-overflow MODE register in the quick-reduce kernel.
+      `is_aiter_found_and_supported` widens from CDNA3 to every gfx9, and the
+      paths AITER is unsafe on for CDNA2 veto themselves there: the GDN Triton
+      decode fast path and the fused RoPE+KV-cache update. The routing top-k is
+      refused by the order-80 `register_oot_aiter_gate` hook, which the gfx90a
+      plugin closes, so the router names no device. Plus the fp16-overflow MODE
+      register in the quick-reduce kernel.
     order: 85
     depends_on: []
     tests:
@@ -382,27 +384,30 @@ branches:
     notes: >-
       Boot-path enablement of the other gfx90a accelerators, so a boot arm does
       not have to switch AITER off wholesale: `is_aiter_found_and_supported`
-      widens from CDNA3 to every gfx9, and each path AITER is unsafe on for
-      CDNA2 vetoes itself there — the GDN Triton decode fast-path
-      (`are_gdn_triton_kernels_available`, the `fused_recurrent` kernel), the
-      fused RoPE+KV-cache update, and the routing top-k, where AITER's
+      widens from CDNA3 to every gfx9, and the paths AITER is unsafe on for
+      CDNA2 veto themselves there — the GDN Triton decode fast-path
+      (`are_gdn_triton_kernels_available`, the `fused_recurrent` kernel) and the
+      fused RoPE+KV-cache update. The routing top-k, where AITER's
       `topk_softmax`/`topk_gating` and its fused sigmoid would otherwise be
-      taken on any AITER fused-MoE target. Plus the fp16-overflow MODE register
+      taken on any AITER fused-MoE target, is the order-80 gate's business, not
+      this branch's. Plus the fp16-overflow MODE register
       in `csrc/rocm/quickreduce/base.h`: without it the bf16->fp16 casts of the
-      packed-fp16 quick reduce turn values >65504 into +/-inf on MI210. 2
-      commits land, 6 files, +30/-10. The port-map's 6 are 3 changes, each
+      packed-fp16 quick reduce turn values >65504 into +/-inf on MI210. 3
+      commits land, 5 files, +23/-6. The port-map's 6 are 3 changes, each
       appearing twice in the fork's history: the two `[ROCm] Enable INT8 W8A8
       fused MoE on gfx90a` commits are out of this release, and of the four
       left (one duplicate pair each of the allowlist and of the fp16 register)
       the allowlist rides order 85, where the port map's one-liner names it. `topk_topp_sampler.py` is not ported: v0.35.0 moved
       `TopKTopPSampler` out of that file and dropped its AITER branch, so there
-      is nothing left to guard. The fork's module-level `from
-      vllm.platforms.rocm import on_gfx90a` is not portable either — `rocm.py`
-      resolves the device arch at import time and raises off ROCm, which the
-      container showed — so the guard is `aiter_topk_usable()`, importing
-      lazily. Both router files conflict on a v0.35.0 base: their AITER dispatch
-      grew a `topk_gating` branch and a shared-expert gate, so the guard nests
-      around the newer dispatch rather than replacing it. The fp16 register's
+      is nothing left to guard. The port's router guard was the fork's own idea,
+      a lazily imported `on_gfx90a` in `aiter_topk_usable()`, and it was a second
+      device verdict beside the order-80 gate: `7b78f7aa88` dropped it, so
+      neither router file names a device and order 80's gate test is what keeps
+      it that way — on gfx90a the veto is the plugin closing `"topk_routing"`,
+      and a tree without the plugin keeps AITER, as upstream does. Both router
+      files conflict on a v0.35.0 base: their AITER dispatch grew a
+      `topk_gating` branch and a shared-expert gate, and the port keeps that
+      dispatch. The fp16 register's
       selection needs gfx90a and is declared `needs_gpu`; on CPU the container
       proves the routing dispatch and that the touched modules import.
 
