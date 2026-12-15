@@ -191,7 +191,7 @@ branches:
 
   - name: feat/perf/hc-ar-fused-seam
     domain: perf
-    status: ready
+    status: merged
     order: 70
     depends_on: []
     tests:
