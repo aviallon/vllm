@@ -114,7 +114,7 @@ branches:
 
   - name: feat/moe/w4a8-hip-gfx90a
     domain: moe
-    status: ready
+    status: merged
     order: 40
     depends_on: []
     tests:
