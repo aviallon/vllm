@@ -50,7 +50,9 @@ def machete_path() -> tuple[Path, str]:
     pattern never matches. Each worktree of the submodule then gets its own
     layout file, which is what `git machete file` reports.
     """
-    done = subprocess.run(("git", "machete", "file"), capture_output=True, text=True)
+    done = subprocess.run(
+        ("git", "machete", "file"), capture_output=True, text=True, check=False
+    )
     if done.returncode == 0 and done.stdout.strip():
         return Path(done.stdout.strip()).resolve(), "git machete file"
     git_dir = Path(git_out("rev-parse", "--git-dir"))

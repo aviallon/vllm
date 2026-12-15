@@ -206,12 +206,18 @@ jobs:
         run: |
           python3 --version
           python3 -m venv .gate-venv
-          .gate-venv/bin/python -m pip install --quiet --upgrade pip pyyaml pytest
+          # The same ruff pin the candidate job uses; here it lints the overlay's
+          # own scripts, which are the ones this workflow executes with a write
+          # token elsewhere.
+          .gate-venv/bin/python -m pip install --quiet --upgrade pip pyyaml pytest \
+            ruff==0.17.2
 
-      - name: Test the pipeline's own scripts
+      - name: Test and lint the pipeline's own scripts
         # The reporter decides which issues are opened; a bug in it is a silent
         # notification failure, so it is tested before it is trusted.
-        run: .gate-venv/bin/python -m pytest scripts/tests -q
+        run: |
+          .gate-venv/bin/python -m pytest scripts/tests -q
+          .gate-venv/bin/python -m ruff check --no-cache scripts/
 
       # The declared selections import the test suite's own conftest, which needs
       # `tblib` and `torch`: a venv of pytest and pyyaml is an environment gap,
