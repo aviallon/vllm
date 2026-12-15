@@ -470,7 +470,7 @@ branches:
 
   - name: feat/build/justai1-defects
     domain: build
-    status: ready
+    status: merged
     order: 140
     depends_on: []
     tests: []
@@ -502,7 +502,7 @@ branches:
 
   - name: feat/ci/release-checks
     domain: ci
-    status: ready
+    status: merged
     order: 150
     depends_on: [feat/build/justai1-defects]
     tests: []
