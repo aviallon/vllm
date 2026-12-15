@@ -111,3 +111,20 @@ branches:
       `v0.35.0`'s `DynTokenizer`/`Partial` API, which the PR predates: 5 of its
       95 files conflict, all under `rust/`. No `model` domain exists in the
       schema, so the domain is `moe` (the checkpoint is an MoE).
+
+  - name: feat/perf/dense-path-n
+    domain: perf
+    status: ready
+    order: 60
+    depends_on: []
+    tests:
+      - path: tests/model_executor/layers/test_dense_gemm_path_n_dispatch.py
+    notes: >-
+      The dense bf16 path N: a vendored gfx90a CDNA2 MFMA kernel
+      (`dense_gemm_bf16_gfx90a_kernel.hip`, 1 943 l.) and the measured 11-shape
+      routing table that sends the n = 6..8 decode linears to it under
+      `VLLM_ROCM_DENSE_GEMM_PATH_N`, plus its split-K workspace held one region
+      per stream (the race at c>=6), the unit-output GEMM reduction
+      (`VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION`) and the int8 skinny-N tile
+      override. The kernel needs gfx90a; the routing decision and the workspace
+      sizing contract are proven on CPU by the declared selection.
