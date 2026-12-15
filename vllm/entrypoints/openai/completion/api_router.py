@@ -14,6 +14,9 @@ from vllm.entrypoints.openai.completion.protocol import (
 )
 from vllm.entrypoints.openai.completion.serving import OpenAIServingCompletion
 from vllm.entrypoints.serve.engine.protocol import ErrorResponse
+from vllm.entrypoints.serve.exception_handling.error_response import (
+    error_response_to_json_response,
+)
 from vllm.entrypoints.serve.utils.api_utils import (
     json_or_sse_responses,
     load_aware_call,
@@ -60,9 +63,7 @@ async def create_completion(request: CompletionRequest, raw_request: Request):
     generator = await handler.create_completion(request, raw_request)
 
     if isinstance(generator, ErrorResponse):
-        return JSONResponse(
-            content=generator.model_dump(), status_code=generator.error.code
-        )
+        return error_response_to_json_response(generator)
     elif isinstance(generator, CompletionResponse):
         return JSONResponse(
             content=generator.model_dump(),
