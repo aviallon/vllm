@@ -288,16 +288,16 @@ Triggers, and why each one exists:
   `strict`, `run_tests` and `apply` toggles.
 
 `schedule` and `workflow_dispatch` are read from the repository's **default
-branch**, so both only fire because the fork's default branch is `justai/ci`
-(it is; published a tag or a workflow on an orphan branch is invisible
-otherwise). `GATE_REF` overrides the ref the jobs check out, which is how a
+branch**, so both exist here only because the fork's default branch is
+`justai/ci`: a workflow that lives on any other branch is invisible to both.
+`GATE_REF` overrides the ref the jobs check out, which is how a
 change to the gate is tested before it is pushed — but it does not move the
 manifest commit, which goes where `GATE_REF` says (`--push-ref`).
 
 ### The jobs, and why the permissions are split
 
-The four things this pipeline does have four different privileges, and mixing
-them is how a CI ends up executing a feature branch's code with a write token:
+The jobs this pipeline runs need four different privileges, and mixing them is
+how a CI ends up executing a feature branch's code with a write token:
 
 | job | permissions | runs | may it execute the candidate? |
 |---|---|---|---|
