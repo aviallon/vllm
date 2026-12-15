@@ -4,6 +4,7 @@
 
 import torch
 
+from vllm import envs
 from vllm.triton_utils import tl, triton, use_tensor_descriptor
 from vllm.triton_utils.allocation import set_triton_allocator
 
@@ -243,6 +244,26 @@ def triton_scaled_mm(
             tile_shape = (64, 128, 128)
         else:
             tile_shape = (128, 128, 128)
+        # Skinny-N override (decode GDN in_proj_ba, N=32 per GPU shard): a BN
+        # larger than N pads the tile and collapses the grid to 1-2 programs
+        # on 104 CUs. Measured on MI210/gfx90a (CUDA-graph replay,
+        # aragorn research/gdn-bf16-optim-2026-10-24/scripts/gdn_decode_sweep.py):
+        #   [128,2048]x[2048,32] int8: (64,128,128) 2 programs = 39.6 us
+        #                              (16, 16, 64) 16 programs = 14.1 us
+        # BIT-EXACT: the kernel accumulates K in ascending order whatever the
+        # tile (verified torch.equal at M=32 and M=128 against the previous
+        # tiles, including different BK). Only decode-shaped M is overridden:
+        # prefill M>128 keeps (128,128,128) (not re-measured).
+        #
+        # M<=32 is left alone on purpose: it is not re-measured on this base
+        # (v0.35.0 ships (64, 64, 256) there, and a BN=64 tile over N=32 pads
+        # too), so widening the override needs its own measurement first.
+        if (
+            envs.VLLM_ROCM_INT8_SKINNY_N_TILES
+            and N <= 32
+            and 32 < next_power_of_2_M <= 128
+        ):
+            tile_shape = (16, 16, 64)
     else:
         tile_shape = (block_size_m, block_size_n, block_size_k)
 
