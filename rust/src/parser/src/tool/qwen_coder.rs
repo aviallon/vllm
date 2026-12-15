@@ -91,6 +91,9 @@ pub struct Qwen3CoderToolParser {
     emitted_tool_count: usize,
     tool_parameters: ToolSchemas,
     config: QwenCoderConfig,
+    /// The tokenizer marks a tool-call wrapper special, so decoding must keep
+    /// special tokens or the wrapper never reaches the parser.
+    preserve_special_tokens: bool,
 }
 
 impl Qwen3CoderToolParser {
@@ -107,6 +110,7 @@ impl Qwen3CoderToolParser {
             mode: QwenCoderMode::Text,
             emitted_tool_count: 0,
             tool_parameters: ToolSchemas::from_tools(tools),
+            preserve_special_tokens: false,
             config,
         }
     }
@@ -149,11 +153,20 @@ impl Qwen3CoderToolParser {
 }
 
 impl ToolParser for Qwen3CoderToolParser {
-    fn create(tools: &[Tool], _tokenizer: DynTokenizer) -> Result<Box<dyn ToolParser>>
+    fn create(tools: &[Tool], tokenizer: DynTokenizer) -> Result<Box<dyn ToolParser>>
     where
         Self: Sized + 'static,
     {
-        Ok(Box::new(Self::new(tools)))
+        let mut parser = Self::new(tools);
+        parser.preserve_special_tokens = [TOOL_CALL_START, TOOL_CALL_END]
+            .into_iter()
+            .filter_map(|marker| tokenizer.token_to_id(marker))
+            .any(|id| tokenizer.is_special_id(id));
+        Ok(Box::new(parser))
+    }
+
+    fn preserve_special_tokens(&self) -> bool {
+        self.preserve_special_tokens
     }
 
     fn structural_tag_builder(&self) -> Option<&dyn StructuralTagBuilder> {
@@ -308,10 +321,28 @@ mod tests {
     use serde_json::{Value, json};
     use thiserror_ext::AsReport;
 
-    use super::{Qwen3CoderToolParser, Tool, ToolParser};
+    use vllm_tokenizer::test_utils::TestTokenizer;
+
+    use super::{Qwen3CoderToolParser, TOOL_CALL_END, TOOL_CALL_START, Tool, ToolParser};
     use crate::tool::test_utils::{collect_stream, split_by_chars, test_tools};
     use crate::tool::tests::assert_tool_framing_preserves_body_whitespace;
     use crate::tool::{ToolParserOutput, ToolParserTestExt as _};
+
+    #[test]
+    fn preserves_special_tokens_only_for_special_wrappers() {
+        let create = |tokenizer: TestTokenizer| {
+            Qwen3CoderToolParser::create(&test_tools(), std::sync::Arc::new(tokenizer)).unwrap()
+        };
+        let special = TestTokenizer::new()
+            .with_special_token(TOOL_CALL_START, 300)
+            .with_special_token(TOOL_CALL_END, 301);
+        let added = TestTokenizer::new()
+            .with_regular_token(TOOL_CALL_START, 256)
+            .with_regular_token(TOOL_CALL_END, 257);
+        assert!(create(special).preserve_special_tokens());
+        assert!(!create(added).preserve_special_tokens());
+        assert!(!create(TestTokenizer::new()).preserve_special_tokens());
+    }
 
     fn build_tool_call(function_name: &str, params: &[(&str, &str)]) -> String {
         let params = params
