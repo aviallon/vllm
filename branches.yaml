@@ -112,6 +112,38 @@ branches:
       95 files conflict, all under `rust/`. No `model` domain exists in the
       schema, so the domain is `moe` (the checkpoint is an MoE).
 
+  - name: feat/moe/w4a8-hip-gfx90a
+    domain: moe
+    status: ready
+    order: 40
+    depends_on: []
+    tests:
+      - path: tests/kernels/moe/test_oot_moe_backend_hook.py
+      - path: tests/kernels/moe/test_moe_w4a8_gfx90a_integration.py
+        needs_gpu: true
+      - path: tests/quantization/test_w4a8_int8_gfx90a_seam.py
+        needs_gpu: true
+      - path: tests/quantization/test_w4a8_int8_weight_contract.py
+        needs_gpu: true
+      - path: tests/model_executor/test_enabled_custom_ops.py
+        needs_gpu: true
+    notes: >-
+      The gfx90a W4A8 int8 MoE: the vendored campaign kernel
+      (`csrc/rocm/moe_w4a8_gfx90a_kernel.hip`, 6 625 l., byte-identical to the
+      fork's), its torch-facing wrapper, `Gfx90aW4A8Int8Experts`, and the CT
+      method that packs the checkpoint into the kernel's interleaved w13 order.
+      33 commits of the port-map's 32, plus the two plugin hooks the class
+      needs to exist at all (`MoEExpertsWeightContract`, which the experts
+      class imports and the CT method reads instead of assuming its backend,
+      and `register_oot_moe_backend`, which that contract's own test uses) and
+      the batch-8 MoE prep that the port-map filed under moe-triton-chain but
+      which only touches this wrapper. The campaign's session harness, image
+      recipes and evidence scripts stay out: nothing under `tools/` is imported
+      by the release. What a CPU-only image can prove is the plumbing (the
+      hook, the contract, the import graph); the kernel's numerics, its
+      rocprofv3 census, the degenerescence runs and the aiperf c=1/8/64 + 16 k
+      prefill still need gfx90a.
+
   - name: feat/perf/dense-path-n
     domain: perf
     status: merged
