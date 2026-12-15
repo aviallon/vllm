@@ -854,6 +854,17 @@ class ParserEngine(Parser):
         self._emit_arg_deltas = False
         try:
             delta = self._events_to_delta(events, finished=True)
+            # Text that follows a tool event is deferred for the streaming path,
+            # where the next delta decides whether it became content. A single
+            # pass has no next delta, so flush it here (`finish_streaming` is a
+            # no-op once nothing is left) or the model's text after its last
+            # tool call is dropped while the same output streamed keeps it.
+            flush = self.finish_streaming()
+            if flush is not None and flush.content:
+                if delta is None:
+                    delta = flush
+                else:
+                    delta.content = (delta.content or "") + flush.content
         finally:
             self._emit_arg_deltas = True
         tool_call_info = self._build_extracted_result()
