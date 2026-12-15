@@ -181,6 +181,7 @@ if TYPE_CHECKING:
     VLLM_ROCM_SHUFFLE_KV_CACHE_LAYOUT: bool = False
     VLLM_ROCM_ENGRAM_HIP_VMM: bool = False
     VLLM_ROCM_PARALLEL_INDEX_TOPK: bool = False
+    VLLM_ROWGATE_FUSION: bool = True
     VLLM_ENABLE_V1_MULTIPROCESSING: bool = True
     VLLM_LOG_BATCHSIZE_INTERVAL: float = -1
     VLLM_DISABLE_COMPILE_CACHE: bool = False
@@ -1618,6 +1619,14 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # select the recipe's parallel_topk feature or set this variable explicitly.
     "VLLM_ROCM_PARALLEL_INDEX_TOPK": lambda: (
         os.getenv("VLLM_ROCM_PARALLEL_INDEX_TOPK", "0") == "1"
+    ),
+    # Fuse the Qwen3-family shared-expert gate into one Triton kernel instead of
+    # the eager `sigmoid(gate) * out` pair. Default ON: the fused kernel is
+    # bit-identical to the pair by construction and one launch cheaper, so this
+    # switch exists for the A/B, not for shipping (VLLM_ROWGATE_FUSION=0 is the
+    # unfused arm).
+    "VLLM_ROWGATE_FUSION": lambda: bool(
+        int(os.getenv("VLLM_ROWGATE_FUSION", "1") or 0)
     ),
     # If set, enable multiprocessing in LLM for the V1 code path.
     "VLLM_ENABLE_V1_MULTIPROCESSING": lambda: bool(
