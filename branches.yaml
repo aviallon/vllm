@@ -137,7 +137,7 @@ overlay:
 branches:
   - name: feat/moe/qwen4-moe
     domain: moe
-    status: ready
+    status: merged
     commit: "[Model][MoE] Add Qwen4MoEForConditionalGeneration (JUSTAI)"
     body: >-
       Replays upstream #71659 on v0.35.0: the model, its registry entry, its
@@ -159,7 +159,7 @@ branches:
 
   - name: feat/moe/w4a8-hip-gfx90a
     domain: moe
-    status: ready
+    status: merged
     commit: "[Kernel][MoE][ROCm] Port the gfx90a W4A8 int8 MoE kernel (JUSTAI)"
     body: >-
       The vendored campaign kernel, its torch-facing wrapper
@@ -197,7 +197,7 @@ branches:
 
   - name: feat/quant/w4a8-oracle
     domain: quant
-    status: ready
+    status: merged
     commit: "[Quantization][MoE] Open the int8 w8a8 oracle to AITER (JUSTAI)"
     body: >-
       `Int8MoeBackend.AITER` and `AiterInt8ChannelExperts`, reachable only with
@@ -230,7 +230,7 @@ branches:
 
   - name: feat/perf/dense-path-n
     domain: perf
-    status: ready
+    status: merged
     commit: "[Perf][Kernel][ROCm] Route narrow-N dense GEMMs to gfx90a (JUSTAI)"
     body: >-
       A vendored CDNA2 MFMA kernel and the measured 11-shape routing table that
@@ -253,7 +253,7 @@ branches:
 
   - name: feat/perf/hc-ar-fused-seam
     domain: perf
-    status: ready
+    status: merged
     commit: "[Perf][ROCm] Fuse the HC all-reduce and the mHC seam (JUSTAI)"
     body: >-
       The attention projection's all-reduce folded into the HC combine and the
@@ -289,7 +289,7 @@ branches:
 
   - name: feat/perf/moe-triton-chain
     domain: perf
-    status: ready
+    status: merged
     commit: "[Perf][MoE][ROCm] Add row-wise router top-k and row gate (JUSTAI)"
     body: >-
       The row-wise router top-k (`selectTopkRow`) and the shared-expert row gate
@@ -327,7 +327,7 @@ branches:
 
   - name: feat/ar/gfx90a-custom-ar
     domain: ar
-    status: ready
+    status: merged
     commit: "[ROCm][Custom AllReduce] Use system-scope barriers on gfx90a (JUSTAI)"
     body: >-
       CDNA2's custom and quick all-reduce allowlists take gfx90a, their barriers
@@ -365,7 +365,7 @@ branches:
 
   - name: feat/build/gfx90a-enablement
     domain: build
-    status: ready
+    status: merged
     commit: "[ROCm][Build] Enable the gfx90a paths AITER is safe on (JUSTAI)"
     body: >-
       `is_aiter_found_and_supported` widens from CDNA3 to every gfx9, and the
@@ -413,7 +413,7 @@ branches:
 
   - name: feat/build/rust-frontend
     domain: build
-    status: ready
+    status: merged
     commit: "[Frontend][Rust Frontend] Append two token-count output fields (JUSTAI)"
     body: >-
       `num_computed_tokens` and `num_cached_tokens`, appended last so
@@ -448,7 +448,7 @@ branches:
 
   - name: feat/build/prompt-progress
     domain: build
-    status: ready
+    status: merged
     commit: "[Feature][Frontend] Report prompt progress on the SSE stream (JUSTAI)"
     body: >-
       A request that sets `return_progress` gets a `prompt_progress` chunk per
@@ -490,7 +490,7 @@ branches:
 
   - name: feat/build/qwen4-parser
     domain: build
-    status: ready
+    status: merged
     commit: "[Bugfix][Frontend] Align the qwen4 parsers across both paths (JUSTAI)"
     body: >-
       The single pass now flushes what the streaming path defers, so text after
@@ -521,7 +521,7 @@ branches:
 
   - name: feat/build/overload-retry-after
     domain: build
-    status: ready
+    status: merged
     commit: "[Feature][Frontend] Reject overload with 429 and Retry-After (JUSTAI)"
     body: >-
       `--retry-after-on-overload` turns an admission-control rejection into HTTP
@@ -585,7 +585,7 @@ branches:
 
   - name: feat/build/justai1-defects
     domain: build
-    status: ready
+    status: merged
     commit: "[Bugfix][Build] Repair the four defects justai1 shipped (JUSTAI)"
     body: >-
       The restored `ar_norm_quant.py` the Qwen4 seam imports at module level, the
@@ -623,7 +623,7 @@ branches:
 
   - name: feat/docs/agents-justai
     domain: docs
-    status: ready
+    status: merged
     commit: "[Doc] Add the fork-local agent file (JUSTAI)"
     body: >-
       `AGENTS.justai.md`, beside upstream's untouched `AGENTS.md`: the five rules
