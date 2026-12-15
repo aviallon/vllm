@@ -24,6 +24,40 @@ from vllm.utils.torch_utils import direct_register_custom_op, eager_bypass_custo
 
 logger = init_logger(__name__)
 
+# The measured path-N route (gfx90a dense bf16 MFMA, DENSE-MFMA-NOPAD-REPORT.md).
+# (M, K) as the weight presents them, i.e. (weight.shape[0], weight.shape[1]).
+# These are the 11 families §4.1 measures path N to win at n = 6, 7 and 8; §6
+# excludes lm_head [124160, 2048] (19 % of the step's bytes, 1.04x slower),
+# ple.kv_proj [10240, 2048] (1.04x) and mixer.down [256, 8192] (1.02-1.10x).
+# The table is the rule: an unlisted shape keeps the shipped fall-through.
+_PATH_N_SHAPES = frozenset(
+    {
+        (272, 8192),  # hc.inject
+        (8192, 256),  # hc.up
+        (256, 2048),  # mlp.gate
+        (1, 2048),  # shared_expert_gate
+        (512, 2048),  # shared_expert.gate_up
+        (2048, 256),  # shared_expert.down
+        (6144, 2048),  # gdn.in_proj_qkvz
+        (32, 2048),  # gdn.in_proj_ba
+        (2048, 2048),  # out_proj
+        (4608, 2048),  # qsa.qkv_proj
+        (640, 2048),  # qsa.index_qk_proj
+    }
+)
+# The band path N was measured in (§4.2). Outside it the shipped dispatcher is
+# untouched: c=1 keeps LLMM1 for lm_head and wvSplitK for the rest.
+_PATH_N_MIN_TOKENS = 6
+_PATH_N_MAX_TOKENS = 8
+# The token count the split-K pool is sized for: the widest routed band.
+_PATH_N_WARM_N = _PATH_N_MAX_TOKENS
+# (M, K) pairs that have already triggered the pool allocation. hipMalloc is
+# illegal inside a graph capture, so a shape that is NOT in the path-N band sizes
+# the pool on its first call — during the profile run's prefill, before any
+# capture. The pool itself is one region per stream (see
+# csrc/rocm/dense_gemm_bf16_gfx90a.cu); a stream cannot share one.
+_PATH_N_WARMED: set[tuple[int, int]] = set()
+
 
 def get_token_bin_counts_and_mask(
     tokens: torch.Tensor,
@@ -487,7 +521,14 @@ def rocm_unquantized_gemm_impl(
 
         return linear_batch_invariant(x, weight, bias)
 
-    from vllm.platforms.rocm import on_gfx1x, on_gfx9, on_gfx11, on_gfx950, on_rdna4
+    from vllm.platforms.rocm import (
+        on_gfx1x,
+        on_gfx9,
+        on_gfx11,
+        on_gfx90a,
+        on_gfx950,
+        on_rdna4,
+    )
 
     n = x.numel() // x.size(-1)
     m = weight.shape[0]
@@ -527,6 +568,57 @@ def rocm_unquantized_gemm_impl(
         x_view = x.reshape(-1, x.size(-1)).contiguous()
         return ops.wvSplitKrc(x_view, weight, cu_count, bias)
 
+    # Path N: the vendored gfx90a MFMA kernel for the n = 6..8 decode shapes the
+    # fall-through below serves through hipBLASLt/aiter. It is placed here, ahead
+    # of every other fall-through and behind nothing but the gfx950 skinny path
+    # (which is n >= 10 and a different arch), so what it replaces is unambiguous:
+    # the whole GEMM fall-through, not a skinny kernel. The shapes are the
+    # measured table (_PATH_N_SHAPES); at n outside 6..8 the only thing that
+    # happens is one split-K pool allocation, on the model's first full forward
+    # (the profile run's prefill) and therefore before any capture — hipMalloc is
+    # illegal inside a capture, and the launch itself never allocates. The pool is
+    # one region per stream (the kernel's split-K protocol is only valid without
+    # overlapping launches, and a stream is that serialization domain), so the
+    # router on the main stream and the shared expert on the aux stream cannot
+    # interleave their counters.
+    if (
+        envs.VLLM_ROCM_DENSE_GEMM_PATH_N
+        and on_gfx90a()
+        and bias is None
+        and x.dtype == torch.bfloat16
+        and weight.dtype == torch.bfloat16
+        and weight.is_contiguous()
+        and weight.dim() == 2
+        and (m, k) in _PATH_N_SHAPES
+    ):
+        if _PATH_N_MIN_TOKENS <= n <= _PATH_N_MAX_TOKENS and k % 16 == 0:
+            x_view = x.reshape(-1, k)
+            # The kernel loads 16 bytes at a time; a sliced activation view is
+            # the only way to be misaligned here, and refusing it on the host
+            # costs nothing (no sync) while the kernel would have to throw.
+            if x_view.data_ptr() % 16 == 0:
+                out = ops.dense_gemm_bf16_gfx90a(x_view, weight)
+                return out.view(*x.shape[:-1], m)
+        if (m, k) not in _PATH_N_WARMED:
+            need = ops.dense_gemm_bf16_gfx90a_prewarm(weight, _PATH_N_WARM_N)
+            _PATH_N_WARMED.add((m, k))
+            logger.info(
+                "dense GEMM path N ACTIVE (VLLM_ROCM_DENSE_GEMM_PATH_N=1): "
+                "weight [%d,%d] routed at n=%d..%d, split-K need %d B "
+                "(%d counters) per stream, pool sized ahead of capture",
+                m,
+                k,
+                _PATH_N_MIN_TOKENS,
+                _PATH_N_MAX_TOKENS,
+                need[0],
+                need[1],
+            )
+
+    # gfx1250's aiter gemm_a16w16 uses the gluon backend, which requires
+    # K % 256 == 0 (it walks K with fixed-size descriptors and won't pad a
+    # partial last tile). Some whitelisted shapes have K=2880 (e.g. gpt-oss-120b
+    # hidden), so skip aiter there and fall back to the torch GEMM path below.
+    # aiter's triton gemm_a16w16 only accepts 2D activations.
     if use_aiter_triton_gemm(n, m, k, x.dtype):
         from aiter.ops.triton.gemm_a16w16 import gemm_a16w16
 
@@ -557,21 +649,51 @@ def rocm_unquantized_gemm_impl(
         and x.dtype in [torch.float16, torch.bfloat16]
         and k % 8 == 0
     )
-
     # wvSplitK allows row strides. Perf impact is only validated on gfx11.
     weight_ok_for_wvsplitk = weight.is_contiguous() or (
         on_gfx11() and weight.stride(1) == 1
     )
 
+    # n == 5 is excluded on gfx90a deliberately: wvSplitK's N_p2=8 regime is
+    # pathological at exactly 5 input rows while n=1..4 win (measured on
+    # MI210/gfx90a, mins of 20x10, aragorn
+    # research/gdn-profile-2026-10-17/gdn_gemm_results.json):
+    #   in_proj 6144x2048  n=5: 254.2us vs 42.6us F.linear (6.0x slower)
+    #   in_proj 12288x2048 n=5: 479.2us vs 63.8us (7.5x slower)
+    #   out_proj 2048x4096 n=5:  58.3us vs 42.4us (1.4x slower)
+    # while out_proj 2048x2048 (34.5 vs 42.7) and ba 64x2048 (13.4 vs
+    # 41.2) still win at n=5 and regress by falling back (+8.2us and
+    # +27.8us per call). Net measured at TP=2 GDN projection shapes is
+    # -175.6us per layer per decode step at 5 tokens/GPU, so n=5 goes to
+    # the same tgemm/torch fallback prod already uses for n>=6. Restore
+    # n=5 here once wvSplitK's n=5 shard choice is fixed (see the audit
+    # research/int8-kernel-audit-2026-10-18/REPORT.md, item 2).
     use_wvsplitk = (
         skinny_gemm_enabled
         and weight_ok_for_wvsplitk
         and (bias is None or bias.is_contiguous())
         and (m == 1 or m > 8)
         and 0 < n <= 5
+        and not (on_gfx90a() and n == 5)
         and lmhead_skinny_guard_permits(weight, n)
     )
 
+    # LLMM1 takes a single row, and two disjoint sets of shapes want it. The
+    # first is the one the skinny block cannot serve at all: wvSplitK needs
+    # m == 1 or m > 8, so for 2 <= m <= 8 LLMM1 is the only skinny kernel.
+    # The second is a weight too large for the memory-side cache, where one
+    # row over it streams faster through LLMM1: measured on lm_head's shape
+    # ([124160, 2048], 508.6 MB) 1295 GB/s against wvSplitK's 1028 (MI210/
+    # gfx90a, tools/w4a8-dense-gate). That is one measured point either side of
+    # the cap (1.04x slower at 42 MB, 1.26x faster at 508.6 MB), so the cap
+    # decides it rather than an interpolated crossover. LLMM1 loses on every
+    # shape between those two, and wvSplitK keeps them.
+    #
+    # The cap half of this is inert while `if use_wvsplitk` is tested first, as
+    # it is on this base: it only bites once the dispatcher prefers LLMM1 over
+    # wvSplitK for a single row (`fix(rocm): route a single row against an
+    # over-cap weight to LLMM1`, owned by feat/moe/w4a8-hip-gfx90a). The 2..8
+    # row half holds either way, because wvSplitK cannot serve it.
     use_llmm1 = (
         skinny_gemm_enabled
         and weight.is_contiguous()
@@ -579,6 +701,7 @@ def rocm_unquantized_gemm_impl(
         and m % 4 == 0
         and n == 1
         and k <= 8192
+        and (not (m == 1 or m > 8) or weight.nbytes > _skinny_gemm_max_weight_bytes())
     )
 
     if use_wvsplitk:
@@ -593,6 +716,44 @@ def rocm_unquantized_gemm_impl(
         x_view = x.reshape(-1, x.size(-1)).contiguous()
         out = ops.LLMM1(weight, x_view, 4)
         return out.reshape(*x.shape[:-1], weight.shape[0])
+
+    # A GEMM with a single output feature (weight [1, K]) is pathological
+    # through hipBLASLt/tgemm: the solution pads the N tile to 64 and runs
+    # with 2 workgroups on 104 CUs. Measured on MI210/gfx90a (CUDA-graph
+    # replay, aragorn research/gdn-bf16-optim-2026-10-24):
+    #   [32,2048]x[2048,1] bf16: F.linear 49.2 us vs fp32 reduction  9.4 us
+    #   [128,2048]x[2048,1] bf16: F.linear 45.5 us vs fp32 reduction  9.7 us
+    # qwen3.5's shared_expert_gate is exactly this shape (ReplicatedLinear
+    # hidden->1, fed to a sigmoid gate) and pays it once per MoE block
+    # (40/step). The reduction keeps the GEMM semantics -- bf16 operands, fp32
+    # products and accumulator, bias applied last -- only the K summation
+    # order differs from hipBLASLt (final coherence is judged by the task
+    # gates, per the doctrine: performance + end-to-end coherence).
+    #
+    # Placed AFTER the use_skinny block on purpose: for n<=4 rows the shipped
+    # wvSplitK path is already fast and the reduction REGRESSED c1 by +10.8%
+    # when it replaced it (measured, justai63 pilot). This path only replaces
+    # the tgemm/hipBLASLt fallback (n>=5 tokens).
+    #
+    # Bounded to decode-sized batches (n<=512): the fp32 intermediate is
+    # [n, K] and at prefill sizes (thousands of rows) it materialises tens of
+    # MB per call x 40 MoE blocks, while hipBLASLt streams the same GEMM
+    # without it. Only M=32/128 were microbench-measured, and the coherence
+    # runs showed a 2-7x TTFT regression on the package arm (unexplained, this
+    # is the unmeasured window) -- adversarial review bg-105, M6. Prefill stays
+    # on the shipped tgemm/hipBLASLt path until measured.
+    if (
+        envs.VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION
+        and m == 1
+        and n <= 512
+        and x.dtype in [torch.float16, torch.bfloat16]
+    ):
+        x_view = x.reshape(n, k)
+        w_col = weight.reshape(-1).to(torch.float32)
+        out = (x_view.to(torch.float32) * w_col).sum(-1, keepdim=True)
+        if bias is not None:
+            out = out + bias.to(torch.float32)
+        return out.to(x.dtype).reshape(*x.shape[:-1], 1)
 
     # AITER's gfx950 FlyDSL A16W16 kernel addresses C with int32 offsets and
     # reads A/B through 4 GiB buffer descriptors (ROCm/aiter#6853).
