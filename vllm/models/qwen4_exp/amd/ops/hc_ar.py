@@ -161,15 +161,11 @@ def _hc_combine_norm_ar_kernel(
         if NP > 1:
             v = tl.atomic_add(pflag1_p + pub_off, 0, sem="acquire", scope="sys")
             while v != seq:
-                v = tl.atomic_add(
-                    pflag1_p + pub_off, 0, sem="acquire", scope="sys"
-                )
+                v = tl.atomic_add(pflag1_p + pub_off, 0, sem="acquire", scope="sys")
         if NP > 2:
             v = tl.atomic_add(pflag2_p + pub_off, 0, sem="acquire", scope="sys")
             while v != seq:
-                v = tl.atomic_add(
-                    pflag2_p + pub_off, 0, sem="acquire", scope="sys"
-                )
+                v = tl.atomic_add(pflag2_p + pub_off, 0, sem="acquire", scope="sys")
         # commit my monotone counter LAST: only I read it, and the next launch
         # sees it through kernel completion, not through a fence.
         tl.store(flag_p + f_off, seq)
@@ -179,17 +175,11 @@ def _hc_combine_norm_ar_kernel(
     # -- exactly the value the one-stage AR kernel materialises.
     if NP:
         acc = block.to(tl.float32)
-        acc += tl.load(peer0_p + peer_off + offs, mask=m, other=0.0).to(
-            tl.float32
-        )
+        acc += tl.load(peer0_p + peer_off + offs, mask=m, other=0.0).to(tl.float32)
         if NP > 1:
-            acc += tl.load(peer1_p + peer_off + offs, mask=m, other=0.0).to(
-                tl.float32
-            )
+            acc += tl.load(peer1_p + peer_off + offs, mask=m, other=0.0).to(tl.float32)
         if NP > 2:
-            acc += tl.load(peer2_p + peer_off + offs, mask=m, other=0.0).to(
-                tl.float32
-            )
+            acc += tl.load(peer2_p + peer_off + offs, mask=m, other=0.0).to(tl.float32)
         xf = acc.to(tl.bfloat16)
     else:
         xf = block
@@ -199,9 +189,7 @@ def _hc_combine_norm_ar_kernel(
     res = tl.load(res_ptr + row * stride_res + rel, mask=m, other=0.0)
     # Round the materialized combine result before normalization. This is the
     # unfused combine -> RMSNorm boundary.
-    out = (res.to(tl.float32) + xf.to(tl.float32) * inj).to(
-        out_ptr.dtype.element_ty
-    )
+    out = (res.to(tl.float32) + xf.to(tl.float32) * inj).to(out_ptr.dtype.element_ty)
     tl.store(out_ptr + row * stride_out + rel, out, mask=m)
 
     o32 = out.to(tl.float32)

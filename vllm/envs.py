@@ -1414,9 +1414,7 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # rule names: a path proved used and neutral becomes the default, and the
     # switch exists so the control arm stays one character away.
     # (research/w4a8-c8-harvest/REPORT-ITEM2.md section 4)
-    "VLLM_HC_AR_FUSION": lambda: bool(
-        int(os.getenv("VLLM_HC_AR_FUSION", "1") or 0)
-    ),
+    "VLLM_HC_AR_FUSION": lambda: bool(int(os.getenv("VLLM_HC_AR_FUSION", "1") or 0)),
     # MoE sorting dispatch policy for AITER fused MoE kernels.
     #   0 = auto (default): single-pass for small batches, multi-pass
     #       for large batches

@@ -81,6 +81,15 @@ def _has_mhc_fused_seam_norm() -> bool:
     return current_platform.is_rocm()
 
 
+def _has_aiter_mhc_fused_post_pre_delayed_rms_norm() -> bool:
+    if not HAS_AITER_MHC:
+        return False
+    from vllm.platforms.rocm import on_gfx950
+
+    # The fused delayed seam kernel is only validated on gfx950.
+    return on_gfx950()
+
+
 HAS_AITER_MHC_FUSED_POST_PRE_DELAYED_RMS_NORM = (
     _has_aiter_mhc_fused_post_pre_delayed_rms_norm()
 )

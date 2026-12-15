@@ -23,11 +23,11 @@ stream, y = the sub-layer output just produced), one seam computes
     post'  = sigmoid(mixes[4:8]  * rstd * s1 + b) * hc_post_mult
     comb'  = Sinkhorn(mixes[8:24] * rstd * s2 + b)
     x1     = sum_j pre_j * R'_j                             -> bf16 (stream collapse)
-    out    = x1 * rsqrt(mean(x1^2) + norm_eps) * w          -> bf16 (the next block's input)
+    out    = x1 * rsqrt(mean(x1^2) + norm_eps) * w  -> bf16 (the next block's input)
 
 ``post_j``, ``comb[h][j]`` and ``pre_j`` come from the previous seam; ``pre'``,
-``post'`` and ``comb'`` are consumed by the next one. The same four kernels plus a
-separate RMSNorm when this path is off.
+``post'`` and ``comb'`` are consumed by the next one. The same four kernels plus
+a separate RMSNorm when this path is off.
 """
 
 import torch
@@ -56,8 +56,9 @@ def _mhc_fused_post_pre_delayed_rmsnorm_main_kernel(
     pre_mix_ptr,  # (T, 4) fp32 pre gate from the previous seam
     fn_ptr,  # (24, 4*H) fp32 gate projection
     residual_out_ptr,  # (T, 4, H) bf16 new residual             [HAS_POST]
-    layer_input_ptr,  # (T, H) bf16 collapse; the reduce kernel normalises it in place
-    partial_ptr,  # (T, NUM_KSPLIT, 32) fp32: [0:24] projection, [24] sum R'^2, [25] sum x1^2
+    layer_input_ptr,  # (T, H) bf16 collapse; normalised in place by the reduce
+    partial_ptr,  # (T, NUM_KSPLIT, 32) fp32: [0:24] projection, [24] sum R'^2,
+    #                                         [25] sum x1^2
     T,
     H: tl.constexpr,
     BLOCK_M: tl.constexpr,
@@ -185,7 +186,8 @@ def _mhc_fused_post_pre_delayed_rmsnorm_main_kernel(
         tl.store(layer_input_ptr + rm[:, None] * H + rc[None, :], x1, mask=m2)
         x1f = x1.to(tl.float32)
         sq_x += x1f * x1f
-        # concatenate the four streams along K, k = stream * TILE_K + column, same as fn_t
+        # concatenate the four streams along K, k = stream * TILE_K + column, as
+        # fn_t lays it out
         a = tl.reshape(
             tl.permute(tl.join(tl.join(r0, r2), tl.join(r1, r3)), (0, 2, 3, 1)),
             (BLOCK_M, 4 * TILE_K),

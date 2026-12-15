@@ -204,9 +204,7 @@ class Qwen4ExpDecoderLayer(nn.Module):
         # partial and the reduce runs inside the combine. Sequence parallelism
         # already defers that reduce to its own reduce-scatter, so the two are
         # mutually exclusive by construction.
-        self.hc_ar_fusion = (
-            envs.VLLM_HC_AR_FUSION and not self.use_hc_sequence_parallel
-        )
+        self.hc_ar_fusion = envs.VLLM_HC_AR_FUSION and not self.use_hc_sequence_parallel
         self.layer_idx = extract_layer_index(prefix)
         self.use_sequence_parallel = (
             vllm_config.parallel_config.use_sequence_parallel_moe
@@ -234,9 +232,7 @@ class Qwen4ExpDecoderLayer(nn.Module):
                 vllm_config=vllm_config,
                 prefix=f"{prefix}.linear_attn",
                 gqa_interleaved_layout=False,
-                reduce_results=not (
-                    self.use_hc_sequence_parallel or self.hc_ar_fusion
-                ),
+                reduce_results=not (self.use_hc_sequence_parallel or self.hc_ar_fusion),
             )
         elif layer_type in _QSA_LAYER_TYPES:
             use_qsa = getattr(config, "indexer_n_heads", None) is not None

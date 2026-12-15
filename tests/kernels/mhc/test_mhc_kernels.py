@@ -30,7 +30,6 @@ from vllm.model_executor.kernels.mhc.triton import hc_collapse_triton
 from vllm.model_executor.layers.mhc import (
     HAS_AITER_MHC,
     HAS_AITER_MHC_FUSED_POST_PRE_DELAYED_RMS_NORM,
-    HAS_MHC_FUSED_SEAM_NORM,
     HAS_TILELANG_MHC,
     MHCFusedPostPreOp,
     MHCPreDelayedOp,
@@ -2713,6 +2712,7 @@ def test_deepseek_v41_gfx942_seam_keeps_pre_delayed(seam, monkeypatch):
     for name in ("sublayer_out", "post_layer_mix", "comb_res_mix", "fn_packed"):
         assert seen[name] is kwargs.get(name)
 
+
 def _consumer_arities(path: Path, attr: str) -> list[int]:
     """How many names each ``<x>.<attr>(...)`` result is unpacked into."""
     tree = ast.parse(path.read_text())
@@ -2731,7 +2731,6 @@ def _consumer_arities(path: Path, attr: str) -> list[int]:
         arities.append(len(target.elts) if isinstance(target, ast.Tuple) else 0)
     assert arities, f"no `.{attr}(...)` result is unpacked in {path}"
     return arities
-
 
 
 def _return_arity(path: Path, func_name: str) -> int:
@@ -2761,7 +2760,6 @@ def _return_arity(path: Path, func_name: str) -> int:
         f"{func_name} returns {sorted(arities)} values on different paths"
     )
     return arities.pop()
-
 
 
 @pytest.mark.parametrize("num_tokens", [1, 2, 7, 128, 1024])
@@ -2846,7 +2844,6 @@ def test_mhc_pre_delayed_fused_seam(num_tokens, seam):
     # The collapse is bf16 and the kernel projects the once-rounded R', so
     # near-zero values need an absolute tolerance (same bound as aiter's UT).
     torch.testing.assert_close(actual[2], expected_layer_input, atol=2e-2, rtol=1e-2)
-
 
 
 def test_mhc_fused_seam_return_contract_matches_consumer(monkeypatch):
@@ -2955,7 +2952,6 @@ def test_mhc_fused_seam_return_contract_matches_consumer(monkeypatch):
     assert next_pre_mix.shape[-1] == 4
 
 
-
 @pytest.mark.parametrize("num_tokens", [1, 128, 1024])
 def test_mhc_fused_seam_launches_twice(num_tokens):
     """The fused seam costs exactly two kernel launches, where the path it
@@ -2979,8 +2975,8 @@ def test_mhc_fused_seam_launches_twice(num_tokens):
     for kernel in kernels:
         original = kernel.run
 
-        def counting(*args, _original=original, **kwargs):
-            launches.append(kernel.run)
+        def counting(*args, _original=original, _kernel=kernel, **kwargs):
+            launches.append(_kernel.run)
             return _original(*args, **kwargs)
 
         kernel.run = counting
@@ -2997,8 +2993,7 @@ def test_mhc_fused_seam_launches_twice(num_tokens):
             20,
             torch.rand(num_tokens, hc_mult, device=DEVICE) + 0.5,
             sublayer_out=sublayer_out,
-            post_layer_mix=2
-            * torch.rand(num_tokens, hc_mult, 1, device=DEVICE),
+            post_layer_mix=2 * torch.rand(num_tokens, hc_mult, 1, device=DEVICE),
             comb_res_mix=torch.softmax(
                 torch.randn(num_tokens, hc_mult, hc_mult, device=DEVICE), dim=-1
             ),
@@ -3009,7 +3004,6 @@ def test_mhc_fused_seam_launches_twice(num_tokens):
         for kernel, original in zip(kernels, originals, strict=True):
             kernel.run = original
     assert len(launches) == 2, f"expected 2 launches, got {len(launches)}"
-
 
 
 def test_mhc_fused_seam_switch_and_shape_gate(monkeypatch):
@@ -3042,5 +3036,3 @@ def test_mhc_fused_seam_switch_and_shape_gate(monkeypatch):
     assert not mhc_fused_seam_supports(short, torch.zeros(2560, device=DEVICE))
     # and the config the predicate used is the one the launcher would pick
     assert _seam_config(1)["NUM_KSPLIT"] * _seam_config(1)["TILE_K"] == 5120
-
-
