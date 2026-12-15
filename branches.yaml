@@ -1,0 +1,162 @@
+# branches.yaml — manifest of the fork's branches (aviallon/vllm).
+#
+# This file is the single source of truth for "which branch is what". It is read
+# by four things and by nothing else:
+#
+#   scripts/branches_machete.py   -> writes .git/machete (git-machete layout)
+#   scripts/check_branch_fusion.py -> the merge/test gate (local and in CI)
+#   scripts/integrate_release.py  -> folds the active branches into a candidate
+#   .github/workflows/branch-fusion.yml -> runs both on an upstream tag
+#
+# A branch is never renamed to express order or status: both live here. Only the
+# domain is part of the name, because it is stable for the whole life of the
+# branch and it is the key the gate uses to pick tests.
+#
+# ---------------------------------------------------------------------------
+# TOP-LEVEL KEYS
+# ---------------------------------------------------------------------------
+#   version       (int)  schema version of this file; currently 1.
+#   release       (str)  the integration branch. Features land in it by
+#                        squash/cherry-pick, one commit per feature; it is the
+#                        root of the .git/machete tree and it is never deployed
+#                        from directly (the port image comes from a separate,
+#                        pinned branch).
+#   upstream_tag  (str)  the upstream tag `release` was created from. A new
+#                        upstream tag means a new release branch
+#                        (release/<tag>+justai1), never a rebase of this one.
+#   plugin_repo   (str)  where the gfx90a plugin lives, for `repo: plugin` tests.
+#   integration_image (str)  optional; the container the declared tests run
+#                        in, built by docker/integration/Dockerfile. A bare venv
+#                        of pytest and pyyaml cannot import the tests' own
+#                        conftest (`tblib`, `torch`), so a selection that looks
+#                        at vllm needs this; without it the tools fall back to
+#                        a venv and say what the venv was missing. The image is
+#                        built from that Dockerfile, which pins its base by
+#                        digest and torch by version -- that file is the pin,
+#                        so a registry tag here is enough, and a `@sha256:`
+#                        digest can replace it once the image is pushed.
+#
+# ---------------------------------------------------------------------------
+# BRANCH ENTRIES — every field is mandatory unless marked optional
+# ---------------------------------------------------------------------------
+#   name       (str)  feat/<domain>/<slug>, parking/<slug>
+#                     or parking/<domain>/<slug>. For feat/, <domain> must equal
+#                     the domain field (the name is checked, not guessed).
+#   domain     (str)  one of: moe quant ar attn build ci docs perf
+#   status     (str)  active   - under development, pushed, gate is FATAL
+#                     ready    - finished, waiting for integration, FATAL
+#                     merged   - already squashed into `release`, gate SKIPS it
+#                     parked   - abandoned, kept with an epitaph, gate SKIPS it
+#                     blocked  - known-broken, gate REPORTS it but does not fail
+#   order      (int)  integration order in `release`, ascending. Two features
+#                     that must land in a given sequence get increasing orders.
+#   depends_on (list) names of branches this one is stacked on: the gate tests
+#                     the pair, and .git/machete draws this branch under the
+#                     FIRST entry of the list (machete layouts are forests, so a
+#                     branch with two parents is drawn once and the remaining
+#                     parents are written in its annotation as `merge=...`).
+#   tests      (list) optional; empty means "no test declared for this branch".
+#                     Each entry is either a bare path (shorthand for
+#                     repo: fork) or a mapping:
+#                       repo       fork | plugin
+#                       path       a pytest path, relative to that repository
+#                       k          (optional) pytest -k expression
+#                       needs_gpu  (optional, default false) skipped in GitHub
+#                                  Actions; a self-hosted ROCm runner is needed
+#   notes      (str)  optional one-liner; .git/machete shows domain and status
+#                     only, so this is for humans reading the YAML.
+#   epitaph    (str)  required when status: parked — why it is dead, so the
+#                     parking branch is never mistaken for work in progress.
+#
+# ---------------------------------------------------------------------------
+# THE FILE ITSELF
+# ---------------------------------------------------------------------------
+# Lives at the repository root, on `release` (it is the release's manifest) and
+# on every branch of the fork: the gate reads it from the ref it was started on,
+# so a feature branch that adds a field can be tested before integration.
+# `.git/machete` is generated from it and is NOT versioned (git-machete accepts
+# no other path than <git-common-dir>/machete).
+# ---------------------------------------------------------------------------
+version: 1
+release: release/v0.35.0+justai1
+upstream_tag: v0.35.0
+plugin_repo: https://git.justai.co/Antoine-VIALLON/vllm-gfx90a-plugin
+integration_image: vllm-integration:0.35-py312
+
+branches:
+  - name: feat/ci/branches-manifest
+    domain: ci
+    status: merged
+    order: 10
+    depends_on: []
+    tests: []
+    notes: >-
+      Plumbing: this manifest, the .git/machete generator, the merge/test gate
+      and the single workflow that runs it. Squashed into the release first,
+      because everything else is tested by it.
+
+  - name: feat/moe/qwen4-moe
+    domain: moe
+    status: merged
+    order: 20
+    depends_on: []
+    tests:
+      - path: tests/models/test_registry.py
+        k: Qwen4Moe
+    notes: >-
+      Upstream #71659 (`937ab3837e`, merged upstream 2026-12-05), replayed as the
+      PR's own four commits on `v0.35.0`: `Qwen4MoeForConditionalGeneration` in
+      the model registry with its `qwen4_moe` config adapter, and the `qwen4`
+      renderer and parsers in the Rust frontend. The Rust half is ported onto
+      `v0.35.0`'s `DynTokenizer`/`Partial` API, which the PR predates: 5 of its
+      95 files conflict, all under `rust/`. No `model` domain exists in the
+      schema, so the domain is `moe` (the checkpoint is an MoE).
+
+  - name: feat/moe/w4a8-hip-gfx90a
+    domain: moe
+    status: ready
+    order: 40
+    depends_on: []
+    tests:
+      - path: tests/kernels/moe/test_oot_moe_backend_hook.py
+      - path: tests/kernels/moe/test_moe_w4a8_gfx90a_integration.py
+        needs_gpu: true
+      - path: tests/quantization/test_w4a8_int8_gfx90a_seam.py
+        needs_gpu: true
+      - path: tests/quantization/test_w4a8_int8_weight_contract.py
+        needs_gpu: true
+      - path: tests/model_executor/test_enabled_custom_ops.py
+        needs_gpu: true
+    notes: >-
+      The gfx90a W4A8 int8 MoE: the vendored campaign kernel
+      (`csrc/rocm/moe_w4a8_gfx90a_kernel.hip`, 6 625 l., byte-identical to the
+      fork's), its torch-facing wrapper, `Gfx90aW4A8Int8Experts`, and the CT
+      method that packs the checkpoint into the kernel's interleaved w13 order.
+      33 commits of the port-map's 32, plus the two plugin hooks the class
+      needs to exist at all (`MoEExpertsWeightContract`, which the experts
+      class imports and the CT method reads instead of assuming its backend,
+      and `register_oot_moe_backend`, which that contract's own test uses) and
+      the batch-8 MoE prep that the port-map filed under moe-triton-chain but
+      which only touches this wrapper. The campaign's session harness, image
+      recipes and evidence scripts stay out: nothing under `tools/` is imported
+      by the release. What a CPU-only image can prove is the plumbing (the
+      hook, the contract, the import graph); the kernel's numerics, its
+      rocprofv3 census, the degenerescence runs and the aiperf c=1/8/64 + 16 k
+      prefill still need gfx90a.
+
+  - name: feat/perf/dense-path-n
+    domain: perf
+    status: merged
+    order: 60
+    depends_on: []
+    tests:
+      - path: tests/model_executor/layers/test_dense_gemm_path_n_dispatch.py
+    notes: >-
+      The dense bf16 path N: a vendored gfx90a CDNA2 MFMA kernel
+      (`dense_gemm_bf16_gfx90a_kernel.hip`, 1 943 l.) and the measured 11-shape
+      routing table that sends the n = 6..8 decode linears to it under
+      `VLLM_ROCM_DENSE_GEMM_PATH_N`, plus its split-K workspace held one region
+      per stream (the race at c>=6), the unit-output GEMM reduction
+      (`VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION`) and the int8 skinny-N tile
+      override. The kernel needs gfx90a; the routing decision and the workspace
+      sizing contract are proven on CPU by the declared selection.

@@ -95,6 +95,10 @@ if TYPE_CHECKING:
     VLLM_BATCH_INVARIANT: bool = False
     VLLM_TRITON_USE_TD: bool | None = None
     VLLM_MOE_OUTPUT_ALIAS: bool = True
+    VLLM_ROCM_INT8_SKINNY_N_TILES: bool = False
+    VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION: bool = False
+    VLLM_ROCM_DENSE_GEMM_PATH_N: bool = False
+    VLLM_ROCM_FLA_PACKED_DECODE_NUM_WARPS: int = 1
     VLLM_GPU_SYNC_CHECK: Literal["warn", "error"] | None = None
     MAX_JOBS: str | None = None
     NVCC_THREADS: str | None = None
@@ -677,6 +681,40 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # 0 restores the write-back for the A/B.
     "VLLM_MOE_OUTPUT_ALIAS": lambda: bool(
         int(os.getenv("VLLM_MOE_OUTPUT_ALIAS", "1") or 0)
+    ),
+    # N-aware tile selection for the Triton INT8 W8A8 scaled_mm at N<=32
+    # (decode GDN in_proj_ba, 32 columns per GPU shard). Default OFF = the
+    # M-only heuristic (BN>N pads the tile and collapses the grid to 1-2
+    # programs). BIT-EXACT when on: same BK, same ascending-K accumulation.
+    # Measured [128,2048]x[2048,32]: 39.6us -> 14.1us (MI210, graph replay).
+    # See research/gdn-bf16-optim-2026-10-24.
+    "VLLM_ROCM_INT8_SKINNY_N_TILES": lambda: bool(
+        int(os.getenv("VLLM_ROCM_INT8_SKINNY_N_TILES", "0") or 0)
+    ),
+    # Compute unquantized GEMMs with a single output feature (weight [1, K],
+    # e.g. qwen3.5's shared_expert_gate) as an fp32 dot reduction instead of a
+    # hipBLASLt GEMM (which runs 2 workgroups there). Default OFF = the
+    # shipped tgemm/hipBLASLt path. NOT bit-exact: only the K summation order
+    # differs (bf16 operands, fp32 products and accumulator kept).
+    "VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION": lambda: bool(
+        int(os.getenv("VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION", "0") or 0)
+    ),
+    # Route the n = 6..8 dense bf16 linears whose (M, K) the campaign measured
+    # to the vendored gfx90a MFMA kernel (path N) instead of the tgemm/
+    # hipBLASLt fall-through. Default OFF = the shipped dispatcher, so the A/B
+    # is one image and one env var. The routed shapes are the measured table
+    # minus the three families path N loses on (lm_head, ple.kv_proj,
+    # mixer.down); see layers/utils.py and DENSE-MFMA-NOPAD-REPORT.md §6.
+    "VLLM_ROCM_DENSE_GEMM_PATH_N": lambda: bool(
+        int(os.getenv("VLLM_ROCM_DENSE_GEMM_PATH_N", "0") or 0)
+    ),
+    # num_warps of the FLA packed-decode GDN kernel (fused_recurrent.py:443).
+    # Default 1 = shipped value; 2 doubles the in-flight loads (register
+    # footprint halves: waves/SIMD 3 -> 7 on gfx90a) and measures -9% at
+    # B=32/64, -1.7% at B=128 (HBM ceiling). Kept an int so A/B arms can carry
+    # a dose; the coherence battery arbitrates.
+    "VLLM_ROCM_FLA_PACKED_DECODE_NUM_WARPS": lambda: int(
+        os.getenv("VLLM_ROCM_FLA_PACKED_DECODE_NUM_WARPS", "1") or 1
     ),
     # If set, enable GPU<->CPU synchronization checking around the worker's
     # `execute_model` and `sample_tokens` calls, via PyTorch's sync debug mode
