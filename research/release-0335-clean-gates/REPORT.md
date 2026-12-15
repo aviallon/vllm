@@ -470,8 +470,9 @@ Read it in two steps:
   measurement §0 promised the source would give.
 * **The morning `justai3` figures were the session, not the image.** The same
   digest read 100.17 in the morning, 97.91 at midday and 101.77 this evening, on
-  identical flags and the same clock lock: **3.9 % between sessions of one
-  image**, which is larger than the 2.3 % the plugin campaign had characterised
+  identical flags and the same clock lock: **4.0 % between sessions of one
+  image** (97.91 → 101.86), which is larger than the 2.3 % the plugin campaign
+  had characterised
   and larger than every delta in §8 except c=16 and c=64. So the morning column
   of the table above is a *day* offset and is **not** claimed as an improvement
   over `justai3`.
@@ -521,7 +522,7 @@ records):
 102.0, −0.1 %), c=16 and c=64 improve by +7.5 % and +15.2 %, and the 16 K prefill
 improves on both throughput (+1.0 %) and TTFT (−16 ms). No cell in this table is
 worse than production by more than the instrument's own session-to-session
-resolution (§8.1 measures 3.9 % between sessions of one image). The identity,
+resolution (§8.1 measures 4.0 % between sessions of one image). The identity,
 numerics and coherence gates above are all green, and the plugin's absence is
 proven where a plugin can act — the entry point, the module and the registry
 (§4) — not inferred from a kernel count (§7 is NOT ESTABLISHED as an
