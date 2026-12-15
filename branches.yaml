@@ -319,3 +319,32 @@ branches:
       around the newer dispatch rather than replacing it. The fp16 register's
       selection needs gfx90a and is declared `needs_gpu`; on CPU the container
       proves the routing dispatch and that the touched modules import.
+
+  - name: feat/build/rust-frontend
+    domain: build
+    status: ready
+    order: 100
+    depends_on: [feat/moe/qwen4-moe]
+    tests:
+      - path: tests/v1/engine/test_engine_core_output_fields.py
+    notes: >-
+      The two `EngineCoreOutput` fields the Rust OpenAI frontend must read
+      (`VLLM_USE_RUST_FRONTEND=1` on prod): `num_computed_tokens` and
+      `num_cached_tokens`, appended LAST so `array_like` positional
+      serialization keeps every earlier slot's index and upstream #56533's
+      `AllowTrailingFields` tolerates them. A first revision of this work put
+      them after `prefill_stats`, where the decoder reads `routed_experts` and
+      `num_nans_in_logits`, so every engine output failed to decode and the Rust
+      frontend died on the first request. 1 of the port-map's 3 commits lands, 5
+      files, +176/-0: the other two carried only `tools/rust-frontend/` (the
+      campaign harness) and `research/rust-frontend/`, which stay out as at
+      every order. What differs from the port-map is the decoder's field list:
+      the fork's `output.rs` also declares `aux_objects`, a field this release's
+      `EngineCoreOutput` does not have, so it is left out — declaring it would
+      make the decoder consume the two progress slots as `aux_objects`. The
+      crate's own fixtures move with the change (two decoder tests, the
+      struct-literal expectation, the Python conformance fixture), and the qwen4
+      renderer and parsers this frontend rides on already landed at order 20. The
+      declared selection is the CPU test that pins the field order and the two
+      last wire slots; the container has no cargo, so it never builds `vllm-rs`
+      and the Rust rebuild is the release image's job.
