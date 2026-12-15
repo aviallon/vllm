@@ -412,7 +412,7 @@ branches:
 
   - name: feat/build/overload-retry-after
     domain: build
-    status: ready
+    status: merged
     order: 130
     depends_on: []
     tests:
