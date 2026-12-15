@@ -387,7 +387,7 @@ branches:
 
   - name: feat/build/qwen4-parser
     domain: build
-    status: ready
+    status: merged
     order: 120
     depends_on: [feat/moe/qwen4-moe]
     tests:
