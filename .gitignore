@@ -1,0 +1,2 @@
+# The tools are run as `python scripts/<name>.py`; running one leaves a cache here.
+__pycache__/

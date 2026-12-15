@@ -1,0 +1,640 @@
+# branches.yaml — manifest of the fork's branches (aviallon/vllm).
+#
+# This file is the single source of truth for "which branch is what". It is read
+# by four things and by nothing else:
+#
+#   scripts/branches_machete.py   -> writes .git/machete (git-machete layout)
+#   scripts/check_branch_fusion.py -> the merge/test gate (local and in CI)
+#   scripts/integrate_release.py  -> folds the active branches into a candidate
+#   .github/workflows/branch-fusion.yml -> runs both on an upstream tag
+#
+# It lives on `justai/ci`, the orphan branch that carries the CI overlay and
+# nothing else, and it is the only place the release's commit messages are
+# written: the fold reads them from here and the release branch carries neither
+# this file nor any of its bookkeeping.
+
+# A branch is never renamed to express order or status: both live here. Only the
+# domain is part of the name, because it is stable for the whole life of the
+# branch and it is the key the gate uses to pick tests.
+#
+# ---------------------------------------------------------------------------
+# TOP-LEVEL KEYS
+# ---------------------------------------------------------------------------
+#   version       (int)  schema version of this file; currently 1.
+#   release       (str)  the integration branch. Features land in it by
+#                        squash/cherry-pick, one commit per feature; it is the
+#                        root of the .git/machete tree and it is never deployed
+#                        from directly (the port image comes from a separate,
+#                        pinned branch).
+#   upstream_tag  (str)  the upstream tag `release` was created from. A new
+#                        upstream tag means a new release branch
+#                        (release/<tag>+justai1), never a rebase of this one.
+#   plugin_repo   (str)  where the gfx90a plugin lives, for `repo: plugin` tests.
+#   integration_image (str)  optional; the container the declared tests run
+#                        in, built by docker/integration/Dockerfile. A bare venv
+#                        of pytest and pyyaml cannot import the tests' own
+#                        conftest (`tblib`, `torch`), so a selection that looks
+#                        at vllm needs this; without it the tools fall back to
+#                        a venv and say what the venv was missing. The image is
+#                        built from that Dockerfile, which pins its base by
+#                        digest and torch by version -- that file is the pin,
+#                        so a registry tag here is enough, and a `@sha256:`
+#                        digest can replace it once the image is pushed. It is
+#                        the ROCm image the release itself is built in (30 GB),
+#                        so the same run configures and compiles `csrc/`; a
+#                        machine that does not have it says so and the compile
+#                        check reports SKIP rather than passing.
+#   overlay       (list) paths the release never carries: this manifest, the
+#                        gate, the workflow, the integration image recipe. The
+#                        CI overlay lives on `justai/ci` and nowhere else, and
+#                        a branch cut from an older release carries an older
+#                        copy of it, so the fold keeps those paths out of the
+#                        release instead of merging them back (two older copies
+#                        of this file would otherwise conflict on a file no
+#                        feature touches).
+#                        Every path here must be one upstream does not ship:
+#                        `.gitignore` is upstream's, so it is not listed even
+#                        though this branch carries a two-line one of its own --
+#                        listing it would delete the release's.
+#
+# ---------------------------------------------------------------------------
+# BRANCH ENTRIES — every field is mandatory unless marked optional
+# ---------------------------------------------------------------------------
+#   name       (str)  feat/<domain>/<slug>, parking/<slug>
+#                     or parking/<domain>/<slug>. For feat/, <domain> must equal
+#                     the domain field (the name is checked, not guessed).
+#   domain     (str)  one of: moe quant ar attn build ci docs perf
+#   status     (str)  active   - under development, pushed, gate is FATAL
+#                     ready    - finished, waiting for integration, FATAL
+#                     merged   - already squashed into `release`, gate SKIPS it
+#                     parked   - abandoned, kept with an epitaph, gate SKIPS it
+#                     blocked  - known-broken, gate REPORTS it but does not fail
+#   order      (int)  integration order in `release`, ascending. Two features
+#                     that must land in a given sequence get increasing orders.
+#   depends_on (list) names of branches this one is stacked on: the gate tests
+#                     the pair, and .git/machete draws this branch under the
+#                     FIRST entry of the list (machete layouts are forests, so a
+#                     branch with two parents is drawn once and the remaining
+#                     parents are written in its annotation as `merge=...`).
+#   tests      (list) optional; empty means "no test declared for this branch".
+#                     Each entry is either a bare path (shorthand for
+#                     repo: fork) or a mapping:
+#                       repo       fork | plugin
+#                       path       a pytest path, relative to that repository
+#                       k          (optional) pytest -k expression
+#                       needs_gpu  (optional, default false) skipped in GitHub
+#                                  Actions; a self-hosted ROCm runner is needed
+#   notes      (str)  optional; the long-form description of the feature, for
+#                     humans reading the YAML. It is not the commit message:
+#                     .git/machete shows domain and status only, and a note is
+#                     a paragraph, not a subject.
+#   epitaph    (str)  required when status: parked — why it is dead, so the
+#                     parking branch is never mistaken for work in progress.
+#   commit     (str)  required when status is active or ready. The subject of
+#                     the one commit this branch becomes in `release`, written
+#                     the way upstream writes one (docs/contributing/README.md):
+#                     stacked `[Tag]`s with no space between them, one space,
+#                     the description, then the fork's ` (JUSTAI)` marker. No
+#                     `(#NNNN)`: that is an upstream PR number, and our release
+#                     is not that PR. The fold uses it verbatim.
+#   body       (str)  optional; the rest of that commit's message (multi-line,
+#                     folded). Say what the diff cannot: why the change exists
+#                     and what it costs. Also used verbatim.
+#
+# ---------------------------------------------------------------------------
+# WHAT A FOLD DOES WITH THIS FILE
+# ---------------------------------------------------------------------------
+# `scripts/integrate_release.py --apply` folds the `active`/`ready` branches in
+# `order`, one commit per branch carrying its `commit:`/`body:`; a branch whose
+# merge changes no path creates no commit (reported "already applied") so one
+# feature cannot leave two subjects in the log. After a green fold and the
+# fast-forward, the tool rewrites the folded entries to `status: merged` here and
+# commits that on this branch - the manifest's bookkeeping is not a feature, so
+# it never lands in the release's history.
+#
+# `.git/machete` is generated from this file and is NOT versioned (git-machete
+# accepts no other path than <git-common-dir>/machete).
+# ---------------------------------------------------------------------------
+version: 1
+release: release/v0.35.0+justai1
+upstream_tag: v0.35.0
+plugin_repo: https://git.justai.co/Antoine-VIALLON/vllm-gfx90a-plugin
+integration_image: vllm-integration:0.35-rocm
+
+overlay:
+  - .github/workflows/branch-fusion.yml
+  - branches.yaml
+  - docker/integration/Dockerfile
+  - docs/BRANCHING.md
+  - scripts/branch_manifest.py
+  - scripts/branches_machete.py
+  - scripts/check_branch_fusion.py
+  - scripts/check_compiles.py
+  - scripts/check_conditionals.py
+  - scripts/check_missing_modules.py
+  - scripts/integrate_release.py
+
+branches:
+  - name: feat/moe/qwen4-moe
+    domain: moe
+    status: ready
+    commit: "[Model][MoE] Add Qwen4MoEForConditionalGeneration (JUSTAI)"
+    body: >-
+      Replays upstream #71659 on v0.35.0: the model, its registry entry, its
+      `qwen4_moe` config adapter, and the `qwen4` renderer and parsers in the Rust
+      frontend, ported onto v0.35.0's `DynTokenizer`/`Partial` API.
+    order: 20
+    depends_on: []
+    tests:
+      - path: tests/models/test_registry.py
+        k: Qwen4Moe
+    notes: >-
+      Upstream #71659 (`937ab3837e`, merged upstream 2026-12-05), replayed as the
+      PR's own four commits on `v0.35.0`: `Qwen4MoeForConditionalGeneration` in
+      the model registry with its `qwen4_moe` config adapter, and the `qwen4`
+      renderer and parsers in the Rust frontend. The Rust half is ported onto
+      `v0.35.0`'s `DynTokenizer`/`Partial` API, which the PR predates: 5 of its
+      95 files conflict, all under `rust/`. No `model` domain exists in the
+      schema, so the domain is `moe` (the checkpoint is an MoE).
+
+  - name: feat/moe/w4a8-hip-gfx90a
+    domain: moe
+    status: ready
+    commit: "[Kernel][MoE][ROCm] Port the gfx90a W4A8 int8 MoE kernel (JUSTAI)"
+    body: >-
+      The vendored campaign kernel, its torch-facing wrapper
+      (`Gfx90aW4A8Int8Experts`), the publish method that packs the checkpoint
+      into the kernel's interleaved w13 order, and the two plugin hooks the class
+      needs to exist. The kernel's numerics still need gfx90a.
+    order: 40
+    depends_on: []
+    tests:
+      - path: tests/kernels/moe/test_oot_moe_backend_hook.py
+      - path: tests/kernels/moe/test_moe_w4a8_gfx90a_integration.py
+        needs_gpu: true
+      - path: tests/quantization/test_w4a8_int8_gfx90a_seam.py
+        needs_gpu: true
+      - path: tests/quantization/test_w4a8_int8_weight_contract.py
+        needs_gpu: true
+      - path: tests/model_executor/test_enabled_custom_ops.py
+        needs_gpu: true
+    notes: >-
+      The gfx90a W4A8 int8 MoE: the vendored campaign kernel
+      (`csrc/rocm/moe_w4a8_gfx90a_kernel.hip`, 6 625 l., byte-identical to the
+      fork's), its torch-facing wrapper, `Gfx90aW4A8Int8Experts`, and the CT
+      method that packs the checkpoint into the kernel's interleaved w13 order.
+      33 commits of the port-map's 32, plus the two plugin hooks the class
+      needs to exist at all (`MoEExpertsWeightContract`, which the experts
+      class imports and the CT method reads instead of assuming its backend,
+      and `register_oot_moe_backend`, which that contract's own test uses) and
+      the batch-8 MoE prep that the port-map filed under moe-triton-chain but
+      which only touches this wrapper. The campaign's session harness, image
+      recipes and evidence scripts stay out: nothing under `tools/` is imported
+      by the release. What a CPU-only image can prove is the plumbing (the
+      hook, the contract, the import graph); the kernel's numerics, its
+      rocprofv3 census, the degenerescence runs and the aiperf c=1/8/64 + 16 k
+      prefill still need gfx90a.
+
+  - name: feat/quant/w4a8-oracle
+    domain: quant
+    status: ready
+    commit: "[Quantization][MoE] Open the int8 w8a8 oracle to AITER (JUSTAI)"
+    body: >-
+      `Int8MoeBackend.AITER` and `AiterInt8ChannelExperts`, reachable only with
+      `VLLM_ROCM_USE_AITER=1` and `VLLM_ROCM_USE_AITER_MOE=1`; the priority list
+      is unchanged otherwise, so the shipping arm keeps TritonExperts.
+    order: 50
+    depends_on:
+      - feat/moe/w4a8-hip-gfx90a
+    tests:
+      - path: tests/quantization/test_w4a8_int8_gfx90a_seam.py
+        k: weight_layout or tiled_layout or select or priority_backends
+        needs_gpu: true
+    notes: >-
+      The oracle side of the same kernel, of which only one commit was still
+      outstanding. The w4a8 half needed nothing: `70df1ac87c` (the gfx90a
+      selection in the oracle and the CT method that packs the buffer) rode
+      order 40, and so did `071af9df38`'s `w4a8_weight_layout()` /
+      `VLLM_W4A8_WEIGHT_LAYOUT`, which the port-map classifies under
+      `w4a8-hip-gfx90a`. What lands here is `7779b2b61f`, the int8 w8a8 oracle's
+      opening to AITER's CK grouped backend: `Int8MoeBackend.AITER` and
+      `AiterInt8ChannelExperts`, reachable only when `VLLM_ROCM_USE_AITER=1`
+      and `VLLM_ROCM_USE_AITER_MOE=1`, the priority list unchanged otherwise, so
+      the shipping arm keeps TritonExperts. On v0.35.0 upstream split
+      `AiterExperts` into one leaf per quant type, so the int8 pair rides a leaf
+      of its own rather than being appended to one combined list. The declared
+      selection carries the port-map's `needs_gpu`, so the container skips it
+      and proves nothing about it: the AITER path's numerics, and whether CK's
+      i8 instance wants the shuffled w13 that the fp8 leaves repack, still need
+      gfx90a.
+
+  - name: feat/perf/dense-path-n
+    domain: perf
+    status: ready
+    commit: "[Perf][Kernel][ROCm] Route narrow-N dense GEMMs to gfx90a (JUSTAI)"
+    body: >-
+      A vendored CDNA2 MFMA kernel and the measured 11-shape routing table that
+      sends the n = 6..8 decode linears to it under
+      `VLLM_ROCM_DENSE_GEMM_PATH_N`, with its split-K workspace held one region
+      per stream and the int8 skinny-N tile override.
+    order: 30
+    depends_on: []
+    tests:
+      - path: tests/model_executor/layers/test_dense_gemm_path_n_dispatch.py
+    notes: >-
+      The dense bf16 path N: a vendored gfx90a CDNA2 MFMA kernel
+      (`dense_gemm_bf16_gfx90a_kernel.hip`, 1 943 l.) and the measured 11-shape
+      routing table that sends the n = 6..8 decode linears to it under
+      `VLLM_ROCM_DENSE_GEMM_PATH_N`, plus its split-K workspace held one region
+      per stream (the race at c>=6), the unit-output GEMM reduction
+      (`VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION`) and the int8 skinny-N tile
+      override. The kernel needs gfx90a; the routing decision and the workspace
+      sizing contract are proven on CPU by the declared selection.
+
+  - name: feat/perf/hc-ar-fused-seam
+    domain: perf
+    status: ready
+    commit: "[Perf][ROCm] Fuse the HC all-reduce and the mHC seam (JUSTAI)"
+    body: >-
+      The attention projection's all-reduce folded into the HC combine and the
+      grouped RMSNorm that consumes it (`VLLM_HC_AR_FUSION`), and the delayed mHC
+      seam as two Triton launches instead of four kernels plus a separate RMSNorm
+      (`VLLM_MHC_FUSED_SEAM`, empty = on for ROCm).
+    order: 70
+    depends_on: []
+    tests:
+      - path: tests/kernels/mhc/test_mhc_kernels.py
+        needs_gpu: true
+      - path: tests/kernels/mhc/test_mhc_branch_stats.py
+        needs_gpu: true
+    notes: >-
+      Qwen4's hyperconnection seam: `models/qwen4_exp/amd/ops/hc_ar.py` fuses the
+      attention projection's all-reduce into the HC combine and the grouped
+      RMSNorm that consumes it (`VLLM_HC_AR_FUSION`, default on since justai149),
+      and `kernels/mhc/fused_seam.py` runs the delayed mHC seam as two Triton
+      launches instead of aiter's four kernels plus a separate RMSNorm
+      (`VLLM_MHC_FUSED_SEAM`, empty = on for ROCm). 12 files land of the
+      port-map's 14: the three one-shot "ACTIVE" logs of that map instrument
+      gates order 60 introduces (`layers/utils.py`, `triton_scaled_mm.py`, the
+      packed-decode num_warps), which is a logical conflict on a v0.35.0 base
+      rather than a pick, so those two commits stay out; the campaign's
+      `tools/w4a8-c8-harvest/` harness, image recipe and evidence scripts stay
+      out as they do at every order. The seam's gate is wider than aiter's: on
+      gfx950/gfx942 it takes the delayed site when the shape tiles, and the aiter
+      path stays reachable with `VLLM_MHC_FUSED_SEAM=0` — only gfx90a is
+      measured here. Both declared selections are `needs_gpu`, so the container
+      imports the modules and proves nothing else: the numerics against the
+      four-kernel reference, the two-launch census, the bit-identical `out` and
+      the one-ULP `y` still need gfx90a.
+
+  - name: feat/perf/moe-triton-chain
+    domain: perf
+    status: ready
+    commit: "[Perf][MoE][ROCm] Add row-wise router top-k and row gate (JUSTAI)"
+    body: >-
+      The row-wise router top-k (`selectTopkRow`) and the shared-expert row gate
+      (`fused_rowgate_sigmoid_mul`, `VLLM_ROWGATE_FUSION`), plus the AITER veto
+      hook without which the legacy `topk_softmax` launcher takes the routing
+      top-k on any AITER fused-MoE target.
+    order: 80
+    depends_on: [feat/moe/w4a8-hip-gfx90a]
+    tests:
+      - path: tests/kernels/core/test_fused_sigmoid_gate_mul.py
+        needs_gpu: true
+      - path: tests/model_executor/layers/test_oot_aiter_topk_gate.py
+    notes: >-
+      The Triton MoE chain around the kernel: the row-wise router top-k
+      (`csrc/moe/topk_softmax_kernels.cu` `selectTopkRow` — the router's top-k
+      takes 32 % less time, the step 3.2 % faster at c=1, bit-identical) and the
+      shared-expert row gate (`fused_rowgate_sigmoid_mul` over upstream's
+      `fused_sigmoid_gate_mul`, `VLLM_ROWGATE_FUSION` default on). 3 of the
+      port-map's 7 commits land, 9 files, +474/-44. The router-GEMM trio
+      (`93319f98c6`, `39afa76f4b`, `e9c823779c`) nets to zero: it adds the
+      gfx90a low-M fp32 GEMV in this tree and removes it again in favour of the
+      plugin, so `git diff v0.35.0 e9c823779c` over `gate_linear.py` and
+      `rocm_fp32_router_gemm.py` is empty; its one leftover test loads that
+      module from its file, and on v0.35.0 the module imports
+      `vllm.platforms.rocm` at module level, so it cannot run without a device
+      and stays out. `c372553ea5` (the batch-8 MoE prep) already rode order 40.
+      What lands beyond the two kernels is the AITER veto hook
+      (`register_oot_aiter_gate`, `is_topk_routing_enabled`): without it the
+      legacy `topk_softmax` launcher takes the routing top-k on any AITER
+      fused-MoE target and the row-wise kernel never reaches gfx90a. The gate
+      itself lives in the gfx90a plugin, so this branch ships the hook and puts
+      no device test back in the router. W3 is C++: the CPU container cannot
+      build `csrc/`, so the row gate's selection is `needs_gpu` and the dispatch
+      test is the only thing the container proves.
+
+  - name: feat/ar/gfx90a-custom-ar
+    domain: ar
+    status: ready
+    commit: "[ROCm][Custom AllReduce] Use system-scope barriers on gfx90a (JUSTAI)"
+    body: >-
+      CDNA2's custom and quick all-reduce allowlists take gfx90a, their barriers
+      become release/acquire at system scope, and `VLLM_CUSTOM_ALLREDUCE_ALGO`
+      reaches the C++ dispatch from Python: a device-scope load cannot see a
+      peer's P2P flag write on MI210.
+    order: 90
+    depends_on: [feat/build/gfx90a-enablement]
+    tests:
+      - path: tests/test_envs.py
+      - path: tests/distributed/test_rocm_aiter_custom_ar.py
+        needs_gpu: true
+    notes: >-
+      The half of `feat/ar/fused-ar-norm-quant` that the prod step uses: the
+      custom/quick all-reduce allowlists take gfx90a, the CDNA2 barriers become
+      release/acquire at system scope (`#if defined(__gfx90a__)` in
+      `csrc/custom_collective_common.cuh`: the RELAXED + DEVICE-scope pattern
+      relies on CDNA3's fabric coherence, and a device-scope load cannot see a
+      peer's P2P flag write on MI210, so the old one gives stale reads and NaN
+      output), and `VLLM_CUSTOM_ALLREDUCE_ALGO=2stage` now reaches the C++
+      dispatch from Python: both gates that refused a PCIe-only group before
+      dispatch was ever reached (the constructor and `should_custom_ar`) agree
+      with `csrc/custom_all_reduce.cuh`, which already read the variable. 3 of
+      the port-map's 4 commits land, 5 files, +65/-5, 0 conflicts and 1 empty
+      pick: `8f07fa188f` is an exact duplicate of `993756e112` (same 24-line
+      barrier hunk), which is the port-map's "1 empty". What differs from the
+      port-map is shape, not content: `VLLM_CUSTOM_ALLREDUCE_ALGO` had no
+      accessor in `vllm/envs.py` on v0.35.0, so the Python gates could not agree
+      with the C++ that reads it. Unset stays the default: the accessor is `""`,
+      both predicates are False, and the refusal (warning included) happens
+      exactly as before. The declared selections are `tests/test_envs.py` (CPU:
+      the new accessor is well-formed) and the ROCm custom-AR test, which needs
+      a device — the barrier's own proof, a bitwise-identical 1-stage vs 2-stage
+      all-reduce on two XGMI hives of four, still needs gfx90a.
+
+  - name: feat/build/gfx90a-enablement
+    domain: build
+    status: ready
+    commit: "[ROCm][Build] Enable the gfx90a paths AITER is safe on (JUSTAI)"
+    body: >-
+      `is_aiter_found_and_supported` widens from CDNA3 to every gfx9, and each
+      path AITER is unsafe on for CDNA2 vetoes itself there: the GDN Triton
+      decode fast path, the fused RoPE+KV-cache update and the routing top-k.
+      Plus the fp16-overflow MODE register in the quick-reduce kernel.
+    order: 85
+    depends_on: []
+    tests:
+      - path: tests/kernels/moe/test_fused_topk.py
+        k: empty_input
+      - path: tests/distributed/test_rocm_quick_reduce.py
+        needs_gpu: true
+    notes: >-
+      Boot-path enablement of the other gfx90a accelerators, so a boot arm does
+      not have to switch AITER off wholesale: `is_aiter_found_and_supported`
+      widens from CDNA3 to every gfx9, and each path AITER is unsafe on for
+      CDNA2 vetoes itself there — the GDN Triton decode fast-path
+      (`are_gdn_triton_kernels_available`, the `fused_recurrent` kernel), the
+      fused RoPE+KV-cache update, and the routing top-k, where AITER's
+      `topk_softmax`/`topk_gating` and its fused sigmoid would otherwise be
+      taken on any AITER fused-MoE target. Plus the fp16-overflow MODE register
+      in `csrc/rocm/quickreduce/base.h`: without it the bf16->fp16 casts of the
+      packed-fp16 quick reduce turn values >65504 into +/-inf on MI210. 2
+      commits land, 6 files, +30/-10. The port-map's 6 are 3 changes, each
+      appearing twice in the fork's history: the two `[ROCm] Enable INT8 W8A8
+      fused MoE on gfx90a` commits are out of this release, and of the four
+      left (one duplicate pair each of the allowlist and of the fp16 register)
+      the allowlist rides order 85, where the port map's one-liner names it. `topk_topp_sampler.py` is not ported: v0.35.0 moved
+      `TopKTopPSampler` out of that file and dropped its AITER branch, so there
+      is nothing left to guard. The fork's module-level `from
+      vllm.platforms.rocm import on_gfx90a` is not portable either — `rocm.py`
+      resolves the device arch at import time and raises off ROCm, which the
+      container showed — so the guard is `aiter_topk_usable()`, importing
+      lazily. Both router files conflict on a v0.35.0 base: their AITER dispatch
+      grew a `topk_gating` branch and a shared-expert gate, so the guard nests
+      around the newer dispatch rather than replacing it. The fp16 register's
+      selection needs gfx90a and is declared `needs_gpu`; on CPU the container
+      proves the routing dispatch and that the touched modules import.
+
+  - name: feat/build/rust-frontend
+    domain: build
+    status: ready
+    commit: "[Frontend][Rust Frontend] Append two token-count output fields (JUSTAI)"
+    body: >-
+      `num_computed_tokens` and `num_cached_tokens`, appended last so
+      `array_like` positional serialisation keeps every earlier slot's index; a
+      first revision put them before the slots the decoder reads positionally,
+      and every engine output failed to decode.
+    order: 100
+    depends_on: [feat/moe/qwen4-moe]
+    tests:
+      - path: tests/v1/engine/test_engine_core_output_fields.py
+    notes: >-
+      The two `EngineCoreOutput` fields the Rust OpenAI frontend must read
+      (`VLLM_USE_RUST_FRONTEND=1` on prod): `num_computed_tokens` and
+      `num_cached_tokens`, appended LAST so `array_like` positional
+      serialization keeps every earlier slot's index and upstream #56533's
+      `AllowTrailingFields` tolerates them. A first revision of this work put
+      them after `prefill_stats`, where the decoder reads `routed_experts` and
+      `num_nans_in_logits`, so every engine output failed to decode and the Rust
+      frontend died on the first request. 1 of the port-map's 3 commits lands, 5
+      files, +176/-0: the other two carried only `tools/rust-frontend/` (the
+      campaign harness) and `research/rust-frontend/`, which stay out as at
+      every order. What differs from the port-map is the decoder's field list:
+      the fork's `output.rs` also declares `aux_objects`, a field this release's
+      `EngineCoreOutput` does not have, so it is left out — declaring it would
+      make the decoder consume the two progress slots as `aux_objects`. The
+      crate's own fixtures move with the change (two decoder tests, the
+      struct-literal expectation, the Python conformance fixture), and the qwen4
+      renderer and parsers this frontend rides on already landed at order 20. The
+      declared selection is the CPU test that pins the field order and the two
+      last wire slots; the container has no cargo, so it never builds `vllm-rs`
+      and the Rust rebuild is the release image's job.
+
+  - name: feat/build/prompt-progress
+    domain: build
+    status: ready
+    commit: "[Feature][Frontend] Report prompt progress on the SSE stream (JUSTAI)"
+    body: >-
+      A request that sets `return_progress` gets a `prompt_progress` chunk per
+      partial prefill (`total`, `cache`, `processed`, `time_ms`), whose `cache`
+      honours `--enable-prompt-tokens-details`. The counters ride upstream's
+      `observe_prefill`/`take_prefill_stats` seams rather than the fork's.
+    order: 110
+    depends_on: [feat/build/rust-frontend]
+    tests:
+      - path: tests/entrypoints/openai/test_return_progress.py
+        needs_gpu: true
+      - path: tests/test_sampling_params.py
+      - path: tests/test_outputs.py
+    notes: >-
+      `prompt_progress` on the OpenAI streaming endpoints: a request that sets
+      `return_progress` gets an engine output per partial prefill chunk, and the
+      chat and completion generators turn it into a `prompt_progress` chunk
+      (`total`, `cache`, `processed`, `time_ms`) whose `cache` honours
+      `--enable-prompt-tokens-details` — the flag and the billing-visible
+      cached-token count with it, both already in this release: the Python arg
+      and the Rust CLI have had it since v0.35.0, so nothing of it is ported. 1
+      commit lands, 11 files, +363/-6. The port-map's twelfth file is the
+      `EngineCoreOutput` field pair itself, which order 100 appends: two branches
+      declaring the same two slots would be the historical bug twice over, and
+      the port-map's "engine first, then the wire" is exactly that split. What
+      stops on a v0.35.0 base is not a pick but a rewrite — upstream moved the
+      prefill bookkeeping into `RequestState.observe_prefill` and
+      `request.take_prefill_stats()`, so the progress counters ride those seams
+      instead of the fork's inline `prefill_stats` reads and `finalize()` still
+      runs once on the prefill's last chunk; and `SamplingParams` clones by
+      `deepcopy` rather than through the explicit `from_optional` list the fork's
+      commit patched, so `return_progress` is declared there too, which is where
+      the OpenAI request builders pass it. The declared feature test starts two
+      servers with a real tokenizer, so it is `needs_gpu` and the container skips
+      it; the two CPU selections prove the new `SamplingParams` field and the new
+      `RequestOutput` argument leave the existing contract intact, and the
+      streaming behaviour itself — chunk monotonicity, the cache disclosure under
+      the flag, and the absence of progress without it — still needs gfx90a.
+
+  - name: feat/build/qwen4-parser
+    domain: build
+    status: ready
+    commit: "[Bugfix][Frontend] Align the qwen4 parsers across both paths (JUSTAI)"
+    body: >-
+      The single pass now flushes what the streaming path defers, so text after
+      the last tool call is no longer dropped; and the tool phase's token ids are
+      cut at the first reasoning end in the delta, so an implicit end that is
+      itself content keeps the call's opening token.
+    order: 120
+    depends_on: [feat/moe/qwen4-moe]
+    tests:
+      - path: tests/parser/engine/test_qwen4_tool_reasoning.py
+    notes: >-
+      `--reasoning-parser qwen4` / `--tool-call-parser qwen4` agreeing between the
+      streaming and the single-pass serving paths: two fixes in the Python parser
+      engine. `parser_engine.py`'s single pass now flushes what the streaming path
+      defers, so the text a model emits after its last tool call is no longer
+      dropped while the same output streamed keeps it; `abstract_parser.py`'s
+      delegating parser cuts the tool phase's token ids at the first reasoning end
+      in the delta rather than at a later `</think>`, so an implicit end that is
+      itself content keeps the call's opening token and the call leaves the
+      content. 2 commits land, 3 files, +283/-9, 0 conflicts, 0 empty picks: the
+      one M1 feature that ports onto v0.35.0 unchanged. The Python side only — the
+      `qwen4` renderer and parsers the Rust frontend carries arrived at order 20
+      and this branch touches nothing under `rust/`, so the two coexist without
+      meeting. The declared selection is the CPU test that replays each shape
+      through both paths and compares them; it is the whole claim made here (no
+      tokenizer, no server, no device), and it discriminates: the same test fails
+      10 of its 17 cases on the same tree with the two fixes reverted.
+
+  - name: feat/build/overload-retry-after
+    domain: build
+    status: ready
+    commit: "[Feature][Frontend] Reject overload with 429 and Retry-After (JUSTAI)"
+    body: >-
+      `--retry-after-on-overload` turns an admission-control rejection into HTTP
+      429 with an estimated `Retry-After` (1..300 s, 30 s when no rate is known),
+      carried in the header, in the SSE error payload and in every JSON body. The
+      streaming tool-call delta of the same surface stops emitting null fields.
+    order: 130
+    depends_on: []
+    tests:
+      - path: tests/v1/engine/test_admission_control.py
+        k: >-
+          estimator or (retry_after and not check_admission) or
+          json_error_response
+      - path: tests/v1/engine/test_admission_control.py
+        k: check_admission
+        needs_gpu: true
+      - path: tests/entrypoints/openai/test_tool_calls_serialization.py
+    notes: >-
+      `--retry-after-on-overload`: an admission-control rejection
+      (`max_num_queued_reqs` / `max_num_queued_tokens`) becomes HTTP 429 with an
+      estimated `Retry-After`. The JSON error carries the header, the SSE error
+      payload — whose HTTP 200 is already on the wire — carries
+      `error.retry_after`, and the field rides every JSON body for symmetry. The
+      estimate is `RetryAfterEstimator` in the API server process, fed by the
+      `OutputProcessor` as requests leave prefill and finish
+      (`(prefill_backlog / prefill_rate + num_in_flight / completion_rate) *
+      1.1`), clamped to 1..300 s and falling back to 30 s when no rate is known;
+      off by default, which leaves statuses, messages and the null field as they
+      were. The second half is the streaming tool-call delta fix of the same
+      surface: `DeltaFunctionCall` and `DeltaToolCall` drop None fields, so a
+      continuation delta no longer carries `"function": {"name": null}`. 18
+      files, +670/-35. The port-map's 4 commits are two distinct patches, each
+      present twice in the fork's history with the same patch-id, so each pair is
+      one pick; 3 files conflict, all resolved additively — the two rejection
+      sites keep upstream's `_record_admission_rejection()` next to the new
+      `retry_after` argument, and `_finish_request` keeps upstream's
+      parent-request bookkeeping before `_observe_request_done()`. The prefill
+      feed is the one shape that is not a pick: the fork counted the prompt work
+      inside the `is_prefilling` block, which order 110 rewrote to gate
+      partial-prefill chunks, so the two features collide at fold time (measured:
+      `integrate_release` stopped on `output_processor.py`). It now lives in
+      `_observe_prefill_tokens`, called per output from `_update_stats_from_output`,
+      with the fork's rule (one observation per request, at the output that
+      leaves prefill) and its cached-token precedence (remote prefill, then
+      `prefill_stats`, then the flat count) — read from the output, since
+      `RequestState.observe_prefill` refreshes the state later in the same step.
+      The fork's own feed test pins exactly that fallback and passes. The new
+      tool-call test imports the delta models from
+      `vllm.entrypoints.generate.base.protocol`, where v0.35.0 keeps them (the
+      fork's `vllm.entrypoints.openai.engine.protocol` is gone). The selection is
+      narrowed by `k` because this file's engine-dependent cases cannot run in a
+      CPU container at all: on the release tree before this port the same file
+      gives 20 failed / 31 passed out of `vllm/platforms/cpu.py` ("vLLM on x86
+      CPUs requires Triton"), and that is what the three `check_admission` cases
+      hit too. What the container proves is the estimator's arithmetic, both
+      clamps, the staleness fallback, both feeds, the 503/429 mapping and the
+      header/body rendering (18 cases), plus the tool-call serialization (7
+      cases, the new one failing if its serializer is reverted). The three cases
+      that build a real `AsyncLLM`, and the HTTP surface itself, still need
+      gfx90a.
+
+  - name: feat/build/justai1-defects
+    domain: build
+    status: ready
+    commit: "[Bugfix][Build] Repair the four defects justai1 shipped (JUSTAI)"
+    body: >-
+      The restored `ar_norm_quant.py` the Qwen4 seam imports at module level, the
+      two `endif()` the W4A8 block lost, the `#endif` of the RDNA attention block
+      in `torch_bindings.cpp`, and the `set_kernel_parameter` import the W4A8
+      weight-loading path calls.
+    order: 140
+    depends_on: []
+    tests: []
+    notes: >-
+      Four of the five defects `a9df98d830` shipped, repaired into the release
+      rather than bolted beside it. F1: `vllm/kernels/triton/ar_norm_quant.py` restored
+      verbatim (sha256 `65c4fdd556b5…`) -- `models/qwen4_exp/amd/ops/hc_ar.py`
+      imports it at module level and reads `FUSE_MAX_ROWS` off it, the file is on
+      the v0.31 campaign lineage and not on `v0.35.0`, and the fused seam is on by
+      default, so no Qwen4 model imports at all without it. F2: the two `endif()`
+      the W4A8 OBJECT-library block lost when the dense-path-N fold landed inside
+      it, which is what makes `cmake` refuse `CMakeLists.txt` ("flow control
+      statements are not properly nested"); both are the closers the feature
+      branch `dense-pathn-integration-v1` already carries. F3: the `#endif` of
+      `#ifdef VLLM_ROCM_RDNA_ATTN` that `csrc/rocm/torch_bindings.cpp` lost when
+      the W4A8 MoE registration was inserted into that block, which is
+      "unterminated #ifdef" at `:100` and `expected '}' at end of input` at `:59`.
+      F5: the `set_kernel_parameter` import `compressed_tensors_moe_w4a8_int8.py`
+      calls at `:274`; without it `process_weights_after_loading` raises
+      `NameError` and the model loads its weights and then dies, so no serve
+      starts. F4 (`numa_wrapper.sh` not in `package_data`) is deliberately left
+      alone: it is inherited from the base, `--numa-bind` is not in the production
+      flag set, and it is a packaging change of its own. The branch is cut from
+      the release tip, not from `v0.35.0`, because the three closers only mean
+      anything beside the two features that lost them; the four commits are
+      verbatim from `fix/v0.35.0-justai1-restore-ar-norm-quant` (`cffc173495`,
+      `5fe91ad4e1`, `f34e12e7c9`, `679121cad5`), which stays as the record of what
+      they were found on.
+
+  - name: feat/docs/agents-justai
+    domain: docs
+    status: ready
+    commit: "[Doc] Add the fork-local agent file (JUSTAI)"
+    body: >-
+      `AGENTS.justai.md`, beside upstream's untouched `AGENTS.md`: the five rules
+      our agents work under, each with its pointer.
+    order: 160
+    depends_on: []
+    tests: []
+    notes: >-
+      `AGENTS.justai.md`, the fork-local agent file, beside upstream's untouched
+      `AGENTS.md`: the five rules our agents work under -- a gfx90a
+      specialisation is a minimal hook plus the plugin, our kernels come first
+      and a conflict keeps both, upstream enters by merge and a deployed commit
+      is never rebased, `gfx90a` is development only while production builds a
+      tag of a release branch, and the pipeline plus the four image gates decide
+      a release -- each with its pointer (`docs/BRANCHING.md`,
+      `~/Programing/INTEGRATION-PROTOCOL.md`). A new file, so it conflicts with
+      nothing at any upstream pass, and nothing else in the tree moves. No
+      selection: a document has no test, and the gate's own three checks read
+      the tree it lands in.
