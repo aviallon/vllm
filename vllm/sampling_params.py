@@ -393,6 +393,9 @@ class SamplingParams(
     `RequestOutput`. Raises the interval above the engine-level
     `--stream-interval`. Values below engine setting are clamped up to it.
     The first and final outputs are always emitted immediately."""
+    return_progress: bool = False
+    """Whether to emit prefill-progress outputs while the request is still
+    prefilling. Only consumed by the OpenAI-compatible streaming endpoints."""
     skip_clone: bool = False
     """Internal flag indicating that this SamplingParams instance is safe to
     reuse without cloning. When True, clone() will return self without
@@ -493,6 +496,7 @@ class SamplingParams(
         repetition_detection: RepetitionDetectionParams | None = None,
         logprob_token_ids: list[int] | None = None,
         routed_experts_prompt_start: int = 0,
+        return_progress: bool = False,
         # Debugging / RL-specific parameters.
         trace_decode_token_ids: list[int] | None = None,
     ) -> "SamplingParams":
@@ -561,6 +565,7 @@ class SamplingParams(
             skip_clone=skip_clone,
             repetition_detection=repetition_detection,
             routed_experts_prompt_start=routed_experts_prompt_start,
+            return_progress=return_progress,
             trace_decode_token_ids=trace_decode_token_ids,
         )
 
