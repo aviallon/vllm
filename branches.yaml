@@ -45,7 +45,8 @@
 #                        machine that does not have it says so and the compile
 #                        check reports SKIP rather than passing.
 #   overlay       (list) paths the release never carries: this manifest, the
-#                        gate, the workflow, the integration image recipe. The
+#                        gate, the workflow, the reporter, the integration image
+#                        recipe. The
 #                        CI overlay lives on `justai/ci` and nowhere else, and
 #                        a branch cut from an older release carries an older
 #                        copy of it, so the fold keeps those paths out of the
@@ -138,11 +139,15 @@ overlay:
   - docs/BRANCHING.md
   - scripts/branch_manifest.py
   - scripts/branches_machete.py
+  - scripts/ci_failure_block.py
+  - scripts/ci_release_branch.py
+  - scripts/ci_report_issues.py
   - scripts/check_branch_fusion.py
   - scripts/check_compiles.py
   - scripts/check_conditionals.py
   - scripts/check_missing_modules.py
   - scripts/integrate_release.py
+  - scripts/tests
 
 branches:
   - name: feat/moe/qwen4-moe
