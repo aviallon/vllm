@@ -609,6 +609,8 @@ class Plan:
         ran = [t for step in self.steps for t in step.tests]
         passed = sum(1 for t in ran if t["outcome"] == "PASS")
         text = f"{passed}/{len(ran)} declared selections passing"
+        checks = sum(1 for s in self.smoke if s["outcome"] == "PASS")
+        text += f", {checks}/{len(self.smoke)} candidate checks passing"
         gaps = [
             f"{s['check']}: {s['why']}" for s in self.smoke if s["outcome"] == "SKIP"
         ]
@@ -713,14 +715,15 @@ def render(plan: Plan, mode: str) -> str:
         )
         lines.extend(f"- {reason}" for reason in plan.failures())
         if not any(t for step in plan.steps for t in step.tests):
-            lines.append(
-                "- pytest did not run: "
-                + (
-                    "--no-tests was given"
-                    if not plan.tests_requested
-                    else "the fold never produced a tree to test"
+            if not plan.tests_requested:
+                lines.append("- pytest did not run: --no-tests was given")
+            elif plan.tip == plan.start:
+                lines.append("- pytest did not run: the fold produced no tree to test")
+            else:
+                lines.append(
+                    "- no branch in the fold declares a selection: the smoke above "
+                    "is all this candidate is proven by"
                 )
-            )
         if plan.candidate_ref:
             lines.append(
                 f"- the candidate is kept for inspection: `{plan.candidate_ref}`"
