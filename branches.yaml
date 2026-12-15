@@ -251,6 +251,38 @@ branches:
       build `csrc/`, so the row gate's selection is `needs_gpu` and the dispatch
       test is the only thing the container proves.
 
+  - name: feat/ar/gfx90a-custom-ar
+    domain: ar
+    status: ready
+    order: 85
+    depends_on: [feat/build/gfx90a-enablement]
+    tests:
+      - path: tests/test_envs.py
+      - path: tests/distributed/test_rocm_aiter_custom_ar.py
+        needs_gpu: true
+    notes: >-
+      The half of `feat/ar/fused-ar-norm-quant` that the prod step uses: the
+      custom/quick all-reduce allowlists take gfx90a, the CDNA2 barriers become
+      release/acquire at system scope (`#if defined(__gfx90a__)` in
+      `csrc/custom_collective_common.cuh`: the RELAXED + DEVICE-scope pattern
+      relies on CDNA3's fabric coherence, and a device-scope load cannot see a
+      peer's P2P flag write on MI210, so the old one gives stale reads and NaN
+      output), and `VLLM_CUSTOM_ALLREDUCE_ALGO=2stage` now reaches the C++
+      dispatch from Python: both gates that refused a PCIe-only group before
+      dispatch was ever reached (the constructor and `should_custom_ar`) agree
+      with `csrc/custom_all_reduce.cuh`, which already read the variable. 3 of
+      the port-map's 4 commits land, 5 files, +65/-5, 0 conflicts and 1 empty
+      pick: `8f07fa188f` is an exact duplicate of `993756e112` (same 24-line
+      barrier hunk), which is the port-map's "1 empty". What differs from the
+      port-map is shape, not content: `VLLM_CUSTOM_ALLREDUCE_ALGO` had no
+      accessor in `vllm/envs.py` on v0.35.0, so the Python gates could not agree
+      with the C++ that reads it. Unset stays the default: the accessor is `""`,
+      both predicates are False, and the refusal (warning included) happens
+      exactly as before. The declared selections are `tests/test_envs.py` (CPU:
+      the new accessor is well-formed) and the ROCm custom-AR test, which needs
+      a device — the barrier's own proof, a bitwise-identical 1-stage vs 2-stage
+      all-reduce on two XGMI hives of four, still needs gfx90a.
+
   - name: feat/build/gfx90a-enablement
     domain: build
     status: merged
