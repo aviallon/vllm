@@ -334,6 +334,11 @@ class EngineCoreOutput(
     # for array_like compatibility.
     watermarking: bool | None = None
 
+    # Only set on partial-prefill outputs of requests with return_progress.
+    # Appended last so `array_like` positional serialization stays compatible.
+    num_computed_tokens: int | None = None
+    num_cached_tokens: int | None = None
+
     @property
     def finished(self) -> bool:
         return self.finish_reason is not None
