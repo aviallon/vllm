@@ -27,6 +27,8 @@ from vllm.model_executor.layers.quantization.utils.quant_utils import (
     kFp8StaticChannelSym,
     kFp8StaticTensorSym,
     kInt4Static32,
+    kInt8DynamicTokenSym,
+    kInt8StaticChannelSym,
     kMxfp4Dynamic,
     kMxfp4Static,
 )
@@ -784,6 +786,23 @@ class AiterFp8ChannelExperts(AiterExperts):
             activation_method=activation_method,
         )
         _write_moe_output(output, result)
+
+
+class AiterInt8ChannelExperts(AiterExperts):
+    """int8 w8a8 with per-output-channel static weight scales and per-token
+    dynamic activation scales (the Quark W8A8 key pair)."""
+
+    _AITER_QUANT_TYPE = AiterQuantType.PER_TOKEN
+
+    @staticmethod
+    def _supports_quant_scheme(
+        weight_key: QuantKey | None,
+        activation_key: QuantKey | None,
+    ) -> bool:
+        return (weight_key, activation_key) == (
+            kInt8StaticChannelSym,
+            kInt8DynamicTokenSym,
+        )
 
 
 class AiterMxfp4Experts(AiterExperts):
