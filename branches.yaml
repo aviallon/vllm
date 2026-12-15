@@ -636,5 +636,6 @@ branches:
       a release -- each with its pointer (`docs/BRANCHING.md`,
       `~/Programing/INTEGRATION-PROTOCOL.md`). A new file, so it conflicts with
       nothing at any upstream pass, and nothing else in the tree moves. No
-      selection: a document has no test, and the gate's own three checks read
-      the tree it lands in.
+      selection: a document has no test, and the candidate gate's own checks
+      (build conditionals, missing modules, undefined names, compile) read the
+      tree it lands in.

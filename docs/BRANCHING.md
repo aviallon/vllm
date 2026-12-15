@@ -109,7 +109,8 @@ will hit.
 `overlay:` names the paths that belong to the CI branch and to no release. A
 feature branch cut from an older release carries an older copy of those files;
 the fold removes them from the branch's tree before merging it (`git
-read-tree`/`git rm --cached`/`git write-tree` on a temporary index, no checkout),
+read-tree` / `update-index --force-remove` / `git write-tree` on a temporary
+index, no checkout),
 reports how many it kept out, and a conflict between two older copies of
 `branches.yaml` — a file no feature touches — cannot stop a fold.
 
