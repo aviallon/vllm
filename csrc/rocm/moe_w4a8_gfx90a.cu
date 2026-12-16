@@ -77,6 +77,7 @@
 #include <ATen/cuda/CUDAContext.h>
 
 #include <cstdlib>
+#include <optional>
 
 #include <hip/hip_runtime.h>
 
