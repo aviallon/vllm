@@ -1066,3 +1066,31 @@ branches:
       refusal flip is not measured on the W4A8 checkpoint, the 25 % residual on
       the delta is not attributed, and the LoRA path's throughput and cost are
       not measured.
+
+  - name: feat/docs/agents-release-one-commit
+    domain: docs
+    status: ready
+    commit: "[Doc][CI] Say what the fold does to a feature branch (JUSTAI)"
+    body: >-
+      Section 5 declared the branch and the fold but never said that the fold is
+      what turns a feature into one commit, so retrying a correction on a new
+      scratch branch read as normal. Say it the other way round: the branch may
+      carry as many commits as it takes -- it is never deployed -- and one
+      feature folded once is one subject in the release. Name the seven-fold
+      LoRA release that made the rule necessary.
+
+      Assisted-by: deepseek/deepseek-v4.1-flash-1017
+    order: 230
+    depends_on: []
+    tests: []
+    notes: >-
+      One bullet added to section 5 of `AGENTS.justai.md`, and no other file: a
+      feature lives on one `feat/<domain>/<slug>` branch, that branch may carry
+      as many commits as it takes, and `integrate_release.py` squashes it into
+      one commit of the release; what the rule forbids is splitting one feature
+      across several branches and folding each in turn. The incident it writes
+      down is `research/qwen4-lora-2026-12-16`: the W4A8 runtime LoRA reached
+      `release/v0.35.0+justai1` as seven commits (`a6485c8bd9..aa8984e2a2`) from
+      seven scratch branches, with the tags `v0.35.0+justai1.10` to `.16` on the
+      test folds. No selection: a document has no test, and the candidate gate's
+      own checks read the tree it lands in.
