@@ -459,12 +459,18 @@ def test_method_stack_all_M_through_kernel():
         QuantizationType,
     )
 
-    # The modular kernel allocates its workspaces through vLLM's
-    # WorkspaceManager, which the engine initializes; a standalone stack
-    # test has to do it itself (measured in session w4a8-int-gpu2).
+    # Two process-wide resolutions the engine performs and a standalone stack
+    # test must perform itself: the modular kernel's workspaces (WorkspaceManager,
+    # measured in session w4a8-int-gpu2) and the checkpoint's activation rotation,
+    # which CompressedTensorsConfig.get_quant_method resolves for every process
+    # that builds a layer -- `signs_tensor` raises on an unconfigured process,
+    # because None is the right answer for an unrotated checkpoint and the
+    # silent-garbage answer for a rotated one. These weights carry no rotation.
+    from vllm.model_executor.layers.fused_moe.experts import w4a8_act_rot
     from vllm.v1.worker.workspace import init_workspace_manager
 
     init_workspace_manager(torch.device("cuda"))
+    w4a8_act_rot.configure(None)
 
     from vllm.model_executor.layers.fused_moe.config import (
         FusedMoEConfig as _FMC,
