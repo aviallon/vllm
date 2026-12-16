@@ -12,6 +12,16 @@ code=clamp(round(w/s),-7,7)) and packed in the KERNEL nibble convention
 (code>=0?code:code+16, decoded by moe_dq4 (nib^8)-8), so the bytes under test
 are the checkpoint-format bytes the kernel consumes.
 
+The numeric reference reads the CHECKPOINT (int4 codes as int8 [-8,7] + fp32
+group-128 scales), never the packed bytes. The packed buffer's arrangement is
+a load-time choice (v1 row-major, v2 tile-transposed, v5 = v2 + a pad hole,
+w4a8_weight_layout() — v5 shipped), so a reference that decoded bytes would
+re-implement the loader instead of checking it, and would keep agreeing with
+a loader that packed the wrong layout. The bytes are pinned to the checkpoint
+codes separately, by walking the DOCUMENTED address map backwards
+(assert_packed_bytes_are_the_checkpoint_codes), so a wrong layout, nibble
+convention or row order is named there rather than only felt as a delta.
+
 Operator decision B (2026-12-08): the vendored HIP kernel serves ALL M — the
 M<=8 batch gate and the Triton W4A16 fallback are REMOVED, and with them the
 cross-path int8-vs-bf16 consistency test (there is no second path, hence no
@@ -29,6 +39,12 @@ import pytest
 import torch
 
 from vllm.model_executor.layers.fused_moe.activation import MoEActivation
+from vllm.model_executor.layers.fused_moe.oracle.w4a8_int8 import (
+    _W4A8_V2_KBB,
+    _W4A8_V2_RB,
+    _w13_interleave_index,
+    w4a8_weight_layout,
+)
 
 
 def _hip_op_available() -> bool:
@@ -88,19 +104,74 @@ def make_synthetic_weights(seed: int, device: str = "cuda"):
     )
 
 
-def dequant_packed(packed: torch.Tensor, scales: torch.Tensor) -> torch.Tensor:
-    """[E, N, K/2] uint8 + [E, N, K/G] fp32 -> fp32 [E, N, K].
+def dequant_codes(codes: torch.Tensor, scales: torch.Tensor) -> torch.Tensor:
+    """[E, N, K] int4 values as int8 [-8,7] + [E, N, K/G] fp32 -> fp32 [E, N, K].
 
-    Decodes the KERNEL nibble convention (pack_for_op emits it): nibble =
-    code if code >= 0 else code + 16, decoded by moe_dq4 (nib ^ 8) - 8, low
-    nibble = even k. (The W4A16 offset convention code+8 / (nib-8) is XOR-8
-    apart and would misread these bytes — INTEGRATION-REPORT.md §6d.)"""
-    b = packed.to(torch.int16)
+    The checkpoint's own representation, so this dequantization owes nothing
+    to the packed buffer's layout."""
+    return codes.to(torch.float32) * scales.repeat_interleave(GROUP, dim=-1)
+
+
+def decode_packed(packed: torch.Tensor, n: int, k: int) -> torch.Tensor:
+    """[E, ...] packed bytes -> [E, n, k] int4 codes [-8,7], by ADDRESS MAP.
+
+    Walks the layout the active one documents (FORMAT-V2.md §3, FORMAT-V5.md
+    §1) from first principles — the byte holding codes (n, 2*kb) and
+    (n, 2*kb+1) sits at
+
+      v1     [e][n][kb]
+      v2/v5  region (e, n//RB) at kt*RB*KBB + (n%RB)*KBB + (kb%KBB),
+             kt = kb//KBB, RB = 64, KBB = 32, plus `pad` never-read bytes
+             appended to every region
+
+    — rather than reusing the packer's reshapes, so this is an independent
+    decode and not a mirror of `_to_w4a8_tiled`. Nibbles are read with the
+    KERNEL convention: low nibble = even k, code = (nib ^ 8) - 8.
+    """
+    layout, _, pad = w4a8_weight_layout()
+    e, kb = packed.shape[0], k // 2
+    rb, kbb = _W4A8_V2_RB, _W4A8_V2_KBB
+    region = (kb // kbb) * rb * kbb
+    want = e * (n * kb if layout == "v1" else (n // rb) * (region + pad))
+    assert packed.numel() == want, (
+        f"decode_packed: {packed.numel()} bytes is not layout {layout!r}'s "
+        f"{want} for E={e} N={n} K={k}"
+    )
+    if layout == "v1":
+        by = packed.reshape(e, n, kb)
+    else:
+        ns, kbs = (
+            torch.arange(n, device=packed.device),
+            torch.arange(kb, device=packed.device),
+        )
+        off = (kbs // kbb) * rb * kbb + (ns % rb)[:, None] * kbb + (kbs % kbb)[None, :]
+        base = ((ns // rb) * (region + pad))[:, None]
+        by = packed.reshape(e, -1)[:, (base + off).reshape(-1)].reshape(e, n, kb)
+    b = by.to(torch.int16)
     lo = ((b & 0xF) ^ 8) - 8
     hi = (((b >> 4) & 0xF) ^ 8) - 8
-    codes = torch.stack([lo, hi], dim=-1).reshape(packed.shape[0], packed.shape[1], -1)
-    s = scales.repeat_interleave(GROUP, dim=-1)
-    return codes.to(torch.float32) * s
+    return torch.stack([lo, hi], dim=-1).reshape(e, n, k)
+
+
+def assert_packed_bytes_are_the_checkpoint_codes(
+    packed: torch.Tensor, n: int, k: int, codes_permuted: torch.Tensor, what: str
+):
+    """Control independent of the numeric reference: the packed buffer IS the
+    checkpoint's codes, under whichever layout the loader selected.
+
+    `codes_permuted` is the checkpoint tensor in the row order the kernel
+    reads (w13: the interleave; w2: as given). A packer that emitted another
+    layout, another nibble convention or the wrong row order fails HERE, with
+    the layout named, instead of surfacing only as a numeric delta — which a
+    matching-but-wrong pair of packer/kernel would not even produce.
+    """
+    got = decode_packed(packed, n, k)
+    want = codes_permuted.to(torch.int16)
+    assert torch.equal(got, want), (
+        f"{what}: the packed buffer does not decode to the checkpoint's codes "
+        f"under layout {w4a8_weight_layout()[0]} "
+        f"({int((got != want).sum())} of {want.numel()} codes differ)"
+    )
 
 
 def per_token_int8(x: torch.Tensor):
@@ -116,19 +187,23 @@ def reference_w4a8(
     x: torch.Tensor,
     topk_ids: torch.Tensor,
     topk_weights: torch.Tensor,
-    w13_phys: torch.Tensor,
+    w13_codes: torch.Tensor,
     w13_s: torch.Tensor,
-    w2: torch.Tensor,
+    w2_codes: torch.Tensor,
     w2_s: torch.Tensor,
 ):
     """fp32 emulation of the vendored kernel's fused pipeline, including
     its int8 intermediate format (per-32-column-group symmetric + fp32
-    scales) — the same format the CPU reference in moe_w4a8.hip mirrors."""
+    scales) — the same format the CPU reference in moe_w4a8.hip mirrors.
+
+    The weights are the CHECKPOINT's int4 codes in vLLM's logical row order
+    (gate j at row j, up j at row I+j) with the checkpoint's scales, so the
+    kernel's own row interleave is on trial here rather than restated."""
     m, k = x.shape
     total = m * TOPK
     xq, xs = per_token_int8(x)
-    w13 = dequant_packed(w13_phys, w13_s)  # [E, 2I, K] physical order
-    w2d = dequant_packed(w2, w2_s)  # [E, K, I]
+    w13 = dequant_codes(w13_codes, w13_s)  # [E, 2I, K], checkpoint row order
+    w2d = dequant_codes(w2_codes, w2_s)  # [E, K, I]
     out = torch.zeros(m, k, dtype=torch.float32, device=x.device)
     for t in range(total):
         token, j = divmod(t, TOPK)
@@ -139,9 +214,9 @@ def reference_w4a8(
         # scalar, one gate/up pair instead of the I pairs — and shape-errored
         # at the reshape below; found by the session-8 bisect.)
         c1 = w13[e].to(torch.float32) @ xrow  # [2I]
-        # physical rows interleaved: gate j at row 2j, up j at 2j+1
-        gate = c1[0::2]
-        up = c1[1::2]
+        # checkpoint rows: gate j at row j, up j at row I + j
+        gate = c1[:IM]
+        up = c1[IM:]
         y = torch.nn.functional.silu(gate) * up  # [I]
         # int8 intermediate, per-32-column-group symmetric + fp32 scales
         y32 = y.reshape(IM // 32, 32)
@@ -176,24 +251,27 @@ def pack_for_op(w13_q, w2_q, w13_s, w2_s):
     return convert_to_w4a8_int8_moe_format_gfx90a(w13_q, w2_q, w13_s, w2_s, GROUP)
 
 
-def run_op(x, topk_ids, topk_weights, w13_q, w2_q, w13_s, w2_s):
-    from vllm import _custom_ops
-    from vllm.model_executor.layers.fused_moe.oracle.w4a8_int8 import (
-        w4a8_weight_layout,
-    )
+def run_kernel(out, x, topk_ids, topk_weights, p13, s13, p2, s2):
+    """The op, told the layout id/pad the LOADER materialised.
 
-    p13, p2, s13, s2 = pack_for_op(w13_q, w2_q, w13_s, w2_s)
-    # The packer materialises whatever layout w4a8_weight_layout() selects (v5
-    # by default since wave 12), and the op validates the buffer's numel against
-    # the id it is handed: pass the loader's own id/pad, as
-    # Gfx90aW4A8Int8Experts does. Omitting them meant the op was asked to read v5
-    # bytes as v1 and refused every call, which is why this suite could not run.
+    The packer materialises whatever w4a8_weight_layout() selects (v5 by
+    default since wave 12) and the op validates the buffer's numel against the
+    id it is handed, so both sides read that one function — as
+    Gfx90aW4A8Int8Experts.apply does. Omitting them meant the op was asked to
+    read v5 bytes as v1 and refused every call.
+    """
+    from vllm import _custom_ops
+
     _, layout, pad = w4a8_weight_layout()
-    out = torch.empty_like(x)
     _custom_ops.moe_w4a8_moe_gfx90a(
         out, x, topk_ids, topk_weights, p13, s13, p2, s2, TOPK, layout, pad
     )
     return out
+
+
+def run_op(x, topk_ids, topk_weights, w13_q, w2_q, w13_s, w2_s):
+    p13, p2, s13, s2 = pack_for_op(w13_q, w2_q, w13_s, w2_s)
+    return run_kernel(torch.empty_like(x), x, topk_ids, topk_weights, p13, s13, p2, s2)
 
 
 def rel_dev(a: torch.Tensor, b: torch.Tensor) -> float:
@@ -213,18 +291,20 @@ def test_op_matches_reference(m):
     w13_q, w2_q, w13_s, w2_s = make_synthetic_weights(seed=m)
     x, topk_ids, topk_weights = route(m, seed=m)
     got = run_op(x, topk_ids, topk_weights, w13_q, w2_q, w13_s, w2_s)
-    ref = reference_w4a8(
-        x, topk_ids, topk_weights, *_pack_tensors(w13_q, w2_q, w13_s, w2_s)
-    )
+    ref = reference_w4a8(x, topk_ids, topk_weights, w13_q, w13_s, w2_q, w2_s)
     dev = rel_dev(got, ref)
     print(f"M={m}: op-vs-reference max relative deviation = {dev:.3e}")
     # fp32 accumulation-order + int8 rounding-boundary differences only.
     assert dev < 1e-3, f"M={m}: deviation {dev} exceeds 1e-3"
-
-
-def _pack_tensors(w13_q, w2_q, w13_s, w2_s):
-    p13, p2, s13, s2 = pack_for_op(w13_q, w2_q, w13_s, w2_s)
-    return p13, s13, p2, s2
+    if m == 1:
+        # The bytes the loader emitted are the checkpoint's codes (checked
+        # once — packing does not depend on M).
+        p13, p2, _, _ = pack_for_op(w13_q, w2_q, w13_s, w2_s)
+        idx = _w13_interleave_index(IM, p13.device)
+        assert_packed_bytes_are_the_checkpoint_codes(
+            p13, 2 * IM, H, w13_q[:, idx, :], "w13"
+        )
+        assert_packed_bytes_are_the_checkpoint_codes(p2, H, IM, w2_q, "w2")
 
 
 # ---------------------------------------------------------------------------
@@ -232,23 +312,28 @@ def _pack_tensors(w13_q, w2_q, w13_s, w2_s):
 # ---------------------------------------------------------------------------
 
 
-def test_mutation_flipped_nibble_changes_output():
-    """The op consumes the packed weights it is given (gate discrimination).
+def test_mutation_flipped_code_changes_output():
+    """The op consumes the weights it is given (gate discrimination).
 
     Restructured 2026-12-08 (operator D2) after session #13 proved the old
     form a false-negative machine: it required the clean-vs-mutated OUTPUT
     delta to exceed 1e-3, but the kernel's int8 intermediate quantization
     absorbs a weight change EXACTLY — a CPU probe on this data predicted
-    rel = 0.000e+00 for the original ^0x0F flip at [e,0,0] (y[0] moves 0.054
-    while its group scale is 2.631, so yq[0] = -0.0 before and after). The
-    old assertion blamed the op for a mutation the pipeline cannot see.
+    rel = 0.000e+00 for a nibble flip at [e,0,0] (y[0] moves 0.054 while its
+    group scale is 2.631, so yq[0] = -0.0 before and after). The old
+    assertion blamed the op for a mutation the pipeline cannot see.
 
-    New form: (1) the kernel's own emulation must PREDICT the mutation moves
-    the output — a leverage-less site is a TEST bug, refused loudly; (2) the
-    op on the mutated buffer must track the emulation on the SAME mutated
-    weights. If the op ignored the buffer (zeros/stale memory) it would
-    return the clean output and deviate from the mutated reference by
-    ~rel_pred, which the 1e-3 gate catches.
+    The mutation is expressed on the CHECKPOINT codes (one code moved by one),
+    the representation the reference reads: repacking it puts the loader's
+    nibble encode and the kernel's nibble decode on trial together, which a
+    reference reading codes cannot see by construction.
+
+    Form: (1) the kernel's own emulation must PREDICT the mutation moves the
+    output — a leverage-less site is a TEST bug, refused loudly; (2) the op on
+    the repacked mutated codes must track the emulation on the SAME mutated
+    weights. If the op ignored the buffer (zeros/stale memory) it would return
+    the clean output and deviate from the mutated reference by ~rel_pred,
+    which the 1e-3 gate catches.
     """
     w13_q, w2_q, w13_s, w2_s = make_synthetic_weights(seed=7)
     x, topk_ids, topk_weights = route(4, seed=7)
@@ -256,38 +341,35 @@ def test_mutation_flipped_nibble_changes_output():
     # mutation only bites if the routing deterministically selects it.
     e = 1
     topk_ids[0, 0] = e
-    p13, p2, s13, s2 = pack_for_op(w13_q, w2_q, w13_s, w2_s)
 
-    # Site chosen by the CPU site probe on this exact data (44/252 probed
-    # sites bite; row 0's silu-saturated tail is the worst of them, predicted
-    # exactly 0). [e,63,63] ^= 0x0F is predicted at rel=9.7e-03 — ~10x the
-    # gate, far above the ~1e-7 atomic-noise floor.
-    mutated = p13.clone()
-    mutated[e, 63, 63] ^= 0x0F
+    # Site from the CPU site probe on this exact data: 70 of the 1024 sampled
+    # sites bite; [1,184,224] is the strongest, predicted at rel=6.6e-03 —
+    # above the 1e-3 gate, far above the ~1e-7 atomic-noise floor. Its code is
+    # -1, so moving it to 0 stays inside the format's [-7,7].
+    site = (e, 184, 224)
+    mutated = w13_q.clone()
+    assert mutated[site] < 7, f"mutation site {site} would leave [-7,7]"
+    mutated[site] += 1
+    p13, p2, s13, s2 = pack_for_op(mutated, w2_q, w13_s, w2_s)
 
-    ref_clean = reference_w4a8(x, topk_ids, topk_weights, p13, s13, p2, s2)
-    ref_mut = reference_w4a8(x, topk_ids, topk_weights, mutated, s13, p2, s2)
+    ref_clean = reference_w4a8(x, topk_ids, topk_weights, w13_q, w13_s, w2_q, w2_s)
+    ref_mut = reference_w4a8(x, topk_ids, topk_weights, mutated, w13_s, w2_q, w2_s)
     rel_pred = rel_dev(ref_mut, ref_clean)
     assert rel_pred > 1e-3, (
-        f"the mutation at [{e},63,63] has NO leverage through the kernel's "
+        f"the mutation at {site} has NO leverage through the kernel's "
         f"own pipeline (emulation predicts rel={rel_pred:.3e}) — TEST bug: "
         "the int8 intermediate quantization absorbs small weight changes "
         "exactly; pick a site the emulation predicts moves the output"
     )
 
-    from vllm import _custom_ops
-
-    out = torch.empty_like(x)
-    _custom_ops.moe_w4a8_moe_gfx90a(
-        out, x, topk_ids, topk_weights, mutated, s13, p2, s2, TOPK
-    )
+    out = run_kernel(torch.empty_like(x), x, topk_ids, topk_weights, p13, s13, p2, s2)
     # Consumption proof: the op must track the emulation on the SAME mutated
     # weights — same 1e-3 gate as test_op_matches_reference (fp32
     # accumulation-order + int8 rounding-boundary differences only).
     dev = rel_dev(out, ref_mut)
     assert dev < 1e-3, (
         "op deviates from the emulation on the mutated weights "
-        f"(rel={dev:.3e}) — the op is not consuming the packed buffer it "
+        f"(rel={dev:.3e}) — the op is not consuming the weights it "
         "was given"
     )
 
@@ -295,7 +377,7 @@ def test_mutation_flipped_nibble_changes_output():
 def test_mutation_corrupted_scale_changes_output():
     w13_q, w2_q, w13_s, w2_s = make_synthetic_weights(seed=8)
     x, topk_ids, topk_weights = route(4, seed=8)
-    # Same forced-routing discipline as the nibble mutation.
+    # Same forced-routing discipline as the code mutation.
     e = 1
     topk_ids[0, 0] = e
     clean = run_op(x, topk_ids, topk_weights, w13_q, w2_q, w13_s, w2_s)
@@ -303,13 +385,8 @@ def test_mutation_corrupted_scale_changes_output():
     p13, p2, s13, s2 = pack_for_op(w13_q, w2_q, w13_s, w2_s)
     s13m = s13.clone()
     s13m[e, 0, 0] *= 2.0  # double the forced expert's first-row scale
-    out = torch.empty_like(x)
-    from vllm import _custom_ops
-
-    _custom_ops.moe_w4a8_moe_gfx90a(
-        out, x, topk_ids, topk_weights, p13, s13m, p2, s2, TOPK
-    )
-    # Relative-difference threshold — see the nibble mutation for why.
+    out = run_kernel(torch.empty_like(x), x, topk_ids, topk_weights, p13, s13m, p2, s2)
+    # Relative-difference threshold — see the code-mutation test for why.
     rel = (clean.float() - out.float()).abs().amax().item() / (
         clean.float().abs().amax().item() or 1.0
     )
@@ -336,8 +413,9 @@ def assert_installed_scales_match_checkpoint(layer, w13_s, w2_s, intermediate):
     the layer's own readback. Feeding the installed scales to BOTH the op and
     the reference (the pre-fix form of the method-stack test) hides a failed
     scale-install: both sides would share the same wrong scales and still
-    match. Returns the independent w13 scale expectation so the numeric
-    reference uses it too. CPU twin (mutation-proven):
+    match. The numeric reference below reads the CHECKPOINT's codes and
+    scales, so a wrong install also shows up as a delta; this gate is what
+    names it. CPU twin (mutation-proven):
     tests/quantization/test_w4a8_int8_gfx90a_seam.py::
     test_ct_gfx90a_registration_installs_permuted_live_scales.
     """
@@ -361,7 +439,6 @@ def assert_installed_scales_match_checkpoint(layer, w13_s, w2_s, intermediate):
     assert get_live_param(layer, "w2_weight_scale") is not None, (
         "w2_weight_scale is retired/absent — the experts read it live"
     )
-    return expect_s13
 
 
 def test_method_stack_all_M_through_kernel():
@@ -373,21 +450,27 @@ def test_method_stack_all_M_through_kernel():
     The scale-install landmine is gated independently of the numeric match:
     assert_installed_scales_match_checkpoint compares the installed scales to
     the checkpoint scales permuted by the interleave index (and requires them
-    live), and the numeric reference is fed that same checkpoint-derived
-    expectation — so a failed install fails the gate rather than passing
-    vacuously with both sides sharing the wrong scales."""
+    live), while the numeric reference reads the checkpoint's own codes and
+    scales — so a failed install cannot pass vacuously with both sides sharing
+    the same wrong scales."""
     from compressed_tensors.quantization import (
         QuantizationArgs,
         QuantizationStrategy,
         QuantizationType,
     )
 
-    # The modular kernel allocates its workspaces through vLLM's
-    # WorkspaceManager, which the engine initializes; a standalone stack
-    # test has to do it itself (measured in session w4a8-int-gpu2).
+    # Two process-wide resolutions the engine performs and a standalone stack
+    # test must perform itself: the modular kernel's workspaces (WorkspaceManager,
+    # measured in session w4a8-int-gpu2) and the checkpoint's activation rotation,
+    # which CompressedTensorsConfig.get_quant_method resolves for every process
+    # that builds a layer -- `signs_tensor` raises on an unconfigured process,
+    # because None is the right answer for an unrotated checkpoint and the
+    # silent-garbage answer for a rotated one. These weights carry no rotation.
+    from vllm.model_executor.layers.fused_moe.experts import w4a8_act_rot
     from vllm.v1.worker.workspace import init_workspace_manager
 
     init_workspace_manager(torch.device("cuda"))
+    w4a8_act_rot.configure(None)
 
     from vllm.model_executor.layers.fused_moe.config import (
         FusedMoEConfig as _FMC,
@@ -492,19 +575,34 @@ def test_method_stack_all_M_through_kernel():
     assert layer.w13_weight_scale.dtype == torch.float32
     method.process_weights_after_loading(layer)
     assert layer.w13_weight_packed.dtype == torch.uint8
-    assert layer.w13_weight_packed.shape == (E, 2 * IM, H // 2)
-    # F-A: independent scale-install gate; the returned checkpoint-derived
-    # expectation also feeds the numeric reference below, so a failed install
-    # cannot pass vacuously (op and reference no longer share installed scales).
-    expect_s13 = assert_installed_scales_match_checkpoint(layer, w13_s, w2_s, IM)
+    layout, _, pad = w4a8_weight_layout()
+    if layout == "v1":
+        expect_shape = (E, 2 * IM, H // 2)
+    else:
+        # The tiled buffer: [E, N/RB, region], plus the v5 hole per region.
+        region = ((H // 2) // _W4A8_V2_KBB) * _W4A8_V2_RB * _W4A8_V2_KBB
+        expect_shape = (E, (2 * IM) // _W4A8_V2_RB, region + pad)
+    assert layer.w13_weight_packed.shape == expect_shape, (
+        f"{layout}: packed w13 is {tuple(layer.w13_weight_packed.shape)}, "
+        f"expected {expect_shape}"
+    )
+    # F-A: independent scale-install gate.
+    assert_installed_scales_match_checkpoint(layer, w13_s, w2_s, IM)
 
-    # M = 4: the HIP path. Compare against the W4A8 reference (int8 acts).
     w13_p = layer.w13_weight_packed.data
     w2_p = layer.w2_weight_packed.data
+    idx = _w13_interleave_index(IM, w13_p.device)
+    assert_packed_bytes_are_the_checkpoint_codes(
+        w13_p, 2 * IM, H, w13_q[:, idx, :], "stack w13"
+    )
+    assert_packed_bytes_are_the_checkpoint_codes(w2_p, H, IM, w2_q, "stack w2")
+
+    # M = 4: the HIP path. Compare against the W4A8 reference (int8 acts),
+    # fed the checkpoint's codes and scales.
     x4, ids4, tw4 = route(4, seed=31)
     x4 = x4.to(torch.bfloat16)  # the production activation dtype
     out4 = method.apply(layer, x4, tw4, ids4, None, None)
-    ref4 = reference_w4a8(x4, ids4, tw4, w13_p, expect_s13, w2_p, w2_s)
+    ref4 = reference_w4a8(x4, ids4, tw4, w13_q, w13_s, w2_q, w2_s)
     dev4 = rel_dev(out4, ref4)
     print(f"stack M=4 (HIP): deviation vs W4A8 reference = {dev4:.3e}")
     assert dev4 < 1e-3
@@ -515,7 +613,7 @@ def test_method_stack_all_M_through_kernel():
     x12, ids12, tw12 = route(12, seed=32)
     x12 = x12.to(torch.bfloat16)
     out12 = method.apply(layer, x12, tw12, ids12, None, None)
-    ref12 = reference_w4a8(x12, ids12, tw12, w13_p, expect_s13, w2_p, w2_s)
+    ref12 = reference_w4a8(x12, ids12, tw12, w13_q, w13_s, w2_q, w2_s)
     dev12 = rel_dev(out12, ref12)
     print(
         f"stack M=12 (kernel, prefill-scale): deviation vs W4A8 reference = {dev12:.3e}"
