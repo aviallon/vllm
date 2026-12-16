@@ -131,7 +131,7 @@ TORCH_LIBRARY_EXPAND(TORCH_EXTENSION_NAME, rocm_ops) {
       "moe_w4a8_moe_gfx90a(Tensor! out, Tensor x, Tensor topk_ids, "
       "Tensor topk_weights, Tensor w13, Tensor w13_scale, Tensor w2, "
       "Tensor w2_scale, int topk, int weight_layout, int wpad, "
-      "Tensor? rot_signs) -> ()");
+      "Tensor? rot_signs, Tensor? h_out) -> ()");
   rocm_ops.impl("moe_w4a8_moe_gfx90a", torch::kCUDA, &moe_w4a8_moe_gfx90a);
 #endif
 
