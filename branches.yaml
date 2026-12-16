@@ -889,3 +889,46 @@ branches:
       (get_quant_method resolves too; signs_tensor raises in an unconfigured
       process instead of returning None, which is the correct answer for an
       unrotated checkpoint and the silent-garbage one for a rotated one).
+
+  - name: feat/perf/qsa-prefill-tile
+    domain: perf
+    status: ready
+    commit: "[Perf][Attention][ROCm] Put the QSA prefill tile on the gfx90a row atom (JUSTAI)"
+    body: >-
+      The split-K sparse attention kernel builds one `tl.dot` per key tile with
+      the query head group as its row axis. On this deployment a TP=2 rank holds
+      one of the two KV heads, so the group is the rank's eight query heads —
+      half of the 16-row matrix atom gfx90a shares with CDNA3/4, where the same
+      padding already exists. The tile now takes the atom, and a column tile to
+      match it: measured on MI210 at the prefill shape (32768 rows, 2048-key
+      budget) the launch goes from 45.1 to 26.9 ms, -40 %, and a 32- or 64-wide
+      column tile with the same atom is 5 % and 54 % slower. Split-K stays at one
+      split: the grid is already ~32k programs, so the merge pass would only add
+      work.
+
+      The rule is scoped to CDNA2 + bf16 + the prefill regime (> 512 programs)
+      and leaves every tuned decode profile, the fp8 path and gfx908 alone. The
+      reference test gains CDNA2 in its launch-shape matrix, which is where the
+      new tile is proven to agree with the reference on both sides of the
+      512-program boundary.
+
+      Assisted-by: deepseek/deepseek-v4.1-flash-1017
+    order: 210
+    depends_on: []
+    tests:
+      - path: tests/models/qwen4_exp/test_qsa_amd.py
+        k: qsa_sparse_paged_attention_matches_reference
+        needs_gpu: true
+    notes: >-
+      The launch tile of `_qsa_sparse_paged_gqa_splitk_kernel` at prefill scale.
+      What is measured: on two MI210 of one hive, clocks locked, the production
+      shape (32768 rows, 1 KV head per rank, 8 query heads, 2048-key budget,
+      page 1088) reproduced through the image's own kernel, 45.1 ms coming from
+      the shipped profile and 26.9 ms from the atom tile, with the fp32 torch
+      reference agreeing to 0.28 % of the output maximum in both arms — the
+      difference between the two arms is bf16 last-bit, not error. What is NOT
+      claimed: an end-to-end throughput number before the release image is
+      measured on the prefill role, and any effect on decode, which by
+      construction keeps its own profiles (`splitk_prefill_under_atom` is false
+      at 512 programs and below). The probe, the sweep and the raw tables are
+      `research/qwen4-prefill-opt-2026-12-16/`.
