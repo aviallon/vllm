@@ -155,19 +155,12 @@ def _lora_context(
         torch.zeros(num_batches, dtype=torch.int32, device=device)
     )
 
-    def _zero13():
-        return tuple(
-            torch.zeros(
-                (max_loras, E, RANK, H) if i == 0 else (max_loras, E, IM, RANK),
-                dtype=torch.bfloat16,
-                device=device,
-            )
-            for i in range(2)
-        )
-
     # w13 factors: this kernel carries the down_proj delta only, so the seam
     # must refuse a non-zero gate_up factor instead of dropping it.
-    w13_a = tuple(t.clone() for t in _zero13())
+    w13_a = tuple(
+        torch.zeros((max_loras, E, RANK, H), dtype=torch.bfloat16, device=device)
+        for _ in range(2)
+    )
     w13_b = tuple(
         torch.zeros((max_loras, E, IM, RANK), dtype=torch.bfloat16, device=device)
         for _ in range(2)
