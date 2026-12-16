@@ -481,7 +481,7 @@ def test_in_tree_class_declares_the_historical_gfx90a_contract():
 
 
 # ---------------------------------------------------------------------------
-# 5. The in-tree gfx90a kernel declines LoRA, and the selection gate listens.
+# 5. The in-tree gfx90a kernel serves down_proj LoRA, and the gate accepts it.
 # ---------------------------------------------------------------------------
 
 
@@ -499,24 +499,28 @@ def _gfx90a_weight_key():
     )
 
 
-def test_in_tree_class_declines_lora_so_selection_rejects_it():
-    """The class must say no to LoRA, and the gate must turn that into a
-    rejection.
+def test_in_tree_class_serves_down_proj_lora_and_the_gate_accepts_it():
+    """The class must say yes to LoRA, and the gate must accept a LoRA
+    deployment.
 
-    `Gfx90aW4A8Int8Experts` inherits `LoRAExpertsMixin` from
-    `TritonWNA16Experts` -- for the modular plumbing, not for LoRA -- so the
-    inherited answer is True while `apply()` ignores `self._lora_context`. A
-    LoRA deployment would then load, serve, and silently drop the routed
-    experts' delta. Declining in the class is what makes `_supports_kernel_end`
-    (`moe_config.is_lora_enabled and not cls.supports_lora()`) reject it.
+    `apply()` consumes the context: it exports h (the activation the down GEMM
+    consumes) and adds `(h . A_e^T) . B_e^T` through the framework's Punica w2
+    kernel, so the routed experts' down_proj delta is applied instead of being
+    dropped. That is what the GPU tests in
+    tests/kernels/moe/test_moe_w4a8_gfx90a_lora.py establish numerically.
+
+    The seam carries the down_proj (w2) factor only: gemm1's output never
+    leaves the kernel, so a non-zero gate_up factor is refused loudly at the
+    first forward that sees it (same file), which is why accepting LoRA here
+    does not reintroduce the silent partial adapter.
     """
-    assert Gfx90aW4A8Int8Experts.supports_lora() is False
+    assert Gfx90aW4A8Int8Experts.supports_lora() is True
 
     key = _gfx90a_weight_key()
     fmt = mk.FusedMoEActivationFormat.Standard
     with exit_stack_platform(is_cpu=False):
-        # Control: the same deployment without LoRA is accepted. Without this
-        # arm the rejection below could be caused by anything else.
+        # Control arm: the same deployment without LoRA stays accepted, so the
+        # acceptance below is the LoRA decision and not a blanket True.
         ok, reason = Gfx90aW4A8Int8Experts.is_supported_config(
             Gfx90aW4A8Int8Experts, _moe_config(), key, None, fmt
         )
@@ -525,5 +529,4 @@ def test_in_tree_class_declines_lora_so_selection_rejects_it():
         ok, reason = Gfx90aW4A8Int8Experts.is_supported_config(
             Gfx90aW4A8Int8Experts, _moe_config(is_lora_enabled=True), key, None, fmt
         )
-        assert not ok
-        assert reason is not None and "LoRA" in reason
+        assert ok, reason

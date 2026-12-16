@@ -164,6 +164,44 @@ static inline int64_t align256(int64_t x) {
   return (x + 255) & ~static_cast<int64_t>(255);
 }
 
+// LoRA seam: hand the intermediate activation h = silu(gate)*up back to the
+// caller in the model dtype and in (token, topk) pair order, so a rank-r
+// down_proj delta (h . A^T) . B^T can be applied on top of this kernel's
+// output. It reads the int8 yq the down GEMM consumes (with its own scales),
+// NOT a second bf16 copy of h: the delta is then computed from exactly the
+// activation the base product used, which is the only h this kernel has.
+// The row stride is the caller's (workspace2 is [M, topk, max(N, K)] and the
+// first I columns are the h it wants); `slot_pair` maps a slot to its pair
+// index, so the export lands in (token, topk) order whatever the kernel's
+// intra-expert scatter order was.
+template <typename T>
+__global__ void moe_export_h_kernel(const int8_t* __restrict__ yq,
+                                    const float* __restrict__ ys, int ys_stride,
+                                    const int32_t* __restrict__ slot_pair,
+                                    T* __restrict__ h, int h_stride, int I,
+                                    int total) {
+  const int p = blockIdx.x; // one block per routed slot
+  if (p >= total)
+    return;
+  const int8_t* src = yq + static_cast<size_t>(p) * I;
+  T* dst = h + static_cast<size_t>(slot_pair[p]) * h_stride;
+  // per-row (separate pipeline) or per-32-column-group (fused pipeline) scale
+  const float* srow = ys + static_cast<size_t>(p) * ys_stride;
+  const float s0 = srow[0];
+  for (int j = threadIdx.x; j < I; j += blockDim.x) {
+    const float s = (ys_stride == 1) ? s0 : srow[j >> 5];
+    dst[j] = static_cast<T>(static_cast<float>(src[j]) * s);
+  }
+}
+
+template <typename T>
+static void export_h_launch(const int8_t* yq, const float* ys, int ys_stride,
+                            const int32_t* slot_pair, T* h, int h_stride,
+                            int I, int total, hipStream_t stream) {
+  hipLaunchKernelGGL(moe_export_h_kernel<T>, dim3(total), dim3(128), 0, stream,
+                     yq, ys, ys_stride, slot_pair, h, h_stride, I, total);
+}
+
 // Byte offsets of the scratch regions inside the single workspace tensor.
 // The workspace always carries the COMMON regions plus the fused pipeline's
 // per-32 y scales; the SEPARATE pipeline's three large fp32 buffers (inter,
@@ -230,7 +268,8 @@ void moe_w4a8_moe_gfx90a(
     const at::Tensor& w2,    // [E, K, I/2] uint8, KERNEL nibble convention
     const at::Tensor& w2_scale, // [E, K, I/128] fp32
     int64_t topk, int64_t weight_layout, int64_t wpad,
-    const std::optional<at::Tensor>& rot_signs) {
+    const std::optional<at::Tensor>& rot_signs,
+    const std::optional<at::Tensor>& h_out) {
 #ifndef __HIP__MOE_W4A8_GFX90A__
   TORCH_CHECK(false, "moe_w4a8_moe_gfx90a: this build has no gfx90a W4A8 "
                      "MoE kernel (compiled without __gfx90a__)");
@@ -377,6 +416,24 @@ void moe_w4a8_moe_gfx90a(
                           (I == 256) && (I % 32 == 0) && ((K >> 5) <= 64);
   const bool use_gemv = (MOE_GEMV_M1 != 0) && (M <= 4) && (total <= 32) &&
                         !separate && gemv_shape;
+
+  // The LoRA export target: [total, I] in the model dtype, row-major with the
+  // caller's row stride (workspace2's [M, topk, max(N, K)] slice). Checked, not
+  // assumed: a short buffer is an out-of-range write.
+  if (h_out.has_value()) {
+    const at::Tensor& h = *h_out;
+    TORCH_CHECK(h.dim() == 2 && h.size(0) == total && h.size(1) == I,
+                "h_out must be [total, I] = [", total, ", ", I, "], got ",
+                h.sizes());
+    TORCH_CHECK(h.stride(1) == 1 && h.stride(0) >= I,
+                "h_out must be row-major with stride(0) >= I, got strides ",
+                h.strides());
+    TORCH_CHECK(h.device() == x.device(), "h_out must live on x's device");
+    TORCH_CHECK(h.scalar_type() == at::kBFloat16 ||
+                    h.scalar_type() == at::kHalf ||
+                    h.scalar_type() == at::kFloat,
+                "h_out must be bf16/fp16/fp32");
+  }
 
   // Belt-and-suspenders: every instantiation this run will dispatch is
   // validated with the kernel's own matrix gate BEFORE launch, so a bad
@@ -618,6 +675,30 @@ void moe_w4a8_moe_gfx90a(
     size_t sh = (static_cast<size_t>(I) + 256) * sizeof(float);
     hipLaunchKernelGGL(moe_silu_mul_quant_kernel, dim3(total), dim3(256), sh,
                        stream, d_inter, d_yq, d_ys, I);
+  }
+
+  // ---- LoRA seam: export h, the down GEMM's int8 input, in pair order ----
+  // Both pipelines leave h in yq: per-32 scales under the fused one (stride
+  // I/32, the down GEMM's own A layout) and per-row under the separate one
+  // (stride 1, what silu_mul_quant emits). d_sorted is the slot -> pair map.
+  if (h_out.has_value()) {
+    const int ys_stride = separate ? 1 : (I / 32);
+    const float* d_yscale = separate ? d_ys : d_ys32;
+    const int h_stride = static_cast<int>(h_out->stride(0));
+    void* d_h = h_out->data_ptr();
+    if (h_out->scalar_type() == at::kBFloat16) {
+      export_h_launch(d_yq, d_yscale, ys_stride, d_sorted,
+                      reinterpret_cast<__hip_bfloat16*>(d_h), h_stride, I,
+                      total, stream);
+    } else if (h_out->scalar_type() == at::kHalf) {
+      export_h_launch(d_yq, d_yscale, ys_stride, d_sorted,
+                      reinterpret_cast<__half*>(d_h), h_stride, I, total,
+                      stream);
+    } else {
+      export_h_launch(d_yq, d_yscale, ys_stride, d_sorted,
+                      reinterpret_cast<float*>(d_h), h_stride, I, total,
+                      stream);
+    }
   }
 
   // ---- gemm2 (down).

@@ -764,6 +764,7 @@ def moe_w4a8_moe_gfx90a(
     weight_layout: int = 0,
     wpad: int = 0,
     rot_signs: torch.Tensor | None = None,
+    h_out: torch.Tensor | None = None,
 ) -> None:
     """Fused W4A8 MoE (int4 group-128 weights x dynamic per-token int8
     activations) for gfx90a/MI210, all M.
@@ -780,6 +781,13 @@ def moe_w4a8_moe_gfx90a(
     weight rotated by the same block-diagonal signed Hadamard, so the layer must
     rotate x the same way (see the act-rotation block in the wrapper). None
     keeps the unrotated, bit-identical path.
+
+    `h_out` (bf16/fp16/fp32 [M*topk, I], row-major, row stride free) exports the
+    fused intermediate activation h = silu(gate)*up that the down GEMM
+    consumes, in (token, topk) pair order, so a down_proj LoRA delta
+    (h . A^T) . B^T can be added on top. It is the int8 yq the kernel already
+    computed, dequantized with its own scales. None (the default) skips the
+    export entirely and keeps the output bit-identical.
     """
     torch.ops._rocm_C.moe_w4a8_moe_gfx90a(
         out,
@@ -794,7 +802,10 @@ def moe_w4a8_moe_gfx90a(
         weight_layout,
         wpad,
         rot_signs,
+        h_out,
     )
+
+
 def dense_gemm_bf16_gfx90a(x: torch.Tensor, weight: torch.Tensor) -> torch.Tensor:
     """Dense bf16 GEMM through the vendored gfx90a campaign kernel (path N).
 
