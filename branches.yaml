@@ -775,3 +775,47 @@ branches:
       id; podman records `sha256:8ae80b0a…` for that tag. The new block reads the
       served manifest and checks both facts, so a tag that resolves to another
       image (or a digest header that does not match the body) fails.
+
+  - name: feat/perf/engram-shared-table
+    domain: perf
+    status: ready
+    commit: "[Feature] Share one Engram table across engines (JUSTAI)"
+    body: >-
+      `EngramConfig.shared_table_store`: a directory the engines of one node
+      share, in which each CPU-offloaded Engram table is a file named after its
+      identity. The first engine to need a table fills it, publishes it by
+      renaming it onto the name, and records its size, inode and checksum under
+      `<name>.lock`; the ones after map it, verify the checksum and never write
+      it. `dp_shared_memory` keeps its torch group for the DP replicas of one
+      engine; a store needs no group, so the prefill and decode engines of a
+      disaggregated pair share one copy of every table instead of one each.
+
+
+      Assisted-by: deepseek/deepseek-v4.1-flash-1017
+    order: 190
+    depends_on: []
+    tests:
+      - path: tests/distributed/test_engram_shared_table_store.py
+      - path: tests/test_config.py
+        k: engram
+      - path: tests/engine/test_arg_utils.py
+        k: engram
+    notes: >-
+      Qwen4-35B-A3B keeps one CPU-pinned PLE table per engine (0.947 GiB, one
+      layer, 248 320 x 2048 bf16); a P/D pair paid it twice. `dp_shared_memory`
+      could not be borrowed: its group is a subgroup of ONE engine's torch world
+      and shrinks to nothing at DP=1, and sharing across two engines by that
+      route would need TP=2 x DP=2 per role, i.e. four cards each. The group
+      only elected rank 0, broadcast the path, gathered errors and barred -- a
+      name derived from the table's identity, an `flock` whose file content is
+      the table's state, and a published footer replace exactly those four, and
+      the mapping plus `cudaHostRegister` the existing path exercises are kept.
+      Renaming rather than truncating is what makes a restart of the store's
+      owner harmless: a mapping another engine holds keeps its pages. The
+      registration is a stub in the tests (no GPU in the CPU container), so what
+      the selection proves is the file protocol, both threads through it being
+      real spawned processes, the timeout and fallback paths, the name, and that
+      only the creator writes -- with `VLLM_TARGET_DEVICE=cpu` it collects and
+      passes here; the 84 failures `tests/models/qwen4_exp/test_ple.py` keeps on
+      a device-less container are the release's own, measured identical with and
+      without this branch.
