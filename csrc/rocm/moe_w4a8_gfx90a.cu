@@ -489,14 +489,23 @@ void moe_w4a8_moe_gfx90a(
                 "rot_signs must be a contiguous int32 CUDA tensor of 4 words "
                 "(128 sign bits, bit k = sign of column k)");
     const int cv = (d_xb != nullptr) ? 8 : 4; // values per 16-byte load
-    const int nb = vllm::gfx90a_w4a8::kGroupK / cv; // threads per block
+    const int nb = vllm::gfx90a_w4a8::kGroupK / cv; // threads per rotation block
+    const int nch = K / cv;                        // chunks in the row
+    // A rotation block is `nb` CONSECUTIVE threads of one j-slice, and the
+    // shuffle partners must stay inside a warp: nb <= 32, nb divides the
+    // blockDim of each launch site, the row is a whole number of blocks, and
+    // the chunks of one j-slice either fill the block's own window or are
+    // fewer than one blockDim (the tail threads then own nothing).
+    auto tiles = [&](int nt) {
+      return nb <= 32 && nt % nb == 0 && nch % nb == 0 &&
+             (nch <= nt || nch % nt == 0);
+    };
     TORCH_CHECK(K % vllm::gfx90a_w4a8::kGroupK == 0,
                 "act rotation needs K % 128 == 0, got K=", K);
-    TORCH_CHECK(nb <= 64 && 64 % nb == 0 && 256 % nb == 0 &&
-                    (K / cv) % 64 == 0 && (K / cv) % 256 == 0,
-                "act rotation: K=", K, " (CV=", cv,
+    TORCH_CHECK(tiles(64) && tiles(256),
+                "act rotation: K=", K, " (CV=", cv, ", nb=", nb, ", nch=", nch,
                 ") does not tile into 128-element blocks over the quantizer's "
-                "64/256-thread layouts");
+                "64- and 256-thread layouts");
     d_rot = reinterpret_cast<const uint32_t*>(r.data_ptr<int32_t>());
   }
   const int32_t* d_topk = topk_ids.data_ptr<int32_t>();
