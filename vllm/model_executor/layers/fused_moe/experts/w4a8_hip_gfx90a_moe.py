@@ -171,8 +171,12 @@ class Gfx90aW4A8Int8Experts(TritonWNA16Experts):
             y=delta,
             x=h,
             topk_weights=topk_weights,
+            # Naive per-pair expert table: with no sorted ids the kernel reads
+            # expert_ids[pair], which is exactly the flattened routing. Any
+            # other alignment would have to match the shrink kernel's own
+            # BLOCK_SIZE_M, and this one needs no such coupling.
             sorted_token_ids_lora=None,
-            expert_ids_lora=None,
+            expert_ids_lora=topk_ids.view(-1),
             num_tokens_post_padded_lora=None,
             token_lora_mapping=lora_context.local_token_lora_mapping,
             num_tokens=num_tokens,
