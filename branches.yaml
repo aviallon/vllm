@@ -932,3 +932,52 @@ branches:
       construction keeps its own profiles (`splitk_prefill_under_atom` is false
       at 512 programs and below). The probe, the sweep and the raw tables are
       `research/qwen4-prefill-opt-2026-12-16/`.
+
+  - name: feat/build/parser-tolerance
+    domain: build
+    status: ready
+    commit: "[Bugfix][Frontend] Tolerate a malformed Qwen tool call (JUSTAI)"
+    body: >-
+      A block the grammar rejects used to fail the whole parse, so the output
+      layer fell back to plain text and disabled the parser for the rest of the
+      turn: the call was lost, the markup leaked into `content`, and every later
+      `<tool_call>` went with it. A body the grammar rejects is now retried by a
+      tolerant pass that drops a nameless `<parameter>`, an unmatched
+      `</parameter>` and a duplicate `</function>`, and that reports what it
+      repaired with `warn!`. Values and names are never rewritten, a body without
+      `<function=` still fails, and a valid block never reaches the pass at all.
+    order: 210
+    depends_on: []
+    tests: []
+    notes: >-
+      The served tool-call path: prod runs `VLLM_USE_RUST_FRONTEND=1`, so the
+      Rust frontend parses the model's assistant text, and `qwen4` routes to this
+      shared Qwen Coder grammar (`rust/src/parser/src/tool/qwen_coder.rs`, also
+      behind `qwen3_coder`, `qwen3_xml` and `seed_oss`). Two shapes are measured
+      on qwen4: a `<parameter>` with no name before the real `<parameter=name>`
+      (operator, a `todo` call) and a duplicated `</parameter>` (4 of 10 DeepSWE
+      agents, `report/deepswe-justai10-2026-12-16.md`). The old parser failed on
+      both, and the failure is not local: `output/default/unified.rs` sets
+      `parser_failed` and stops parsing the rest of the response, so the markup
+      reached the client as text and the agent's own loop raised
+      `RepeatedFormatError`. The repair is markup-only by construction: the
+      grammar runs first and unchanged, and the tolerant pass only ever sees a
+      body the grammar rejected, so a value that merely spells `<parameter=`
+      keeps its bytes (a test pins that, and it is the mutation that fails if the
+      pass is reached first). What is deliberately NOT repaired: a value missing
+      its `</parameter>` in front of another `<parameter=` is still swallowed
+      into the previous value as before, because ending a value at the next
+      opener would truncate an argument that legitimately spells one, and the
+      call is not lost either way; and a block with no `<function=` at all still
+      fails, so a block carrying no call stays text. A call cut before its
+      `</tool_call>` but with a closed `</function>` is now recovered at
+      `finish()` instead of being dropped with the wrapper. Arguments are not
+      JSON-repaired: an unconvertible value already degrades to a string in
+      `parameters.rs`, so nothing about a call depends on it. The declared
+      selection is empty: the container has no cargo, so the crate's 34 qwen_coder
+      tests (684 in the crate) cannot run there, and the Rust rebuild is the
+      release image's job. They were run on this machine with the pinned 1.95
+      toolchain (`cargo test -p vllm-parser --offline`), with five mutations that
+      each fail a named test and are recorded in
+      `research/qwen4-toolcall-malformed-2026-12-16/PARSER-TOLERANCE.md`, and the
+      image gates are what prove the built binary.
