@@ -527,3 +527,26 @@ def test_gate_up_factor_is_refused():
     )
     with pytest.raises(RuntimeError, match="gate_up"):
         method.apply(layer, x, tw, ids, None, None)
+
+
+def test_the_export_op_declares_the_tensor_it_writes():
+    """`h_out` is an OUTPUT, and the registry is the only place that says so.
+
+    torch.compile takes a graph's value semantics from the schema's alias
+    annotations. An op that writes a tensor without declaring it mutable lets
+    the compiler hand that buffer to another live tensor (or drop the write
+    entirely), and the exported h then indexes memory nobody owns. That is how
+    the first graph-captured request died: eager served, the captured engine
+    faulted (`HSA_STATUS_ERROR_MEMORY_FAULT`, both TP ranks, at the very first
+    request — a request that asked for NO adapter, which is why the export and
+    not the Punica delta was the only LoRA code on the wire).
+    """
+    schema = torch.ops._rocm_C.moe_w4a8_moe_gfx90a._schemas[""]
+    by_name = {arg.name: arg for arg in schema.arguments}
+    for name in ("out", "h_out"):
+        arg = by_name[name]
+        alias = arg.alias_info
+        assert alias is not None and alias.is_write, (
+            f"moe_w4a8_moe_gfx90a writes `{name}` but its schema does not "
+            f"declare the mutation: {schema}"
+        )
