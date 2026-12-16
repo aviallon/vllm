@@ -17,7 +17,10 @@ from pathlib import Path
 
 import yaml
 
-DOMAINS = ("moe", "quant", "ar", "attn", "build", "ci", "docs", "perf")
+#: The areas a branch name may carry. `tests` is the one that names no code: a
+#: branch whose whole change is an existing suite, which has no other domain to
+#: be filed under without lying about what it touches.
+DOMAINS = ("moe", "quant", "ar", "attn", "build", "ci", "docs", "perf", "tests")
 
 #: Statuses the gate checks, for which a merge conflict or a failing test is
 #: fatal, and which the fold considers.

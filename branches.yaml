@@ -1094,3 +1094,38 @@ branches:
       seven scratch branches, with the tags `v0.35.0+justai1.10` to `.16` on the
       test folds. No selection: a document has no test, and the candidate gate's
       own checks read the tree it lands in.
+
+  - name: feat/tests/moe-w4a8-integration-v5
+    domain: tests
+    status: ready
+    commit: "[Tests][MoE] Decode the V5 codes in the W4A8 integration test (JUSTAI)"
+    body: >-
+      The integration suite's fp32 reference decoded the packed weight buffer as
+      the V1 row-major layout, while the loader has emitted V5 -- tile
+      transposed, with a pad hole per row-block region -- since wave 12: the
+      three numeric tests died in `dequant_packed` on the shape of a buffer they
+      could not read, and the two mutation tests handed the op a V5 buffer
+      carrying the V1 layout id, which the op refuses by design. The reference
+      now reads the checkpoint's own int4 codes and scales, and a separate
+      control walks the documented address map backwards, so what the bytes must
+      contain stays gated for whichever layout is active.
+
+      The stack test also resolves the activation rotation the way
+      `CompressedTensorsConfig.get_quant_method` does: `apply()` reads it from a
+      process-wide resolution and `w4a8_act_rot.signs_tensor` raises when nobody
+      performed it, so an unrotated checkpoint needs
+      `w4a8_act_rot.configure(None)` beside the workspace-manager init the test
+      already does. Test-only: the image is unchanged.
+
+      Assisted-by: deepseek/deepseek-v4.1-flash-1017
+    order: 240
+    depends_on: []
+    tests:
+      - path: tests/kernels/moe/test_moe_w4a8_gfx90a_integration.py
+        needs_gpu: true
+    notes: >-
+      Measured on gfx90a against the release tree: 6 failed before, 6 passed
+      after, 5 failed with the checkpoint's codes perturbed and 6 passed once
+      restored -- `research/qwen4-lora-2026-12-16/TESTS-INTEGRATION-V5.md`. The
+      selection is `needs_gpu` because the suite builds a real gfx90a W4A8
+      layer: the container skips it, and the GPU session is the proof.

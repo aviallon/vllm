@@ -35,7 +35,7 @@ justai/ci                      the CI overlay, orphan, no shared history
   branch itself stays alive, untouched, as the record of how the change was
   built. Nothing is deployed from a feature branch, ever.
 * `<domain>` is one of `moe`, `quant`, `ar`, `attn`, `build`, `ci`, `docs`,
-  `perf`. It is the **only** thing about the branch that lives in its name,
+  `perf`, `tests`. It is the **only** thing about the branch that lives in its name,
   because it is stable for the whole life of the branch and it is the key the
   tests are selected by. Order and status live in `branches.yaml`: encoding them
   in the name means renaming a branch to move it, which breaks the manifest, the
