@@ -1,0 +1,78 @@
+The ROCr runtime the image carries is built from ONE commit, and this file is
+why it is that commit and not a tag.
+
+SOURCE
+  repo     https://github.com/ROCm/rocm-systems.git
+  project  projects/rocr-runtime            (sparse checkout: this project only)
+  commit   4baa0670543683461635633d59c1f665c82a9fd8
+  version  get_version("1.21.0") in projects/rocr-runtime/CMakeLists.txt
+
+WHY NOT A TAG. The base image's own runtime names its source, so there is no
+guesswork here:
+
+  $ strings /usr/local/lib/python3.14/dist-packages/_rocm_sdk_devel/lib/libhsa-runtime64.so.1.21.0 \
+      | grep 'ROCR BUILD ID'
+  ROCR BUILD ID: "1.21.0-local-build-4baa067"
+
+The published tags `therock-10.1` and `therock-10.2` also call
+`get_version("1.21.0")`, but they PREDATE `hsa_amd_signal_create_v2`, which
+`libamdhip64.so.7` requires. An image built from either of them starts and then
+dies on `import torch` with:
+
+  undefined symbol: hsa_amd_signal_create_v2, version ROCR_1
+
+So the source is the commit, and patching the symbol table to get past that
+would be a lie about the ABI, not a fix.
+
+WHAT THE BUILD CHECKS, in this order (all of it fails the BUILD):
+  1. after the sparse clone, `git rev-parse HEAD` equals the commit above;
+  2. `get_version("1.21.0")` is in projects/rocr-runtime/CMakeLists.txt -- the
+     version the image's runtime reports, so the .so is loaded under the name
+     the wheel's soname symlinks expect;
+  3. `hsa_amd_signal_create_v2` is declared in
+     runtime/hsa-runtime/inc/hsa_ext_amd.h -- the symbol `import torch` needs;
+  4. `patches/rocr-named-socket-1.21.0.patch` hashes to
+     0e3621a73cfa8940737e120e62d0159c10eb82c04d096c4fe325c18b4cf4f1a3 and
+     `git apply --check` accepts it against THIS tree (a patch that silently
+     does not apply ships an image that behaves like the unpatched one);
+  5. the built library contains the C string `/dev/shm/xhsa%i`, carries
+     `ROCR BUILD ID: "1.21.0-local-build-4baa067054-dirty"` (the `-dirty` is our
+     patch), exports `hsa_amd_signal_create_v2@@ROCR_1`, exports exactly 283
+     defined symbols, and hashes to
+     78f24f5c97b9cd0e025ab98b040e076feef995bf5c2948b647218bfa047e9f9b.
+
+THE LAST CHECK IS BYTE EQUALITY, and it is reproducible: the recipe was rebuilt
+on 2026-12-16 in a different build directory, in the same base image, and
+produced the same 32 bytes. So the gate is real -- a moved source, a lost patch
+or a changed flag fails the build -- and the library the image ships is the one
+production has proven, not merely "built from the same commit".
+
+WHAT THE PATCH CHANGES, and why it is the whole point. The dmabuf path of the KV
+transfer shares GPU buffers between processes through HSA IPC handles, and ROCr
+published each server on an ABSTRACT unix socket (`sun_path[0] = 0`). Abstract
+sockets live in the NETWORK namespace, which two pods do not share, so a
+cross-pod import cannot connect and the transfer silently falls back to host
+staging -- measured 0.8 GB/s, against 14.3 GB/s with the socket named. The patch
+moves two call sites in `core/runtime/runtime.cpp` to `/dev/shm/xhsa%i` and drops
+the abstract-namespace `sun_path[0] = 0` in `core/util/lnx/os_linux.cpp`, where
+this ROCr version keeps the socket code (7.2.3 had it in runtime.cpp). The name
+then lives on the filesystem the pair already shares (its dedicated `/dev/shm`
+hostPath), and `hostPID` makes the pid agree on both sides.
+
+PROVENANCE OF THE SHIPPED LIBRARY (identical to the one this recipe rebuilds)
+
+  build id   1.21.0-local-build-4baa067054-dirty
+  sha256     78f24f5c97b9cd0e025ab98b040e076feef995bf5c2948b647218bfa047e9f9b
+  symbols    283 exported, the same set as the wheel's runtime, zero difference
+  installed  /usr/local/lib/python3.14/dist-packages/_rocm_sdk_devel/lib/libhsa-runtime64.so.1.21.0
+             /usr/local/lib/python3.14/dist-packages/_rocm_sdk_core/lib/libhsa-runtime64.so.1
+             (both copies: `_rocm_sdk_devel` is what the workers map, `_rocm_sdk_core`
+              is what other tools load -- replacing one only is how a patch looks
+              applied and is not)
+  measured   87 ms for 0.073 GiB of KV at 14.3 GB/s, versus 421 ms at 0.8 GB/s on
+             host staging (same pair, only `UCX_TLS` changed)
+
+The run-time proof that this file is the one that runs is a mapped-library check
+inside a GPU pod: `/proc/self/maps` names `_rocm_sdk_devel`, its sha256 is the
+value above, the process creates `/dev/shm/xhsa<pid>` as a socket FILE, and
+`hipIpcGetMemHandle` returns 0.
