@@ -23,6 +23,30 @@ _TOPK_WORKSPACE_BYTES = 1024 * 1024
 # 168-page decode table on MI300X and MI325X (CDNA3) and MI355X (CDNA4).
 _ROWS_KERNEL_PROFILES = {3: (32, 32, 4), 4: (128, 128, 2)}
 
+# The row atom of the matrix instruction on gfx9: a tl.dot narrower than this is
+# padded up to it anyway, and one built on it costs an atom's worth of MFMA
+# rather than a scalar-FMA fallback.
+MFMA_M = 16
+
+# With the tile put on the atom, the column tile measured fastest on MI210 at
+# the prefill shape (32768 rows, one KV head per TP=2 rank, 2048-key budget,
+# 45.1 -> 26.9 ms); a 32-wide one is 5% slower and 64-wide 54% slower.
+GFX90A_PREFILL_BLOCK_N = 16
+
+
+def splitk_prefill_under_atom(
+    cdna_version: int, is_bf16: bool, base_programs: int, block_m: int
+) -> bool:
+    """Is this a CDNA2/bf16 call whose head group is narrower than the atom?
+
+    The prefill regime of the split-K kernel (`base_programs > 512`) is the one
+    measured: there the tile pays for one narrow `tl.dot` per key tile and
+    nothing else, so an under-atom head group is the whole problem. Decode
+    regimes (fewer programs) keep their tuned profiles, and gfx908 is not
+    measured here.
+    """
+    return cdna_version == 2 and is_bf16 and base_programs > 512 and block_m < MFMA_M
+
 
 @triton.jit
 def _qsa_mqa_paged_kernel(
@@ -1247,6 +1271,11 @@ def qsa_sparse_paged_attention(
     if cdna_bf16:
         # tl.dot with fewer than 16 rows is slow on CDNA3/4; pad the head group.
         block_m = max(block_m, 16)
+    gfx90a_prefill = splitk_prefill_under_atom(
+        cdna_version, k_cache.dtype == torch.bfloat16, base_programs, block_m
+    )
+    if gfx90a_prefill:
+        block_m = max(block_m, MFMA_M)
     small_profile_limit = 8 if block_m <= 8 else 4
 
     if cdna_bf16 and base_programs >= 32:
@@ -1269,6 +1298,14 @@ def qsa_sparse_paged_attention(
         block_n, target_splits, partial_warps = 64, 8, 2
     elif base_programs <= 512:
         block_n, target_splits, partial_warps = 64, 4, 2
+    elif gfx90a_prefill:
+        # gfx90a has the same 16-row tl.dot atom as CDNA3/4 and the head group
+        # of a TP=2 rank (8) is half of it, so the atom is what the tile is put
+        # on: measured on MI210 at the 32768-row prefill shape, 45.1 -> 26.9 ms
+        # (-40%) with the column tile narrowed to the atom as well
+        # (research/qwen4-prefill-opt-2026-12-16). One split: at prefill the
+        # grid is already ~32k programs, so split-K only adds a merge pass.
+        block_n, target_splits, partial_warps = GFX90A_PREFILL_BLOCK_N, 1, 2
     else:
         block_n, target_splits, partial_warps = 64, 1, 2
         if cdna_version in (3, 4):
