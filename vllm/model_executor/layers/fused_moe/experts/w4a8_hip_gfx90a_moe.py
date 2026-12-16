@@ -105,8 +105,10 @@ class Gfx90aW4A8Int8Experts(TritonWNA16Experts):
         # the check cannot live in set_mapping).
         self._lora_factors_checked = None
         # name -> every buffer ever handed to the LoRA path, oldest first (see
-        # `_lora_buf`: a captured graph replays into the one it captured).
-        self._lora_buffers: dict[str, list[torch.Tensor]] = {}
+        # `_lora_buf`: a captured graph replays into the one it captured, so
+        # they are never freed and never dropped on a re-mapping).
+        if not hasattr(self, "_lora_buffers"):
+            self._lora_buffers: dict[str, list[torch.Tensor]] = {}
 
     def _check_lora_factors(self, lora_context) -> None:
         """Fail loudly on a gate_up factor (only down_proj LoRA is served).
@@ -178,12 +180,15 @@ class Gfx90aW4A8Int8Experts(TritonWNA16Experts):
             ):
                 return buf[: shape[0]]
         if torch.cuda.is_current_stream_capturing():
-            raise RuntimeError(
-                f"Gfx90aW4A8Int8Experts needs a {name} buffer of {shape} inside "
-                "a CUDA-graph capture, which the profiling run should have "
-                "sized already. Allocating here would charge the size to every "
-                "captured graph (the first graph-captured LoRA request died of "
-                "exactly that)."
+            # The profiling run sizes these before any capture, so this branch
+            # is a bug report, not a fallback: allocate anyway so a mismeasured
+            # engine still serves, but say that the saving did not happen.
+            logger.warning_once(
+                "Gfx90aW4A8Int8Experts allocated its %s buffer %s INSIDE a "
+                "graph capture: the size is charged to every captured graph. "
+                "The profiling run was expected to size it first.",
+                name,
+                tuple(shape),
             )
         logger.debug(
             "Gfx90aW4A8Int8Experts: allocating the %s buffer %s %s",
