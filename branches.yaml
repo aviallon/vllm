@@ -796,8 +796,11 @@ branches:
     depends_on: []
     tests:
       - path: tests/distributed/test_engram_shared_table_store.py
+      # `k: engram` would drag in `test_engram_config_defaults_to_none`, which
+      # builds a default `VllmConfig()` and so reaches HuggingFace: it fails in
+      # a network-less container. This selection is the store's own contract.
       - path: tests/test_config.py
-        k: engram
+        k: shared_table_store
       - path: tests/engine/test_arg_utils.py
         k: engram
     notes: >-
