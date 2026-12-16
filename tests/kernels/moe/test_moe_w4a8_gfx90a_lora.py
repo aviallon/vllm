@@ -31,12 +31,12 @@ import pytest
 import torch
 
 from tests.kernels.moe.test_moe_w4a8_gfx90a_integration import (
+    GROUP,
     IM,
     TOPK,
     E,
     H,
     _hip_op_available,
-    dequant_packed,
     make_synthetic_weights,
     pack_for_op,
     per_token_int8,
@@ -52,18 +52,47 @@ pytestmark = (
 RANK = 2
 
 
+@pytest.fixture(autouse=True)
+def _configured_process():
+    """The process-wide setup a layer-building test has to do itself.
+
+    Production does both: `init_workspace_manager` at engine start, and the
+    checkpoint's act-rotation resolution in `CompressedTensorsConfig.
+    get_quant_method` for every process that builds a layer. Building one by
+    hand skips the second, and an unconfigured process RAISES on purpose (an
+    unrotated activation against rotated weights is silent garbage). These
+    synthetic weights are unrotated, so the resolution is `None`.
+    """
+    from vllm.model_executor.layers.fused_moe.experts import w4a8_act_rot
+
+    w4a8_act_rot.configure(None)
+    yield
+
+
 # ---------------------------------------------------------------------------
 # Reference: the kernel's pipeline plus the down_proj delta, in fp32.
 # ---------------------------------------------------------------------------
+
+
+def _dequant_codes(codes: torch.Tensor, scales: torch.Tensor) -> torch.Tensor:
+    """[E, N, K] int8 codes at the checkpoint's logical row order + [E, N,
+    K/128] fp32 scales -> [E, N, K] fp32.
+
+    Deliberately NOT `dequant_packed`: that helper decodes the byte layout of
+    the *packed* buffer, which is the kernel's private business and has changed
+    with the weight layout (the pre-existing integration suite is red on this
+    tree for exactly that reason). A reference that starts from the checkpoint's
+    unpacked codes cannot drift with the packing."""
+    return codes.to(torch.float32) * scales.repeat_interleave(GROUP, dim=-1)
 
 
 def reference_w4a8_lora(
     x,
     topk_ids,
     topk_weights,
-    w13_phys,
+    w13_q,
     w13_s,
-    w2,
+    w2_q,
     w2_s,
     lora_a=None,
     lora_b=None,
@@ -73,13 +102,22 @@ def reference_w4a8_lora(
     tests/kernels/moe/test_moe_w4a8_gfx90a_integration.reference_w4a8) plus the
     down_proj delta applied to the SAME int8 h the down GEMM consumes.
 
+    The weights are the CHECKPOINT's (unpacked int4 codes + group-128 scales),
+    permuted by the loader's w13 row interleave to reach the kernel's row order
+    — the same permutation the packer applies.
+
     `collect_h` returns h in (token, topk) pair order, which is what the seam's
     `h_out` export must reproduce."""
+    from vllm.model_executor.layers.fused_moe.oracle.w4a8_int8 import (
+        _w13_interleave_index,
+    )
+
     m, k = x.shape
     total = m * TOPK
     xq, xs = per_token_int8(x)
-    w13 = dequant_packed(w13_phys, w13_s)
-    w2d = dequant_packed(w2, w2_s)
+    idx = _w13_interleave_index(IM, x.device)
+    w13 = _dequant_codes(w13_q[:, idx, :], w13_s[:, idx, :])
+    w2d = _dequant_codes(w2_q, w2_s)
     out = torch.zeros(m, k, dtype=torch.float32, device=x.device)
     h_rows = torch.zeros(total, IM, dtype=torch.float32, device=x.device)
     for t in range(total):
@@ -232,8 +270,11 @@ def test_h_export_matches_the_reference_intermediate():
         h[:, :IM],
     )
 
+    # The reference reads the CHECKPOINT's codes, not the packed buffer: the
+    # packing is the kernel's private layout, and a reference that decodes it
+    # drifts with every weight-layout change (see _dequant_codes).
     _, ref_h = reference_w4a8_lora(
-        x, topk_ids, topk_weights, p13, s13, p2, s2, collect_h=True
+        x, topk_ids, topk_weights, w13_q, w13_s, w2_q, w2_s, collect_h=True
     )
     dev = (
         (h[:, :IM].to(torch.float32) - ref_h).abs().amax() / ref_h.abs().amax()
@@ -275,6 +316,10 @@ def _build_experts_stack():
     from vllm.model_executor.layers.quantization.compressed_tensors.compressed_tensors_moe.compressed_tensors_moe_w4a8_int8 import (  # noqa: E501
         CompressedTensorsW4A8Int8MoEMethod,
     )
+
+    # The modular kernel allocates through vLLM's WorkspaceManager, which the
+    # engine initializes; a standalone stack test does it itself (measured in
+    # session w4a8-int-gpu2). The act-rotation resolution is the fixture's job.
     from vllm.v1.worker.workspace import init_workspace_manager
 
     init_workspace_manager(torch.device("cuda"))
@@ -352,19 +397,12 @@ def _build_experts_stack():
         layer.w13_weight_scale.copy_(w13_s.cpu())
         layer.w2_weight_scale.copy_(w2_s.cpu())
     method.process_weights_after_loading(layer)
-    return method, layer, w13_s, w2_s
+    return method, layer, (w13_q, w13_s, w2_q, w2_s)
 
 
 def test_apply_carries_the_down_proj_delta():
-    method, layer, w13_s, w2_s = _build_experts_stack()
+    method, layer, ckpt = _build_experts_stack()
     experts = method.moe_kernel.fused_experts
-    p13 = layer.w13_weight_packed.data
-    p2 = layer.w2_weight_packed.data
-    s13 = layer.w13_weight_scale
-    # The scale-install gate lives in the integration suite; here the reference
-    # is fed the layer's own installed scales because the point under test is
-    # the LoRA term, not the registration.
-    s2 = layer.w2_weight_scale
 
     a, b = _lora_factors(seed=21)
     m = 6
@@ -378,7 +416,7 @@ def test_apply_carries_the_down_proj_delta():
     )
     with_lora = method.apply(layer, x, tw, ids, None, None)
 
-    ref = reference_w4a8_lora(x, ids, tw, p13, s13, p2, s2, lora_a=a[0], lora_b=b[0])
+    ref = reference_w4a8_lora(x, ids, tw, *ckpt, lora_a=a[0], lora_b=b[0])
     dev = (
         (with_lora.to(torch.float32) - ref.to(torch.float32)).abs().amax()
         / ref.to(torch.float32).abs().amax()
@@ -404,7 +442,7 @@ def test_zero_factors_are_bit_identical_to_the_base_path():
 
     The mutation of this control is the assertion above (a non-zero adapter
     moves the output away from the base by more than the reference floor)."""
-    method, layer, _w13_s, _w2_s = _build_experts_stack()
+    method, layer, _ckpt = _build_experts_stack()
     experts = method.moe_kernel.fused_experts
     a, b = _lora_factors(seed=31, zero=True)
     m = 6
@@ -424,7 +462,7 @@ def test_zero_factors_are_bit_identical_to_the_base_path():
 def test_gate_up_factor_is_refused():
     """A non-zero w13 factor has nowhere to land in this kernel: refusing it is
     the difference between a loud failure and a silent partial adapter."""
-    method, layer, _w13_s, _w2_s = _build_experts_stack()
+    method, layer, _ckpt = _build_experts_stack()
     experts = method.moe_kernel.fused_experts
     a, b = _lora_factors(seed=41)
     m = 4
