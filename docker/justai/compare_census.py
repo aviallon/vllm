@@ -21,8 +21,17 @@ from __future__ import annotations
 import json
 import sys
 
-# Keys that are a function of the release COMMIT and not of the tree's content.
-VERSION_KEYS = {"vllm_version", "vllm_dist_version"}
+# Keys that are a function of the release COMMIT and not of the tree's content:
+# the engine's version string, the wheel's own distribution version, the same
+# string again in the pinned-package block, and `vllm-rs --version` (the Rust
+# frontend is built with VLLM_RS_BUILD_VERSION, i.e. the release sha). Each of
+# them renders the sha and nothing else, so each moves when the commit moves.
+VERSION_KEYS = {
+    "vllm_version",
+    "vllm_dist_version",
+    "dist_versions.vllm",
+    "rust_frontend",
+}
 
 
 def flatten(prefix: str, value, out: dict) -> dict:
