@@ -2916,7 +2916,14 @@ def _build_amd_ngram_embedding(
     monkeypatch.setattr(
         amd_ple_layer,
         "get_current_vllm_config",
-        lambda: SimpleNamespace(engram_config=SimpleNamespace(cpu_offload=cpu_offload)),
+        lambda: SimpleNamespace(
+            engram_config=SimpleNamespace(
+                cpu_offload=cpu_offload,
+                # The two ways a PLE table is shared with the engines beside it.
+                dp_shared_memory=False,
+                shared_table_store=None,
+            )
+        ),
     )
     config = Qwen4ExpTextConfig(
         ngram_size=3,

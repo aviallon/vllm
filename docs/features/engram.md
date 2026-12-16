@@ -196,6 +196,54 @@ freed after the replicas exit, until reboot
 ([ROCm/rocm-systems#13573](https://github.com/ROCm/rocm-systems/issues/13573)).
 Any HIP VMM failure falls back to `/dev/shm` on every replica.
 
+## Sharing one table across engines (Qwen4Exp)
+
+`dp_shared_memory` spans the DP replicas of one engine. The prefill and decode
+engines of a disaggregated deployment are separate processes with no
+communication group between them, so `shared_table_store` shares the tables
+through the filesystem instead: each CPU-offloaded table becomes a file in a
+store both engines mount, and only the first engine to need it fills it.
+
+```bash
+# Both engines of the pair, on one node:
+--engram-config.shared_table_store /dev/shm
+```
+
+The store is a directory, and it must already exist on every engine that
+shares it: one `/dev/shm` mounted from the same hostPath in both pods is the
+usual shape (with `hostPID`, so the engines also see each other's processes).
+A missing directory is an error rather than a private one per engine, because
+engines that each created their own would share nothing and say nothing.
+
+Each table's file is named after the table's identity — model, revision,
+parameter, dtype, shape and TP shard — so the engines agree on the name without
+a rendezvous, and two tables that must not be confused never collide. The first
+engine to need a table becomes its creator: it fills a temporary file, publishes
+it by renaming it onto the name, and records its size and checksum under
+`<name>.lock`. Every other engine maps the published file, verifies that
+checksum, and never writes it; the creator publishes once the model is loaded,
+before it starts serving.
+
+Host memory drops from one copy of each TP shard per engine to one per node,
+and the copy is charged to the engine that faulted it in — the creator's — not
+to both. A table that cannot be built (no room in the store, no registered host
+memory) or that is not published before `cpu_offload`'s peer arrives is
+reported, and every engine involved keeps a private table with the warning
+`Keeping one PLE table per DP replica`.
+
+Requirements and limits:
+
+- Qwen4Exp only, `cpu_offload` enabled, and incompatible with
+  `dp_shared_memory` (one mechanism, not two), `use_thp`, `disk_offload`,
+  `embedding_across_dp` and `peer_group_size`.
+- All engines sharing a table must hold the same checkpoint. The name carries
+  the model and revision, so changing either leaves the old file unused rather
+  than served; a store that survives a restart is reused as-is.
+- An engine that arrives while another is filling a table waits up to 15
+  minutes, then keeps a private table. Restarting one engine of a pair does not
+  disturb the copy the other one is reading: the name is replaced, never
+  truncated.
+
 ## Splitting tables across engines (DeepSeek V4.1)
 
 Engines that can reach each other's GPUs, such as the prefill and decode
@@ -275,5 +323,7 @@ engine means restarting the group.
   `--enable-dbo` and set `--ubatch-size 0`.
 - `dp_shared_memory` requires `cpu_offload`, `data_parallel_size > 1`, and is
   unsupported with elastic expert parallelism.
+- `shared_table_store` requires `cpu_offload` and a store every engine mounts,
+  and is unsupported with elastic expert parallelism.
 - MXFP4 tables use BF16 row exchange when DP-sharded; the batched FP8
   exchange optimization is disabled for these tables.

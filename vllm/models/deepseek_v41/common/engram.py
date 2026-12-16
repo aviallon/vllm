@@ -18,14 +18,21 @@ streams tokens chunk-by-chunk:
 """
 
 import ctypes
+import fcntl
+import functools
+import json
 import mmap
 import os
 import platform
+import re
 import sys
 import tempfile
+import time
 import weakref
+import zlib
 from collections.abc import Callable
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
+from dataclasses import asdict, dataclass, replace
 from typing import BinaryIO
 
 import numpy as np
@@ -793,6 +800,425 @@ def _allow_any_numa_node(address: int, num_bytes: int) -> None:
         )
 
 
+# ── One table, several engines: a named file in a shared store ──────────────
+#
+# `dp_shared_memory` shares a table between the DP replicas of ONE engine, and
+# coordinates them with a torch group (elect rank 0, broadcast the path,
+# gather errors, barrier). Engines have no such group: the prefill and decode
+# engines of a disaggregated pair are separate processes with separate worlds.
+# So the coordination moves into the file itself, and the four things the group
+# did are replaced by:
+#
+#   * the path, by a name derived from the table's identity (model, parameter,
+#     dtype, shape, TP shard), so the engines that share a table compute the
+#     same name without talking to each other;
+#   * the election, by an exclusive `flock` on `<name>.lock`, whose content is
+#     the table's state ("creating", "ready" or "unavailable");
+#   * the barrier, by publishing: the creator fills `<name>.tmp.<pid>` and
+#     renames it onto the name, so a reader only ever sees a whole table, and
+#     replaces the name instead of truncating it, so a mapping another engine
+#     already holds keeps its pages;
+#   * the error gathering, by an "unavailable" footer that says why, so a
+#     waiting engine falls back at once instead of at its deadline.
+#
+# Everything that goes wrong raises, and the caller keeps a private table,
+# which is what it does today when a shared one cannot be built.
+
+TABLE_READY_TIMEOUT_S = 900.0
+"""How long an engine waits for another engine to publish a shared table."""
+
+TABLE_POLL_S = 0.25
+"""How often a waiting engine re-reads the state of the table it needs."""
+
+_TABLE_LOCK_SUFFIX = ".lock"
+_TABLE_TMP_MARKER = ".tmp."
+_TABLE_MAGIC = "vllm-engram-table-1"
+_TABLE_CREATING = "creating"
+_TABLE_READY = "ready"
+_TABLE_UNAVAILABLE = "unavailable"
+# Long enough for a parameter name, short enough for any store's PATH_MAX.
+_TABLE_SLUG_CHARS = 64
+
+
+def _table_slug(text: str) -> str:
+    """A store-safe file-name part for `text`."""
+    slug = re.sub(r"[^A-Za-z0-9_.-]+", "_", text).strip("_")
+    if len(slug) <= _TABLE_SLUG_CHARS:
+        return slug
+    # The tail of a parameter name is the discriminative part, and the crc
+    # covers what the truncation drops.
+    return f"{slug[-_TABLE_SLUG_CHARS:]}-{zlib.crc32(slug.encode()):08x}"
+
+
+def shared_table_name(
+    model: str,
+    revision: str | None,
+    param: str,
+    dtype: torch.dtype,
+    shape: tuple[int, int],
+    shard: str,
+) -> str:
+    """The file name one CPU-offloaded Engram table takes in a shared store.
+
+    Derived from the table's identity alone, so the engines that share a table
+    agree on the name without a rendezvous, and two tables that differ in the
+    model, the parameter, the dtype, the shape or the shard never collide.
+    """
+    identity = _table_slug(model if not revision else f"{model}@{revision}")
+    return ".".join(
+        (
+            identity,
+            _table_slug(param),
+            _table_slug(str(dtype).removeprefix("torch.")),
+            f"{shape[0]}x{shape[1]}",
+            _table_slug(shard),
+            "bin",
+        )
+    )
+
+
+@functools.cache
+def _boot_id() -> str:
+    """This boot's id, so a pid from another boot is never mistaken for a peer."""
+    try:
+        with open("/proc/sys/kernel/random/boot_id") as file:
+            return file.read().strip()
+    except OSError:
+        return ""
+
+
+@dataclass(frozen=True)
+class SharedTableState:
+    """What the engine that holds a shared table says about it."""
+
+    state: str
+    size: int = 0
+    checksum: int = 0
+    inode: int = 0
+    pid: int = 0
+    boot_id: str = ""
+    started: float = 0.0
+    """When this record was written, for whoever inspects a store by hand."""
+    detail: str = ""
+
+    def encode(self) -> bytes:
+        return json.dumps({"magic": _TABLE_MAGIC, **asdict(self)}).encode()
+
+    @classmethod
+    def decode(cls, payload: bytes) -> "SharedTableState | None":
+        if not payload:
+            return None
+        try:
+            record = json.loads(payload)
+        except ValueError:
+            return None
+        if not isinstance(record, dict) or record.pop("magic", None) != _TABLE_MAGIC:
+            return None
+        try:
+            return cls(**record)
+        except TypeError:
+            return None
+
+    def is_live(self) -> bool:
+        """Whether the engine that wrote this is still on this boot.
+
+        The engines that share a store are expected to share a PID namespace
+        (pods mounting one `/dev/shm` and `hostPID`), so a pid that is gone is
+        an engine that is gone. Where they do not, a foreign pid usually looks
+        alive, and the cost is a wait that ends in a private table, not a table
+        taken over under a running engine -- an age rule cannot tell a slow
+        loader from a dead one, so there is none.
+        """
+        if self.pid <= 0 or self.boot_id != _boot_id():
+            return False
+        try:
+            os.stat(f"/proc/{self.pid}")
+        except OSError:
+            return False
+        return True
+
+
+def _read_state(lock: BinaryIO) -> SharedTableState | None:
+    lock.seek(0)
+    return SharedTableState.decode(lock.read())
+
+
+def _write_state(lock: BinaryIO, state: SharedTableState) -> None:
+    payload = state.encode()
+    lock.seek(0)
+    lock.truncate()
+    lock.write(payload)
+    lock.flush()
+
+
+def _store_shortfall(store: str, num_bytes: int) -> str | None:
+    """Why the store cannot hold a table of this size, or None if it can."""
+    if not os.path.isdir(store):
+        # Never created: a store that is missing is a mount that is missing,
+        # and silently creating one would leave each engine writing into its
+        # own filesystem with nothing to report.
+        return f"{store} is not a directory"
+    try:
+        check_shm_free_space(num_bytes, store, allocation_name="Engram tables")
+    except Exception as exc:
+        return describe_error(exc)
+    # tmpfs pages beyond available host memory are faulted in by the OOM killer.
+    available = get_available_memory()
+    if num_bytes > available:
+        return (
+            f"{num_bytes / 2**30:.1f} GiB exceeds the "
+            f"{available / 2**30:.1f} GiB of available host memory"
+        )
+    return None
+
+
+class SharedEngramTable:
+    """One Engram table, as a named file in a store several engines map.
+
+    The first engine to need the table creates it: it fills a temporary file
+    beside the name, publishes that file by renaming it onto the name, and
+    records the table's size, inode and checksum under the lock. Every later
+    engine maps the published file and verifies the checksum before reading it.
+    A table that cannot be created says so, so a waiting engine falls back at
+    once; one that is never published makes the waiting engine raise at its
+    deadline, which also falls back.
+    """
+
+    def __init__(
+        self,
+        store: str,
+        name: str,
+        num_bytes: int,
+        *,
+        timeout: float | None = None,
+    ) -> None:
+        self.store = store
+        self.name = name
+        self.num_bytes = num_bytes
+        self.timeout = TABLE_READY_TIMEOUT_S if timeout is None else timeout
+        if not os.path.isdir(store):
+            # A store that is missing is a mount that is missing. Creating one
+            # would leave every engine writing into its own directory, sharing
+            # nothing and saying nothing, which is the failure this exists for.
+            raise RuntimeError(
+                f"Engram shared table store {store} is absent: mount it on every "
+                "engine that must share these tables"
+            )
+        self.path = os.path.join(store, name)
+        self.lock_path = f"{self.path}{_TABLE_LOCK_SUFFIX}"
+        self.is_creator = False
+        self._tmp_path: str | None = None
+        self._deadline = time.monotonic() + self.timeout
+        self._published: SharedTableState | None = None
+        self._open()
+
+    def _open(self) -> None:
+        """Become the table's creator, or map the one another engine published."""
+        pending = None
+        while True:
+            with open(self.lock_path, "a+b") as lock:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+                try:
+                    state = _read_state(lock)
+                    if state is None:
+                        self._create(lock)
+                        break
+                    if state.state == _TABLE_READY:
+                        if self._published_matches(state):
+                            self._published = state
+                            # Held for the table's lifetime, not for a block.
+                            self.file = open(self.path, "r+b")  # noqa: SIM115
+                            break
+                        # The footer names a file that is no longer under the
+                        # name: nothing maps it, so take the name over.
+                        self._create(lock)
+                        break
+                    if not state.is_live():
+                        # Whatever the engine that wrote this was doing, it is
+                        # not doing it any more.
+                        self._create(lock)
+                        break
+                    if state.state == _TABLE_UNAVAILABLE:
+                        raise RuntimeError(
+                            f"Engram table {self.name} cannot be shared: {state.detail}"
+                        )
+                    pending = state
+                finally:
+                    fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+            self._await_publish(pending)
+        # MAP_SHARED read-write: the creator fills the file through this
+        # mapping, and a reader keeps the same mapping the proven DP path
+        # registers, rather than a read-only one whose registration differs.
+        self.mapping = mmap.mmap(
+            self.file.fileno(), self.num_bytes, flags=mmap.MAP_SHARED
+        )
+        if self._published is not None:
+            self._verify(self._published)
+
+    def _await_publish(self, pending: SharedTableState | None) -> None:
+        """Wait for the engine filling this table to publish it."""
+        if pending is not None:
+            logger.info_once(
+                "Waiting for the shared Engram table %s (%s), being filled by "
+                "pid %d on this node",
+                self.name,
+                f"{self.num_bytes / 2**20:.0f} MiB",
+                pending.pid,
+            )
+        if time.monotonic() > self._deadline:
+            raise RuntimeError(
+                f"timed out after {self.timeout:.0f} s waiting for Engram table "
+                f"{self.name} in {self.store} to be published"
+            )
+        time.sleep(TABLE_POLL_S)
+
+    def _published_matches(self, state: SharedTableState) -> bool:
+        """Whether the file under the name is the one the footer describes."""
+        try:
+            info = os.stat(self.path)
+        except OSError:
+            return False
+        return info.st_ino == state.inode and info.st_size == self.num_bytes
+
+    def _create(self, lock: BinaryIO) -> None:
+        """Take the name over, under the lock: this engine becomes its writer."""
+        shortfall = _store_shortfall(self.store, self.num_bytes)
+        if shortfall is not None:
+            # Announced so an engine already waiting falls back now rather
+            # than at its deadline.
+            _write_state(lock, self._state(_TABLE_UNAVAILABLE, detail=shortfall))
+            raise RuntimeError(
+                f"cannot hold Engram table {self.name} in {self.store}: {shortfall}"
+            )
+        # Announced before the slow registration below, so a second engine
+        # waits instead of electing itself.
+        _write_state(lock, self._state(_TABLE_CREATING))
+        self.is_creator = True
+        # Only what an earlier creator left behind is stale now.
+        self._tmp_path = f"{self.path}{_TABLE_TMP_MARKER}{os.getpid()}"
+        for path in (self.path, *self._temporary_files(exclude=self._tmp_path)):
+            with suppress(FileNotFoundError):
+                os.unlink(path)
+        fd = os.open(self._tmp_path, os.O_RDWR | os.O_CREAT | os.O_TRUNC, 0o666)
+        try:
+            os.ftruncate(fd, self.num_bytes)
+            self.file = os.fdopen(fd, "r+b")
+        except BaseException:
+            os.close(fd)
+            with suppress(FileNotFoundError):
+                os.unlink(self._tmp_path)
+            raise
+        logger.info(
+            "Creating the shared Engram table %s (%s) in %s",
+            self.name,
+            f"{self.num_bytes / 2**20:.0f} MiB",
+            self.store,
+        )
+
+    def _state(self, state: str, detail: str = "") -> SharedTableState:
+        """This engine's record of what it is doing with the table."""
+        return SharedTableState(
+            state,
+            size=self.num_bytes,
+            pid=os.getpid(),
+            boot_id=_boot_id(),
+            started=time.time(),
+            detail=detail,
+        )
+
+    def _temporary_files(self, exclude: str) -> list[str]:
+        """Temporary files this table's earlier creators left in the store."""
+        prefix = f"{self.name}{_TABLE_TMP_MARKER}"
+        with os.scandir(self.store) as entries:
+            return [
+                entry.path
+                for entry in entries
+                if entry.name.startswith(prefix) and entry.path != exclude
+            ]
+
+    def _verify(self, state: SharedTableState) -> None:
+        """Check that this mapping holds the table the creator published."""
+        checksum = zlib.crc32(self.mapping)
+        if checksum != state.checksum:
+            raise RuntimeError(
+                f"Engram table {self.name} in {self.store} does not match the "
+                f"table published by pid {state.pid} (crc32 {checksum:08x} != "
+                f"{state.checksum:08x})"
+            )
+        logger.info(
+            "Mapped the shared Engram table %s (%s) published by pid %d, "
+            "crc32 %08x verified",
+            self.name,
+            f"{self.num_bytes / 2**20:.0f} MiB",
+            state.pid,
+            checksum,
+        )
+
+    def publish(self) -> None:
+        """Creator only: publish the filled table under its name."""
+        if not self.is_creator:
+            return
+        assert self._tmp_path is not None
+        checksum = zlib.crc32(self.mapping)
+        os.replace(self._tmp_path, self.path)
+        self._tmp_path = None
+        inode = os.stat(self.path).st_ino
+        with open(self.lock_path, "r+b") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            try:
+                _write_state(
+                    lock,
+                    replace(self._state(_TABLE_READY), checksum=checksum, inode=inode),
+                )
+            finally:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+        logger.info(
+            "Published the shared Engram table %s (%s, inode %d, crc32 %08x)",
+            self.name,
+            f"{self.num_bytes / 2**20:.0f} MiB",
+            inode,
+            checksum,
+        )
+
+    def abandon(self, error: Exception) -> None:
+        """Creator only: say that this engine cannot publish the table."""
+        if not self.is_creator:
+            return
+        if self._tmp_path is not None:
+            with suppress(FileNotFoundError):
+                os.unlink(self._tmp_path)
+            self._tmp_path = None
+        with open(self.lock_path, "r+b") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            try:
+                _write_state(
+                    lock,
+                    self._state(_TABLE_UNAVAILABLE, detail=describe_error(error)),
+                )
+            finally:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+
+
+def _registered_host_tensor(mapping: mmap.mmap, num_bytes: int) -> torch.Tensor:
+    """Pin one mapping as host memory that the accelerator reads through UVA."""
+    owner = np.frombuffer(mapping, dtype=np.uint8)
+    pointer = owner.ctypes.data
+    _allow_any_numa_node(pointer, num_bytes)
+    tensor = torch.from_numpy(owner)
+    result = torch.cuda.cudart().cudaHostRegister(pointer, num_bytes, 0)
+    if result.value != 0:
+        raise RuntimeError(f"cudaHostRegister failed: {result}")
+    # The tensor's numpy owner retains the mapping until CUDA releases it.
+    finalizer = weakref.finalize(
+        owner, DPSharedEngramStorage._unregister, mapping, pointer
+    )
+    finalizer.atexit = False  # type: ignore[misc]
+    # The UVA helper otherwise allocates a private pinned copy.
+    if not tensor.is_pinned():
+        raise RuntimeError("cudaHostRegister did not pin the shared Engram mapping")
+    return tensor
+
+
 class DPSharedEngramStorage:
     """Host weights shared by a node-local DP group with one writer: host-NUMA
     cuMem where FABRIC handles work, opt-in HIP VMM host memory on ROCm, else a
@@ -877,30 +1303,15 @@ class DPSharedEngramStorage:
                 backing_file.close()
             assert mapping is not None and file is not None
 
-            owner = tensor = None
+            tensor = None
             try:
-                owner = np.frombuffer(mapping, dtype=np.uint8)
-                pointer = owner.ctypes.data
-                _allow_any_numa_node(pointer, num_bytes)
-                tensor = torch.from_numpy(owner)
-                result = torch.cuda.cudart().cudaHostRegister(pointer, num_bytes, 0)
-                if result.value != 0:
-                    raise RuntimeError(f"cudaHostRegister failed: {result}")
-                finalizer = weakref.finalize(
-                    owner, DPSharedEngramStorage._unregister, mapping, pointer
-                )
-                finalizer.atexit = False  # type: ignore[misc]
-                # The UVA helper otherwise allocates a private pinned copy.
-                if not tensor.is_pinned():
-                    raise RuntimeError(
-                        "cudaHostRegister did not pin the shared Engram mapping"
-                    )
+                tensor = _registered_host_tensor(mapping, num_bytes)
             except Exception as exc:
                 error = describe_error(exc)
 
             if failures := gather_errors(group, error):
-                # Dropping the owner runs the finalizer; the mapping then unmaps.
-                del tensor, owner, mapping
+                # Dropping the tensor runs the finalizer; the mapping then unmaps.
+                del tensor, mapping
                 raise RuntimeError(
                     "Engram shared-memory initialization failed: " + failures
                 )
@@ -908,6 +1319,38 @@ class DPSharedEngramStorage:
             gpu_view = get_accelerator_view_from_cpu_tensor(tensor)
             stack.pop_all()
             return tensor, gpu_view, file
+
+    @staticmethod
+    def share_named_file(
+        num_bytes: int,
+        store: str,
+        name: str,
+        *,
+        timeout: float | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor, BinaryIO, SharedEngramTable]:
+        """Map and register one table named in a store several engines use.
+
+        Returns CPU and GPU views, the open backing file handle, and the table
+        itself, whose `publish` the engine that created it calls once it has
+        loaded the weights. A table another engine published is verified before
+        it is returned; one that cannot be created or published in time raises,
+        and the caller keeps a private table.
+        """
+        try:
+            table = SharedEngramTable(store, name, num_bytes, timeout=timeout)
+        except OSError as exc:
+            raise RuntimeError(
+                f"cannot use the Engram table store {store}: {describe_error(exc)}"
+            ) from exc
+        try:
+            host = _registered_host_tensor(table.mapping, num_bytes)
+        except BaseException as exc:
+            # Say why, so the other engine falls back now instead of at its
+            # deadline, then leave nothing of a half-made table behind.
+            table.abandon(exc)
+            raise
+        gpu = get_accelerator_view_from_cpu_tensor(host)
+        return host, gpu, table.file, table
 
     @staticmethod
     def share_shm_table(
