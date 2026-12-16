@@ -300,6 +300,14 @@ class CompressedTensorsConfig(QuantizationConfig):
         layer: torch.nn.Module,
         prefix: str,
     ) -> "QuantizeMethodBase | None":
+        # `from_config` resolved the checkpoint's act rotation in the process
+        # that parsed the quant config; a spawned worker rebuilds this object
+        # instead of parsing it, so the resolution has to run here too. Idempotent
+        # for the same record, so a model's 40 expert layers configure once.
+        from vllm.model_executor.layers.fused_moe.experts import w4a8_act_rot
+
+        w4a8_act_rot.configure(self.config)
+
         if isinstance(layer, LinearBase):
             # collect schemes
             quant_scheme = self.get_scheme(layer=layer, layer_name=prefix)
@@ -396,6 +404,16 @@ class CompressedTensorsConfig(QuantizationConfig):
 
         # Check for deprecated sparsity config
         cls._parse_sparsity_config(config=config)
+
+        # A ConvRot-like W4A8 checkpoint declares the block rotation its routed
+        # experts' weights carry; the activation must carry the same one. This is
+        # model-wide (one checkpoint per engine), so it is resolved once here and
+        # the W4A8 MoE experts read it from there. An inconsistency throws, it is
+        # never repaired silently: rotated weights with an unrotated activation
+        # produce plausible-looking garbage.
+        from vllm.model_executor.layers.fused_moe.experts import w4a8_act_rot
+
+        w4a8_act_rot.configure(config)
 
         return cls(
             target_scheme_map=target_scheme_map,
