@@ -822,3 +822,70 @@ branches:
       passes here; the 84 failures `tests/models/qwen4_exp/test_ple.py` keeps on
       a device-less container are the release's own, measured identical with and
       without this branch.
+
+  - name: feat/quant/act-rot128
+    domain: quant
+    status: ready
+    commit: "[Quantization][MoE] Rotate the int4 experts before quantization (JUSTAI)"
+    body: >-
+      A ConvRot-like checkpoint rotates its routed experts with a signed
+      block-diagonal Hadamard over the K axis, and the activation must carry the
+      same rotation. `moe_quant_row` now runs the 128-point Walsh-Hadamard
+      transform, signs included, between loading the row and taking its row
+      maximum, so the scale `max/127` describes the ROTATED row — which is the
+      whole point, since the rotation lowers `amax/RMS` at fixed energy, and it
+      is why the block runs before the maximum rather than after. The
+      butterflies stay inside a warp: the strides under `CV` are owned by one
+      thread, the ones from `CV` to 64 are a `__shfl_xor` with the partner
+      `tid ^ (stride / CV)`, and the divisibility that makes that true is a
+      `TORCH_CHECK` at the host instead of an assumption.
+
+      The rotation is a launch argument (`rot_signs`, four int32), not a second
+      kernel and not a second launch: `rot == nullptr` skips the block. A
+      checkpoint that declares `quantization_config.act_rotation` is refused
+      when the rotation is switched off (`VLLM_W4A8_ACT_ROT=0`), and a
+      checkpoint that declares none is refused when it is switched on, rather
+      than serving plausible-looking garbage in either direction. `down_proj`
+      keeps `clip` alone: its K is the silu-mul output, whose 128-blocks span
+      four GEMV row regions, so rotating its weights without rotating that
+      input would be silently wrong, and the converter refuses the combination
+      by name. Measured on the checkpoint's real tensors, the deliverable arm
+      is -16.6 % relative Frobenius error against -18.7 % for the full rotation:
+      89 % of the gain without the `down_proj` site.
+
+      Assisted-by: deepseek/deepseek-v4.1-flash-1017
+    order: 200
+    depends_on: []
+    tests:
+      - path: tests/quantization/test_w4a8_act_rot.py
+      - path: tests/kernels/moe/test_moe_w4a8_gfx90a_act_rot.py
+        needs_gpu: true
+    notes: >-
+      The kernel site is the one place an activation exists in registers before
+      it is quantized (`csrc/rocm/moe_w4a8_gfx90a_kernel.hip:934`,
+      `moe_quant_row`, called from the act-quant, the prep and the decode-prep
+      paths), so one edit covers all three callers. What the branch does NOT
+      prove is the rotation's observable value: -16.6 % of quantization error is
+      not -16.6 % of anything a user sees, and the relation between the two is
+      not measured anywhere in this repository. Both gates have since been run,
+      on a converted 77 GiB checkpoint and a P/D rollout; the record, with the
+      method and the untouched numbers, is
+      `research/qwen4-convrot-2026-12-16/RAPPORT-GATES-DE.md`. Perf against
+      `justai8` on the production gateway, two aiperf passes per form: c=1
+      -0.13 %, c=16 -2.29 %, mixed c=16 ISL 4 k -0.24 %, 16 K prefill -0.32 %
+      (worst -2.29 %, inside the 3 % budget). Quality, teacher-forced over 200
+      unique prompts (30 333 positions) against a bf16 oracle of the same
+      checkpoint: KL 0.3363 -> 0.2824 (-16.0 %), KL p95 1.238 -> 1.043,
+      argmax agreement 77.9 % -> 80.3 %. The error-budget prediction
+      (-16.6 % relative Frobenius on the real tensors) and the measured KL
+      reduction therefore agree to 0.6 point.
+
+      The gates also found two defects this branch had shipped: four of its
+      declared tests had never run and failed against the contract, and the
+      rotation was resolved only in the engine's main process — the spawned
+      tensor-parallel workers passed rot=None to weights that WERE rotated, and
+      the production pair answered "A1 A1 A1" with no error anywhere while the
+      main process logged the rotation as enabled. Both are fixed here
+      (get_quant_method resolves too; signs_tensor raises in an unconfigured
+      process instead of returning None, which is the correct answer for an
+      unrotated checkpoint and the silent-garbage one for a rotated one).
