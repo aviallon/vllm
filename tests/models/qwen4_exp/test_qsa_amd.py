@@ -765,7 +765,11 @@ def test_qsa_select_bounds_columns_to_max_seq_len(
 
 
 @requires_qsa_kernels
-@pytest.mark.parametrize("cdna_version", [3, 4])
+# CDNA2 (gfx90a) is included: its prefill regime takes a tile of its own (the
+# 16-row atom, a 16-wide column tile, one split), and this is where that tile is
+# proven to agree with the reference. The launch shapes below cover both sides
+# of the regime boundary (512 programs) for every version.
+@pytest.mark.parametrize("cdna_version", [2, 3, 4])
 @pytest.mark.parametrize("use_fp8", [False, True])
 @pytest.mark.parametrize(
     "num_rows,num_query_heads,num_kv_heads,page_size",
@@ -802,6 +806,11 @@ def test_qsa_sparse_paged_attention_matches_reference(
 ) -> None:
     # Every CDNA version's launch profile runs on any ROCm GPU.
     monkeypatch.setattr(qsa_ops, "get_cdna_version", lambda: cdna_version)
+    if cdna_version == 2 and use_fp8:
+        # CDNA2 has no measured fp8 tile: it keeps the shared profile, which the
+        # gfx90a rule does not touch, and MI210 cannot cast to e4m3 in torch, so
+        # the case cannot be built on the card this rule exists for.
+        pytest.skip("no fp8 K/V path on gfx90a")
     torch.manual_seed(2)
     head_dim = 256
     num_requests = 2
