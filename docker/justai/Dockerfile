@@ -203,9 +203,13 @@ RUN curl -fsSL --retry 3 \
 COPY vllm/ /src/vllm/
 
 # Gate 1 -- the two gfx90a artifacts, byte for byte as this tree has them.
+# The MoE pin moved when the fused act rotation landed in moe_quant_row
+# (release/v0.35.0+justai1.6): the file is still the vendored campaign kernel
+# plus that one in-register block, and the pin is what makes any further edit
+# to it deliberate rather than accidental.
 RUN set -eux; \
     cd /src/vllm; \
-    echo "6fe54103bf4cce7a283743014bbc8b56ff0e9795f95fbb1318319b8f41e74f44  csrc/rocm/moe_w4a8_gfx90a_kernel.hip" | sha256sum -c -; \
+    echo "c2b5d4588412ecbc93c94deffdc6bce8910f838da0d8ae4048647c7bfb565032  csrc/rocm/moe_w4a8_gfx90a_kernel.hip" | sha256sum -c -; \
     echo "07050040918a5d6416dc3cbe87dcbd6d70771aa7915d7cc81f1ce10d47539c89  csrc/rocm/dense_gemm_bf16_gfx90a_kernel.hip" | sha256sum -c -; \
     grep -q 'moe_gemm_w4a8_kernel' csrc/rocm/moe_w4a8_gfx90a_kernel.hip; \
     grep -q 'dense_gemm_n_kernel' csrc/rocm/dense_gemm_bf16_gfx90a_kernel.hip; \

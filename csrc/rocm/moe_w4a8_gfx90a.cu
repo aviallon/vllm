@@ -77,6 +77,7 @@
 #include <ATen/cuda/CUDAContext.h>
 
 #include <cstdlib>
+#include <optional>
 
 #include <hip/hip_runtime.h>
 
@@ -228,7 +229,8 @@ void moe_w4a8_moe_gfx90a(
     const at::Tensor& w13_scale, // [E, 2I, K/128] fp32, interleaved rows
     const at::Tensor& w2,    // [E, K, I/2] uint8, KERNEL nibble convention
     const at::Tensor& w2_scale, // [E, K, I/128] fp32
-    int64_t topk, int64_t weight_layout, int64_t wpad) {
+    int64_t topk, int64_t weight_layout, int64_t wpad,
+    const std::optional<at::Tensor>& rot_signs) {
 #ifndef __HIP__MOE_W4A8_GFX90A__
   TORCH_CHECK(false, "moe_w4a8_moe_gfx90a: this build has no gfx90a W4A8 "
                      "MoE kernel (compiled without __gfx90a__)");
@@ -468,6 +470,44 @@ void moe_w4a8_moe_gfx90a(
     x32.copy_(x);
     d_x = x32.data_ptr<float>();
   }
+
+  // ---- act rotation (QuaRot/ConvRot-like), launch-time switch -------------
+  // A checkpoint quantised with the routed experts' weights rotated by a
+  // block-diagonal signed Hadamard requires the SAME rotation on the
+  // activation; without it the layer computes garbage. `rot_signs` is that
+  // sign pattern (128 bits, 4 int32 words) and the quantizer applies it
+  // in-register, so the layer pays no extra launch. The divisibility below is
+  // the register layout's premise: one 128-element block is 128/CV CONSECUTIVE
+  // threads of a single j-slice, and every thread's register chunk must be
+  // fully owned (no partial j-slice), for BOTH launch sites' blockDim — the
+  // fused prep quantizer runs 256 threads, the standalone one 64.
+  const uint32_t* d_rot = nullptr;
+  if (rot_signs.has_value()) {
+    const at::Tensor& r = *rot_signs;
+    TORCH_CHECK(r.scalar_type() == at::kInt && r.numel() == 4 && r.is_cuda() &&
+                    r.is_contiguous(),
+                "rot_signs must be a contiguous int32 CUDA tensor of 4 words "
+                "(128 sign bits, bit k = sign of column k)");
+    const int cv = (d_xb != nullptr) ? 8 : 4; // values per 16-byte load
+    const int nb = vllm::gfx90a_w4a8::kGroupK / cv; // threads per rotation block
+    const int nch = K / cv;                        // chunks in the row
+    // A rotation block is `nb` CONSECUTIVE threads of one j-slice, and the
+    // shuffle partners must stay inside a warp: nb <= 32, nb divides the
+    // blockDim of each launch site, the row is a whole number of blocks, and
+    // the chunks of one j-slice either fill the block's own window or are
+    // fewer than one blockDim (the tail threads then own nothing).
+    auto tiles = [&](int nt) {
+      return nb <= 32 && nt % nb == 0 && nch % nb == 0 &&
+             (nch <= nt || nch % nt == 0);
+    };
+    TORCH_CHECK(K % vllm::gfx90a_w4a8::kGroupK == 0,
+                "act rotation needs K % 128 == 0, got K=", K);
+    TORCH_CHECK(tiles(64) && tiles(256),
+                "act rotation: K=", K, " (CV=", cv, ", nb=", nb, ", nch=", nch,
+                ") does not tile into 128-element blocks over the quantizer's "
+                "64- and 256-thread layouts");
+    d_rot = reinterpret_cast<const uint32_t*>(r.data_ptr<int32_t>());
+  }
   const int32_t* d_topk = topk_ids.data_ptr<int32_t>();
   const float* d_topkw = topk_weights.data_ptr<float>();
   const uint8_t* d_w13 = w13.data_ptr<uint8_t>();
@@ -502,12 +542,13 @@ void moe_w4a8_moe_gfx90a(
                          dim3(256), sh, stream, d_xb, d_xq, d_xscale, K, d_topk,
                          d_offsets, d_sorted, d_inv, d_bexpert, d_brow0,
                          d_bnrows, d_nblocks, E, total, BM, d_out, n_zero,
-                         nullptr, 0);
+                         nullptr, 0, d_rot);
     } else {
       hipLaunchKernelGGL(moe_prep_decode_kernel<float>, dim3(1 + M), dim3(256),
                          sh, stream, d_x, d_xq, d_xscale, K, d_topk, d_offsets,
                          d_sorted, d_inv, d_bexpert, d_brow0, d_bnrows,
-                         d_nblocks, E, total, BM, d_out, n_zero, nullptr, 0);
+                         d_nblocks, E, total, BM, d_out, n_zero, nullptr, 0,
+                         d_rot);
     }
   } else {
     const int hist_blocks = (total + 255) / 256;
@@ -524,10 +565,10 @@ void moe_w4a8_moe_gfx90a(
     // act quant: per-token dynamic symmetric int8, scale = max|x|/127
     if (d_xb != nullptr) {
       hipLaunchKernelGGL(moe_act_quant_kernel<__hip_bfloat16>, dim3(M),
-                         dim3(64), 0, stream, d_xb, d_xq, d_xscale, K);
+                         dim3(64), 0, stream, d_xb, d_xq, d_xscale, K, d_rot);
     } else {
       hipLaunchKernelGGL(moe_act_quant_kernel<float>, dim3(M), dim3(64), 0,
-                         stream, d_x, d_xq, d_xscale, K);
+                         stream, d_x, d_xq, d_xscale, K, d_rot);
     }
   }
 

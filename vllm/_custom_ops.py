@@ -763,6 +763,7 @@ def moe_w4a8_moe_gfx90a(
     topk: int,
     weight_layout: int = 0,
     wpad: int = 0,
+    rot_signs: torch.Tensor | None = None,
 ) -> None:
     """Fused W4A8 MoE (int4 group-128 weights x dynamic per-token int8
     activations) for gfx90a/MI210, all M.
@@ -773,6 +774,12 @@ def moe_w4a8_moe_gfx90a(
     row-major, 1 = V2 tile-transposed, 4 = V5 with a wpad-byte hole per
     row-block region) and the packed buffers must match it. See
     csrc/rocm/moe_w4a8_gfx90a.cu for the full contract.
+
+    `rot_signs` (int32 [4], 128 bits) enables the fused block-Hadamard rotation
+    of the activation: the checkpoint's routed experts were quantised with the
+    weight rotated by the same block-diagonal signed Hadamard, so the layer must
+    rotate x the same way (see the act-rotation block in the wrapper). None
+    keeps the unrotated, bit-identical path.
     """
     torch.ops._rocm_C.moe_w4a8_moe_gfx90a(
         out,
@@ -786,6 +793,7 @@ def moe_w4a8_moe_gfx90a(
         topk,
         weight_layout,
         wpad,
+        rot_signs,
     )
 def dense_gemm_bf16_gfx90a(x: torch.Tensor, weight: torch.Tensor) -> torch.Tensor:
     """Dense bf16 GEMM through the vendored gfx90a campaign kernel (path N).

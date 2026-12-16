@@ -40,6 +40,7 @@ import vllm.model_executor.layers.fused_moe.modular_kernel as mk
 from vllm import _custom_ops as ops
 from vllm.logger import init_logger
 from vllm.model_executor.layers.fused_moe.activation import MoEActivation
+from vllm.model_executor.layers.fused_moe.experts import w4a8_act_rot
 from vllm.model_executor.layers.fused_moe.experts.triton_moe import (
     TritonWNA16Experts,
 )
@@ -202,4 +203,8 @@ class Gfx90aW4A8Int8Experts(TritonWNA16Experts):
             topk_ids.size(1),
             weight_layout,
             wpad,
+            # A ConvRot-like checkpoint's weights carry a block rotation; the
+            # kernel applies the matching one to the activation in-register.
+            # None (unrotated checkpoint) keeps the shipped path untouched.
+            w4a8_act_rot.signs_tensor(hidden_states.device),
         )
