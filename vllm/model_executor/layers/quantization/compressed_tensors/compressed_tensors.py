@@ -300,6 +300,14 @@ class CompressedTensorsConfig(QuantizationConfig):
         layer: torch.nn.Module,
         prefix: str,
     ) -> "QuantizeMethodBase | None":
+        # `from_config` resolved the checkpoint's act rotation in the process
+        # that parsed the quant config; a spawned worker rebuilds this object
+        # instead of parsing it, so the resolution has to run here too. Idempotent
+        # for the same record, so a model's 40 expert layers configure once.
+        from vllm.model_executor.layers.fused_moe.experts import w4a8_act_rot
+
+        w4a8_act_rot.configure(self.config)
+
         if isinstance(layer, LinearBase):
             # collect schemes
             quant_scheme = self.get_scheme(layer=layer, layer_name=prefix)

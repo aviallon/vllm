@@ -103,6 +103,33 @@ def test_env_switch_rejects_a_non_switch(monkeypatch):
         act_rot.configure(_cfg())
 
 
+def test_an_unconfigured_process_refuses_to_answer():
+    """None is the right answer for an unrotated checkpoint and the WRONG one for
+    a rotated one, and the op cannot tell them apart: a process that never
+    resolved the record must raise instead of returning None.
+
+    Measured 2026-12-16: the tensor-parallel workers under `spawn` rebuilt the
+    quant config instead of parsing it, so they never ran `from_config`'s
+    resolution; they passed `rot=None` to a kernel whose weights WERE rotated and
+    the model answered `A1 A1 A1 ...` with no error anywhere.
+    """
+    act_rot._reset_for_tests()
+    with pytest.raises(RuntimeError, match="never configured"):
+        act_rot.signs_tensor("cpu")
+
+
+def test_reconfiguring_the_same_checkpoint_keeps_the_cached_tensor():
+    """`get_quant_method` configures once per layer (40 of them): a second call
+    with the same record must not rebuild -- or drop -- the device tensor."""
+    act_rot.configure(_cfg())
+    first = act_rot.signs_tensor("cpu")
+    act_rot.configure(_cfg())
+    assert act_rot.signs_tensor("cpu") is first
+    # a different checkpoint does replace it
+    act_rot.configure(_cfg(signs="0" * 32))
+    assert act_rot.signs_tensor("cpu") is not first
+
+
 def test_configure_is_idempotent_and_reports():
     assert act_rot.configure(_cfg()) is not None
     assert act_rot.activated() and act_rot.current() is not None

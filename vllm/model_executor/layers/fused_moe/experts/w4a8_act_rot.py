@@ -162,9 +162,21 @@ _TENSORS: dict[str, torch.Tensor] = {}
 
 
 def configure(quantization_config: dict | None) -> ActRotation | None:
-    """Resolve the checkpoint's rotation once, at quant-config parse time."""
+    """Resolve the checkpoint's rotation once, in the process that serves it.
+
+    Called twice on purpose: `from_config` runs where the quant config is
+    PARSED (the engine's main process), and `get_quant_method` runs in every
+    process that CONSTRUCTS a layer -- the tensor-parallel workers under
+    `spawn` rebuild the config object instead of parsing it, so the first call
+    never reaches them. Measured 2026-12-16: without the second one the workers
+    served rotated weights with an unrotated activation, and the model answered
+    plausible-looking garbage (`A1 A1 A1 ...`) with no error anywhere.
+    """
     global _ACTIVE, _CONFIGURED
-    _ACTIVE = resolve(quantization_config)
+    rotation = resolve(quantization_config)
+    if _CONFIGURED and rotation == _ACTIVE:
+        return _ACTIVE                      # same checkpoint, keep the cached tensor
+    _ACTIVE = rotation
     _CONFIGURED = True
     _TENSORS.clear()
     if _ACTIVE is not None:
@@ -185,7 +197,21 @@ def current() -> ActRotation | None:
 
 
 def signs_tensor(device: torch.device | str) -> torch.Tensor | None:
-    """The kernel's ``rot_signs`` argument, or None when nothing is rotated."""
+    """The kernel's ``rot_signs`` argument, or None when nothing is rotated.
+
+    An UNCONFIGURED process raises instead of returning None: None is the
+    correct answer for an unrotated checkpoint and the silent-garbage answer
+    for a rotated one, and the op cannot tell them apart.
+    """
+    if not _CONFIGURED:
+        raise RuntimeError(
+            "w4a8_act_rot was never configured in this process, so the "
+            "checkpoint's act rotation is unknown here. Serving a rotated "
+            "checkpoint from it would quantize an UNROTATED activation and "
+            "compute a wrong product without any error; the resolution has to "
+            "run in every process that builds a layer (CompressedTensorsConfig"
+            ".get_quant_method does it)."
+        )
     rot = _ACTIVE
     if rot is None:
         return None
