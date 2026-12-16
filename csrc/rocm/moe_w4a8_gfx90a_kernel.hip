@@ -925,10 +925,39 @@ struct MoeChunk<__hip_bfloat16> {
 // Per-token symmetric int8 quantization of ONE row, reading the caller's dtype
 // and widening in-register. `sm` is at least 32 ints of shared scratch (the
 // cross-warp reduction); `NT` is blockDim.x. Returns the row scale.
+// -----------------------------------------------------------------------------
+// ACT ROTATION (QuaRot/ConvRot-like), fused into the quantizer.
+//
+// The routed experts' checkpoint stores the weight rotated by a block-diagonal
+// signed Hadamard R = blockdiag(H * signs) / sqrt(128) on the SAME 128-group
+// the weight scales use, so the layer must compute (x R) (W R)^T = x W^T. The
+// rotation of x is applied HERE, inside the per-token quantizer and BEFORE the
+// row maximum is taken, for two reasons: it costs no launch (a separate kernel
+// was measured at 80 launches ~= 0.55 ms/step, -5.4 % at c=1, i.e. outside the
+// 3 % budget), and the scale has to be derived from the ROTATED row, which is
+// where the win is (the rotation shrinks amax/RMS of the row, not its energy).
+//
+// Layout: in the in-regs path a thread holds CV contiguous row elements at
+// CV * (tid + j*NT), so one 128-element rotation block is 128/CV CONSECUTIVE
+// threads of one j-slice (128/CV divides NT for every launch site). Strides
+// below CV are inside the thread's registers, strides CV..64 are __shfl_xor
+// with partner tid ^ (stride/CV) -- a warp-local exchange, no LDS, no barrier.
+// The sign pattern is a diagonal on the INPUT index (rotate() in
+// dev/qwen4/quantize_experts.py is `w @ (H * signs)`, i.e. signs on the summed
+// index), and the 1/sqrt(128) is one multiply at the end.
+//
+// `rot` is the launch-time switch: nullptr keeps the row BIT-IDENTICAL to the
+// unrotated arm (the whole load/reduce loop is untouched), which is what makes
+// the A/B a one-argument mutation instead of a rebuild.
+#ifndef MOE_ACT_ROT_BLOCK
+#define MOE_ACT_ROT_BLOCK 128
+#endif
+
 template <typename XT>
 __device__ __forceinline__ float moe_quant_row(const XT* __restrict__ xrow,
                                                int8_t* __restrict__ orow,
-                                               int K, int tid, int NT, int* sm) {
+                                               int K, int tid, int NT, int* sm,
+                                               const uint32_t* __restrict__ rot) {
   constexpr int CV = MoeChunk<XT>::CV; // values in one 16-byte load
   constexpr int MAXC = 32 / CV;        // chunks a lane keeps in registers
   const int nch = K / CV;
@@ -950,6 +979,58 @@ __device__ __forceinline__ float moe_quant_row(const XT* __restrict__ xrow,
   } else {
     for (int k = tid; k < K; k += NT)
       m = fmaxf(m, fabsf(moe_widen(xrow[k])));
+  }
+
+  // ---- act rotation (see moe_act_rotate's comment) -----------------------
+  // Only the in-regs path can rotate: the block spans 128/CV consecutive
+  // threads of one j-slice, which needs the register-resident chunk layout.
+  // The host refuses a rotation request on any other shape, so the `in_regs`
+  // test here is a belt on a check that already threw.
+  if (rot != nullptr && in_regs) {
+    constexpr int ROTB = MOE_ACT_ROT_BLOCK;
+    constexpr int NB = ROTB / CV; // threads (and chunks) per rotation block
+#pragma unroll
+    for (int j = 0; j < MAXC; j++) {
+      const int idx = tid + j * NT;
+      if (idx >= nch)
+        continue;
+      float* wv = v + CV * j;
+      const int col0 = (idx * CV) & (ROTB - 1);
+      // the sign diagonal, on the input index
+#pragma unroll
+      for (int c = 0; c < CV; c++) {
+        const int col = (col0 + c) & (ROTB - 1);
+        if ((rot[col >> 5] >> (col & 31)) & 1u)
+          wv[c] = -wv[c];
+      }
+      // strides 1 .. CV/2: inside this thread's registers
+#pragma unroll
+      for (int s = 1; s < CV; s <<= 1)
+#pragma unroll
+        for (int c = 0; c < CV; c++)
+          if ((c & s) == 0) {
+            const float a = wv[c];
+            const float b = wv[c + s];
+            wv[c] = a + b;
+            wv[c + s] = a - b;
+          }
+      // strides CV .. ROTB/2: one __shfl_xor per register, warp-local
+#pragma unroll
+      for (int s = CV; s < ROTB; s <<= 1) {
+        const int bit = s / CV;
+#pragma unroll
+        for (int c = 0; c < CV; c++) {
+          const float own = wv[c];
+          const float oth = __shfl_xor(own, bit);
+          wv[c] = (tid & bit) ? (oth - own) : (own + oth);
+        }
+      }
+      const float sc = (float)(1.0 / 11.313708498984761); // 1/sqrt(128)
+#pragma unroll
+      for (int c = 0; c < CV; c++)
+        wv[c] *= sc;
+      (void)NB;
+    }
   }
 
   // Row maximum: warp shuffle, then one cross-warp pass. A maximum is exact and
@@ -998,12 +1079,13 @@ __device__ __forceinline__ float moe_quant_row(const XT* __restrict__ xrow,
 template <typename XT>
 __global__ void moe_act_quant_kernel(const XT* __restrict__ x,
                                      int8_t* __restrict__ x_q,
-                                     float* __restrict__ x_scale, int K) {
+                                     float* __restrict__ x_scale, int K,
+                                     const uint32_t* __restrict__ rot) {
   const int t = blockIdx.x; // blockDim.x == 64
   __shared__ float red[64];
   const float s =
       moe_quant_row<XT>(x + (size_t)t * K, x_q + (size_t)t * K, K, threadIdx.x,
-                        64, reinterpret_cast<int*>(red));
+                        64, reinterpret_cast<int*>(red), rot);
   if (threadIdx.x == 0)
     x_scale[t] = s;
 }
@@ -1068,7 +1150,8 @@ __global__ void moe_prep_kernel(const XT* __restrict__ x,
                                 int* __restrict__ num_blocks_out, int E,
                                 int total, int BM,
                                 float* __restrict__ zout, int zn,
-                                float* __restrict__ zint, int zn2) {
+                                float* __restrict__ zint, int zn2,
+                                const uint32_t* __restrict__ rot) {
   extern __shared__ int sm[];
   const int tid = threadIdx.x;
   const int NT = blockDim.x;
@@ -1244,7 +1327,7 @@ __global__ void moe_prep_kernel(const XT* __restrict__ x,
   // moe_quant_row (see its comment), so no widened copy of x exists anywhere.
   const int t = blockIdx.x - 1;
   const float s = moe_quant_row<XT>(x + (size_t)t * K, x_q + (size_t)t * K, K,
-                                    tid, NT, sm);
+                                    tid, NT, sm, rot);
   if (tid == 0)
     x_scale[t] = s;
 }
@@ -1283,7 +1366,8 @@ __global__ void moe_prep_decode_kernel(const XT* __restrict__ x,
                                        int* __restrict__ num_blocks_out, int E,
                                        int total, int BM,
                                        float* __restrict__ zout, int zn,
-                                       float* __restrict__ zint, int zn2) {
+                                       float* __restrict__ zint, int zn2,
+                                       const uint32_t* __restrict__ rot) {
   extern __shared__ int sm[];
   const int tid = threadIdx.x;
   const int NT = blockDim.x;
@@ -1389,7 +1473,7 @@ __global__ void moe_prep_decode_kernel(const XT* __restrict__ x,
   // ---- input quantizer, for token t = blockIdx.x - 1 ----
   const int t = blockIdx.x - 1;
   const float s = moe_quant_row<XT>(x + (size_t)t * K, x_q + (size_t)t * K, K,
-                                    tid, NT, sm);
+                                    tid, NT, sm, rot);
   if (tid == 0)
     x_scale[t] = s;
 }
@@ -5710,7 +5794,7 @@ int main(int argc, char** argv) {
             d_inv, d_bexpert, d_brow0, d_bnrows, d_nblocks, E, total, BM,
             zero_in_prep ? d_out_p : nullptr, zero_in_prep ? M * K : 0,
             (zero_in_prep && ks1_on) ? d_inter_p : nullptr,
-            (zero_in_prep && ks1_on) ? (int)ks_zero_floats : 0));
+            (zero_in_prep && ks1_on) ? (int)ks_zero_floats : 0, nullptr));
       };
       if (cfg.act_dtype == 1) {
         if (pf)
@@ -5756,11 +5840,11 @@ int main(int argc, char** argv) {
     else if (cfg.act_dtype == 1)
       HIP_LAUNCH(hipLaunchKernelGGL(moe_act_quant_kernel<__hip_bfloat16>,
                                     dim3(M), dim3(64), 0, g_stream, d_xb, d_xq,
-                                    d_xscale, K));
+                                    d_xscale, K, nullptr));
     else
       HIP_LAUNCH(hipLaunchKernelGGL(moe_act_quant_kernel<float>, dim3(M),
                                     dim3(64), 0, g_stream, d_x, d_xq, d_xscale,
-                                    K));
+                                    K, nullptr));
     tock(2, timed);
 
     // The checksum memset is a diagnostic: with --checksum off nothing reads
