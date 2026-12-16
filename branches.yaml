@@ -744,3 +744,34 @@ branches:
       pins or reasons about; the justai7 comparison then differs in exactly four
       keys, all of them the sha rendered by the engine, the wheel, that block and
       `vllm-rs --version`.
+
+  - name: feat/build/justai-image-digest
+    domain: build
+    status: ready
+    commit: "[Bugfix][Build] Identify the pushed tag by its config digest (JUSTAI)"
+    body: >-
+      The digest proof compared the manifest digest the registry advertises with
+      `podman image inspect .Digest`, i.e. the digest of the manifest podman sent.
+      Harbor re-serialises that (Docker v2 in, OCI out, canonicalised), so the two
+      differ for the same image and a correct push ended in a false FATAL after it
+      had already succeeded.
+
+
+      The proof now reads the manifest the registry actually serves: its sha256
+      must be the digest it advertises, and the config digest inside it must be
+      this image's id; podman's own value is printed as a fact, not as the pin.
+
+
+      Assisted-by: deepseek/deepseek-v4.1-flash-1017
+    order: 180
+    depends_on: []
+    tests: []
+    notes: >-
+      Found at the end of the proof build from `acb0fd150e`: the image had been
+      built, gated, censused and pushed, and the script then reported FATAL on a
+      comparison of two different abstractions. Measured on the tag it had just
+      pushed: registry advertises `sha256:c20d489c…`, serves a body hashing to the
+      same value, whose `config.digest` is `sha256:7743827590…` = the local image
+      id; podman records `sha256:8ae80b0a…` for that tag. The new block reads the
+      served manifest and checks both facts, so a tag that resolves to another
+      image (or a digest header that does not match the body) fails.
