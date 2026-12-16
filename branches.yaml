@@ -893,7 +893,7 @@ branches:
   - name: feat/perf/qsa-prefill-tile
     domain: perf
     status: ready
-    commit: "[Perf][Attention][ROCm] Put the QSA prefill tile on the gfx90a row atom (JUSTAI)"
+    commit: "[Perf][Attention][ROCm] Use the dot atom at QSA prefill (JUSTAI)"
     body: >-
       The split-K sparse attention kernel builds one `tl.dot` per key tile with
       the query head group as its row axis. On this deployment a TP=2 rank holds
