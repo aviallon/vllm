@@ -164,7 +164,9 @@ class Gfx90aW4A8Int8Experts(TritonWNA16Experts):
         """
         num_tokens, topk_num = h.size(0) // topk_ids.size(1), topk_ids.size(1)
         hidden = output.size(1)
-        delta = workspace2.view(num_tokens * topk_num, -1)[:, :hidden]
+        # [M, topk, hidden]: the kernel's own output contract, asserted there
+        # (stride(0) == topk * stride(1), and as many rows as tokens).
+        delta = workspace2.view(num_tokens, topk_num, -1)[:, :, :hidden]
         delta.zero_()
         self.apply_w2_lora(
             lora_context,
@@ -187,9 +189,7 @@ class Gfx90aW4A8Int8Experts(TritonWNA16Experts):
         )
         # fp32 accumulation over topk (what moe_sum does on the Triton path);
         # the bf16 rounding happens once, here.
-        reduced = delta.unflatten(0, (num_tokens, topk_num)).sum(
-            dim=1, dtype=torch.float32
-        )
+        reduced = delta.sum(dim=1, dtype=torch.float32)
         output.add_(reduced.to(output.dtype))
 
     @staticmethod
