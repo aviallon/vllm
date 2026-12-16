@@ -4,9 +4,12 @@
 use vllm_tokenizer::{DecodedText, DynTokenizer};
 use winnow::ascii::multispace0 as ws0;
 use winnow::combinator::{alt, delimited, eof, repeat, seq, terminated};
+use winnow::error::{ContextError, ErrMode};
 use winnow::prelude::*;
 use winnow::stream::Partial;
 use winnow::token::{literal, take_until};
+
+use tracing::warn;
 
 use super::parameters::ToolSchemas;
 use super::utils::{MarkerScanState, parse_buffered_event, safe_text_len_mul, take_until_marker};
@@ -18,6 +21,8 @@ const TOOL_CALL_END: &str = "</tool_call>";
 const FUNCTION_START: &str = "<function=";
 const FUNCTION_END: &str = "</function>";
 const PARAMETER_START: &str = "<parameter=";
+/// A `<parameter>` opener with no name: noise before a real parameter.
+const PARAMETER_OPEN: &str = "<parameter>";
 const PARAMETER_END: &str = "</parameter>";
 
 /// Model-specific configuration for the shared Qwen Coder grammar.
@@ -150,6 +155,33 @@ impl Qwen3CoderToolParser {
         self.emitted_tool_count = 0;
         std::mem::take(&mut self.buffer)
     }
+
+    /// Emit the call of a tool block whose `</tool_call>` never arrived.
+    ///
+    /// Returns whether the block completed a function, which tells a truncated
+    /// call from one cut mid-parameter.
+    fn recover_truncated_tool_call(&mut self, output: &mut ToolParserOutput) -> Result<bool> {
+        let config = self.config;
+        let in_call = matches!(self.mode, QwenCoderMode::ToolCall { .. });
+        let body = if in_call {
+            // The wrapper was consumed to enter the tool-call mode.
+            self.buffer.as_str()
+        } else {
+            [config.first_tool_call_start, config.next_tool_call_start, config.tool_call_start]
+                .into_iter()
+                .find_map(|start| self.buffer.strip_prefix(start))
+                .unwrap_or(self.buffer.as_str())
+        };
+        let Ok(event) = parse_tool_call_body(body, config) else {
+            return Ok(false);
+        };
+        warn!(
+            parser = config.parser_name,
+            "recovered a tool call truncated before its closing tag"
+        );
+        self.apply_event(event, output)?;
+        Ok(true)
+    }
 }
 
 impl ToolParser for Qwen3CoderToolParser {
@@ -193,9 +225,16 @@ impl ToolParser for Qwen3CoderToolParser {
             if matches!(self.mode, QwenCoderMode::ToolCall { .. })
                 || self.buffer.starts_with(self.config.tool_call_start)
             {
-                return Err(ToolParserError::IncompleteToolCall {
-                    parser: self.config.parser_name,
-                });
+                // The output stopped inside a tool call. A complete function
+                // block only missing its `</tool_call>` is still a call; a
+                // block cut mid-parameter reports the failure instead.
+                if !self.recover_truncated_tool_call(&mut output)? {
+                    return Err(ToolParserError::IncompleteToolCall {
+                        parser: self.config.parser_name,
+                    });
+                }
+                let _ = self.reset();
+                return Ok(output);
             }
             output.push_text(&self.buffer);
         }
@@ -258,7 +297,7 @@ fn tool_call_event(
     )
     .parse_next(input)?;
 
-    parse_tool_call_body(body, config.trim_parameter_newlines)
+    parse_tool_call_body(body, config)
 }
 
 /// Parse a Qwen Coder function block.
@@ -281,32 +320,158 @@ fn function_event(input: &mut &str, trim_parameter_newlines: bool) -> ModalResul
 
 /// Parse a Qwen Coder parameter block.
 fn parameter(input: &mut &str, trim_newlines: bool) -> ModalResult<(String, String)> {
-    let (name, value) = seq!(
-        _: literal(PARAMETER_START),
-        take_until(1.., ">"),
-        _: ">",
-        take_until(0.., PARAMETER_END),
-        _: literal(PARAMETER_END),
-    )
-    .parse_next(input)?;
+    let body = input.strip_prefix(PARAMETER_START).ok_or_else(broken)?;
+    let (name, body) = split_tag_name(body).ok_or_else(broken)?;
+    let end = body.find(PARAMETER_END).ok_or_else(broken)?;
+    *input = &body[end + PARAMETER_END.len()..];
 
     let value = if trim_newlines {
-        trim_one_wrapping_newline(value)
+        trim_one_wrapping_newline(&body[..end])
     } else {
-        value
+        &body[..end]
     };
     Ok((name.to_string(), value.to_string()))
 }
 
 /// Parse a Qwen Coder tool-call body.
-fn parse_tool_call_body(body: &str, trim_parameter_newlines: bool) -> ModalResult<QwenCoderEvent> {
+///
+/// The grammar comes first and unchanged, so a body that merely looks like
+/// markup inside a value keeps its bytes; only a body the grammar rejects is
+/// retried by [`repaired_tool_call_body`].
+fn parse_tool_call_body(body: &str, config: QwenCoderConfig) -> ModalResult<QwenCoderEvent> {
     let mut input = body;
     delimited(
         ws0,
-        |input: &mut &str| function_event(input, trim_parameter_newlines),
+        |input: &mut &str| function_event(input, config.trim_parameter_newlines),
         (ws0, eof),
     )
     .parse_next(&mut input)
+    .or_else(|_| repaired_tool_call_body(body, config))
+}
+
+/// Markup damage repaired while parsing one tool-call block: only the tags
+/// around a name or a value are ever touched, never their bytes.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct Repairs {
+    /// A `<parameter>` opener with no name, dropped as noise.
+    nameless_parameter: usize,
+    /// A `</parameter>` that closed nothing, consumed as noise.
+    unmatched_parameter_end: usize,
+    /// A `</function>` after the function already closed.
+    unmatched_function_end: usize,
+}
+
+impl Repairs {
+    /// Report what this block cost to repair, so the rate stays measurable.
+    fn report(self, parser_name: &str) {
+        if self == Self::default() {
+            return;
+        }
+        warn!(
+            parser = parser_name,
+            nameless_parameter = self.nameless_parameter,
+            unmatched_parameter_end = self.unmatched_parameter_end,
+            unmatched_function_end = self.unmatched_function_end,
+            "repaired a malformed tool-call block"
+        );
+    }
+}
+
+/// Parse a tool-call body the grammar rejected, dropping markup noise.
+///
+/// A nameless `<parameter>` and an unmatched `</parameter>` are dropped where a
+/// parameter may start; a duplicate `</function>` is dropped after the function
+/// closed. A value still ends at its own `</parameter>` alone: ending it at the
+/// next opener would truncate an argument that legitimately spells
+/// `<parameter=`, and the swallowed case keeps the call either way. A body with
+/// no `<function=` at all still fails, so a block carrying no call stays text.
+fn repaired_tool_call_body(body: &str, config: QwenCoderConfig) -> ModalResult<QwenCoderEvent> {
+    let mut rest = body;
+    let mut repairs = Repairs::default();
+    trim_ws(&mut rest);
+    let (name, raw_params) =
+        repaired_function(&mut rest, config.trim_parameter_newlines, &mut repairs)?;
+
+    trim_ws(&mut rest);
+    while !rest.is_empty() {
+        if !drop_stray_tag(&mut rest, &mut repairs) {
+            return malformed();
+        }
+        trim_ws(&mut rest);
+    }
+
+    repairs.report(config.parser_name);
+    Ok(QwenCoderEvent::ToolCall { name, raw_params })
+}
+
+/// Parse one function block, dropping markup noise between parameters.
+fn repaired_function(
+    rest: &mut &str,
+    trim_newlines: bool,
+    repairs: &mut Repairs,
+) -> ModalResult<(String, Vec<(String, String)>)> {
+    let body = rest.strip_prefix(FUNCTION_START).ok_or_else(broken)?;
+    let (name, body) = split_tag_name(body).ok_or_else(broken)?;
+    *rest = body;
+
+    let mut raw_params = Vec::new();
+    loop {
+        trim_ws(rest);
+        if let Some(body) = rest.strip_prefix(FUNCTION_END) {
+            *rest = body;
+            return Ok((name.to_string(), raw_params));
+        }
+        if rest.starts_with(PARAMETER_START) {
+            raw_params.push(parameter(rest, trim_newlines)?);
+            continue;
+        }
+        if !drop_stray_tag(rest, repairs) {
+            return malformed();
+        }
+    }
+}
+
+/// Drop one bare `<parameter>` or one unmatched closing tag.
+fn drop_stray_tag(rest: &mut &str, repairs: &mut Repairs) -> bool {
+    if let Some(body) = rest.strip_prefix(PARAMETER_OPEN) {
+        *rest = body;
+        repairs.nameless_parameter += 1;
+        return true;
+    }
+    if let Some(body) = rest.strip_prefix(PARAMETER_END) {
+        *rest = body;
+        repairs.unmatched_parameter_end += 1;
+        return true;
+    }
+    if let Some(body) = rest.strip_prefix(FUNCTION_END) {
+        *rest = body;
+        repairs.unmatched_function_end += 1;
+        return true;
+    }
+    false
+}
+
+/// Split a tag body into its name and what follows the closing `>`.
+fn split_tag_name(body: &str) -> Option<(&str, &str)> {
+    let end = body.find('>')?;
+    let name = &body[..end];
+    if name.is_empty() {
+        return None;
+    }
+    Some((name, &body[end + 1..]))
+}
+
+fn trim_ws(rest: &mut &str) {
+    *rest = rest.trim_start();
+}
+
+/// The error a repaired body reports when its markup cannot be read.
+fn broken() -> ErrMode<ContextError> {
+    ErrMode::Backtrack(ContextError::new())
+}
+
+fn malformed<T>() -> ModalResult<T> {
+    Err(broken())
 }
 
 /// Trim a single leading and trailing newline from a parameter value.
@@ -851,6 +1016,146 @@ mod tests {
         assert_tool_framing_preserves_body_whitespace::<Qwen3CoderToolParser>(
             "\n\n",
             "<tool_call>\n<function=get_weather>\n</function>\n</tool_call>",
+        );
+    }
+
+    /// Arguments of the single call a repaired block yields.
+    fn repaired_arguments(block: &str) -> Value {
+        let mut parser = Qwen3CoderToolParser::new(&test_tools());
+        let output = parser.parse_complete(block).unwrap();
+
+        assert_eq!(output.calls().len(), 1, "repaired block yields one call");
+        assert_eq!(output.calls()[0].name.as_deref(), Some("get_weather"));
+        serde_json::from_str::<Value>(&output.calls()[0].arguments).unwrap()
+    }
+
+    #[test]
+    fn qwen_coder_repairs_a_nameless_parameter_tag() {
+        // Observed from qwen4: a `<parameter>` with no name ahead of the real one.
+        let arguments = repaired_arguments(
+            "<tool_call>\n\
+             <function=get_weather>\n\
+             <parameter>\n\
+             <parameter=location>\n\
+             Paris\n\
+             </parameter>\n\
+             </function>\n\
+             </tool_call>",
+        );
+
+        assert_eq!(arguments, json!({ "location": "Paris" }));
+    }
+
+    #[test]
+    fn qwen_coder_repairs_a_duplicated_parameter_end() {
+        // Observed on DeepSWE: `… | head </parameter> </parameter> </function>`.
+        let arguments = repaired_arguments(
+            "<tool_call>\n\
+             <function=get_weather>\n\
+             <parameter=location>\n\
+             SF | head\n\
+             </parameter>\n\
+             </parameter>\n\
+             </function>\n\
+             </tool_call>",
+        );
+
+        assert_eq!(arguments, json!({ "location": "SF | head" }));
+    }
+
+    #[test]
+    fn qwen_coder_repairs_a_duplicated_function_end() {
+        let arguments = repaired_arguments(
+            "<tool_call>\n\
+             <function=get_weather>\n\
+             <parameter=location>SF</parameter>\n\
+             </function>\n\
+             </function>\n\
+             </tool_call>",
+        );
+
+        assert_eq!(arguments, json!({ "location": "SF" }));
+    }
+
+    #[test]
+    fn qwen_coder_keeps_swallowing_a_missing_parameter_end() {
+        // The grammar accepts this body, so the missing `</parameter>` stays
+        // swallowed into the value: a value may legitimately spell
+        // `<parameter=`, and ending it at the next opener instead would
+        // truncate an argument. The call is not lost either way.
+        let arguments = repaired_arguments(
+            "<tool_call>\n\
+             <function=get_weather>\n\
+             <parameter=location>\n\
+             SF\n\
+             <parameter=date>2026-05-08</parameter>\n\
+             </function>\n\
+             </tool_call>",
+        );
+
+        assert_eq!(
+            arguments,
+            json!({ "location": "SF\n<parameter=date>2026-05-08" })
+        );
+    }
+
+    #[test]
+    fn qwen_coder_keeps_a_value_that_spells_a_parameter_tag() {
+        // The grammar accepts this body, so the repair pass must never see it:
+        // ending a value at the next `<parameter=` would truncate it.
+        let arguments = repaired_arguments(
+            "<tool_call>\n\
+             <function=get_weather>\n\
+             <parameter=location>\n\
+             grep <parameter=x> src\n\
+             </parameter>\n\
+             </function>\n\
+             </tool_call>",
+        );
+
+        assert_eq!(arguments, json!({ "location": "grep <parameter=x> src" }));
+    }
+
+    #[test]
+    fn qwen_coder_streaming_resumes_after_a_repaired_block() {
+        let text = format!(
+            "{}\n{}",
+            "<tool_call>\n<function=get_weather>\n<parameter>\n\
+             <parameter=location>SF</parameter>\n</function>\n</tool_call>",
+            build_tool_call("get_weather", &[("location", "NYC")])
+        );
+        let mut parser = Qwen3CoderToolParser::new(&test_tools());
+        let output = collect_stream(&mut parser, &[&text]);
+
+        assert_eq!(output.calls().len(), 2);
+        assert_eq!(output.calls()[0].tool_index, 0);
+        assert_eq!(output.calls()[1].tool_index, 1);
+        assert_eq!(
+            serde_json::from_str::<Value>(&output.calls()[0].arguments).unwrap(),
+            json!({ "location": "SF" })
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(&output.calls()[1].arguments).unwrap(),
+            json!({ "location": "NYC" })
+        );
+    }
+
+    #[test]
+    fn qwen_coder_finish_recovers_a_call_missing_its_tool_call_end() {
+        // `max_tokens` cut the wrapper, not the call: the function block closed.
+        let mut parser = Qwen3CoderToolParser::new(&test_tools());
+        parser
+            .parse_chunk(
+                "<tool_call>\n<function=get_weather>\n<parameter=location>SF</parameter>\n</function>",
+            )
+            .unwrap();
+        let output = parser.finish().unwrap();
+
+        assert_eq!(output.calls().len(), 1);
+        assert_eq!(output.calls()[0].tool_index, 0);
+        assert_eq!(
+            serde_json::from_str::<Value>(&output.calls()[0].arguments).unwrap(),
+            json!({ "location": "SF" })
         );
     }
 }
