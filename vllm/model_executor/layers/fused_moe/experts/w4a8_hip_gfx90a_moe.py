@@ -104,6 +104,9 @@ class Gfx90aW4A8Int8Experts(TritonWNA16Experts):
         # non-zero factor silently (setup runs before the adapters are read, so
         # the check cannot live in set_mapping).
         self._lora_factors_checked = None
+        # name -> every buffer ever handed to the LoRA path, oldest first (see
+        # `_lora_buf`: a captured graph replays into the one it captured).
+        self._lora_buffers: dict[str, list[torch.Tensor]] = {}
 
     def _check_lora_factors(self, lora_context) -> None:
         """Fail loudly on a gate_up factor (only down_proj LoRA is served).
@@ -141,6 +144,55 @@ class Gfx90aW4A8Int8Experts(TritonWNA16Experts):
                 "written by dev/qwen4/add_zero_gate_up.py), or serve this "
                 "adapter on the bf16 checkpoint."
             )
+
+    def _lora_buf(
+        self,
+        name: str,
+        shape: tuple[int, int],
+        dtype: torch.dtype,
+        device: torch.device,
+    ) -> torch.Tensor:
+        """A buffer the LoRA path writes, reused across forwards.
+
+        An allocation made while a CUDA graph is being captured is reserved for
+        that graph, because every captured graph has to replay into its own
+        memory. A per-forward buffer therefore costs its size ONCE PER CAPTURED
+        GRAPH: this kernel run at 4096 tokens allocates ~64 MiB across its 40
+        MoE layers (h plus the fp32 reduction), and the 102 piecewise graphs
+        turned that into tens of GiB -- the capture pool ran out, the first
+        replayed request faulted with HSA_STATUS_ERROR_MEMORY_FAULT, and at 8k
+        of context the capture never finished at all. One buffer per layer,
+        grown only when a batch outgrows it, allocates nothing inside a
+        capture.
+
+        Retired buffers stay alive: a captured graph replays into the buffer
+        that existed when it was captured, so freeing one would hand its
+        memory to somebody else.
+        """
+        kept = self._lora_buffers.setdefault(name, [])
+        for buf in kept:
+            if (
+                buf.size(0) >= shape[0]
+                and buf.size(1) == shape[1]
+                and buf.dtype == dtype
+            ):
+                return buf[: shape[0]]
+        if torch.cuda.is_current_stream_capturing():
+            raise RuntimeError(
+                f"Gfx90aW4A8Int8Experts needs a {name} buffer of {shape} inside "
+                "a CUDA-graph capture, which the profiling run should have "
+                "sized already. Allocating here would charge the size to every "
+                "captured graph (the first graph-captured LoRA request died of "
+                "exactly that)."
+            )
+        logger.debug(
+            "Gfx90aW4A8Int8Experts: allocating the %s buffer %s %s",
+            name,
+            tuple(shape),
+            dtype,
+        )
+        kept.append(torch.empty(shape, dtype=dtype, device=device))
+        return kept[-1]
 
     def _add_w2_lora_delta(
         self,
@@ -188,9 +240,18 @@ class Gfx90aW4A8Int8Experts(TritonWNA16Experts):
             add_inputs=True,
         )
         # fp32 accumulation over topk (what moe_sum does on the Triton path);
-        # the bf16 rounding happens once, here.
-        reduced = delta.sum(dim=1, dtype=torch.float32)
-        output.add_(reduced.to(output.dtype))
+        # the bf16 rounding happens once, here. Both buffers are pre-allocated
+        # (see `_lora_buf`): allocating inside a captured graph would charge
+        # them to every captured graph.
+        reduced = self._lora_buf(
+            "reduce", (num_tokens, hidden), torch.float32, output.device
+        )
+        torch.sum(delta, dim=1, dtype=torch.float32, out=reduced)
+        rounded = self._lora_buf(
+            "reduce_rounded", (num_tokens, hidden), output.dtype, output.device
+        )
+        rounded.copy_(reduced)
+        output.add_(rounded)
 
     @staticmethod
     def _supports_current_device() -> bool:
@@ -292,16 +353,19 @@ class Gfx90aW4A8Int8Experts(TritonWNA16Experts):
         # kernel keeps it as int8 yq, so the op exports it (dequantized, in
         # (token, topk) order). The buffer is its own: h is read while the
         # delta is written, and the delta takes the whole of workspace2's
-        # [M, topk, max(N, K)] rows, so they cannot share it. Without a LoRA
-        # context no export is asked for and this call is byte-identical.
+        # [M, topk, max(N, K)] rows, so they cannot share it. It comes from
+        # `_lora_buf` and not from `torch.empty`: see there for why a captured
+        # graph must not see a fresh allocation. Without a LoRA context no
+        # export is asked for and this call is byte-identical.
         h = None
         if lora_context is not None:
             self._check_lora_factors(lora_context)
             intermediate = self.w2_scale.size(2) * _W4A8_GFX90A_GROUP_K
-            h = torch.empty(
+            h = self._lora_buf(
+                "h",
                 (hidden_states.size(0) * topk_ids.size(1), intermediate),
-                dtype=hidden_states.dtype,
-                device=hidden_states.device,
+                hidden_states.dtype,
+                hidden_states.device,
             )
         ops.moe_w4a8_moe_gfx90a(
             output,

@@ -550,3 +550,46 @@ def test_the_export_op_declares_the_tensor_it_writes():
             f"moe_w4a8_moe_gfx90a writes `{name}` but its schema does not "
             f"declare the mutation: {schema}"
         )
+
+
+def test_the_lora_path_allocates_nothing_per_forward():
+    """A fresh buffer per forward is charged to EVERY captured graph.
+
+    An allocation made while a CUDA graph is capturing is reserved for that
+    graph, so a per-forward `h` (and the fp32 reduction) costs its size once per
+    captured graph. With an adapter loaded the graph set is 102 piecewise + 70
+    full graphs, which is tens of GiB: the capture pool ran out and the first
+    replayed request died with HSA_STATUS_ERROR_MEMORY_FAULT (and at 8k of
+    context the capture never finished). Cutting the capture list to three
+    sizes made the same server serve, which is how the cause was named.
+
+    The buffers are therefore reused, and a buffer a captured graph may point
+    at is never freed -- replacing it would hand its memory to somebody else.
+    """
+    method, layer, _ckpt = _build_experts_stack()
+    experts = method.moe_kernel.fused_experts
+    a, b = _lora_factors(seed=43)
+    m = 4
+    x, ids, tw = route(m, seed=43)
+    x = x.to(torch.bfloat16)
+    experts.set_lora_context(
+        _lora_context(a, b, adapter_enabled=_adapter_enabled(1), num_batches=m * TOPK)
+    )
+    before = torch.cuda.memory_allocated()
+    method.apply(layer, x, tw, ids, None, None)
+    first = {n: [t.data_ptr() for t in bufs] for n, bufs in experts._lora_buffers.items()}
+    assert set(first) == {"h", "reduce", "reduce_rounded"}, first
+    after_first = torch.cuda.memory_allocated()
+
+    method.apply(layer, x, tw, ids, None, None)
+    second = {n: [t.data_ptr() for t in bufs] for n, bufs in experts._lora_buffers.items()}
+    after_second = torch.cuda.memory_allocated()
+
+    assert second == first, (
+        "the LoRA path allocated a new buffer on its second forward; inside a "
+        f"CUDA-graph capture that costs every graph: {first} -> {second}"
+    )
+    assert after_second == after_first, (
+        f"the second forward allocated {after_second - after_first} bytes; the "
+        f"first one grew the pool by {after_first - before}"
+    )
