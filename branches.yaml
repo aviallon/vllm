@@ -714,3 +714,33 @@ branches:
       against an existing one and allow only the version string to move. No
       selection: a Dockerfile has no pytest, and the candidate gate's own checks
       read the tree it lands in.
+
+  - name: feat/build/justai-image-census
+    domain: build
+    status: ready
+    commit: "[Bugfix][Build] Print the image census as JSON and nothing else (JUSTAI)"
+    body: >-
+      `census` ran the same probes as the gates, and their progress lines went to
+      stdout ahead of the JSON, so `compare_census.py` read a file that was not
+      JSON and the comparison aborted after the build. The probes now write to
+      stderr and stdout carries the census alone.
+
+
+      The census also records the versions of the packages the recipe pins, and
+      `compare_census.py` allows the four places the release sha renders and
+      nothing else.
+
+
+      Assisted-by: deepseek/deepseek-v4.1-flash-1017
+    order: 175
+    depends_on: []
+    tests: []
+    notes: >-
+      Found by running the recipe from the release commit `71157f94ab`: the build
+      and all three gate sets passed, then the comparison step aborted on an
+      unparseable census and the script stopped before pushing. A name list cannot
+      see `transformers` resolving to another patch release inside
+      `>=5.16.1,<5.26.0`, so `dist_versions` records the nine packages the recipe
+      pins or reasons about; the justai7 comparison then differs in exactly four
+      keys, all of them the sha rendered by the engine, the wheel, that block and
+      `vllm-rs --version`.
