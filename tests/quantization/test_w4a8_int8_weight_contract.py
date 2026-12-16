@@ -72,7 +72,7 @@ NUM_EXPERTS = 2
 # ---------------------------------------------------------------------------
 
 
-def _moe_config(has_bias=False) -> FusedMoEConfig:
+def _moe_config(has_bias=False, is_lora_enabled=False) -> FusedMoEConfig:
     par = FusedMoEParallelConfig(
         tp_size=1,
         pcp_size=1,
@@ -100,6 +100,7 @@ def _moe_config(has_bias=False) -> FusedMoEConfig:
         moe_parallel_config=par,
         in_dtype=torch.bfloat16,
         has_bias=has_bias,
+        is_lora_enabled=is_lora_enabled,
     )
 
 
@@ -477,3 +478,52 @@ def test_in_tree_class_declares_the_historical_gfx90a_contract():
             _build_method(group_size=64)
         with pytest.raises(ValueError, match=r"does not support expert biases"):
             _build_method(group_size=128, has_bias=True)
+
+
+# ---------------------------------------------------------------------------
+# 5. The in-tree gfx90a kernel declines LoRA, and the selection gate listens.
+# ---------------------------------------------------------------------------
+
+
+def _gfx90a_weight_key():
+    from vllm.model_executor.layers.quantization.utils.quant_utils import (
+        GroupShape,
+        QuantKey,
+        ScaleDesc,
+    )
+
+    return QuantKey(
+        torch.int8,
+        ScaleDesc(torch.float32, True, GroupShape(1, 128)),
+        symmetric=True,
+    )
+
+
+def test_in_tree_class_declines_lora_so_selection_rejects_it():
+    """The class must say no to LoRA, and the gate must turn that into a
+    rejection.
+
+    `Gfx90aW4A8Int8Experts` inherits `LoRAExpertsMixin` from
+    `TritonWNA16Experts` -- for the modular plumbing, not for LoRA -- so the
+    inherited answer is True while `apply()` ignores `self._lora_context`. A
+    LoRA deployment would then load, serve, and silently drop the routed
+    experts' delta. Declining in the class is what makes `_supports_kernel_end`
+    (`moe_config.is_lora_enabled and not cls.supports_lora()`) reject it.
+    """
+    assert Gfx90aW4A8Int8Experts.supports_lora() is False
+
+    key = _gfx90a_weight_key()
+    fmt = mk.FusedMoEActivationFormat.Standard
+    with exit_stack_platform(is_cpu=False):
+        # Control: the same deployment without LoRA is accepted. Without this
+        # arm the rejection below could be caused by anything else.
+        ok, reason = Gfx90aW4A8Int8Experts.is_supported_config(
+            Gfx90aW4A8Int8Experts, _moe_config(), key, None, fmt
+        )
+        assert ok, reason
+
+        ok, reason = Gfx90aW4A8Int8Experts.is_supported_config(
+            Gfx90aW4A8Int8Experts, _moe_config(is_lora_enabled=True), key, None, fmt
+        )
+        assert not ok
+        assert reason is not None and "LoRA" in reason
