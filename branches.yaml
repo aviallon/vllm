@@ -1017,3 +1017,52 @@ branches:
       unpatched (`C1-unpatched.txt`, `C2-patched-all.txt` in that directory).
       The `No W4A8 Int8 MoE backend supports the deployment configuration` path
       (`oracle/w4a8_int8.py:240`) is read, not executed.
+
+  - name: feat/moe/w4a8-lora
+    domain: moe
+    status: ready
+    commit: "[Quantization][MoE] Serve the down_proj LoRA on gfx90a W4A8 (JUSTAI)"
+    body: >-
+      The vendored W4A8 kernel never materializes the intermediate activation, so
+      a routed expert's down_proj LoRA delta had nowhere to be applied: with
+      `--enable-lora` the engine loaded, served, and dropped those tensors
+      without a word (52 of the OpenUncensored adapter's 78), which is the
+      failure the guard branch before this one turns into a refusal. The wrapper
+      now exports `h` -- the int8 activation the down GEMM already consumes,
+      dequantized with its own scales -- in (token, topk) order, and `apply()`
+      adds `(h.A_e^T).B_e^T` through the framework's Punica w2 kernel, so adapter
+      slots, scaling, sharding and the router weights stay the framework's
+      machinery. Without a LoRA context no export is asked for and the call is
+      byte-identical; with zero factors the output is bit-identical, pinned by a
+      test.
+
+      The gate_up (w13) factor is deliberately not served -- gemm1's output never
+      leaves the kernel, so there is nowhere to add it -- and a non-zero one is
+      refused loudly at the first forward that sees it. What is proven, in this
+      tree's own `tests/kernels/moe/test_moe_w4a8_gfx90a_lora.py` (gfx90a only):
+      the export against the reference's quantized intermediate, the seam
+      against a reference that applies the delta to that same `h` through a real
+      PunicaWrapperGPU, the bit-identical zero-factor control, and the w13
+      refusal. What is not proven: the end-to-end serving numbers and the
+      refusal flip, which the GPU session's report carries rather than a
+      container selection.
+
+      Assisted-by: deepseek/deepseek-v4.1-flash-1017
+    order: 220
+    depends_on: []
+    tests:
+      - path: tests/quantization/test_w4a8_int8_weight_contract.py
+      - path: tests/kernels/moe/test_moe_w4a8_gfx90a_lora.py
+        needs_gpu: true
+    notes: >-
+      The numeric proof is `tests/kernels/moe/test_moe_w4a8_gfx90a_lora.py`
+      (gfx90a only, so it is a `needs_gpu` selection): the export against the
+      reference's quantized intermediate, the seam's output against a reference
+      that applies the delta to that same `h` through a real PunicaWrapperGPU,
+      the bit-identical zero-factor control, and the w13 refusal. The GPU
+      session (`research/qwen4-lora-2026-12-16/RAPPORT-W4A8-LORA.md`) serves the
+      W4A8 checkpoint with two adapters loaded and loads the seam's tests on a
+      device. What it does not establish is written there too, section 7: the
+      refusal flip is not measured on the W4A8 checkpoint, the 25 % residual on
+      the delta is not attributed, and the LoRA path's throughput and cost are
+      not measured.
