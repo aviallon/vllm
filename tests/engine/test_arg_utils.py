@@ -179,6 +179,8 @@ def test_engram_config_cli(options):
             True,
         ),
         (["--engram-config.dp_shared_memory", "true"], True, True),
+        # A store is a path, and a store does not turn DP sharing on.
+        (["--engram-config.shared_table_store", "/dev/shm"], True, None),
     ],
 )
 def test_engram_config_cli_optional(options, provided, dp_shared_memory):
@@ -189,6 +191,9 @@ def test_engram_config_cli_optional(options, provided, dp_shared_memory):
     if provided:
         assert args.engram_config.cpu_offload is True
         assert args.engram_config.dp_shared_memory is dp_shared_memory
+        assert args.engram_config.shared_table_store == (
+            "/dev/shm" if "shared_table_store" in options[0] else None
+        )
 
 
 @pytest.mark.parametrize(

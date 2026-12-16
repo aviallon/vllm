@@ -16,6 +16,7 @@ import torch.nn.functional as F
 from torch import nn
 
 from vllm.compilation.breakable_cudagraph import eager_break_during_capture
+from vllm.config import get_current_vllm_config
 from vllm.distributed import (
     get_dp_group,
     get_engram_dp_group,
@@ -54,7 +55,11 @@ from vllm.model_executor.parameter import (
     PerTensorScaleParameter,
 )
 from vllm.model_executor.utils import is_weights_pre_processed, set_weight_attrs
-from vllm.models.deepseek_v41.common.engram import DPSharedEngramStorage
+from vllm.models.deepseek_v41.common.engram import (
+    DPSharedEngramStorage,
+    SharedEngramTable,
+    shared_table_name,
+)
 from vllm.triton_utils import tl, triton
 from vllm.utils.platform_utils import is_uva_available
 from vllm.utils.torch_utils import get_accelerator_view_from_cpu_tensor
@@ -316,6 +321,10 @@ class Qwen4ExpPLEEmbeddingMethod(QuantizeMethodBase):
                     "A cached host PLE table must be pinned for UVA lookup."
                 )
             layer._uva_weight = get_accelerator_view_from_cpu_tensor(layer.weight)
+        if isinstance(layer, Qwen4ExpPLESharedHostEmbedding):
+            # The creator's table is complete once the model is loaded; the
+            # engines that mapped it wait for exactly this.
+            layer.finalize_shared_table()
         if isinstance(layer, Qwen4ExpPLEEmbedding):
             layer.bind_file_shards()
 
@@ -888,19 +897,53 @@ class Qwen4ExpPLEPinnedHostEmbedding(Qwen4ExpPLEEmbedding):
 
 
 class Qwen4ExpPLESharedHostEmbedding(Qwen4ExpPLEPinnedHostEmbedding):
-    """Pinned-host PLE tables mapped once per node for co-located DP replicas.
+    """Pinned-host PLE tables mapped once per node, by every engine on it.
 
     With `EngramConfig.dp_shared_memory`, the node-local Engram DP group maps
     each table from one /dev/shm file (as DeepSeek V4.1's Engram does), so
-    lookups are the pinned backend's; only the group leader loads it. A table
-    that cannot be shared stays per rank.
+    lookups are the pinned backend's; only the group leader loads it.
+
+    With `EngramConfig.shared_table_store`, each table is a named file in that
+    store instead, and the engines have no group between them: the first engine
+    to need a table creates and publishes it, and every other one -- the next
+    replicas, the prefill and decode engines of a disaggregated pair -- maps
+    what it published. One host copy of each TP-shard per node either way.
+
+    A table that cannot be shared stays per rank.
     """
 
     def __init__(self, *args, **kwargs) -> None:
+        engram_config = get_current_vllm_config().engram_config
+        assert engram_config is not None
         group = get_engram_dp_group()
-        assert group is not None, "dp_shared_memory requires the Engram DP group"
         self._shared_group = group
+        self._shared_store = engram_config.shared_table_store
+        assert group is not None or self._shared_store is not None, (
+            "sharing PLE tables requires the Engram DP group or a shared store"
+        )
+        # Set once `allocate_embedding_weight` has met the table; a rank still
+        # loading it, or one that fell back to a private table, leaves it None.
+        self._shared_table: SharedEngramTable | None = None
         super().__init__(*args, **kwargs)
+
+    def _shared_table_name(
+        self,
+        num_embeddings: int,
+        embedding_dim: int,
+        dtype: torch.dtype,
+    ) -> str:
+        """The name this rank's TP shard takes in the shared store."""
+        model_config = get_current_vllm_config().model_config
+        return shared_table_name(
+            model=model_config.model if model_config is not None else "",
+            revision=getattr(model_config, "revision", None),
+            param=self.prefix,
+            dtype=dtype,
+            shape=(num_embeddings, embedding_dim),
+            # All TP ranks of one table hold the same shape, so the shard
+            # index is what tells their files apart.
+            shard=f"etp{self.tp_rank}of{self.tp_size}",
+        )
 
     def allocate_embedding_weight(
         self,
@@ -914,11 +957,20 @@ class Qwen4ExpPLESharedHostEmbedding(Qwen4ExpPLEPinnedHostEmbedding):
             )
         num_bytes = num_embeddings * embedding_dim * dtype.itemsize
         try:
-            table, _, backing = DPSharedEngramStorage.share_shm_file(
-                num_bytes, self._shared_group
-            )
+            if self._shared_store is not None:
+                table, _, backing, handle = DPSharedEngramStorage.share_named_file(
+                    num_bytes,
+                    self._shared_store,
+                    self._shared_table_name(num_embeddings, embedding_dim, dtype),
+                )
+                self._shared_table = handle
+            else:
+                table, _, backing = DPSharedEngramStorage.share_shm_file(
+                    num_bytes, self._shared_group
+                )
         except RuntimeError as exc:
-            # Raised on every rank of the group, so all of them fall back.
+            # Raised on every rank that would share the table, so all of them
+            # fall back; the engines of a pair keep one table each.
             logger.warning_once("Keeping one PLE table per DP replica: %s", exc)
             return super().allocate_embedding_weight(
                 num_embeddings, embedding_dim, dtype
@@ -936,8 +988,19 @@ class Qwen4ExpPLESharedHostEmbedding(Qwen4ExpPLEPinnedHostEmbedding):
         if not hasattr(param, "shared_host_file"):
             super().weight_loader(param, loaded_weight, checkpoint_start)
             return
+        if self._shared_table is not None:
+            # Whatever the other engines map is this table: only its creator
+            # writes it, and it publishes it once the model is loaded.
+            if self._shared_table.is_creator:
+                super().weight_loader(param, loaded_weight, checkpoint_start)
+            return
         if self._shared_group.rank_in_group == 0:
             super().weight_loader(param, loaded_weight, checkpoint_start)
         # Read order may differ across ranks. Equal load counts ensure all shared
         # tables are ready after the last weight-loader call returns.
         torch.distributed.barrier(group=self._shared_group.cpu_group)
+
+    def finalize_shared_table(self) -> None:
+        """Publish the table this rank created, once the model is loaded."""
+        if self._shared_table is not None:
+            self._shared_table.publish()

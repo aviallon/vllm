@@ -9,7 +9,7 @@ from torch import nn
 from transformers import Qwen4ExpTextConfig
 
 from vllm.config import CacheConfig, ModelConfig, VllmConfig, get_current_vllm_config
-from vllm.distributed import get_etp_group, get_tp_group
+from vllm.distributed import get_engram_dp_group, get_etp_group, get_tp_group
 from vllm.forward_context import get_forward_context
 from vllm.logger import init_logger
 from vllm.model_executor.layers.linear import MergedColumnParallelLinear
@@ -45,6 +45,7 @@ from ..common.ngram_embedding import (
     Qwen4ExpPLEEmbeddingMethod,
     Qwen4ExpPLENvFp4EmbeddingMethod,
     Qwen4ExpPLEPinnedHostEmbedding,
+    Qwen4ExpPLESharedHostEmbedding,
 )
 from ..common.ops.ple import ple_conv, ple_gate, ple_ngram_ids
 
@@ -261,8 +262,16 @@ class Qwen4ExpNGramEmbedding(nn.Module):
                 "checkpoint with a BF16 or FP8 PLE table."
             )
         engram_config = get_current_vllm_config().engram_config
+        # One host copy of each table on the node, whether the replicas that map
+        # it are the DP replicas of this engine or the engines beside it.
+        shared_table = engram_config is not None and (
+            engram_config.shared_table_store is not None
+            or (engram_config.dp_shared_memory and get_engram_dp_group() is not None)
+        )
         embedding_cls = (
-            Qwen4ExpPLEPinnedHostEmbedding
+            Qwen4ExpPLESharedHostEmbedding
+            if shared_table
+            else Qwen4ExpPLEPinnedHostEmbedding
             if engram_config is not None and engram_config.cpu_offload
             else Qwen4ExpPLEDeviceEmbedding
         )

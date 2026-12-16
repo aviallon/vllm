@@ -2379,6 +2379,53 @@ def test_engram_dp_shared_memory_requires_cpu_offload():
         EngramConfig(cpu_offload=False, dp_shared_memory=True)
 
 
+@pytest.mark.parametrize(
+    "options,error",
+    [
+        ({"cpu_offload": False}, "requires cpu_offload=True"),
+        # One mechanism for one table: the store spans more than DP does.
+        ({"dp_shared_memory": True}, "leave dp_shared_memory unset"),
+        ({"use_thp": True}, "use_thp backs private tables"),
+    ],
+)
+def test_engram_shared_table_store_rejects_incompatible_settings(options, error):
+    """A store spanning engines contradicts the per-engine sharing options."""
+    with pytest.raises(ValueError, match=error):
+        EngramConfig(shared_table_store="/dev/shm/engram", **options)
+
+
+@pytest.mark.parametrize(
+    "options,parallel,error",
+    [
+        # The two engines of a prefill/decode pair both run with DP == 1.
+        ({}, {}, None),
+        ({"embedding_across_dp": True}, {}, "embedding_across_dp"),
+        ({"disk_offload": True}, {}, "disk_offload"),
+        ({}, {"enable_elastic_ep": True}, "elastic EP"),
+    ],
+)
+def test_engram_shared_table_store_parallel_validation(options, parallel, error):
+    """A store needs no data parallelism, and refuses what gives ranks rows
+    another rank owns."""
+    config = EngramConfig(shared_table_store="/dev/shm/engram", **options)
+    parallel_config = ParallelConfig(data_parallel_size=1)
+    for name, value in parallel.items():
+        setattr(parallel_config, name, value)
+    if error is None:
+        config.verify_parallel_config(parallel_config)
+    else:
+        with pytest.raises(ValueError, match=error):
+            config.verify_parallel_config(parallel_config)
+
+
+@pytest.mark.skip_global_cleanup
+def test_engram_shared_table_store_is_not_the_dp_default():
+    """A store is named explicitly; it never switches dp_shared_memory on."""
+    config = EngramConfig(shared_table_store="/dev/shm/engram")
+    config.resolve_dp_shared_memory(ParallelConfig(data_parallel_size=2))
+    assert config.dp_shared_memory is False
+
+
 @pytest.mark.skip_global_cleanup
 @pytest.mark.parametrize(
     "cpu_offload,use_thp,dp_shared_memory,dp_size,elastic_ep,expected",

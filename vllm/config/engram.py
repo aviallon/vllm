@@ -67,6 +67,17 @@ class EngramConfig:
     allow it; Flash uses private replicas. Falls back to per-replica tables when
     DP replicas are not co-located on one node or the host cannot hold them."""
 
+    shared_table_store: str | None = None
+    """Directory in which the CPU-offloaded tables are named files that several
+    ENGINES map, so co-located engines (e.g. the prefill and decode engines of a
+    disaggregated pair) hold one copy of each TP shard per node instead of one
+    per engine. The first engine to need a table creates and fills it, publishes
+    it, and every later one maps it without writing it; an engine that cannot
+    reach a published table in time keeps a private one. Requires cpu_offload and a
+    store on a filesystem every engine can reach with a shared IPC namespace
+    (`/dev/shm` for pods mounting one hostPath there). Takes precedence over
+    `dp_shared_memory`, which only spans the DP replicas of one engine."""
+
     use_thp: bool = False
     """Back private CPU-offloaded tables with transparent huge pages (best
     effort, falls back to ordinary pinned pages). Prefaulting the tables at
@@ -116,6 +127,18 @@ class EngramConfig:
     def _validate_shared_memory(self) -> Self:
         if self.dp_shared_memory and not self.cpu_offload:
             raise ValueError("dp_shared_memory requires cpu_offload=True")
+        if self.shared_table_store and not self.cpu_offload:
+            raise ValueError("shared_table_store requires cpu_offload=True")
+        if self.shared_table_store and self.dp_shared_memory:
+            raise ValueError(
+                "shared_table_store spans every engine on the node, so leave "
+                "dp_shared_memory unset: one mechanism, not two"
+            )
+        if self.shared_table_store and self.use_thp:
+            raise ValueError(
+                "use_thp backs private tables; a shared_table_store mapping is "
+                "already faulted once, for every engine"
+            )
         if self.use_thp and (not self.cpu_offload or self.dp_shared_memory):
             raise ValueError(
                 "use_thp requires cpu_offload=True and dp_shared_memory=False"
@@ -132,6 +155,12 @@ class EngramConfig:
         if (self.peer_group_size > 0) != (self.peer_group_store is not None):
             raise ValueError(
                 "peer_group_size and peer_group_store must be set together"
+            )
+        if self.peer_group_size and self.shared_table_store:
+            raise ValueError(
+                "peer_group_size does not support shared_table_store: a pool "
+                "splits rows over the GPUs of several engines, a store shares "
+                "whole tables on one node"
             )
         if (
             self.peer_group_size
@@ -194,6 +223,9 @@ class EngramConfig:
                 self.cpu_offload
                 and not self.use_thp
                 and not self.peer_group_size
+                # The store already shares every table on the node, with or
+                # without DP replicas.
+                and not self.shared_table_store
                 and parallel_config.data_parallel_size > 1
                 and not parallel_config.enable_elastic_ep
                 and (
@@ -204,6 +236,28 @@ class EngramConfig:
 
     def verify_parallel_config(self, parallel_config: "ParallelConfig") -> None:
         """Reject unsupported embedding parallel topologies."""
+        # Unlike dp_shared_memory there is no data_parallel_size floor here: the
+        # store spans ENGINES, and the two engines of a prefill/decode pair both
+        # run with DP == 1.
+        if self.shared_table_store:
+            if not self.cpu_offload:
+                raise ValueError("shared_table_store requires cpu_offload=True")
+            # One writer fills a published table; the others only map it, so the
+            # settings that give a rank rows another rank owns contradict it.
+            if self.embedding_across_dp:
+                raise ValueError(
+                    "shared_table_store does not support embedding_across_dp: "
+                    "the ranks hold different rows, so there is no table to share"
+                )
+            if self.disk_offload:
+                raise ValueError(
+                    "shared_table_store does not support disk_offload: a store "
+                    "holds the table in memory, disk_offload allots no table"
+                )
+            if self.peer_group_size:
+                raise ValueError("shared_table_store does not support peer_group_size")
+            if parallel_config.enable_elastic_ep:
+                raise ValueError("shared_table_store is not supported with elastic EP")
         if self.dp_shared_memory:
             if parallel_config.data_parallel_size <= 1:
                 raise ValueError("dp_shared_memory requires data_parallel_size > 1.")
@@ -253,5 +307,6 @@ class EngramConfig:
         # The store only matters at startup; a per-launch path must not
         # invalidate the compile cache.
         return get_compile_factors(
-            self, {"peer_group_store", "peer_group_rdma_inflight"}
+            self,
+            {"peer_group_store", "peer_group_rdma_inflight", "shared_table_store"},
         )
