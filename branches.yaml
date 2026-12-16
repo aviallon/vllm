@@ -981,3 +981,39 @@ branches:
       each fail a named test and are recorded in
       `research/qwen4-toolcall-malformed-2026-12-16/PARSER-TOLERANCE.md`, and the
       image gates are what prove the built binary.
+
+  - name: feat/quant/w4a8-lora-guard
+    domain: quant
+    status: ready
+    commit: "[Quantization][MoE] Refuse LoRA on the gfx90a W4A8 experts (JUSTAI)"
+    body: >-
+      `Gfx90aW4A8Int8Experts` derives from `TritonWNA16Experts` for the modular
+      plumbing, and that class derives from `TritonExperts(LoRAExpertsMixin, …)`,
+      so `supports_lora()` answered True while `apply()` called the vendored
+      kernel and never read `self._lora_context`. The selection gate therefore
+      accepted a LoRA deployment (`Using fused MoE LoRA implementation` next to
+      `moe | 40 | Gfx90aW4A8Int8Experts`), the adapter loaded, and the routed
+      experts' delta was dropped with no error: 26 of the 78 tensors of the
+      adapter this was found with are expert down_proj factors.
+
+      The class now answers False, which is what it means, and the gate turns
+      that into a rejection. The test pins both arms -- the same configuration
+      without LoRA must still be accepted, or the rejection could come from any
+      other check -- and it fails on the unpatched class.
+
+      Assisted-by: deepseek/deepseek-v4.1-flash-1017
+    order: 215
+    depends_on: []
+    tests:
+      - path: tests/quantization/test_w4a8_int8_weight_contract.py
+    notes: >-
+      Found while studying live LoRA on the OpenUncensored Qwen4 adapter
+      (`research/qwen4-lora-2026-12-16/RAPPORT.md`): on the bf16 checkpoint the
+      full path works end to end on gfx90a (unquantized MoE LoRA forces the
+      Triton backend, `oracle/unquantized.py:263`), and on the W4A8 checkpoint
+      it served while silently applying only the dense and attention halves.
+      What the branch does NOT prove is the engine's refusal at startup: only
+      `is_supported_config` was run, in-image and without a GPU, patched and
+      unpatched (`C1-unpatched.txt`, `C2-patched-all.txt` in that directory).
+      The `No W4A8 Int8 MoE backend supports the deployment configuration` path
+      (`oracle/w4a8_int8.py:240`) is read, not executed.
