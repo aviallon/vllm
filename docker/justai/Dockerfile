@@ -209,7 +209,7 @@ COPY vllm/ /src/vllm/
 # to it deliberate rather than accidental.
 RUN set -eux; \
     cd /src/vllm; \
-    echo "7dfa6ec9f8de1ab7360699f36e9cb3670685a0a320da3ed153753d8105ae5f0e  csrc/rocm/moe_w4a8_gfx90a_kernel.hip" | sha256sum -c -; \
+    echo "c2b5d4588412ecbc93c94deffdc6bce8910f838da0d8ae4048647c7bfb565032  csrc/rocm/moe_w4a8_gfx90a_kernel.hip" | sha256sum -c -; \
     echo "07050040918a5d6416dc3cbe87dcbd6d70771aa7915d7cc81f1ce10d47539c89  csrc/rocm/dense_gemm_bf16_gfx90a_kernel.hip" | sha256sum -c -; \
     grep -q 'moe_gemm_w4a8_kernel' csrc/rocm/moe_w4a8_gfx90a_kernel.hip; \
     grep -q 'dense_gemm_n_kernel' csrc/rocm/dense_gemm_bf16_gfx90a_kernel.hip; \

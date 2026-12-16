@@ -1031,6 +1031,21 @@ __device__ __forceinline__ float moe_quant_row(const XT* __restrict__ xrow,
         wv[c] *= sc;
       (void)NB;
     }
+    // The row maximum was accumulated during the LOAD, i.e. on the unrotated
+    // row; the scale has to be derived from the ROTATED row or the codes would
+    // be scaled by the wrong bound (|x R| can exceed max|x|) and the whole
+    // point of rotating -- a smaller amax/RMS -- would be thrown away. One
+    // extra pass over registers that are already live.
+    m = 0.0f;
+#pragma unroll
+    for (int j = 0; j < MAXC; j++) {
+      const int idx = tid + j * NT;
+      if (idx >= nch)
+        continue;
+#pragma unroll
+      for (int c = 0; c < CV; c++)
+        m = fmaxf(m, fabsf(v[CV * j + c]));
+    }
   }
 
   // Row maximum: warp shuffle, then one cross-warp pass. A maximum is exact and
