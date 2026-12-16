@@ -159,8 +159,8 @@ class Gfx90aW4A8Int8Experts(TritonWNA16Experts):
         `h` is the activation the base down GEMM consumed; the per-(token,
         expert) delta `(h . A_e^T) . B_e^T` is Punica's w2 kernel, so all the
         adapter machinery (slots, scaling, sharding, router weights) is the
-        framework's, not a private kernel's. The delta lands in workspace2 in
-        the (token, topk) layout the reduce needs; nothing is allocated.
+        framework's, not a private kernel's. The delta lands in workspace2 (this
+        kernel uses no workspace) in the (token, topk) layout the reduce needs.
         """
         num_tokens, topk_num = h.size(0) // topk_ids.size(1), topk_ids.size(1)
         hidden = output.size(1)
@@ -290,18 +290,18 @@ class Gfx90aW4A8Int8Experts(TritonWNA16Experts):
         lora_context = self._lora_context
         # The LoRA path needs h, the activation the down GEMM consumes; this
         # kernel keeps it as int8 yq, so the op exports it (dequantized, in
-        # (token, topk) order) into workspace2's spare columns. Without a LoRA
+        # (token, topk) order). The buffer is its own: h is read while the
+        # delta is written, and the delta takes the whole of workspace2's
+        # [M, topk, max(N, K)] rows, so they cannot share it. Without a LoRA
         # context no export is asked for and this call is byte-identical.
         h = None
         if lora_context is not None:
             self._check_lora_factors(lora_context)
             intermediate = self.w2_scale.size(2) * _W4A8_GFX90A_GROUP_K
-            h = workspace2.view(hidden_states.size(0) * topk_ids.size(1), -1)[
-                :, :intermediate
-            ]
-            assert h.dtype == hidden_states.dtype, (
-                "Gfx90aW4A8Int8Experts: the LoRA export needs the workspace in "
-                f"the activation dtype, got {h.dtype} vs {hidden_states.dtype}"
+            h = torch.empty(
+                (hidden_states.size(0) * topk_ids.size(1), intermediate),
+                dtype=hidden_states.dtype,
+                device=hidden_states.device,
             )
         ops.moe_w4a8_moe_gfx90a(
             output,
