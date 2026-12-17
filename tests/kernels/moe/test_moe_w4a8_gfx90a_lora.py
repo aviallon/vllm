@@ -264,6 +264,7 @@ def _adapter_enabled(max_loras: int, device="cuda"):
 
 def test_h_export_matches_the_reference_intermediate():
     from vllm import _custom_ops
+    from vllm.model_executor.layers.fused_moe.experts import w4a8_lora_export
     from vllm.model_executor.layers.fused_moe.oracle.w4a8_int8 import (
         w4a8_weight_layout,
     )
@@ -281,7 +282,7 @@ def test_h_export_matches_the_reference_intermediate():
     stride = IM + 64
     h = torch.zeros(total, stride, dtype=torch.bfloat16, device=x.device)
     out = torch.empty_like(x)
-    _custom_ops.moe_w4a8_moe_gfx90a(
+    yq, ys, sorted_ids, ys_stride = _custom_ops.moe_w4a8_moe_gfx90a(
         out,
         x,
         topk_ids,
@@ -294,7 +295,16 @@ def test_h_export_matches_the_reference_intermediate():
         layout,
         pad,
         None,
-        h[:, :IM],
+        True,
+    )
+    assert yq is not None and ys is not None and sorted_ids is not None
+    assert yq.dtype == torch.int8 and yq.shape == (total, IM), yq.shape
+    assert sorted_ids.dtype == torch.int32 and sorted_ids.numel() == total
+    assert sorted(sorted_ids.tolist()) == list(range(total)), (
+        "sorted must be a permutation of the routed slots"
+    )
+    w4a8_lora_export.export_h(
+        yq, ys, sorted_ids, h, ys_stride, IM, total
     )
 
     # The reference reads the CHECKPOINT's codes, not the packed buffer: the
@@ -531,27 +541,33 @@ def test_gate_up_factor_is_refused():
         method.apply(layer, x, tw, ids, None, None)
 
 
-def test_the_export_op_declares_the_tensor_it_writes():
-    """`h_out` is an OUTPUT, and the registry is the only place that says so.
+def test_the_export_is_returned_not_written_through_an_optional_argument():
+    """The export's three regions are RETURNED by the op, and `h_out` is gone.
 
-    torch.compile takes a graph's value semantics from the schema's alias
-    annotations. An op that writes a tensor without declaring it mutable lets
-    the compiler hand that buffer to another live tensor (or drop the write
-    entirely), and the exported h then indexes memory nobody owns. That is how
-    the first graph-captured request died: eager served, the captured engine
-    faulted (`HSA_STATUS_ERROR_MEMORY_FAULT`, both TP ranks, at the very first
-    request — a request that asked for NO adapter, which is why the export and
-    not the Punica delta was the only LoRA code on the wire).
+    The previous shape handed the kernel a tensor to write (`Tensor!? h_out`),
+    and on this stack that node faulted on every replay of a graph-captured
+    forward (HSA STATUS_ERROR_MEMORY_FAULT / APERTURE_VIOLATION, both TP ranks,
+    at the first request -- one that asked for NO adapter, which is why the
+    export and not the Punica delta was the only LoRA code on the wire). Measured
+    2026-12-17: a TRITON kernel writing that very same buffer replays fine in the
+    same captured graph, so the dequantisation moved here, in Triton
+    (`w4a8_lora_export`), and the op returns views of its own workspace instead
+    of writing into somebody else's tensor.
     """
     schema = torch.ops._rocm_C.moe_w4a8_moe_gfx90a._schemas[""]
     by_name = {arg.name: arg for arg in schema.arguments}
-    for name in ("out", "h_out"):
-        arg = by_name[name]
-        alias = arg.alias_info
-        assert alias is not None and alias.is_write, (
-            f"moe_w4a8_moe_gfx90a writes `{name}` but its schema does not "
-            f"declare the mutation: {schema}"
-        )
+    assert "h_out" not in by_name, (
+        f"the op still takes a buffer to write: {schema}"
+    )
+    export = by_name["export_h"]
+    assert export.type == "bool", f"export_h must be a bool: {export.type}"
+    assert len(schema.returns) == 4, (
+        f"the export returns (yq, ys, sorted, ys_stride): {schema.returns}"
+    )
+    out = by_name["out"]
+    assert out.alias_info is not None and out.alias_info.is_write, (
+        f"`out` is still written in place and must say so: {schema}"
+    )
 
 
 def test_the_lora_path_allocates_nothing_per_forward():
@@ -601,18 +617,17 @@ def test_the_lora_path_allocates_nothing_per_forward():
     )
 
 
-def test_a_captured_lora_forward_is_refused_at_every_batch_size():
-    """The engine must refuse to capture what it cannot replay.
+def test_a_captured_lora_forward_is_no_longer_refused():
+    """Nothing may refuse to capture a LoRA forward any more.
 
-    Measured: replaying a captured forward with an adapter loaded is broken at
-    every batch size -- a GPU memory fault from a PIECEWISE graph (both TP
-    ranks), named by a rocprofv3 trace as `moe_export_h_kernel`, and a stalled
-    rank from a FULL decode graph of eight requests. It faults whatever buffer
-    the export writes into, including one allocated inside the capture itself,
-    so the guard cannot be narrowed by like-for-like replacement. An eager
-    engine serves, so the failure belongs at capture time, not at the first live
-    request: the check is host-side and only fires inside a capture, so nothing
-    on the serving path pays for it.
+    The guard that did (cafa61eb31) was the right answer to a fault nobody had
+    explained: a HIP extension-kernel node writing a graph-visible buffer died on
+    replay whatever buffer it was given. With the dequantisation moved to Triton
+    -- a Triton kernel writing the same buffer replays in the same captured graph
+    (measured 2026-12-17, probe 200 and a healthy 1/2/4/8 ladder in the very
+    configuration that killed the engine) -- the guard is the thing that has to
+    go, or the fix ships behind a door nobody opens. This test pins that a
+    capture-time forward runs, at every batch size, with an adapter loaded.
     """
     method, layer, _ckpt = _build_experts_stack()
     experts = method.moe_kernel.fused_experts
@@ -625,10 +640,6 @@ def test_a_captured_lora_forward_is_refused_at_every_batch_size():
                 a, b, adapter_enabled=_adapter_enabled(1), num_batches=m * TOPK
             )
         )
-        with (
-            mock.patch("torch.cuda.is_current_stream_capturing", return_value=True),
-            pytest.raises(RuntimeError, match="cannot capture a CUDA graph"),
-        ):
+        with mock.patch("torch.cuda.is_current_stream_capturing", return_value=True):
             method.apply(layer, x, tw, ids, None, None)
-        # outside a capture the same batch must run: the guard is capture-only
         method.apply(layer, x, tw, ids, None, None)
