@@ -147,46 +147,68 @@ class Gfx90aW4A8Int8Experts(TritonWNA16Experts):
                 "adapter on the bf16 checkpoint."
             )
 
-    def _refuse_capture_above_one_token(self, hidden_states: torch.Tensor) -> None:
-        """Refuse to capture a LoRA forward whose batch is larger than one token.
+    def _refuse_capture_for_lora(self, hidden_states: torch.Tensor) -> None:
+        """Refuse to capture ANY LoRA forward of this kernel.
 
-        A captured LoRA forward cannot be replayed on this stack, and the bisect
-        of 2026-12-17 puts the fault in the export of `h`, not in the batch
-        size, not in the delta and not in Punica: with an adapter loaded, an
-        engine whose forward exports `h` and does nothing else dies on a single
-        twelve-token request (HSA_STATUS_ERROR_MEMORY_APERTURE_VIOLATION, both
-        TP ranks), and the same forward without `h_out` serves. The batch size
-        is not the variable -- decoding 1, 2, 4, 8, 16 and 32 sequences against
-        a capture list of [1..32] serves -- but every size at or above the one
-        the export breaks for cannot be captured safely either, and the eager
-        engine is the only configuration proven good.
+        No captured LoRA forward of this kernel has ever been replayed
+        successfully on gfx90a, so the engine refuses at capture time instead of
+        faulting its GPUs on live traffic. What the bisect of 2026-12-17
+        establishes, in the order it was measured:
 
-        Three answers were tried and are dead ends, measured, so nobody has to
-        walk them again. A layer-owned buffer is what faults in the first place
-        (8 MiB, contiguous, allocated once at profiling time). Giving it a
-        strided row layout faults identically. Allocating it per forward faults
-        identically. The one thing that serves is exporting into the
-        framework's `workspace2`, which carries the down-projection delta and
-        therefore cannot be shared with it; `workspace13` aliases the fused
-        output for a single chunk (modular_kernel._allocate_or_get_fused_out),
-        so it is not free either. What remains to find is a per-forward buffer
-        the replay does NOT fault on.
+        * the fault is `moe_export_h_kernel<__hip_bfloat16>`, and it is named by
+          a rocprofv3 kernel trace rather than inferred: replayed from a
+          PIECEWISE graph of the size a twelve-token request uses, the 21 graph
+          nodes that precede the export all complete (the last is gemm1, 114.6
+          us, `end > start`), and the export -- the only launch between gemm1
+          and gemm2 -- never starts. In the same engine run the export is
+          dispatched 1280 times, always eagerly (`graph_exec_id == 0`): it is
+          correct out of a graph and fatal inside one.
+        * the export alone is enough. With a LoRA context loaded, an engine that
+          exports `h` and computes nothing else dies on that one request; the
+          same engine without `h_out` serves. The batch size is not the
+          variable either -- decoding 1, 2, 4, 8, 16 and 32 sequences against a
+          capture list of [1..32] serves -- and the eager engine serves, which
+          is the only configuration proven good.
+        * the SAME op captured and replayed outside the engine does not fault
+          (seven variants: no `h_out`, a persistent buffer, one sized like the
+          framework's workspace, a fresh one per call, a strided one, twelve
+          graphs in a shared pool, and behind `torch.compile`). So the defect
+          needs the engine's context, not this op.
+        * five answers are measured dead ends, and the list matters more than
+          the conclusion, because two of them were believed:
 
-        A `--enforce-eager` or `-cc.cudagraph_mode=none` engine serves, so the
-        engine is usable without capture. Failing here rather than at the first
-        request is the difference between a server that refuses to start and a
-        server that faults its GPUs on live traffic.
+          - a layer-owned buffer (8 MiB, contiguous, allocated once at
+            profiling time) faults;
+          - the same buffer with a strided row layout faults identically;
+          - `torch.empty` per forward faults identically;
+          - **a buffer allocated inside the capture itself, keyed per captured
+            graph so each graph owns its block, faults identically** -- so
+            ownership of the memory is not the variable;
+          - writing into the framework's `workspace2` does not even finish
+            start-up: `workspace2`, `workspace13` and the fused output are views
+            of ONE `common_workspace` (the modular kernel's
+            `_allocate_or_get_fused_out`), so exporting `h` there overwrites the
+            output of the same
+            forward. That arm is not a place, it is corruption -- the previous
+            report read its silence as "the workspace serves" because the arm
+            never exported anything.
+
+        What remains to find is why a captured replay of this one launch faults
+        when nothing it writes is wrong. A `--enforce-eager` or
+        `-cc.cudagraph_mode=none` engine serves, so the kernel itself is usable;
+        failing here rather than at the first request is the difference between
+        a server that refuses to start and a server that faults its GPUs on live
+        traffic.
         """
-        if hidden_states.size(0) <= 1:
-            return
         if not torch.cuda.is_current_stream_capturing():
             return
         raise RuntimeError(
             "Gfx90aW4A8Int8Experts cannot capture a CUDA graph with a LoRA "
-            f"context and a batch of {hidden_states.size(0)} tokens: replaying "
-            "one faults the GPU (HSA_STATUS_ERROR_MEMORY_FAULT) or stalls a TP "
-            "rank. Serve this adapter with --enforce-eager or "
-            "-cc.cudagraph_mode=none until the captured path is fixed."
+            f"context (batch of {hidden_states.size(0)} tokens): replaying one "
+            "faults the GPU (HSA_STATUS_ERROR_MEMORY_FAULT / "
+            "MEMORY_APERTURE_VIOLATION) or stalls a TP rank, whatever buffer "
+            "the export writes into. Serve this adapter with --enforce-eager "
+            "or -cc.cudagraph_mode=none until the captured path is fixed."
         )
 
     def _lora_buf(
@@ -407,7 +429,7 @@ class Gfx90aW4A8Int8Experts(TritonWNA16Experts):
         h = None
         if lora_context is not None:
             self._check_lora_factors(lora_context)
-            self._refuse_capture_above_one_token(hidden_states)
+            self._refuse_capture_for_lora(hidden_states)
             intermediate = self.w2_scale.size(2) * _W4A8_GFX90A_GROUP_K
             h = self._lora_buf(
                 "h",
