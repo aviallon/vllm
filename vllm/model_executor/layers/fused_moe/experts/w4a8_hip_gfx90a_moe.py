@@ -62,6 +62,32 @@ from vllm.model_executor.layers.quantization.utils.quant_utils import (
 
 logger = init_logger(__name__)
 
+# ---- DIAGNOSTIC (VLLM_W4A8_LORA_PROBE=1): does the in-op delta kernel run, and
+# with which adapter id? The kernel counts pairs seen / pairs applied and
+# records the first lid; the Python copies it back once, outside a capture.
+import os as _os4
+
+_LPROBE = {"t": None, "n": 0} if _os4.environ.get(
+    "VLLM_W4A8_LORA_PROBE", "0") == "1" else None
+
+
+def _lora_probe_tensor(device):
+    if _LPROBE["t"] is None:
+        _LPROBE["t"] = torch.zeros(4, dtype=torch.int32, device=device)
+    return _LPROBE["t"]
+
+
+def _log_lora_probe():
+    if _LPROBE is None or _LPROBE["t"] is None or _LPROBE["n"] >= 3:
+        return
+    if torch.cuda.is_current_stream_capturing():
+        return
+    _LPROBE["n"] += 1
+    v = _LPROBE["t"].detach().to("cpu").tolist()
+    logger.warning("LORAPROBE n=%d seen=%s first_lid=%s applied=%s total=%s",
+                   _LPROBE["n"], v[0], (v[1] - 1) if v[1] else "none", v[2],
+                   v[3])
+
 # Kernel geometry constants (vendored kernel: BLOCK_N=64, GROUP_K=128).
 _W4A8_GFX90A_BLOCK_N = 64
 _W4A8_GFX90A_GROUP_K = 128
@@ -404,4 +430,8 @@ class Gfx90aW4A8Int8Experts(TritonWNA16Experts):
                     if lora_context is not None else None),
             lora_slot=(lora_context.local_token_lora_mapping
                        if lora_context is not None else None),
+            lora_probe=(_lora_probe_tensor(hidden_states.device)
+                        if _LPROBE is not None else None),
         )
+        if _LPROBE is not None:
+            _log_lora_probe()

@@ -768,6 +768,7 @@ def moe_w4a8_moe_gfx90a(
     lora_a: torch.Tensor | None = None,
     lora_b: torch.Tensor | None = None,
     lora_slot: torch.Tensor | None = None,
+    lora_probe: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor | None, torch.Tensor | None, torch.Tensor | None, int]:
     """Fused W4A8 MoE (int4 group-128 weights x dynamic per-token int8
     activations) for gfx90a/MI210, all M.
@@ -810,6 +811,7 @@ def moe_w4a8_moe_gfx90a(
         lora_a,
         lora_b,
         lora_slot,
+        lora_probe,
     )
 
 

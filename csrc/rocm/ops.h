@@ -94,7 +94,8 @@ moe_w4a8_moe_gfx90a(
     bool export_h = false,
     const std::optional<at::Tensor>& lora_a = std::nullopt,
     const std::optional<at::Tensor>& lora_b = std::nullopt,
-    const std::optional<at::Tensor>& lora_slot = std::nullopt);
+    const std::optional<at::Tensor>& lora_slot = std::nullopt,
+    const std::optional<at::Tensor>& lora_probe = std::nullopt);
 
 // gfx90a dense bf16 GEMM (the vendored campaign kernel, wrapper in
 // dense_gemm_bf16_gfx90a.cu): x [n, K] bf16, w [M, K] bf16, out [n, M] bf16,

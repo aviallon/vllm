@@ -277,13 +277,21 @@ __global__ void moe_w2_lora_delta_kernel(
     const int32_t* __restrict__ inv, const int32_t* __restrict__ topk_ids,
     const float* __restrict__ topk_w, const T* __restrict__ lora_a,
     const T* __restrict__ lora_b, const int32_t* __restrict__ lora_slot,
-    float* __restrict__ acc, int I, int K, int E, int r, int L, int topk_num) {
+    float* __restrict__ acc, int I, int K, int E, int r, int L, int topk_num,
+    int32_t* __restrict__ lora_probe) {   // diagnostic: [applied, first_lid, L, total]
   const int p = blockIdx.x;
   const int token = p / topk_num;
   // `lora_slot` is PER TOKEN (token_mapping_meta.token_lora_mapping[:num_tokens]),
   // exactly what Punica's w2 is handed; -1 is the base, adapters are 0-based.
   const int lid = lora_slot[token];
+  if (lora_probe != nullptr && threadIdx.x == 0) {
+    atomicAdd(&lora_probe[0], 1);
+    if (lora_probe[1] == 0) lora_probe[1] = lid + 1;   // 0 means "not set"
+  }
   if (lid < 0 || lid >= L) return;
+  if (lora_probe != nullptr && threadIdx.x == 0) {
+    atomicAdd(&lora_probe[2], 1);   // how many pairs actually applied the delta
+  }
   const int slot = inv[p];
   const int expert = topk_ids[p];
   if (expert < 0 || expert >= E) return;
@@ -337,7 +345,8 @@ moe_w4a8_moe_gfx90a(
     const std::optional<at::Tensor>& rot_signs, bool export_h,
     const std::optional<at::Tensor>& lora_a = std::nullopt,
     const std::optional<at::Tensor>& lora_b = std::nullopt,
-    const std::optional<at::Tensor>& lora_slot = std::nullopt) {
+    const std::optional<at::Tensor>& lora_slot = std::nullopt,
+    const std::optional<at::Tensor>& lora_probe = std::nullopt) {
   // With export_h set the call also RETURNS the three regions a down_proj LoRA
   // delta needs: the int8 activation the down GEMM consumes (`yq`), its scales
   // (`ys`: one per row under the SEPARATE pipeline, one per 32 columns under the
@@ -816,6 +825,17 @@ moe_w4a8_moe_gfx90a(
                 "in-op LoRA delta: lora_slot must be contiguous int32[M] "
                 "(one entry per TOKEN, as Punica's w2 takes it)");
     const size_t shmem = static_cast<size_t>(256) * sizeof(float);
+    int32_t* d_lprobe = nullptr;
+    if (lora_probe.has_value()) {
+      TORCH_CHECK(lora_probe->scalar_type() == at::kInt &&
+                      lora_probe->numel() >= 4 && lora_probe->is_contiguous(),
+                  "lora_probe must be a contiguous int32[4] buffer");
+      d_lprobe = lora_probe->data_ptr<int32_t>();
+      W4A8_GFX90A_CHECK(
+          hipMemsetAsync(d_lprobe, 0, 4 * sizeof(int32_t), stream));
+      W4A8_GFX90A_CHECK(hipMemsetAsync(d_lprobe + 3, total,
+                                       1 * sizeof(int32_t), stream));
+    }
     if (lora_a->scalar_type() == at::kBFloat16) {
       hipLaunchKernelGGL(
           (moe_w2_lora_delta_kernel<__hip_bfloat16>), dim3(total), dim3(256),
@@ -825,7 +845,7 @@ moe_w4a8_moe_gfx90a(
           reinterpret_cast<const __hip_bfloat16*>(
               lora_b->data_ptr<at::BFloat16>()),
           lora_slot->data_ptr<int32_t>(),
-          d_out, I, K, E, lr, L, topk_i);
+          d_out, I, K, E, lr, L, topk_i, d_lprobe);
     } else {
       TORCH_CHECK(lora_a->scalar_type() == at::kHalf,
                   "in-op LoRA delta: A/B must be bf16 or fp16");
@@ -837,7 +857,7 @@ moe_w4a8_moe_gfx90a(
                          reinterpret_cast<const __half*>(
                              lora_b->data_ptr<at::Half>()),
                          lora_slot->data_ptr<int32_t>(), d_out, I, K, E, lr, L,
-                         topk_i);
+                         topk_i, d_lprobe);
     }
     W4A8_GFX90A_CHECK(hipGetLastError());
   }
