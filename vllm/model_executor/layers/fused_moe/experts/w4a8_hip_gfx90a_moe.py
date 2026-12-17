@@ -34,6 +34,8 @@ selection (_supports_*) and re-checked in apply() so an unsupported config
 fails LOUDLY rather than silently computing the wrong thing.
 """
 
+import os
+
 import torch
 
 import vllm.model_executor.layers.fused_moe.modular_kernel as mk
@@ -42,7 +44,6 @@ from vllm.logger import init_logger
 from vllm.model_executor.layers.fused_moe.activation import MoEActivation
 from vllm.model_executor.layers.fused_moe.experts import (
     w4a8_act_rot,
-    w4a8_lora_export,
 )
 from vllm.model_executor.layers.fused_moe.experts.triton_moe import (
     TritonWNA16Experts,
@@ -65,10 +66,11 @@ logger = init_logger(__name__)
 # ---- DIAGNOSTIC (VLLM_W4A8_LORA_PROBE=1): does the in-op delta kernel run, and
 # with which adapter id? The kernel counts pairs seen / pairs applied and
 # records the first lid; the Python copies it back once, outside a capture.
-import os as _os4
-
-_LPROBE = {"t": None, "n": 0, "prev": None} if _os4.environ.get(
-    "VLLM_W4A8_LORA_PROBE", "0") == "1" else None
+_LPROBE = (
+    {"t": None, "n": 0, "prev": None}
+    if os.environ.get("VLLM_W4A8_LORA_PROBE", "0") == "1"
+    else None
+)
 
 
 def _lora_probe_tensor(device):
@@ -88,9 +90,15 @@ def _log_lora_probe():
     _LPROBE["prev"] = v0
     _LPROBE["n"] += 1
     v = v0
-    logger.warning("LORAPROBE n=%d seen=%s first_lid=%s applied=%s total=%s",
-                   _LPROBE["n"], v[0], (v[1] - 1) if v[1] else "none", v[2],
-                   v[3])
+    logger.warning(
+        "LORAPROBE n=%d seen=%s first_lid=%s applied=%s total=%s",
+        _LPROBE["n"],
+        v[0],
+        (v[1] - 1) if v[1] else "none",
+        v[2],
+        v[3],
+    )
+
 
 # Kernel geometry constants (vendored kernel: BLOCK_N=64, GROUP_K=128).
 _W4A8_GFX90A_BLOCK_N = 64
@@ -137,11 +145,6 @@ class Gfx90aW4A8Int8Experts(TritonWNA16Experts):
         # non-zero factor silently (setup runs before the adapters are read, so
         # the check cannot live in set_mapping).
         self._lora_factors_checked = None
-        # name -> every buffer ever handed to the LoRA path, oldest first (see
-        # `_lora_buf`: a captured graph replays into the one it captured, so
-        # they are never freed and never dropped on a re-mapping).
-        if not hasattr(self, "_lora_buffers"):
-            self._lora_buffers: dict[str, list[torch.Tensor]] = {}
 
     def _check_lora_factors(self, lora_context) -> None:
         """Fail loudly on a gate_up factor (only down_proj LoRA is served).
@@ -179,117 +182,6 @@ class Gfx90aW4A8Int8Experts(TritonWNA16Experts):
                 "written by dev/qwen4/add_zero_gate_up.py), or serve this "
                 "adapter on the bf16 checkpoint."
             )
-
-    def _lora_buf(
-        self,
-        name: str,
-        shape: tuple[int, int],
-        dtype: torch.dtype,
-        device: torch.device,
-    ) -> torch.Tensor:
-        """A buffer the LoRA path writes, reused across forwards.
-
-        An allocation made while a CUDA graph is being captured is reserved for
-        that graph, because every captured graph has to replay into its own
-        memory. A per-forward buffer therefore costs its size ONCE PER CAPTURED
-        GRAPH: this kernel run at 4096 tokens allocates ~64 MiB across its 40
-        MoE layers (h plus the fp32 reduction), and the 102 piecewise graphs
-        turned that into tens of GiB -- the capture pool ran out, the first
-        replayed request faulted with HSA_STATUS_ERROR_MEMORY_FAULT, and at 8k
-        of context the capture never finished at all. One buffer per layer,
-        grown only when a batch outgrows it, allocates nothing inside a
-        capture.
-
-        Retired buffers stay alive: a captured graph replays into the buffer
-        that existed when it was captured, so freeing one would hand its
-        memory to somebody else.
-        """
-        kept = self._lora_buffers.setdefault(name, [])
-        for buf in kept:
-            if (
-                buf.size(0) >= shape[0]
-                and buf.size(1) == shape[1]
-                and buf.dtype == dtype
-            ):
-                return buf[: shape[0]]
-        if torch.cuda.is_current_stream_capturing():
-            # The profiling run sizes these before any capture, so this branch
-            # is a bug report, not a fallback: allocate anyway so a mismeasured
-            # engine still serves, but say that the saving did not happen.
-            logger.warning_once(
-                "Gfx90aW4A8Int8Experts allocated its %s buffer %s INSIDE a "
-                "graph capture: the size is charged to every captured graph. "
-                "The profiling run was expected to size it first.",
-                name,
-                tuple(shape),
-            )
-        logger.debug(
-            "Gfx90aW4A8Int8Experts: allocating the %s buffer %s %s",
-            name,
-            tuple(shape),
-            dtype,
-        )
-        kept.append(torch.empty(shape, dtype=dtype, device=device))
-        return kept[-1]
-
-    def _add_w2_lora_delta(
-        self,
-        lora_context,
-        *,
-        output: torch.Tensor,
-        h: torch.Tensor,
-        w1: torch.Tensor,
-        w2: torch.Tensor,
-        topk_ids: torch.Tensor,
-        topk_weights: torch.Tensor,
-        workspace2: torch.Tensor,
-    ) -> None:
-        """Add the routed experts' down_proj delta, weight & reduce.
-
-        `h` is the activation the base down GEMM consumed; the per-(token,
-        expert) delta `(h . A_e^T) . B_e^T` is Punica's w2 kernel, so all the
-        adapter machinery (slots, scaling, sharding, router weights) is the
-        framework's, not a private kernel's. The delta lands in workspace2 (this
-        kernel uses no workspace) in the (token, topk) layout the reduce needs.
-        """
-        num_tokens, topk_num = h.size(0) // topk_ids.size(1), topk_ids.size(1)
-        hidden = output.size(1)
-        # [M, topk, hidden]: the kernel's own output contract, asserted there
-        # (stride(0) == topk * stride(1), and as many rows as tokens).
-        delta = workspace2.view(num_tokens, topk_num, -1)[:, :, :hidden]
-        delta.zero_()
-        self.apply_w2_lora(
-            lora_context,
-            y=delta,
-            x=h,
-            topk_weights=topk_weights,
-            # Naive per-pair expert table: with no sorted ids the kernel reads
-            # expert_ids[pair], which is exactly the flattened routing. Any
-            # other alignment would have to match the shrink kernel's own
-            # BLOCK_SIZE_M, and this one needs no such coupling.
-            sorted_token_ids_lora=None,
-            expert_ids_lora=topk_ids.view(-1),
-            num_tokens_post_padded_lora=None,
-            token_lora_mapping=lora_context.local_token_lora_mapping,
-            num_tokens=num_tokens,
-            w1=w1,
-            w2=w2,
-            top_k_num=topk_num,
-            add_inputs=True,
-        )
-        # fp32 accumulation over topk (what moe_sum does on the Triton path);
-        # the bf16 rounding happens once, here. Both buffers are pre-allocated
-        # (see `_lora_buf`): allocating inside a captured graph would charge
-        # them to every captured graph.
-        reduced = self._lora_buf(
-            "reduce", (num_tokens, hidden), torch.float32, output.device
-        )
-        torch.sum(delta, dim=1, dtype=torch.float32, out=reduced)
-        rounded = self._lora_buf(
-            "reduce_rounded", (num_tokens, hidden), output.dtype, output.device
-        )
-        rounded.copy_(reduced)
-        output.add_(rounded)
 
     @staticmethod
     def _supports_current_device() -> bool:
@@ -387,27 +279,9 @@ class Gfx90aW4A8Int8Experts(TritonWNA16Experts):
         # buffer against it, so a mismatch is a loud throw.
         _, weight_layout, wpad = w4a8_weight_layout()
         lora_context = self._lora_context
-        # The LoRA path needs h, the activation the down GEMM consumes; this
-        # kernel keeps it as the int8 yq it already computed, so the op hands
-        # back yq, its scales and the slot -> pair map, and the dequantisation
-        # runs here in Triton (`w4a8_lora_export.export_h`). The buffer is h's
-        # own: h is read while the delta is written, and the delta takes the
-        # whole of workspace2's [M, topk, max(N, K)] rows, so they cannot share
-        # it. It comes from `_lora_buf` and not from `torch.empty`: see there
-        # for why a captured graph must not see a fresh allocation. Without a
-        # LoRA context nothing is exported and the call is byte-identical.
-        h = None
         if lora_context is not None:
             self._check_lora_factors(lora_context)
-            intermediate = self.w2_scale.size(2) * _W4A8_GFX90A_GROUP_K
-            total_rows = hidden_states.size(0) * topk_ids.size(1)
-            h = self._lora_buf(
-                "h",
-                (total_rows, intermediate),
-                hidden_states.dtype,
-                hidden_states.device,
-            )
-        yq, ys, sorted_ids, ys_stride = ops.moe_w4a8_moe_gfx90a(
+        ops.moe_w4a8_moe_gfx90a(
             output,
             hidden_states,
             topk_ids,
@@ -423,25 +297,33 @@ class Gfx90aW4A8Int8Experts(TritonWNA16Experts):
             # kernel applies the matching one to the activation in-register.
             # None (unrotated checkpoint) keeps the shipped path untouched.
             w4a8_act_rot.signs_tensor(hidden_states.device),
-            export_h=h is not None,
             # The LoRA down_proj delta is computed INSIDE the op
             # (moe_w2_lora_delta_kernel): these are Punica's own tensors, read in
             # the same execution that produces yq/ys. A consumer outside the op
             # died on every replay, whichever implementation it used.
-            lora_a=(lora_context.w2_lora_a_stacked[0]
-                    if lora_context is not None else None),
-            lora_b=(lora_context.w2_lora_b_stacked[0]
-                    if lora_context is not None else None),
+            lora_a=(
+                lora_context.w2_lora_a_stacked[0] if lora_context is not None else None
+            ),
+            lora_b=(
+                lora_context.w2_lora_b_stacked[0] if lora_context is not None else None
+            ),
             # The per-TOKEN adapter mapping is the one Punica itself uses, and
             # it is refreshed every step by update_metadata. `local_token_lora_mapping`
             # only exists on the DP/EP dispatch path, so it was None here -- which
             # the probe showed by seen=0 on a real adapter request: the delta was
             # never applied, in tests or in serving.
-            lora_slot=(lora_context.punica_wrapper.token_mapping_meta
-                       .token_lora_mapping[: hidden_states.size(0)]
-                       if lora_context is not None else None),
-            lora_probe=(_lora_probe_tensor(hidden_states.device)
-                        if _LPROBE is not None else None),
+            lora_slot=(
+                lora_context.punica_wrapper.token_mapping_meta.token_lora_mapping[
+                    : hidden_states.size(0)
+                ]
+                if lora_context is not None
+                else None
+            ),
+            lora_probe=(
+                _lora_probe_tensor(hidden_states.device)
+                if _LPROBE is not None
+                else None
+            ),
         )
         if _LPROBE is not None:
             _log_lora_probe()
