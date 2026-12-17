@@ -428,7 +428,13 @@ class Gfx90aW4A8Int8Experts(TritonWNA16Experts):
                     if lora_context is not None else None),
             lora_b=(lora_context.w2_lora_b_stacked[0]
                     if lora_context is not None else None),
-            lora_slot=(lora_context.local_token_lora_mapping
+            # The per-TOKEN adapter mapping is the one Punica itself uses, and
+            # it is refreshed every step by update_metadata. `local_token_lora_mapping`
+            # only exists on the DP/EP dispatch path, so it was None here -- which
+            # the probe showed by seen=0 on a real adapter request: the delta was
+            # never applied, in tests or in serving.
+            lora_slot=(lora_context.punica_wrapper.token_mapping_meta
+                       .token_lora_mapping[: hidden_states.size(0)]
                        if lora_context is not None else None),
             lora_probe=(_lora_probe_tensor(hidden_states.device)
                         if _LPROBE is not None else None),
