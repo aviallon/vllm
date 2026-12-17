@@ -257,25 +257,8 @@ static Offsets compute_offsets(int M, int E, int K, int I, int topk, int BM) {
 } // namespace gfx90a_w4a8
 } // namespace vllm
 
-// DIAGNOSTIC ONLY (VLLM_W4A8_SORTED_PROBE): what does `d_sorted` hold INSIDE the
-// captured piece, at replay? gemm1 reads that same memory and produces correct
-// results, so this answers whether the piece sees a valid permutation there --
-// which is what decides between "the Triton read of `sorted` is wrong" and "the
-// piece itself holds garbage".
-__global__ void moe_sorted_probe_kernel(const int32_t* __restrict__ sorted,
-                                        int total, int32_t* __restrict__ out) {
-  int i = blockIdx.x * blockDim.x + threadIdx.x;
-  if (i < total) {
-    const int32_t v = sorted[i];
-    atomicMin(&out[0], v);
-    atomicMax(&out[1], v);
-    atomicAdd(&out[2], v);
-    if (v < 0) atomicAdd(&out[3], 1);
-    atomicAdd(&out[5], 1);
-  }
-}
-
-void moe_w4a8_moe_gfx90a(
+std::tuple<at::Tensor, at::Tensor, at::Tensor, int64_t>
+moe_w4a8_moe_gfx90a(
     at::Tensor& out,       // [M, K] any float dtype
     const at::Tensor& x,   // [M, K] bf16/fp16/fp32
     const at::Tensor& topk_ids,    // [M, topk] int32
@@ -286,9 +269,17 @@ void moe_w4a8_moe_gfx90a(
     const at::Tensor& w2,    // [E, K, I/2] uint8, KERNEL nibble convention
     const at::Tensor& w2_scale, // [E, K, I/128] fp32
     int64_t topk, int64_t weight_layout, int64_t wpad,
-    const std::optional<at::Tensor>& rot_signs,
-    const std::optional<at::Tensor>& probe,
-    const std::optional<at::Tensor>& h_out) {
+    const std::optional<at::Tensor>& rot_signs, bool export_h) {
+  // With export_h set the call also RETURNS the three regions a down_proj LoRA
+  // delta needs: the int8 activation the down GEMM consumes (`yq`), its scales
+  // (`ys`: one per row under the SEPARATE pipeline, one per 32 columns under the
+  // FUSED one) and the slot -> (token, topk) pair map (`sorted`). They are views
+  // of this call's own workspace -- and, in the SEPARATE pipeline, the scale
+  // tensor itself -- so the extra return copies nothing and keeps that storage
+  // alive. Dequantising `yq` into h is the caller's job, in Triton: on this
+  // stack a HIP extension-kernel node that writes a graph-visible buffer faults
+  // on replay, while a Triton kernel doing the same write replays (measured
+  // 2026-12-17, both arms under FULL_AND_PIECEWISE with an adapter loaded).
 #ifndef __HIP__MOE_W4A8_GFX90A__
   TORCH_CHECK(false, "moe_w4a8_moe_gfx90a: this build has no gfx90a W4A8 "
                      "MoE kernel (compiled without __gfx90a__)");
@@ -435,24 +426,6 @@ void moe_w4a8_moe_gfx90a(
                           (I == 256) && (I % 32 == 0) && ((K >> 5) <= 64);
   const bool use_gemv = (MOE_GEMV_M1 != 0) && (M <= 4) && (total <= 32) &&
                         !separate && gemv_shape;
-
-  // The LoRA export target: [total, I] in the model dtype, row-major with the
-  // caller's row stride (workspace2's [M, topk, max(N, K)] slice). Checked, not
-  // assumed: a short buffer is an out-of-range write.
-  if (h_out.has_value()) {
-    const at::Tensor& h = *h_out;
-    TORCH_CHECK(h.dim() == 2 && h.size(0) == total && h.size(1) == I,
-                "h_out must be [total, I] = [", total, ", ", I, "], got ",
-                h.sizes());
-    TORCH_CHECK(h.stride(1) == 1 && h.stride(0) >= I,
-                "h_out must be row-major with stride(0) >= I, got strides ",
-                h.strides());
-    TORCH_CHECK(h.device() == x.device(), "h_out must live on x's device");
-    TORCH_CHECK(h.scalar_type() == at::kBFloat16 ||
-                    h.scalar_type() == at::kHalf ||
-                    h.scalar_type() == at::kFloat,
-                "h_out must be bf16/fp16/fp32");
-  }
 
   // Belt-and-suspenders: every instantiation this run will dispatch is
   // validated with the kernel's own matrix gate BEFORE launch, so a bad
@@ -696,44 +669,6 @@ void moe_w4a8_moe_gfx90a(
                        stream, d_inter, d_yq, d_ys, I);
   }
 
-  // ---- DIAGNOSTIC: dump what `d_sorted` holds, from inside the piece --------
-  if (probe.has_value()) {
-    TORCH_CHECK(probe->scalar_type() == at::kInt && probe->numel() >= 6 &&
-                    probe->is_contiguous(),
-                "probe must be a contiguous int32[>=6] buffer");
-    int32_t* d_probe = probe->data_ptr<int32_t>();
-    W4A8_GFX90A_CHECK(hipMemsetAsync(d_probe, 0, 6 * sizeof(int32_t), stream));
-    // min starts at 0 and max at 0; a valid permutation of [0,total) has min 0
-    // and max total-1, so a *negative* min or a max < total-1 is the signal.
-    hipLaunchKernelGGL(moe_sorted_probe_kernel, dim3((total + 255) / 256),
-                       dim3(256), 0, stream, d_sorted, total, d_probe);
-    W4A8_GFX90A_CHECK(hipMemsetAsync(d_probe + 4, 0, sizeof(int32_t), stream));
-  }
-
-  // ---- LoRA seam: export h, the down GEMM's int8 input, in pair order ----
-  // Both pipelines leave h in yq: per-32 scales under the fused one (stride
-  // I/32, the down GEMM's own A layout) and per-row under the separate one
-  // (stride 1, what silu_mul_quant emits). d_sorted is the slot -> pair map.
-  if (h_out.has_value()) {
-    const int ys_stride = separate ? 1 : (I / 32);
-    const float* d_yscale = separate ? d_ys : d_ys32;
-    const int h_stride = static_cast<int>(h_out->stride(0));
-    void* d_h = h_out->data_ptr();
-    if (h_out->scalar_type() == at::kBFloat16) {
-      export_h_launch(d_yq, d_yscale, ys_stride, d_sorted,
-                      reinterpret_cast<__hip_bfloat16*>(d_h), h_stride, I,
-                      total, stream);
-    } else if (h_out->scalar_type() == at::kHalf) {
-      export_h_launch(d_yq, d_yscale, ys_stride, d_sorted,
-                      reinterpret_cast<__half*>(d_h), h_stride, I, total,
-                      stream);
-    } else {
-      export_h_launch(d_yq, d_yscale, ys_stride, d_sorted,
-                      reinterpret_cast<float*>(d_h), h_stride, I, total,
-                      stream);
-    }
-  }
-
   // ---- gemm2 (down).
   //   fused    (EPI 2): per-32 A scales (stride I/32), atomic-add the
   //            topk-weighted result into out (zeroed here).
@@ -799,5 +734,26 @@ void moe_w4a8_moe_gfx90a(
   auto err = hipGetLastError();
   TORCH_CHECK(err == hipSuccess, "moe_w4a8_moe_gfx90a: device error: ",
               hipGetErrorString(err));
+
+  if (!export_h)
+    return {at::Tensor(), at::Tensor(), at::Tensor(), int64_t{0}};
+  // Views, not copies: `yq`, `ys32` and `sorted` are regions of `ws`; under the
+  // SEPARATE pipeline the per-row scales are their own tensor (`t_ys`).
+  auto yq_view = ws.narrow(0, o.yq, static_cast<int64_t>(total) * I)
+                     .view(at::kChar)
+                     .view({total, I});
+  auto sorted_view = ws.narrow(0, o.sorted, static_cast<int64_t>(total) * 4)
+                         .view(at::kInt)
+                         .view({total});
+  const int64_t ys_stride = separate ? 1 : (I / 32);
+  at::Tensor ys_view;
+  if (separate) {
+    ys_view = t_ys;
+  } else {
+    ys_view = ws.narrow(0, o.ys32, static_cast<int64_t>(total) * (I / 32) * 4)
+                  .view(at::kFloat)
+                  .view({total, I / 32});
+  }
+  return {yq_view, ys_view, sorted_view, ys_stride};
 #endif // __HIP__MOE_W4A8_GFX90A__
 }

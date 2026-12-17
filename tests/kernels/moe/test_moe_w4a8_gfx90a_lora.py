@@ -601,3 +601,34 @@ def test_the_lora_path_allocates_nothing_per_forward():
     )
 
 
+def test_a_captured_lora_forward_is_refused_at_every_batch_size():
+    """The engine must refuse to capture what it cannot replay.
+
+    Measured: replaying a captured forward with an adapter loaded is broken at
+    every batch size -- a GPU memory fault from a PIECEWISE graph (both TP
+    ranks), named by a rocprofv3 trace as `moe_export_h_kernel`, and a stalled
+    rank from a FULL decode graph of eight requests. It faults whatever buffer
+    the export writes into, including one allocated inside the capture itself,
+    so the guard cannot be narrowed by like-for-like replacement. An eager
+    engine serves, so the failure belongs at capture time, not at the first live
+    request: the check is host-side and only fires inside a capture, so nothing
+    on the serving path pays for it.
+    """
+    method, layer, _ckpt = _build_experts_stack()
+    experts = method.moe_kernel.fused_experts
+    a, b = _lora_factors(seed=44)
+    for m in (1, 4):
+        x, ids, tw = route(m, seed=44)
+        x = x.to(torch.bfloat16)
+        experts.set_lora_context(
+            _lora_context(
+                a, b, adapter_enabled=_adapter_enabled(1), num_batches=m * TOPK
+            )
+        )
+        with (
+            mock.patch("torch.cuda.is_current_stream_capturing", return_value=True),
+            pytest.raises(RuntimeError, match="cannot capture a CUDA graph"),
+        ):
+            method.apply(layer, x, tw, ids, None, None)
+        # outside a capture the same batch must run: the guard is capture-only
+        method.apply(layer, x, tw, ids, None, None)

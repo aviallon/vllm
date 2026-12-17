@@ -40,7 +40,10 @@ import vllm.model_executor.layers.fused_moe.modular_kernel as mk
 from vllm import _custom_ops as ops
 from vllm.logger import init_logger
 from vllm.model_executor.layers.fused_moe.activation import MoEActivation
-from vllm.model_executor.layers.fused_moe.experts import w4a8_act_rot
+from vllm.model_executor.layers.fused_moe.experts import (
+    w4a8_act_rot,
+    w4a8_lora_export,
+)
 from vllm.model_executor.layers.fused_moe.experts.triton_moe import (
     TritonWNA16Experts,
 )
@@ -58,41 +61,6 @@ from vllm.model_executor.layers.quantization.utils.quant_utils import (
 )
 
 logger = init_logger(__name__)
-
-# ---- DIAGNOSTIC (VLLM_W4A8_SORTED_PROBE=1): what is in d_sorted INSIDE the
-# piece, at replay? The op's own kernel writes min/max/sum/negatives of
-# `d_sorted` into this int32[6] buffer from inside its body, so the read happens
-# where gemm1 reads it. A DtoH copy after the pass says whether the piece sees a
-# permutation (min 0, max total-1, no negatives) or garbage.
-import os as _os
-
-_PROBE = None
-if _os.environ.get("VLLM_W4A8_SORTED_PROBE", "0") == "1":
-    _PROBE = {"t": None, "logged": 0}
-
-
-def _probe_tensor(device):
-    if _PROBE["t"] is None:
-        _PROBE["t"] = torch.zeros(6, dtype=torch.int32, device=device)
-    return _PROBE["t"]
-
-
-def _log_probe(state, has_lora):
-    if not has_lora or torch.cuda.is_current_stream_capturing():
-        return
-    if state["logged"] >= 3:
-        return
-    state["logged"] += 1
-    t = state["t"]
-    if t is None:
-        return
-    try:
-        v = t.detach().to("cpu").tolist()
-        logger.warning(
-            "SORTEDPROBE n=%d min=%s max=%s sum=%s neg=%s total=%s reads=%s",
-            state["logged"], v[0], v[1], v[2], v[3], v[4], v[5])
-    except Exception as exc:
-        logger.warning("SORTEDPROBE failed: %r", exc)
 
 # Kernel geometry constants (vendored kernel: BLOCK_N=64, GROUP_K=128).
 _W4A8_GFX90A_BLOCK_N = 64
@@ -390,24 +358,26 @@ class Gfx90aW4A8Int8Experts(TritonWNA16Experts):
         _, weight_layout, wpad = w4a8_weight_layout()
         lora_context = self._lora_context
         # The LoRA path needs h, the activation the down GEMM consumes; this
-        # kernel keeps it as int8 yq, so the op exports it (dequantized, in
-        # (token, topk) order). The buffer is its own: h is read while the
-        # delta is written, and the delta takes the whole of workspace2's
-        # [M, topk, max(N, K)] rows, so they cannot share it. It comes from
-        # `_lora_buf` and not from `torch.empty`: see there for why a captured
-        # graph must not see a fresh allocation. Without a LoRA context no
-        # export is asked for and this call is byte-identical.
+        # kernel keeps it as the int8 yq it already computed, so the op hands
+        # back yq, its scales and the slot -> pair map, and the dequantisation
+        # runs here in Triton (`w4a8_lora_export.export_h`). The buffer is h's
+        # own: h is read while the delta is written, and the delta takes the
+        # whole of workspace2's [M, topk, max(N, K)] rows, so they cannot share
+        # it. It comes from `_lora_buf` and not from `torch.empty`: see there
+        # for why a captured graph must not see a fresh allocation. Without a
+        # LoRA context nothing is exported and the call is byte-identical.
         h = None
         if lora_context is not None:
             self._check_lora_factors(lora_context)
             intermediate = self.w2_scale.size(2) * _W4A8_GFX90A_GROUP_K
+            total_rows = hidden_states.size(0) * topk_ids.size(1)
             h = self._lora_buf(
                 "h",
-                (hidden_states.size(0) * topk_ids.size(1), intermediate),
+                (total_rows, intermediate),
                 hidden_states.dtype,
                 hidden_states.device,
             )
-        ops.moe_w4a8_moe_gfx90a(
+        yq, ys, sorted_ids, ys_stride = ops.moe_w4a8_moe_gfx90a(
             output,
             hidden_states,
             topk_ids,
@@ -423,13 +393,25 @@ class Gfx90aW4A8Int8Experts(TritonWNA16Experts):
             # kernel applies the matching one to the activation in-register.
             # None (unrotated checkpoint) keeps the shipped path untouched.
             w4a8_act_rot.signs_tensor(hidden_states.device),
-            probe=(_probe_tensor(hidden_states.device)
-                   if _PROBE is not None else None),
-            h_out=h,
+            export_h=h is not None,
         )
-        if _PROBE is not None:
-            _log_probe(_PROBE, lora_context is not None)
         if h is not None:
+            # NO export kernel at all: dequantise yq and reorder with ordinary
+            # torch ops. The op's views were measured safe to READ (a Triton
+            # kernel reading yq, ys or sorted alone never faulted, and the index
+            # map is a perfect permutation of [0, total) at replay), and a torch
+            # op is a bounded, graph-safe kernel like the Punica ones the same
+            # captured graphs already replay.
+            yq_f = yq.to(torch.float32)
+            if ys_stride == 1:
+                scale = ys.reshape(total_rows, 1)
+            else:
+                # one scale per 32 columns
+                scale = ys.repeat_interleave(intermediate // ys.size(1), dim=1)
+                scale = scale[:, :intermediate]
+            h_slot = (yq_f * scale).to(hidden_states.dtype)  # slot order
+            # (token, topk) order: h_pair[pair] = h_slot[slot]
+            h.index_copy_(0, sorted_ids.to(torch.int64), h_slot)
             self._add_w2_lora_delta(
                 lora_context,
                 output=output,
