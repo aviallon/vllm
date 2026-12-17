@@ -167,10 +167,14 @@ impl Qwen3CoderToolParser {
             // The wrapper was consumed to enter the tool-call mode.
             self.buffer.as_str()
         } else {
-            [config.first_tool_call_start, config.next_tool_call_start, config.tool_call_start]
-                .into_iter()
-                .find_map(|start| self.buffer.strip_prefix(start))
-                .unwrap_or(self.buffer.as_str())
+            [
+                config.first_tool_call_start,
+                config.next_tool_call_start,
+                config.tool_call_start,
+            ]
+            .into_iter()
+            .find_map(|start| self.buffer.strip_prefix(start))
+            .unwrap_or(self.buffer.as_str())
         };
         let Ok(event) = parse_tool_call_body(body, config) else {
             return Ok(false);
@@ -359,6 +363,8 @@ struct Repairs {
     unmatched_parameter_end: usize,
     /// A `</function>` after the function already closed.
     unmatched_function_end: usize,
+    /// Markup, then `<tool_call>` again, before the function that was opened.
+    reopened_block: usize,
 }
 
 impl Repairs {
@@ -372,6 +378,7 @@ impl Repairs {
             nameless_parameter = self.nameless_parameter,
             unmatched_parameter_end = self.unmatched_parameter_end,
             unmatched_function_end = self.unmatched_function_end,
+            reopened_block = self.reopened_block,
             "repaired a malformed tool-call block"
         );
     }
@@ -389,6 +396,7 @@ fn repaired_tool_call_body(body: &str, config: QwenCoderConfig) -> ModalResult<Q
     let mut rest = body;
     let mut repairs = Repairs::default();
     trim_ws(&mut rest);
+    skip_reopened_block(&mut rest, &mut repairs);
     let (name, raw_params) =
         repaired_function(&mut rest, config.trim_parameter_newlines, &mut repairs)?;
 
@@ -428,6 +436,49 @@ fn repaired_function(
         if !drop_stray_tag(rest, repairs) {
             return malformed();
         }
+    }
+}
+
+/// Skip the markup a model wrote between the `<tool_call>` the parser already
+/// consumed and the function it then opened again.
+///
+/// Captured on production: `<tool_call><tool_call>\n<function=bash>` and
+/// `<tool_call>\n<126><tool_call>\n<function=bash>`. Only a prefix made of tags
+/// and whitespace is skipped, and only when it re-opens a tool call, so prose
+/// before a function block still fails the way it does without this pass.
+fn skip_reopened_block(rest: &mut &str, repairs: &mut Repairs) {
+    if rest.starts_with(FUNCTION_START) {
+        return;
+    }
+    let Some(at) = rest.find(FUNCTION_START) else {
+        return;
+    };
+    let (head, tail) = rest.split_at(at);
+    if !head.contains(TOOL_CALL_START) || !is_markup_only(head) {
+        return;
+    }
+    *rest = tail;
+    repairs.reopened_block += 1;
+}
+
+/// Whether `text` is only XML-ish tags and whitespace, with no prose in it.
+fn is_markup_only(text: &str) -> bool {
+    let mut rest = text;
+    loop {
+        rest = rest.trim_start();
+        if rest.is_empty() {
+            return true;
+        }
+        let Some(body) = rest.strip_prefix('<') else {
+            return false;
+        };
+        let Some(end) = body.find('>') else {
+            return false;
+        };
+        if body[..end].contains('<') {
+            return false;
+        }
+        rest = &body[end + 1..];
     }
 }
 
@@ -1114,6 +1165,77 @@ mod tests {
         );
 
         assert_eq!(arguments, json!({ "location": "grep <parameter=x> src" }));
+    }
+
+    /// Bytes captured on production (qwen4, release `justai11`): the model
+    /// wrote the opener twice, and the block itself is a valid `bash` call.
+    #[test]
+    fn qwen_coder_repairs_a_block_that_reopens_the_tool_call() {
+        let captured = "The worker put its report in /tmp scratch. \\
+                        Let me find the real file the worker produced \u{2014}\\n\
+             <tool_call>\n\
+             <function=bash>\n\
+             <parameter=command>fd research/ research/sc2-display 2>/dev/null | head; \
+             ls research/ 2>/dev/null | grep -i sc2\n\
+             </parameter>\n\
+             </function>\n\
+             </tool_call>";
+        // The parser consumes the first opener, so the second one opens the body.
+        let raw = captured.replacen("<tool_call>", "<tool_call><tool_call>", 1);
+        let chunks = split_by_chars(&raw, 1);
+        let output = collect_stream(&mut Qwen3CoderToolParser::new(&test_tools()), &chunks);
+
+        assert_eq!(
+            output.calls().len(),
+            1,
+            "the reopened block yields its call"
+        );
+        assert_eq!(output.calls()[0].name.as_deref(), Some("bash"));
+        assert_eq!(
+            serde_json::from_str::<Value>(&output.calls()[0].arguments).unwrap(),
+            json!({
+                "command": "fd research/ research/sc2-display 2>/dev/null | head; \
+                 ls research/ 2>/dev/null | grep -i sc2"
+            })
+        );
+    }
+
+    /// The same production shape with junk between the two openers, which is
+    /// what the model wrote on another task: a stray `<126>` tag first.
+    #[test]
+    fn qwen_coder_repairs_a_reopened_block_behind_junk_tags() {
+        // The first opener is the one the parser consumed; the junk and the
+        // second opener are what the body had to skip.
+        let arguments = repaired_arguments(
+            "<tool_call>\n\
+             <126><tool_call>\n\
+             <function=get_weather>\n\
+             <parameter=location>SF</parameter>\n\
+             </function>\n\
+             </tool_call>",
+        );
+
+        assert_eq!(arguments, json!({ "location": "SF" }));
+    }
+
+    /// Prose before the function is not markup, so the block still fails: the
+    /// repair may only skip tags, never words it would have to drop.
+    #[test]
+    fn qwen_coder_keeps_failing_a_body_with_prose_before_the_function() {
+        let mut parser = Qwen3CoderToolParser::new(&test_tools());
+        let error = parser
+            .parse_chunk(
+                "<tool_call>\n\
+                 I will check the weather now.\n\
+                 <tool_call>\n\
+                 <function=get_weather>\n\
+                 <parameter=location>SF</parameter>\n\
+                 </function>\n\
+                 </tool_call>",
+            )
+            .unwrap_err();
+
+        assert!(error.to_report_string().starts_with("tool parser parsing failed"));
     }
 
     #[test]
