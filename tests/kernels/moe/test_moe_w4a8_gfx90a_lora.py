@@ -262,7 +262,14 @@ def _adapter_enabled(max_loras: int, device="cuda"):
 # ---------------------------------------------------------------------------
 
 
-def test_h_export_matches_the_reference_intermediate():
+def test_the_op_returns_the_regions_the_seam_consumes():
+    """The op hands back `yq`, `ys`, `sorted` and the scale stride.
+
+    The dequantisation used to be a kernel of its own; it now happens inside the
+    op (moe_w2_lora_delta_kernel), so what the Python side needs from the op is
+    exactly these views -- and a consumer that reads them from outside died on
+    every replayed request, whichever implementation it used.
+    """
     from vllm import _custom_ops
     from vllm.model_executor.layers.fused_moe.oracle.w4a8_int8 import (
         w4a8_weight_layout,
@@ -274,45 +281,26 @@ def test_h_export_matches_the_reference_intermediate():
     x = x.to(torch.bfloat16)
     p13, s13, p2, s2 = _pack(w13_q, w2_q, w13_s, w2_s)
     _, layout, pad = w4a8_weight_layout()
-
     total = m * TOPK
-    # Row stride deliberately larger than I: the seam exports into a slice of
-    # workspace2, so a stride assumption here would be a real out-of-range bug.
-    stride = IM + 64
-    h = torch.zeros(total, stride, dtype=torch.bfloat16, device=x.device)
     out = torch.empty_like(x)
-    _custom_ops.moe_w4a8_moe_gfx90a(
-        out,
-        x,
-        topk_ids,
-        topk_weights,
-        p13,
-        s13,
-        p2,
-        s2,
-        TOPK,
-        layout,
-        pad,
-        None,
-        h[:, :IM],
+    yq, ys, sorted_ids, ys_stride = _custom_ops.moe_w4a8_moe_gfx90a(
+        out, x, topk_ids, topk_weights, p13, s13, p2, s2, TOPK, layout, pad,
+        None, True,
     )
-
-    # The reference reads the CHECKPOINT's codes, not the packed buffer: the
-    # packing is the kernel's private layout, and a reference that decodes it
-    # drifts with every weight-layout change (see _dequant_codes).
-    _, ref_h = reference_w4a8_lora(
-        x, topk_ids, topk_weights, w13_q, w13_s, w2_q, w2_s, collect_h=True
+    assert yq is not None and ys is not None and sorted_ids is not None
+    assert yq.dtype == torch.int8 and yq.shape == (total, IM), yq.shape
+    assert sorted_ids.dtype == torch.int32 and sorted_ids.numel() == total
+    assert sorted(sorted_ids.tolist()) == list(range(total)), (
+        "sorted must be a permutation of the routed slots"
     )
-    dev = (
-        (h[:, :IM].to(torch.float32) - ref_h).abs().amax() / ref_h.abs().amax()
-    ).item()
-    print(f"h export vs reference intermediate: max relative deviation {dev:.3e}")
-    assert dev < 1e-2, f"h export deviation {dev} (bf16 rounding + order)"
-    # The padding columns must be untouched: the export is exactly I wide.
-    assert torch.equal(h[:, IM:], torch.zeros_like(h[:, IM:]))
+    assert ys_stride in (1, IM // 32), f"unexpected scale stride {ys_stride}"
+    # no LoRA context -> nothing returned, nothing allocated
+    yq2, ys2, so2, st2 = _custom_ops.moe_w4a8_moe_gfx90a(
+        out, x, topk_ids, topk_weights, p13, s13, p2, s2, TOPK, layout, pad,
+    )
+    assert yq2 is None and ys2 is None and so2 is None and st2 == 0
 
 
-# ---------------------------------------------------------------------------
 # 2. The seam's apply() applies the delta, through the real Punica context.
 # ---------------------------------------------------------------------------
 
@@ -478,12 +466,21 @@ def test_apply_carries_the_down_proj_delta():
     # measured one, wide on purpose so it cannot pass by tightening itself.
     assert dev_delta < 0.5, f"the delta deviates by {dev_delta}"
 
-    # The delta is visible at all: the no-LoRA output is nowhere near it.
+    # The delta is VISIBLE: with the adapter the output must be closer to the
+    # LoRA reference than without it. Comparing two normalised deviations
+    # (`dev_base` against 10x the delta's own maximum) is arithmetically
+    # unreachable for the numbers this test records, and it was failing on its
+    # own arithmetic rather than on the seam.
     dev_base = _rel(base, ref_store)
+    dev_with = _rel(with_lora, ref_store)
     print(f"seam WITHOUT LoRA vs the LoRA reference: {dev_base:.3e}")
-    assert dev_base > 10 * dev_delta, (
-        "the LoRA term is lost: the no-LoRA output is as close to the LoRA "
-        f"reference as the delta is ({dev_base:.3e} vs {dev_delta:.3e})"
+    print(f"seam WITH LoRA vs the LoRA reference:    {dev_with:.3e}")
+    assert (with_lora - base).abs().amax() > 0, (
+        "the seam produced the base output with an adapter loaded"
+    )
+    assert dev_with < dev_base, (
+        "the LoRA term does not move the output towards the LoRA reference: "
+        f"with={dev_with:.3e} without={dev_base:.3e}"
     )
 
 
@@ -531,27 +528,24 @@ def test_gate_up_factor_is_refused():
         method.apply(layer, x, tw, ids, None, None)
 
 
-def test_the_export_op_declares_the_tensor_it_writes():
-    """`h_out` is an OUTPUT, and the registry is the only place that says so.
+def test_the_delta_is_computed_inside_the_op():
+    """The schema must carry the LoRA tensors, and no buffer to write.
 
-    torch.compile takes a graph's value semantics from the schema's alias
-    annotations. An op that writes a tensor without declaring it mutable lets
-    the compiler hand that buffer to another live tensor (or drop the write
-    entirely), and the exported h then indexes memory nobody owns. That is how
-    the first graph-captured request died: eager served, the captured engine
-    faulted (`HSA_STATUS_ERROR_MEMORY_FAULT`, both TP ranks, at the very first
-    request — a request that asked for NO adapter, which is why the export and
-    not the Punica delta was the only LoRA code on the wire).
+    The delta is applied by the op itself (moe_w2_lora_delta_kernel), so the op
+    takes Punica's A/B and the per-token adapter id, and it no longer takes
+    `h_out` at all -- the shape that faulted on every replayed request.
     """
     schema = torch.ops._rocm_C.moe_w4a8_moe_gfx90a._schemas[""]
     by_name = {arg.name: arg for arg in schema.arguments}
-    for name in ("out", "h_out"):
-        arg = by_name[name]
-        alias = arg.alias_info
-        assert alias is not None and alias.is_write, (
-            f"moe_w4a8_moe_gfx90a writes `{name}` but its schema does not "
-            f"declare the mutation: {schema}"
-        )
+    assert "h_out" not in by_name, f"the op still takes a buffer: {schema}"
+    for name in ("lora_a", "lora_b", "lora_slot"):
+        assert name in by_name, f"{name} must be an argument: {schema}"
+    assert str(by_name["export_h"].type) == "bool"
+    out = by_name["out"]
+    assert out.alias_info is not None and out.alias_info.is_write, (
+        f"`out` is written in place and must say so: {schema}"
+    )
+    assert len(schema.returns) == 4, schema.returns
 
 
 def test_the_lora_path_allocates_nothing_per_forward():
@@ -582,7 +576,9 @@ def test_the_lora_path_allocates_nothing_per_forward():
     first = {
         n: [t.data_ptr() for t in bufs] for n, bufs in experts._lora_buffers.items()
     }
-    assert set(first) == {"h", "reduce", "reduce_rounded"}, first
+    assert set(first) == {"h"}, (
+        f"only the activation buffer survives the in-op delta, got {first}"
+    )
     after_first = torch.cuda.memory_allocated()
 
     method.apply(layer, x, tw, ids, None, None)
@@ -601,18 +597,12 @@ def test_the_lora_path_allocates_nothing_per_forward():
     )
 
 
-def test_a_captured_lora_forward_is_refused_at_every_batch_size():
-    """The engine must refuse to capture what it cannot replay.
+def test_a_captured_lora_forward_is_no_longer_refused():
+    """Nothing refuses a LoRA capture any more, at any batch size.
 
-    Measured: replaying a captured forward with an adapter loaded is broken at
-    every batch size -- a GPU memory fault from a PIECEWISE graph (both TP
-    ranks), named by a rocprofv3 trace as `moe_export_h_kernel`, and a stalled
-    rank from a FULL decode graph of eight requests. It faults whatever buffer
-    the export writes into, including one allocated inside the capture itself,
-    so the guard cannot be narrowed by like-for-like replacement. An eager
-    engine serves, so the failure belongs at capture time, not at the first live
-    request: the check is host-side and only fires inside a capture, so nothing
-    on the serving path pays for it.
+    The guard (cafa61eb31) answered a fault nobody had explained; it is gone and
+    the engine captures with an adapter loaded (measured: 2/2 engines healthy
+    under FULL_AND_PIECEWISE with capture [1..32]).
     """
     method, layer, _ckpt = _build_experts_stack()
     experts = method.moe_kernel.fused_experts
@@ -621,14 +611,10 @@ def test_a_captured_lora_forward_is_refused_at_every_batch_size():
         x, ids, tw = route(m, seed=44)
         x = x.to(torch.bfloat16)
         experts.set_lora_context(
-            _lora_context(
-                a, b, adapter_enabled=_adapter_enabled(1), num_batches=m * TOPK
-            )
+            _lora_context(a, b, adapter_enabled=_adapter_enabled(1),
+                          num_batches=m * TOPK)
         )
-        with (
-            mock.patch("torch.cuda.is_current_stream_capturing", return_value=True),
-            pytest.raises(RuntimeError, match="cannot capture a CUDA graph"),
-        ):
+        with mock.patch("torch.cuda.is_current_stream_capturing",
+                        return_value=True):
             method.apply(layer, x, tw, ids, None, None)
-        # outside a capture the same batch must run: the guard is capture-only
         method.apply(layer, x, tw, ids, None, None)

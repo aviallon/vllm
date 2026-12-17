@@ -78,7 +78,7 @@ def _lora_probe_tensor(device):
 
 
 def _log_lora_probe():
-    if _LPROBE is None or _LPROBE["t"] is None or _LPROBE["n"] >= 3:
+    if _LPROBE is None or _LPROBE["t"] is None or _LPROBE["n"] >= 12:
         return
     if torch.cuda.is_current_stream_capturing():
         return
