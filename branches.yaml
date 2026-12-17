@@ -1129,3 +1129,39 @@ branches:
       restored -- `research/qwen4-lora-2026-12-16/TESTS-INTEGRATION-V5.md`. The
       selection is `needs_gpu` because the suite builds a real gfx90a W4A8
       layer: the container skips it, and the GPU session is the proof.
+
+  - name: feat/build/parser-reopened-block
+    domain: build
+    status: ready
+    commit: "[Bugfix][Frontend] Recover a Qwen tool call the model re-opened (JUSTAI)"
+    body: >-
+      Assisted-by: deepseek/deepseek-v4.1-flash-1017
+    order: 250
+    depends_on: []
+    tests: []
+    notes: >-
+      The second shape of the same served tool-call path as
+      `feat/build/parser-tolerance` (order 210): the model wrote the opener
+      twice, captured on prod as `<tool_call><tool_call>\n<function=bash>` and
+      `<tool_call>\n<126><tool_call>\n<function=bash>`. The parser consumed the
+      first opener, so the block's body began with markup, the grammar rejected
+      it, the whole parse failed and the call was lost -- the same non-local
+      failure as order 210, on a shape that pass does not repair.
+      `skip_reopened_block` skips that prefix, and only under two conditions: it
+      is made of tags and whitespace alone (`is_markup_only`) and it re-opens a
+      tool call. Prose before `<function=` still fails the parse, so the repair
+      never drops a word it would have to guess at; the skipped count goes into
+      `Repairs` and is reported by the same `warn!`. 1 commit, 1 file
+      (`rust/src/parser/src/tool/qwen_coder.rs`), +126/-4, three tests: the
+      production capture split by chars through the streaming path, the
+      stray-tag shape, and the prose control. `cargo test -p vllm-parser --lib`
+      on this machine, on the release tree: 687 passed. No selection: the
+      container has no cargo, so the crate's tests cannot run there and the
+      Rust rebuild is the release image's job. The branch was rebased onto the
+      release tip before this entry: it had been cut on
+      `feat/build/parser-tolerance`'s tip, whose `mod tests` differ from the
+      order-210 squash (the squash has `repaired_arguments` alone, that tip
+      also has `repaired_call` and three production captures -- its own tree
+      counts 690), so folding it as pushed conflicted on the tests region; the
+      rebase keeps the release's variant plus this feature's delta and nothing
+      else.
