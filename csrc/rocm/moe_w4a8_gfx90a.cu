@@ -284,6 +284,68 @@ moe_w4a8_moe_gfx90a(
   // stack a HIP extension-kernel node that writes a graph-visible buffer faults
   // on replay, while a Triton kernel doing the same write replays (measured
   // 2026-12-17, both arms under FULL_AND_PIECEWISE with an adapter loaded).
+// LoRA down_proj delta, computed INSIDE this op.
+//
+// The delta is (h . A_e^T) . B_e^T per routed (token, expert) pair, h being the
+// activation the down GEMM consumed -- kept here as the int8 yq and its scales.
+// Inside the op is the only place that survives a replayed graph: a consumer
+// reading these workspace regions from outside (HIP kernel, Triton kernel, plain
+// torch ops -- all three measured) dies on the first replayed request, and the
+// fault class follows the consumer (MEMORY_FAULT for HIP/Triton,
+// HSA_STATUS_ERROR_EXCEPTION for torch).
+//
+// Punica's tensors are used as they are: add_lora_w2 applies no alpha (alpha/rank
+// is merged into lora_b by LoRALayerWeights.optimize()), and lora_id indexes the
+// stacked tensors directly, 0-based, base rows carrying -1
+// (fused_moe_lora_op.py:187-194,258).
+template <typename T>
+__global__ void moe_w2_lora_delta_kernel(
+    const int8_t* __restrict__ yq, const float* __restrict__ ys, int ys_stride,
+    const int32_t* __restrict__ inv, const int32_t* __restrict__ topk_ids,
+    const float* __restrict__ topk_w, const T* __restrict__ lora_a,
+    const T* __restrict__ lora_b, const int32_t* __restrict__ lora_slot,
+    float* __restrict__ acc, int I, int K, int E, int r, int L, int topk_num) {
+  const int p = blockIdx.x;
+  const int lid = lora_slot[p];
+  if (lid < 0 || lid >= L) return;
+  const int slot = inv[p];
+  const int expert = topk_ids[p];
+  if (expert < 0 || expert >= E) return;
+  const int token = p / topk_num;
+  const float w = topk_w[p];
+  const T* A = lora_a + (static_cast<size_t>(lid) * E + expert) * r * I;
+  const T* B = lora_b + (static_cast<size_t>(lid) * E + expert) * K * r;
+  extern __shared__ float sh[];
+  const int tid = threadIdx.x;
+  const int nt = blockDim.x;
+  float c[8];
+  for (int rr = 0; rr < r; ++rr) c[rr] = 0.f;
+  for (int i = tid; i < I; i += nt) {
+    const float scale =
+        (ys_stride == 1) ? ys[slot] : ys[slot * ys_stride + (i >> 5)];
+    const float h =
+        static_cast<float>(yq[static_cast<size_t>(slot) * I + i]) * scale;
+    for (int rr = 0; rr < r; ++rr) c[rr] += h * static_cast<float>(A[rr * I + i]);
+  }
+  for (int rr = 0; rr < r; ++rr) {
+    sh[tid] = c[rr];
+    __syncthreads();
+    for (int s = nt / 2; s > 0; s >>= 1) {
+      if (tid < s) sh[tid] += sh[tid + s];
+      __syncthreads();
+    }
+    c[rr] = sh[0];
+    __syncthreads();
+  }
+  float* dst = acc + static_cast<size_t>(token) * K;
+  for (int k = tid; k < K; k += nt) {
+    float v = 0.f;
+    for (int rr = 0; rr < r; ++rr)
+      v += c[rr] * static_cast<float>(B[static_cast<size_t>(k) * r + rr]);
+    atomicAdd(dst + k, w * v);
+  }
+}
+
 #ifndef __HIP__MOE_W4A8_GFX90A__
   TORCH_CHECK(false, "moe_w4a8_moe_gfx90a: this build has no gfx90a W4A8 "
                      "MoE kernel (compiled without __gfx90a__)");
