@@ -89,6 +89,7 @@ void moe_w4a8_moe_gfx90a(
     const at::Tensor& w13_scale, const at::Tensor& w2,
     const at::Tensor& w2_scale, int64_t topk, int64_t weight_layout,
     int64_t wpad, const std::optional<at::Tensor>& rot_signs,
+    const std::optional<at::Tensor>& probe = std::nullopt,
     const std::optional<at::Tensor>& h_out = std::nullopt);
 
 // gfx90a dense bf16 GEMM (the vendored campaign kernel, wrapper in
