@@ -257,7 +257,8 @@ static Offsets compute_offsets(int M, int E, int K, int I, int topk, int BM) {
 } // namespace gfx90a_w4a8
 } // namespace vllm
 
-std::tuple<at::Tensor, at::Tensor, at::Tensor, int64_t>
+std::tuple<c10::optional<at::Tensor>, c10::optional<at::Tensor>,
+           c10::optional<at::Tensor>, int64_t>
 moe_w4a8_moe_gfx90a(
     at::Tensor& out,       // [M, K] any float dtype
     const at::Tensor& x,   // [M, K] bf16/fp16/fp32
@@ -736,7 +737,7 @@ moe_w4a8_moe_gfx90a(
               hipGetErrorString(err));
 
   if (!export_h)
-    return {at::Tensor(), at::Tensor(), at::Tensor(), int64_t{0}};
+    return {c10::nullopt, c10::nullopt, c10::nullopt, int64_t{0}};
   // Views, not copies: `yq`, `ys32` and `sorted` are regions of `ws`; under the
   // SEPARATE pipeline the per-row scales are their own tensor (`t_ys`).
   auto yq_view = ws.narrow(0, o.yq, static_cast<int64_t>(total) * I)
