@@ -1,0 +1,11 @@
+A Qwen tool call looks like this:
+
+```xml
+<tool_call>
+<function=bash>
+<parameter=command>ls</parameter>
+</function>
+</tool_call>
+```
+
+and the model writes it only when it calls.

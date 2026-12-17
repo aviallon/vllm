@@ -1,0 +1,4 @@
+<tool_call>
+<function=read>
+<parameter=path>/tmp/x</function>
+</tool_call>

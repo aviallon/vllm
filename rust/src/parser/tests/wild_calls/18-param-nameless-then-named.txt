@@ -1,0 +1,8 @@
+<tool_call>
+<function=todo>
+<parameter>
+<parameter=replace>
+[{"note": "worktree ready", "status": "done", "text": "Create the worktree"}]
+</parameter>
+</function>
+</tool_call>

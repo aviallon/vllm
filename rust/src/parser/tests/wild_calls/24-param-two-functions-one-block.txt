@@ -1,0 +1,8 @@
+<tool_call>
+<function=bash>
+<parameter=command>ls</parameter>
+</function>
+<function=read>
+<parameter=path>/tmp/x</parameter>
+</function>
+</tool_call>

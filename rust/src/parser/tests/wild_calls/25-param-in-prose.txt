@@ -1,0 +1,4 @@
+Bon, je vais appeler l'outil : <function=bash>
+<parameter=command>ls</parameter>
+</function>
+</tool_call>
