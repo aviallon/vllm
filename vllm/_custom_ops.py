@@ -764,8 +764,8 @@ def moe_w4a8_moe_gfx90a(
     weight_layout: int = 0,
     wpad: int = 0,
     rot_signs: torch.Tensor | None = None,
-    h_out: torch.Tensor | None = None,
-) -> None:
+    export_h: bool = False,
+) -> tuple[torch.Tensor | None, torch.Tensor | None, torch.Tensor | None, int]:
     """Fused W4A8 MoE (int4 group-128 weights x dynamic per-token int8
     activations) for gfx90a/MI210, all M.
 
@@ -782,14 +782,15 @@ def moe_w4a8_moe_gfx90a(
     rotate x the same way (see the act-rotation block in the wrapper). None
     keeps the unrotated, bit-identical path.
 
-    `h_out` (bf16/fp16/fp32 [M*topk, I], row-major, row stride free) exports the
-    fused intermediate activation h = silu(gate)*up that the down GEMM
-    consumes, in (token, topk) pair order, so a down_proj LoRA delta
-    (h . A^T) . B^T can be added on top. It is the int8 yq the kernel already
-    computed, dequantized with its own scales. None (the default) skips the
-    export entirely and keeps the output bit-identical.
+    With `export_h` the call returns `(yq, ys, sorted, ys_stride)`, the regions
+    a down_proj LoRA delta needs: the int8 activation the down GEMM consumes in
+    (token, topk) pair order, its scales (one per row when `ys_stride == 1`,
+    else one per 32 columns), and the slot -> pair map. They are views of the
+    call's own workspace, so asking costs no copy; dequantising them into `h`
+    belongs to the caller (`w4a8_lora_export.export_h`, a Triton kernel), and
+    with `export_h=False` they are all None and the output is bit-identical.
     """
-    torch.ops._rocm_C.moe_w4a8_moe_gfx90a(
+    return torch.ops._rocm_C.moe_w4a8_moe_gfx90a(
         out,
         x,
         topk_ids,
@@ -802,7 +803,7 @@ def moe_w4a8_moe_gfx90a(
         weight_layout,
         wpad,
         rot_signs,
-        h_out,
+        export_h,
     )
 
 
