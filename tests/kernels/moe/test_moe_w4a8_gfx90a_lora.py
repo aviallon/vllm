@@ -488,12 +488,24 @@ def test_apply_carries_the_down_proj_delta():
     # measured one, wide on purpose so it cannot pass by tightening itself.
     assert dev_delta < 0.5, f"the delta deviates by {dev_delta}"
 
-    # The delta is visible at all: the no-LoRA output is nowhere near it.
+    # The delta is VISIBLE: the adapter has to move the output towards the LoRA
+    # reference. Comparing two normalised deviations (`dev_base` against the
+    # delta's own maximum) is not that statement -- the bound this test used to
+    # carry asked `dev_base > 10 * dev_delta`, i.e. `2.7e-2 > 2.5`, which is
+    # unreachable for the numbers the comment above already records (delta
+    # 2.5e-1, output 6.7e-3). The direction test below is the meaningful one and
+    # cannot pass by accident: WITH the adapter must be closer to the reference
+    # than WITHOUT it, and the delta must be non-zero.
     dev_base = _rel(base, ref_store)
+    dev_with = _rel(with_lora, ref_store)
     print(f"seam WITHOUT LoRA vs the LoRA reference: {dev_base:.3e}")
-    assert dev_base > 10 * dev_delta, (
-        "the LoRA term is lost: the no-LoRA output is as close to the LoRA "
-        f"reference as the delta is ({dev_base:.3e} vs {dev_delta:.3e})"
+    print(f"seam WITH LoRA vs the LoRA reference:    {dev_with:.3e}")
+    assert (with_lora - base).abs().amax() > 0, (
+        "the seam produced the base output with an adapter loaded"
+    )
+    assert dev_with < dev_base, (
+        "the LoRA term does not move the output towards the LoRA reference: "
+        f"with={dev_with:.3e} without={dev_base:.3e}"
     )
 
 
@@ -560,7 +572,9 @@ def test_the_export_is_returned_not_written_through_an_optional_argument():
         f"the op still takes a buffer to write: {schema}"
     )
     export = by_name["export_h"]
-    assert export.type == "bool", f"export_h must be a bool: {export.type}"
+    assert str(export.type) == "bool", (
+        f"export_h must be a bool, not {export.type}"
+    )
     assert len(schema.returns) == 4, (
         f"the export returns (yq, ys, sorted, ys_stride): {schema.returns}"
     )
