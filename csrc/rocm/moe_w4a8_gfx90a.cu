@@ -257,33 +257,6 @@ static Offsets compute_offsets(int M, int E, int K, int I, int topk, int BM) {
 } // namespace gfx90a_w4a8
 } // namespace vllm
 
-std::tuple<c10::optional<at::Tensor>, c10::optional<at::Tensor>,
-           c10::optional<at::Tensor>, int64_t>
-moe_w4a8_moe_gfx90a(
-    at::Tensor& out,       // [M, K] any float dtype
-    const at::Tensor& x,   // [M, K] bf16/fp16/fp32
-    const at::Tensor& topk_ids,    // [M, topk] int32
-    const at::Tensor& topk_weights, // [M, topk] fp32
-    const at::Tensor& w13,   // [E, 2I, K/2] uint8, interleaved rows, KERNEL
-                             //            nibble convention (see header)
-    const at::Tensor& w13_scale, // [E, 2I, K/128] fp32, interleaved rows
-    const at::Tensor& w2,    // [E, K, I/2] uint8, KERNEL nibble convention
-    const at::Tensor& w2_scale, // [E, K, I/128] fp32
-    int64_t topk, int64_t weight_layout, int64_t wpad,
-    const std::optional<at::Tensor>& rot_signs, bool export_h,
-    const std::optional<at::Tensor>& lora_a = std::nullopt,
-    const std::optional<at::Tensor>& lora_b = std::nullopt,
-    const std::optional<at::Tensor>& lora_slot = std::nullopt) {
-  // With export_h set the call also RETURNS the three regions a down_proj LoRA
-  // delta needs: the int8 activation the down GEMM consumes (`yq`), its scales
-  // (`ys`: one per row under the SEPARATE pipeline, one per 32 columns under the
-  // FUSED one) and the slot -> (token, topk) pair map (`sorted`). They are views
-  // of this call's own workspace -- and, in the SEPARATE pipeline, the scale
-  // tensor itself -- so the extra return copies nothing and keeps that storage
-  // alive. Dequantising `yq` into h is the caller's job, in Triton: on this
-  // stack a HIP extension-kernel node that writes a graph-visible buffer faults
-  // on replay, while a Triton kernel doing the same write replays (measured
-  // 2026-12-17, both arms under FULL_AND_PIECEWISE with an adapter loaded).
 // LoRA down_proj delta, computed INSIDE this op.
 //
 // The delta is (h . A_e^T) . B_e^T per routed (token, expert) pair, h being the
@@ -346,6 +319,33 @@ __global__ void moe_w2_lora_delta_kernel(
   }
 }
 
+std::tuple<c10::optional<at::Tensor>, c10::optional<at::Tensor>,
+           c10::optional<at::Tensor>, int64_t>
+moe_w4a8_moe_gfx90a(
+    at::Tensor& out,       // [M, K] any float dtype
+    const at::Tensor& x,   // [M, K] bf16/fp16/fp32
+    const at::Tensor& topk_ids,    // [M, topk] int32
+    const at::Tensor& topk_weights, // [M, topk] fp32
+    const at::Tensor& w13,   // [E, 2I, K/2] uint8, interleaved rows, KERNEL
+                             //            nibble convention (see header)
+    const at::Tensor& w13_scale, // [E, 2I, K/128] fp32, interleaved rows
+    const at::Tensor& w2,    // [E, K, I/2] uint8, KERNEL nibble convention
+    const at::Tensor& w2_scale, // [E, K, I/128] fp32
+    int64_t topk, int64_t weight_layout, int64_t wpad,
+    const std::optional<at::Tensor>& rot_signs, bool export_h,
+    const std::optional<at::Tensor>& lora_a = std::nullopt,
+    const std::optional<at::Tensor>& lora_b = std::nullopt,
+    const std::optional<at::Tensor>& lora_slot = std::nullopt) {
+  // With export_h set the call also RETURNS the three regions a down_proj LoRA
+  // delta needs: the int8 activation the down GEMM consumes (`yq`), its scales
+  // (`ys`: one per row under the SEPARATE pipeline, one per 32 columns under the
+  // FUSED one) and the slot -> (token, topk) pair map (`sorted`). They are views
+  // of this call's own workspace -- and, in the SEPARATE pipeline, the scale
+  // tensor itself -- so the extra return copies nothing and keeps that storage
+  // alive. Dequantising `yq` into h is the caller's job, in Triton: on this
+  // stack a HIP extension-kernel node that writes a graph-visible buffer faults
+  // on replay, while a Triton kernel doing the same write replays (measured
+  // 2026-12-17, both arms under FULL_AND_PIECEWISE with an adapter loaded).
 #ifndef __HIP__MOE_W4A8_GFX90A__
   TORCH_CHECK(false, "moe_w4a8_moe_gfx90a: this build has no gfx90a W4A8 "
                      "MoE kernel (compiled without __gfx90a__)");
