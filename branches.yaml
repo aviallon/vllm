@@ -1165,3 +1165,39 @@ branches:
       counts 690), so folding it as pushed conflicted on the tests region; the
       rebase keeps the release's variant plus this feature's delta and nothing
       else.
+
+  - name: feat/moe/w4a8-lora-serve
+    domain: moe
+    status: ready
+    commit: "[Quantization][MoE] Serve the down_proj LoRA inside the W4A8 op (JUSTAI)"
+    body: >-
+      The W4A8 op exported `h` and a separate Triton path applied the down_proj
+      delta, which cost a second launch per layer per step and could not see the
+      SEPARATE pipeline at all. The delta is now computed inside the op
+      (`moe_w2_lora_delta_kernel`): the export is a view of the op's own
+      workspace, so asking for it costs no copy, the same kernel serves FUSED
+      and SEPARATE, the adapter mapping comes from Punica's own metadata and the
+      adapter id is indexed per token. Nothing changes when no adapter is asked
+      for: the zero-factor control is bit-identical to the base path and a
+      gate_up factor is still refused loudly.
+
+      Assisted-by: deepseek/deepseek-v4.1-flash-1017
+    order: 260
+    depends_on: []
+    tests:
+      - path: tests/kernels/moe/test_moe_w4a8_gfx90a_lora.py
+        needs_gpu: true
+    notes: >-
+      Parity against the fp32 reference is 3,356e-3 with 7/7 tests green: the
+      delta is computed from int8 `h` (per-32 scales), so a bf16 reference sits
+      ~1e-3 away by construction and the tolerance is measured, not guessed.
+      Served on a real checkpoint (`research/qwen4-lora-2026-12-16/
+      RAPPORT-W4A8-LORA-SERVE35.md`, image `81412f3f64-justai8`), TP=2,
+      FULL_AND_PIECEWISE capture [1..32]: the probe shows `applied=8` with the
+      adapter requested and `0` on the base, the guard refuses 8/8 base prompts
+      while the uncensored adapter answers 8/8, and a prefill of 7 522 tokens
+      goes through. Cost: with the adapter loaded but not requested the base is
+      neutral (-2.8 % at c=1, +0.9 % at c=8); a LoRA request costs -45 % at c=1
+      (54.1 vs 98.4 tok/s) and -42 % to the whole step when mixed with a base
+      request, because the delta is paid by every row of the step. The kernel is
+      to be optimised after the rollout, not before.
