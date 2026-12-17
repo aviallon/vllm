@@ -133,6 +133,17 @@ impl Qwen3CoderToolParser {
             }
             QwenCoderEvent::ToolCall { name, raw_params } => {
                 self.mode = QwenCoderMode::Text;
+                // A parsed call to a name the request never declared is
+                // well-formed and still unexecutable by the client: the same
+                // user-visible failure as text markup, one layer later.
+                if !self.tool_parameters.declares(&name) {
+                    warn!(
+                        parser = self.config.parser_name,
+                        tool = %name,
+                        declared_tools = self.tool_parameters.len(),
+                        "parsed a call to a tool the request did not declare"
+                    );
+                }
                 let arguments = self.tool_parameters.convert_params_with_schema(&name, raw_params);
                 // The template renders JSON values with Python separators.
                 let arguments = JsonStyle::Spaced
