@@ -287,6 +287,7 @@ void moe_w4a8_moe_gfx90a(
     const at::Tensor& w2_scale, // [E, K, I/128] fp32
     int64_t topk, int64_t weight_layout, int64_t wpad,
     const std::optional<at::Tensor>& rot_signs,
+    const std::optional<at::Tensor>& probe,
     const std::optional<at::Tensor>& h_out) {
 #ifndef __HIP__MOE_W4A8_GFX90A__
   TORCH_CHECK(false, "moe_w4a8_moe_gfx90a: this build has no gfx90a W4A8 "
