@@ -279,12 +279,14 @@ __global__ void moe_w2_lora_delta_kernel(
     const T* __restrict__ lora_b, const int32_t* __restrict__ lora_slot,
     float* __restrict__ acc, int I, int K, int E, int r, int L, int topk_num) {
   const int p = blockIdx.x;
-  const int lid = lora_slot[p];
+  const int token = p / topk_num;
+  // `lora_slot` is PER TOKEN (token_mapping_meta.token_lora_mapping[:num_tokens]),
+  // exactly what Punica's w2 is handed; -1 is the base, adapters are 0-based.
+  const int lid = lora_slot[token];
   if (lid < 0 || lid >= L) return;
   const int slot = inv[p];
   const int expert = topk_ids[p];
   if (expert < 0 || expert >= E) return;
-  const int token = p / topk_num;
   const float w = topk_w[p];
   const T* A = lora_a + (static_cast<size_t>(lid) * E + expert) * r * I;
   const T* B = lora_b + (static_cast<size_t>(lid) * E + expert) * K * r;
@@ -810,8 +812,9 @@ moe_w4a8_moe_gfx90a(
                     lora_b->size(2) == K && lora_b->size(3) == lr,
                 "in-op LoRA delta: unexpected A/B shapes");
     TORCH_CHECK(lora_slot->scalar_type() == at::kInt &&
-                    lora_slot->numel() >= total && lora_slot->is_contiguous(),
-                "in-op LoRA delta: lora_slot must be contiguous int32[total]");
+                    lora_slot->numel() >= M && lora_slot->is_contiguous(),
+                "in-op LoRA delta: lora_slot must be contiguous int32[M] "
+                "(one entry per TOKEN, as Punica's w2 takes it)");
     const size_t shmem = static_cast<size_t>(256) * sizeof(float);
     if (lora_a->scalar_type() == at::kBFloat16) {
       hipLaunchKernelGGL(
