@@ -325,7 +325,10 @@ __global__ void moe_w2_lora_delta_kernel(
     float v = 0.f;
     for (int rr = 0; rr < r; ++rr)
       v += c[rr] * static_cast<float>(B[static_cast<size_t>(k) * r + rr]);
-    atomicAdd(dst + k, w * v);
+    // gfx90a's native f32 atomic add, not `atomicAdd(float*)`: that one lowers
+    // to a cmpswap retry loop here, and every pair of a token targets the same
+    // K row, so the retries collide. Same arithmetic (an exact fp32 add).
+    moe_atomic_add_f32(dst + k, w * v);
   }
 }
 
