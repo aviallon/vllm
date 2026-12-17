@@ -67,7 +67,7 @@ logger = init_logger(__name__)
 # records the first lid; the Python copies it back once, outside a capture.
 import os as _os4
 
-_LPROBE = {"t": None, "n": 0} if _os4.environ.get(
+_LPROBE = {"t": None, "n": 0, "prev": None} if _os4.environ.get(
     "VLLM_W4A8_LORA_PROBE", "0") == "1" else None
 
 
@@ -78,12 +78,16 @@ def _lora_probe_tensor(device):
 
 
 def _log_lora_probe():
-    if _LPROBE is None or _LPROBE["t"] is None or _LPROBE["n"] >= 12:
+    if _LPROBE is None or _LPROBE["t"] is None or _LPROBE["n"] >= 200:
         return
     if torch.cuda.is_current_stream_capturing():
         return
+    v0 = _LPROBE["t"].detach().to("cpu").tolist()
+    if v0 == _LPROBE.get("prev"):
+        return
+    _LPROBE["prev"] = v0
     _LPROBE["n"] += 1
-    v = _LPROBE["t"].detach().to("cpu").tolist()
+    v = v0
     logger.warning("LORAPROBE n=%d seen=%s first_lid=%s applied=%s total=%s",
                    _LPROBE["n"], v[0], (v[1] - 1) if v[1] else "none", v[2],
                    v[3])
