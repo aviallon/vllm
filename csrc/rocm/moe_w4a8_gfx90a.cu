@@ -817,16 +817,22 @@ moe_w4a8_moe_gfx90a(
       hipLaunchKernelGGL(
           (moe_w2_lora_delta_kernel<__hip_bfloat16>), dim3(total), dim3(256),
           shmem, stream, d_yq, d_ys32, I / 32, d_inv, d_topk, d_topkw,
-          lora_a->data_ptr<__hip_bfloat16>(),
-          lora_b->data_ptr<__hip_bfloat16>(), lora_slot->data_ptr<int32_t>(),
+          reinterpret_cast<const __hip_bfloat16*>(
+              lora_a->data_ptr<at::BFloat16>()),
+          reinterpret_cast<const __hip_bfloat16*>(
+              lora_b->data_ptr<at::BFloat16>()),
+          lora_slot->data_ptr<int32_t>(),
           d_out, I, K, E, lr, L, topk_i);
     } else {
       TORCH_CHECK(lora_a->scalar_type() == at::kHalf,
                   "in-op LoRA delta: A/B must be bf16 or fp16");
       hipLaunchKernelGGL((moe_w2_lora_delta_kernel<__half>), dim3(total),
                          dim3(256), shmem, stream, d_yq, d_ys32, I / 32, d_inv,
-                         d_topk, d_topkw, lora_a->data_ptr<__half>(),
-                         lora_b->data_ptr<__half>(),
+                         d_topk, d_topkw,
+                         reinterpret_cast<const __half*>(
+                             lora_a->data_ptr<at::Half>()),
+                         reinterpret_cast<const __half*>(
+                             lora_b->data_ptr<at::Half>()),
                          lora_slot->data_ptr<int32_t>(), d_out, I, K, E, lr, L,
                          topk_i);
     }
