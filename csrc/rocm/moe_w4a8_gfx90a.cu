@@ -810,9 +810,6 @@ moe_w4a8_moe_gfx90a(
   // accumulator BEFORE the bf16 rounding below. yq/ys/inv are this call's own
   // regions -- reading them here is what cannot fail (see the kernel's header).
   if (lora_a.has_value() && lora_b.has_value() && lora_slot.has_value()) {
-    TORCH_CHECK(!separate,
-                "moe_w4a8_moe_gfx90a: the in-op LoRA delta supports the FUSED "
-                "pipeline only");
     const int L = static_cast<int>(lora_a->size(0));
     const int lr = static_cast<int>(lora_a->size(2));
     TORCH_CHECK(lr > 0 && lr <= 8, "in-op LoRA delta: rank in 1..8, got ", lr);
@@ -839,7 +836,8 @@ moe_w4a8_moe_gfx90a(
     if (lora_a->scalar_type() == at::kBFloat16) {
       hipLaunchKernelGGL(
           (moe_w2_lora_delta_kernel<__hip_bfloat16>), dim3(total), dim3(256),
-          shmem, stream, d_yq, d_ys32, I / 32, d_inv, d_topk, d_topkw,
+          shmem, stream, d_yq, separate ? d_ys : d_ys32,
+          separate ? 1 : (I / 32), d_inv, d_topk, d_topkw,
           reinterpret_cast<const __hip_bfloat16*>(
               lora_a->data_ptr<at::BFloat16>()),
           reinterpret_cast<const __hip_bfloat16*>(
@@ -850,7 +848,8 @@ moe_w4a8_moe_gfx90a(
       TORCH_CHECK(lora_a->scalar_type() == at::kHalf,
                   "in-op LoRA delta: A/B must be bf16 or fp16");
       hipLaunchKernelGGL((moe_w2_lora_delta_kernel<__half>), dim3(total),
-                         dim3(256), shmem, stream, d_yq, d_ys32, I / 32, d_inv,
+                         dim3(256), shmem, stream, d_yq, separate ? d_ys : d_ys32,
+                         separate ? 1 : (I / 32), d_inv,
                          d_topk, d_topkw,
                          reinterpret_cast<const __half*>(
                              lora_a->data_ptr<at::Half>()),
