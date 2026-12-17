@@ -127,11 +127,24 @@ TORCH_LIBRARY_EXPAND(TORCH_EXTENSION_NAME, rocm_ops) {
   // MoE for gfx90a/MI210, all M (the vendored campaign kernel; see
   // moe_w4a8_gfx90a.cu for the layout contract). weight_layout is the kernel's
   // --wlayout id (0 = V1, 1 = V2, 4 = V5 + wpad bytes per row-block region).
+  //
+  // export_h asks for the three regions a down_proj LoRA delta needs, RETURNED
+  // rather than handed in: `yq` (int8 [total, I], the activation the down GEMM
+  // consumes), `ys` (its scales, [total, I/32] under the fused pipeline and
+  // [total] under the separate one) and `sorted` (int32 [total], the slot ->
+  // (token, topk) pair map), plus the scale stride. They are views of the
+  // call's own workspace, so asking costs nothing; dequantising them into h is
+  // done in Triton by the caller. This is not a style choice: as a HIP
+  // extension-kernel node, the export faulted on every replay of a
+  // graph-captured forward, while a Triton kernel writing the same buffer
+  // replays (measured 2026-12-17 under FULL_AND_PIECEWISE with an adapter).
   rocm_ops.def(
       "moe_w4a8_moe_gfx90a(Tensor! out, Tensor x, Tensor topk_ids, "
       "Tensor topk_weights, Tensor w13, Tensor w13_scale, Tensor w2, "
       "Tensor w2_scale, int topk, int weight_layout, int wpad, "
-      "Tensor? rot_signs, Tensor? h_out) -> ()");
+      "Tensor? rot_signs, bool export_h, Tensor? lora_a, Tensor? lora_b, "
+      "Tensor? lora_slot, Tensor? lora_probe) -> "
+      "(Tensor?, Tensor?, Tensor?, int)");
   rocm_ops.impl("moe_w4a8_moe_gfx90a", torch::kCUDA, &moe_w4a8_moe_gfx90a);
 #endif
 
