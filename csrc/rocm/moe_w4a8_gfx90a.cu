@@ -270,10 +270,7 @@ moe_w4a8_moe_gfx90a(
     const at::Tensor& w2,    // [E, K, I/2] uint8, KERNEL nibble convention
     const at::Tensor& w2_scale, // [E, K, I/128] fp32
     int64_t topk, int64_t weight_layout, int64_t wpad,
-    const std::optional<at::Tensor>& rot_signs, bool export_h,
-    const std::optional<at::Tensor>& yq_copy,
-    const std::optional<at::Tensor>& ys_copy,
-    const std::optional<at::Tensor>& sorted_copy) {
+    const std::optional<at::Tensor>& rot_signs, bool export_h) {
   // With export_h set the call also RETURNS the three regions a down_proj LoRA
   // delta needs: the int8 activation the down GEMM consumes (`yq`), its scales
   // (`ys`: one per row under the SEPARATE pipeline, one per 32 columns under the
@@ -757,38 +754,6 @@ moe_w4a8_moe_gfx90a(
     ys_view = ws.narrow(0, o.ys32, static_cast<int64_t>(total) * (I / 32) * 4)
                   .view(at::kFloat)
                   .view({total, I / 32});
-  }
-  // Caller-owned destinations: the copies run HERE, i.e. inside whatever region
-  // this op is compiled/captured into, so a captured piece rewrites the
-  // caller's persistent buffers on every replay. That is what the eager LoRA
-  // path needs: it reads those buffers instead of views of `ws`, which belongs
-  // to the call that produced it (measured 2026-12-17: the Triton export runs
-  // OUTSIDE the captured piece -- `is_current_stream_capturing()` false at every
-  // call -- so a view of `ws` is an allocation from the capture that no longer
-  // exists at replay).
-  // The destinations are FLAT and only need to be big enough: the scale region
-  // is either [total] (SEPARATE) or [total, I/32] (FUSED), and the caller sizes
-  // one buffer for whichever the pipeline resolves to.
-  if (yq_copy.has_value()) {
-    TORCH_CHECK(yq_copy->numel() >= yq_view.numel() &&
-                    yq_copy->scalar_type() == at::kChar &&
-                    yq_copy->is_contiguous(),
-                "yq_copy must be a contiguous int8 buffer of total*I elements");
-    yq_copy->narrow(0, 0, yq_view.numel()).copy_(yq_view.reshape({-1}));
-  }
-  if (ys_copy.has_value()) {
-    TORCH_CHECK(ys_copy->numel() >= ys_view.numel() &&
-                    ys_copy->scalar_type() == at::kFloat &&
-                    ys_copy->is_contiguous(),
-                "ys_copy must be a contiguous fp32 buffer of ys elements");
-    ys_copy->narrow(0, 0, ys_view.numel()).copy_(ys_view.reshape({-1}));
-  }
-  if (sorted_copy.has_value()) {
-    TORCH_CHECK(sorted_copy->numel() >= sorted_view.numel() &&
-                    sorted_copy->scalar_type() == at::kInt &&
-                    sorted_copy->is_contiguous(),
-                "sorted_copy must be a contiguous int32 buffer of total elements");
-    sorted_copy->narrow(0, 0, sorted_view.numel()).copy_(sorted_view);
   }
   return {yq_view, ys_view, sorted_view, ys_stride};
 #endif // __HIP__MOE_W4A8_GFX90A__

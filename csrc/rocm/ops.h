@@ -91,10 +91,7 @@ moe_w4a8_moe_gfx90a(
     const at::Tensor& w13_scale, const at::Tensor& w2,
     const at::Tensor& w2_scale, int64_t topk, int64_t weight_layout,
     int64_t wpad, const std::optional<at::Tensor>& rot_signs,
-    bool export_h = false,
-    const std::optional<at::Tensor>& yq_copy = std::nullopt,
-    const std::optional<at::Tensor>& ys_copy = std::nullopt,
-    const std::optional<at::Tensor>& sorted_copy = std::nullopt);
+    bool export_h = false);
 
 // gfx90a dense bf16 GEMM (the vendored campaign kernel, wrapper in
 // dense_gemm_bf16_gfx90a.cu): x [n, K] bf16, w [M, K] bf16, out [n, M] bf16,
