@@ -176,7 +176,7 @@ impl Qwen3CoderToolParser {
             .find_map(|start| self.buffer.strip_prefix(start))
             .unwrap_or(self.buffer.as_str())
         };
-        let Ok(event) = parse_tool_call_body(body, config) else {
+        let Ok(event) = parse_tool_call_body(body, config, false) else {
             return Ok(false);
         };
         warn!(
@@ -301,7 +301,7 @@ fn tool_call_event(
     )
     .parse_next(input)?;
 
-    parse_tool_call_body(body, config)
+    parse_tool_call_body(body, config, true)
 }
 
 /// Parse a Qwen Coder function block.
@@ -342,7 +342,15 @@ fn parameter(input: &mut &str, trim_newlines: bool) -> ModalResult<(String, Stri
 /// The grammar comes first and unchanged, so a body that merely looks like
 /// markup inside a value keeps its bytes; only a body the grammar rejects is
 /// retried by [`repaired_tool_call_body`].
-fn parse_tool_call_body(body: &str, config: QwenCoderConfig) -> ModalResult<QwenCoderEvent> {
+///
+/// `block_closed` says the body came from a block that reached `</tool_call>`,
+/// so nothing after it was cut: only then may a missing `</function>` be read as
+/// a dropped closer rather than as a truncated stream.
+fn parse_tool_call_body(
+    body: &str,
+    config: QwenCoderConfig,
+    block_closed: bool,
+) -> ModalResult<QwenCoderEvent> {
     let mut input = body;
     delimited(
         ws0,
@@ -350,7 +358,7 @@ fn parse_tool_call_body(body: &str, config: QwenCoderConfig) -> ModalResult<Qwen
         (ws0, eof),
     )
     .parse_next(&mut input)
-    .or_else(|_| repaired_tool_call_body(body, config))
+    .or_else(|_| repaired_tool_call_body(body, config, block_closed))
 }
 
 /// Markup damage repaired while parsing one tool-call block: only the tags
@@ -365,6 +373,8 @@ struct Repairs {
     unmatched_function_end: usize,
     /// Markup, then `<tool_call>` again, before the function that was opened.
     reopened_block: usize,
+    /// A `</function>` the model dropped from a block that did close.
+    unterminated_function: usize,
 }
 
 impl Repairs {
@@ -379,6 +389,7 @@ impl Repairs {
             unmatched_parameter_end = self.unmatched_parameter_end,
             unmatched_function_end = self.unmatched_function_end,
             reopened_block = self.reopened_block,
+            unterminated_function = self.unterminated_function,
             "repaired a malformed tool-call block"
         );
     }
@@ -392,13 +403,26 @@ impl Repairs {
 /// next opener would truncate an argument that legitimately spells
 /// `<parameter=`, and the swallowed case keeps the call either way. A body with
 /// no `<function=` at all still fails, so a block carrying no call stays text.
-fn repaired_tool_call_body(body: &str, config: QwenCoderConfig) -> ModalResult<QwenCoderEvent> {
+///
+/// When the block closed, a function whose parameters all closed but whose
+/// `</function>` is missing ends at the end of the body: no byte can have been
+/// cut, so the call is the model's, not an invention. That case is explicitly
+/// refused for a body cut at end of stream (see [`parse_tool_call_body`]).
+fn repaired_tool_call_body(
+    body: &str,
+    config: QwenCoderConfig,
+    block_closed: bool,
+) -> ModalResult<QwenCoderEvent> {
     let mut rest = body;
     let mut repairs = Repairs::default();
     trim_ws(&mut rest);
     skip_reopened_block(&mut rest, &mut repairs);
-    let (name, raw_params) =
-        repaired_function(&mut rest, config.trim_parameter_newlines, &mut repairs)?;
+    let (name, raw_params) = repaired_function(
+        &mut rest,
+        config.trim_parameter_newlines,
+        block_closed,
+        &mut repairs,
+    )?;
 
     trim_ws(&mut rest);
     while !rest.is_empty() {
@@ -416,6 +440,7 @@ fn repaired_tool_call_body(body: &str, config: QwenCoderConfig) -> ModalResult<Q
 fn repaired_function(
     rest: &mut &str,
     trim_newlines: bool,
+    block_closed: bool,
     repairs: &mut Repairs,
 ) -> ModalResult<(String, Vec<(String, String)>)> {
     let body = rest.strip_prefix(FUNCTION_START).ok_or_else(broken)?;
@@ -432,6 +457,16 @@ fn repaired_function(
         if rest.starts_with(PARAMETER_START) {
             raw_params.push(parameter(rest, trim_newlines)?);
             continue;
+        }
+        if rest.is_empty() {
+            // A value is complete only once its `</parameter>` was read, so
+            // requiring one parameter keeps a bare `<function=name>` (a
+            // truncated opener) from inventing an empty call.
+            if block_closed && !raw_params.is_empty() {
+                repairs.unterminated_function += 1;
+                return Ok((name.to_string(), raw_params));
+            }
+            return malformed();
         }
         if !drop_stray_tag(rest, repairs) {
             return malformed();
@@ -1279,5 +1314,58 @@ mod tests {
             serde_json::from_str::<Value>(&output.calls()[0].arguments).unwrap(),
             json!({ "location": "SF" })
         );
+    }
+
+    #[test]
+    fn qwen_coder_repairs_a_function_end_the_model_dropped() {
+        // Captured shape: the block reached `</tool_call>`, but `</function>`
+        // was never written. Every value closed, so nothing can have been cut.
+        let arguments = repaired_arguments(
+            "<tool_call>\n\
+             <function=get_weather>\n\
+             <parameter=location>SF</parameter>\n\
+             </tool_call>",
+        );
+
+        assert_eq!(arguments, json!({ "location": "SF" }));
+    }
+
+    #[test]
+    fn qwen_coder_repairs_a_dropped_function_end_after_several_parameters() {
+        let arguments = repaired_arguments(
+            "<tool_call>\n\
+             <function=get_weather>\n\
+             <parameter=location>SF</parameter>\n\
+             <parameter=date>2026-05-08</parameter>\n\
+             </tool_call>",
+        );
+
+        assert_eq!(arguments, json!({ "location": "SF", "date": "2026-05-08" }));
+    }
+
+    #[test]
+    fn qwen_coder_keeps_failing_a_block_cut_before_the_function_end() {
+        // The same dropped `</function>`, but the block never closed: the
+        // stream was cut, so the call is dropped rather than executed with
+        // whatever arguments happened to arrive.
+        let mut parser = Qwen3CoderToolParser::new(&test_tools());
+        parser
+            .parse_chunk("<tool_call>\n<function=get_weather>\n<parameter=location>SF</parameter>")
+            .unwrap();
+
+        assert!(parser.finish().is_err());
+    }
+
+    #[test]
+    fn qwen_coder_keeps_failing_a_function_with_no_parameter_at_all() {
+        // `<function=name></tool_call>`: with no parameter there is no closing
+        // tag to prove the body was written rather than cut, so it stays a
+        // failure instead of becoming an empty call.
+        let mut parser = Qwen3CoderToolParser::new(&test_tools());
+        let error = parser
+            .parse_chunk("<tool_call>\n<function=get_weather>\n</tool_call>")
+            .unwrap_err();
+
+        assert!(error.to_report_string().starts_with("tool parser parsing failed"));
     }
 }
