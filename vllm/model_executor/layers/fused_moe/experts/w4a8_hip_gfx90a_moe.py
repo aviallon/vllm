@@ -150,14 +150,27 @@ class Gfx90aW4A8Int8Experts(TritonWNA16Experts):
     def _refuse_capture_above_one_token(self, hidden_states: torch.Tensor) -> None:
         """Refuse to capture a LoRA forward whose batch is larger than one token.
 
-        Captured with an adapter loaded, this kernel is broken as soon as the
-        batch is more than one token, and it is broken in two ways depending on
-        the graph mode: replayed from a PIECEWISE graph it takes a GPU memory
-        fault on both TP ranks, replayed from a FULL decode graph of eight
-        requests it stalls one rank. Every configuration measured also fails
-        the same way with --max-loras 1 and with the request asking for NO
-        adapter at all, so it is the capture of this forward that is wrong, not
-        the delta; the faulting kernel itself is not identified yet.
+        A captured LoRA forward cannot be replayed on this stack, and the bisect
+        of 2026-12-17 puts the fault in the export of `h`, not in the batch
+        size, not in the delta and not in Punica: with an adapter loaded, an
+        engine whose forward exports `h` and does nothing else dies on a single
+        twelve-token request (HSA_STATUS_ERROR_MEMORY_APERTURE_VIOLATION, both
+        TP ranks), and the same forward without `h_out` serves. The batch size
+        is not the variable -- decoding 1, 2, 4, 8, 16 and 32 sequences against
+        a capture list of [1..32] serves -- but every size at or above the one
+        the export breaks for cannot be captured safely either, and the eager
+        engine is the only configuration proven good.
+
+        Three answers were tried and are dead ends, measured, so nobody has to
+        walk them again. A layer-owned buffer is what faults in the first place
+        (8 MiB, contiguous, allocated once at profiling time). Giving it a
+        strided row layout faults identically. Allocating it per forward faults
+        identically. The one thing that serves is exporting into the
+        framework's `workspace2`, which carries the down-projection delta and
+        therefore cannot be shared with it; `workspace13` aliases the fused
+        output for a single chunk (modular_kernel._allocate_or_get_fused_out),
+        so it is not free either. What remains to find is a per-forward buffer
+        the replay does NOT fault on.
 
         A `--enforce-eager` or `-cc.cudagraph_mode=none` engine serves, so the
         engine is usable without capture. Failing here rather than at the first
