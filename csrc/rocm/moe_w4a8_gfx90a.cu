@@ -270,7 +270,10 @@ moe_w4a8_moe_gfx90a(
     const at::Tensor& w2,    // [E, K, I/2] uint8, KERNEL nibble convention
     const at::Tensor& w2_scale, // [E, K, I/128] fp32
     int64_t topk, int64_t weight_layout, int64_t wpad,
-    const std::optional<at::Tensor>& rot_signs, bool export_h) {
+    const std::optional<at::Tensor>& rot_signs, bool export_h,
+    const std::optional<at::Tensor>& lora_a = std::nullopt,
+    const std::optional<at::Tensor>& lora_b = std::nullopt,
+    const std::optional<at::Tensor>& lora_slot = std::nullopt) {
   // With export_h set the call also RETURNS the three regions a down_proj LoRA
   // delta needs: the int8 activation the down GEMM consumes (`yq`), its scales
   // (`ys`: one per row under the SEPARATE pipeline, one per 32 columns under the
@@ -729,6 +732,45 @@ moe_w4a8_moe_gfx90a(
   // ---- cast fp32 accumulator down to the output dtype ----
   // W1b folded this into the down GEMV for the decode band; everywhere else
   // (the GEMM band, fp16/fp32 callers) the copy stays.
+  // ---- LoRA down_proj delta, in this same execution ----------------------
+  // Launched on the same stream after gemm2's atomics, so it lands in the fp32
+  // accumulator BEFORE the bf16 rounding below. yq/ys/inv are this call's own
+  // regions -- reading them here is what cannot fail (see the kernel's header).
+  if (lora_a.has_value() && lora_b.has_value() && lora_slot.has_value()) {
+    TORCH_CHECK(!separate,
+                "moe_w4a8_moe_gfx90a: the in-op LoRA delta supports the FUSED "
+                "pipeline only");
+    const int L = static_cast<int>(lora_a->size(0));
+    const int lr = static_cast<int>(lora_a->size(2));
+    TORCH_CHECK(lr > 0 && lr <= 8, "in-op LoRA delta: rank in 1..8, got ", lr);
+    TORCH_CHECK(lora_a->size(1) == E && lora_a->size(3) == I &&
+                    lora_b->size(0) == L && lora_b->size(1) == E &&
+                    lora_b->size(2) == K && lora_b->size(3) == lr,
+                "in-op LoRA delta: unexpected A/B shapes");
+    TORCH_CHECK(lora_slot->scalar_type() == at::kInt &&
+                    lora_slot->numel() >= total && lora_slot->is_contiguous(),
+                "in-op LoRA delta: lora_slot must be contiguous int32[total]");
+    const size_t shmem = static_cast<size_t>(256) * sizeof(float);
+    if (lora_a->scalar_type() == at::kBFloat16) {
+      hipLaunchKernelGGL(
+          (moe_w2_lora_delta_kernel<__hip_bfloat16>), dim3(total), dim3(256),
+          shmem, stream, d_yq, d_ys32, I / 32, d_inv, d_topk, d_topkw,
+          lora_a->data_ptr<__hip_bfloat16>(),
+          lora_b->data_ptr<__hip_bfloat16>(), lora_slot->data_ptr<int32_t>(),
+          d_out, I, K, E, lr, L, topk_i);
+    } else {
+      TORCH_CHECK(lora_a->scalar_type() == at::kHalf,
+                  "in-op LoRA delta: A/B must be bf16 or fp16");
+      hipLaunchKernelGGL((moe_w2_lora_delta_kernel<__half>), dim3(total),
+                         dim3(256), shmem, stream, d_yq, d_ys32, I / 32, d_inv,
+                         d_topk, d_topkw, lora_a->data_ptr<__half>(),
+                         lora_b->data_ptr<__half>(),
+                         lora_slot->data_ptr<int32_t>(), d_out, I, K, E, lr, L,
+                         topk_i);
+    }
+    W4A8_GFX90A_CHECK(hipGetLastError());
+  }
+
   if (!direct_out)
     out.copy_(acc.view({M, K}));
 

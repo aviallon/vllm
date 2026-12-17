@@ -394,31 +394,14 @@ class Gfx90aW4A8Int8Experts(TritonWNA16Experts):
             # None (unrotated checkpoint) keeps the shipped path untouched.
             w4a8_act_rot.signs_tensor(hidden_states.device),
             export_h=h is not None,
+            # The LoRA down_proj delta is computed INSIDE the op
+            # (moe_w2_lora_delta_kernel): these are Punica's own tensors, read in
+            # the same execution that produces yq/ys. A consumer outside the op
+            # died on every replay, whichever implementation it used.
+            lora_a=(lora_context.w2_lora_a_stacked[0]
+                    if lora_context is not None else None),
+            lora_b=(lora_context.w2_lora_b_stacked[0]
+                    if lora_context is not None else None),
+            lora_slot=(lora_context.local_token_lora_mapping
+                       if lora_context is not None else None),
         )
-        if h is not None:
-            # NO export kernel at all: dequantise yq and reorder with ordinary
-            # torch ops. The op's views were measured safe to READ (a Triton
-            # kernel reading yq, ys or sorted alone never faulted, and the index
-            # map is a perfect permutation of [0, total) at replay), and a torch
-            # op is a bounded, graph-safe kernel like the Punica ones the same
-            # captured graphs already replay.
-            yq_f = yq.to(torch.float32)
-            if ys_stride == 1:
-                scale = ys.reshape(total_rows, 1)
-            else:
-                # one scale per 32 columns
-                scale = ys.repeat_interleave(intermediate // ys.size(1), dim=1)
-                scale = scale[:, :intermediate]
-            h_slot = (yq_f * scale).to(hidden_states.dtype)  # slot order
-            # (token, topk) order: h_pair[pair] = h_slot[slot]
-            h.index_copy_(0, sorted_ids.to(torch.int64), h_slot)
-            self._add_w2_lora_delta(
-                lora_context,
-                output=output,
-                h=h,
-                w1=w1,
-                w2=w2,
-                topk_ids=topk_ids,
-                topk_weights=topk_weights,
-                workspace2=workspace2,
-            )
