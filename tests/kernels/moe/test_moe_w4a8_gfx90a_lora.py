@@ -27,6 +27,8 @@ reference that uses the unquantized h sits ~1e-3 away by construction; the
 tolerance below is the measured value, not a guess.
 """
 
+from unittest import mock
+
 import pytest
 import torch
 
@@ -577,12 +579,16 @@ def test_the_lora_path_allocates_nothing_per_forward():
     )
     before = torch.cuda.memory_allocated()
     method.apply(layer, x, tw, ids, None, None)
-    first = {n: [t.data_ptr() for t in bufs] for n, bufs in experts._lora_buffers.items()}
+    first = {
+        n: [t.data_ptr() for t in bufs] for n, bufs in experts._lora_buffers.items()
+    }
     assert set(first) == {"h", "reduce", "reduce_rounded"}, first
     after_first = torch.cuda.memory_allocated()
 
     method.apply(layer, x, tw, ids, None, None)
-    second = {n: [t.data_ptr() for t in bufs] for n, bufs in experts._lora_buffers.items()}
+    second = {
+        n: [t.data_ptr() for t in bufs] for n, bufs in experts._lora_buffers.items()
+    }
     after_second = torch.cuda.memory_allocated()
 
     assert second == first, (
@@ -593,3 +599,31 @@ def test_the_lora_path_allocates_nothing_per_forward():
         f"the second forward allocated {after_second - after_first} bytes; the "
         f"first one grew the pool by {after_first - before}"
     )
+
+
+def test_a_captured_lora_forward_above_one_token_is_refused():
+    """The engine must refuse to capture what it cannot replay.
+
+    Measured: replaying a captured forward with an adapter loaded is broken as
+    soon as the batch is more than one token -- a GPU memory fault from a
+    PIECEWISE graph (both TP ranks), a stalled rank from a FULL decode graph of
+    eight requests. An eager engine serves, so the failure belongs at capture
+    time, not at the first live request. The guard is a one-line host check that
+    only fires inside a capture, so nothing on the serving path pays for it.
+    """
+    method, layer, _ckpt = _build_experts_stack()
+    experts = method.moe_kernel.fused_experts
+    a, b = _lora_factors(seed=44)
+    m = 4
+    x, ids, tw = route(m, seed=44)
+    x = x.to(torch.bfloat16)
+    experts.set_lora_context(
+        _lora_context(a, b, adapter_enabled=_adapter_enabled(1), num_batches=m * TOPK)
+    )
+    with (
+        mock.patch("torch.cuda.is_current_stream_capturing", return_value=True),
+        pytest.raises(RuntimeError, match="cannot capture a CUDA graph"),
+    ):
+        method.apply(layer, x, tw, ids, None, None)
+    # outside a capture the same batch must run: the guard is capture-only
+    method.apply(layer, x, tw, ids, None, None)

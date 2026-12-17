@@ -147,6 +147,35 @@ class Gfx90aW4A8Int8Experts(TritonWNA16Experts):
                 "adapter on the bf16 checkpoint."
             )
 
+    def _refuse_capture_above_one_token(self, hidden_states: torch.Tensor) -> None:
+        """Refuse to capture a LoRA forward whose batch is larger than one token.
+
+        Captured with an adapter loaded, this kernel is broken as soon as the
+        batch is more than one token, and it is broken in two ways depending on
+        the graph mode: replayed from a PIECEWISE graph it takes a GPU memory
+        fault on both TP ranks, replayed from a FULL decode graph of eight
+        requests it stalls one rank. Every configuration measured also fails
+        the same way with --max-loras 1 and with the request asking for NO
+        adapter at all, so it is the capture of this forward that is wrong, not
+        the delta; the faulting kernel itself is not identified yet.
+
+        A `--enforce-eager` or `-cc.cudagraph_mode=none` engine serves, so the
+        engine is usable without capture. Failing here rather than at the first
+        request is the difference between a server that refuses to start and a
+        server that faults its GPUs on live traffic.
+        """
+        if hidden_states.size(0) <= 1:
+            return
+        if not torch.cuda.is_current_stream_capturing():
+            return
+        raise RuntimeError(
+            "Gfx90aW4A8Int8Experts cannot capture a CUDA graph with a LoRA "
+            f"context and a batch of {hidden_states.size(0)} tokens: replaying "
+            "one faults the GPU (HSA_STATUS_ERROR_MEMORY_FAULT) or stalls a TP "
+            "rank. Serve this adapter with --enforce-eager or "
+            "-cc.cudagraph_mode=none until the captured path is fixed."
+        )
+
     def _lora_buf(
         self,
         name: str,
@@ -365,6 +394,7 @@ class Gfx90aW4A8Int8Experts(TritonWNA16Experts):
         h = None
         if lora_context is not None:
             self._check_lora_factors(lora_context)
+            self._refuse_capture_above_one_token(hidden_states)
             intermediate = self.w2_scale.size(2) * _W4A8_GFX90A_GROUP_K
             h = self._lora_buf(
                 "h",
