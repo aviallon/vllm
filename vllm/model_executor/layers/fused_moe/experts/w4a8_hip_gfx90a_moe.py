@@ -150,6 +150,15 @@ class Gfx90aW4A8Int8Experts(TritonWNA16Experts):
                 "adapter on the bf16 checkpoint."
             )
 
+    def _plain_buf(self, name, shape, dtype, device):
+        """A persistent buffer of ANY rank (the export's inputs are 1-D or 2-D)."""
+        kept = self._lora_buffers.setdefault(name, [])
+        for buf in kept:
+            if buf.shape == tuple(shape) and buf.dtype == dtype:
+                return buf
+        kept.append(torch.empty(shape, dtype=dtype, device=device))
+        return kept[-1]
+
     def _lora_buf(
         self,
         name: str,
@@ -377,6 +386,30 @@ class Gfx90aW4A8Int8Experts(TritonWNA16Experts):
                 hidden_states.dtype,
                 hidden_states.device,
             )
+            # The export reads CALLER-OWNED buffers, not views of the op's own
+            # workspace: `moe_w4a8_moe_gfx90a` copies the three regions into
+            # these from inside its body, i.e. inside whatever region the op is
+            # captured into, so a replayed piece refreshes them and the eager
+            # dequantisation always reads live memory. A view of `ws` would be an
+            # allocation of the capture (measured: the Triton export runs outside
+            # the captured piece, `is_current_stream_capturing()` false at every
+            # call), hence dead at replay.
+            dev = hidden_states.device
+            # flat and generously sized: the scale region is [total] under the
+            # SEPARATE pipeline and [total, I/32] under the FUSED one, and only
+            # the op knows which it resolved.
+            yq_own = self._plain_buf(
+                "yq_own", (total_rows * intermediate,), torch.int8, dev
+            )
+            sorted_own = self._plain_buf(
+                "sorted_own", (total_rows,), torch.int32, dev
+            )
+            ys_own = self._plain_buf(
+                "ys_own",
+                (max(total_rows, total_rows * (intermediate // 32)),),
+                torch.float32,
+                dev,
+            )
         yq, ys, sorted_ids, ys_stride = ops.moe_w4a8_moe_gfx90a(
             output,
             hidden_states,
@@ -394,12 +427,25 @@ class Gfx90aW4A8Int8Experts(TritonWNA16Experts):
             # None (unrotated checkpoint) keeps the shipped path untouched.
             w4a8_act_rot.signs_tensor(hidden_states.device),
             export_h=h is not None,
+            yq_copy=yq_own if h is not None else None,
+            ys_copy=ys_own if h is not None else None,
+            sorted_copy=sorted_own if h is not None else None,
         )
         if h is not None:
+            # re-view the caller-owned copies with the stride the op reported
+            yq_flat = yq_own[: total_rows * intermediate].view(
+                total_rows, intermediate
+            )
+            if ys_stride == 1:
+                ys_t = ys_own[:total_rows]
+            else:
+                ys_t = ys_own[: total_rows * ys_stride].view(
+                    total_rows, ys_stride
+                )
             w4a8_lora_export.export_h(
-                yq,
-                ys,
-                sorted_ids,
+                yq_flat,
+                ys_t,
+                sorted_own[:total_rows],
                 h,
                 ys_stride,
                 intermediate,

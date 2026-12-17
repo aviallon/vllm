@@ -765,6 +765,9 @@ def moe_w4a8_moe_gfx90a(
     wpad: int = 0,
     rot_signs: torch.Tensor | None = None,
     export_h: bool = False,
+    yq_copy: torch.Tensor | None = None,
+    ys_copy: torch.Tensor | None = None,
+    sorted_copy: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor | None, torch.Tensor | None, torch.Tensor | None, int]:
     """Fused W4A8 MoE (int4 group-128 weights x dynamic per-token int8
     activations) for gfx90a/MI210, all M.
@@ -804,6 +807,9 @@ def moe_w4a8_moe_gfx90a(
         wpad,
         rot_signs,
         export_h,
+        yq_copy,
+        ys_copy,
+        sorted_copy,
     )
 
 

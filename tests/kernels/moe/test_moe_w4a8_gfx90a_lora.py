@@ -584,6 +584,57 @@ def test_the_export_is_returned_not_written_through_an_optional_argument():
     )
 
 
+def test_the_export_inputs_can_be_copied_into_caller_owned_buffers():
+    """The export must be able to read buffers the CALLER owns.
+
+    Measured 2026-12-17: the Triton export runs OUTSIDE the captured piece
+    (`is_current_stream_capturing()` is false at every call, ~2000 of them), so
+    a view of the op's own workspace is an allocation of the capture and is dead
+    at replay -- every attempt to read those views faulted, eleven times out of
+    eleven. The op therefore copies the three regions into caller-owned buffers
+    from inside its own body (i.e. inside whatever region it is captured into),
+    and this test pins that the copies carry exactly the views' contents: a
+    wrong size, a wrong dtype or a silent no-op would show here.
+    """
+    from vllm import _custom_ops
+    from vllm.model_executor.layers.fused_moe.oracle.w4a8_int8 import (
+        w4a8_weight_layout,
+    )
+
+    m = 4
+    w13_q, w2_q, w13_s, w2_s = make_synthetic_weights(seed=9)
+    x, topk_ids, topk_weights = route(m, seed=9)
+    x = x.to(torch.bfloat16)
+    p13, s13, p2, s2 = _pack(w13_q, w2_q, w13_s, w2_s)
+    _, layout, pad = w4a8_weight_layout()
+    total = m * TOPK
+    out = torch.empty_like(x)
+
+    yq_c = torch.full((total * IM,), -8, dtype=torch.int8, device=x.device)
+    so_c = torch.full((total,), -1, dtype=torch.int32, device=x.device)
+    ys_c = torch.zeros((max(total, total * (IM // 32)),),
+                       dtype=torch.float32, device=x.device)
+    yq, ys, sorted_ids, ys_stride = _custom_ops.moe_w4a8_moe_gfx90a(
+        out, x, topk_ids, topk_weights, p13, s13, p2, s2, TOPK, layout, pad,
+        None, True, yq_c, ys_c, so_c,
+    )
+    assert torch.equal(yq_c.view(total, IM), yq), (
+        "yq_copy does not carry the workspace's yq"
+    )
+    assert torch.equal(so_c, sorted_ids), "sorted_copy does not carry sorted"
+    n_ys = ys.numel()
+    assert torch.equal(ys_c[:n_ys], ys.reshape(-1)), (
+        f"ys_copy does not carry the {n_ys} scales (stride {ys_stride})"
+    )
+    assert ys_stride in (1, IM // 32), f"unexpected scale stride {ys_stride}"
+
+    # No LoRA context -> no copies asked for, no buffers touched
+    yq2, ys2, so2, stride2 = _custom_ops.moe_w4a8_moe_gfx90a(
+        out, x, topk_ids, topk_weights, p13, s13, p2, s2, TOPK, layout, pad,
+    )
+    assert yq2 is None and ys2 is None and so2 is None and stride2 == 0
+
+
 def test_the_lora_path_allocates_nothing_per_forward():
     """A fresh buffer per forward is charged to EVERY captured graph.
 
