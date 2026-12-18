@@ -1308,3 +1308,46 @@ branches:
       selection is empty for the same reason as the other parser branches: the
       container has no cargo, so the crate's tests cannot run there and the
       release image's gates are what prove the built binary.
+
+  - name: feat/perf/qsa-warmup-lmhead
+    domain: perf
+    status: ready
+    commit: "[Perf][Attention][ROCm] Warm the QSA kernels, key on the config (JUSTAI)"
+    body: >-
+      The QSA warmup looked up the NVIDIA modules on every platform and returned
+      when they were absent, so a ROCm engine warmed none of its QSA kernels and
+      the selection and sparse-attention kernels compiled during the first
+      prefill. It now resolves the modules this platform loads, through one
+      shared set of serving profiles, and warms them on the cache and block
+      tables the layers hold.
+
+      A batch bound is not part of a compile key, so the four AMD kernels carry
+      `do_not_specialize` / `do_not_specialize_on_alignment` on every row,
+      column and request count that changes from one batch to the next: while
+      those were specialized, one warmed shape covered no serving shape and
+      every new prefill chunk recompiled mid-inference.
+
+      Assisted-by: deepseek/deepseek-v4.1-flash-1017
+    order: 300
+    depends_on: []
+    tests:
+      - path: tests/models/qwen4_exp/test_qsa_amd.py
+        k: qsa_warmup or respecialize
+        needs_gpu: true
+    notes: >-
+      Three gates in `tests/models/qwen4_exp/test_qsa_amd.py`, all of them
+      `needs_gpu`: the warmup resolves the platform's own modules, a changing
+      batch does not compile, and a served prefill chunk, a single decode row and
+      a sliced view all land on the warmed variant (the last one is the only
+      proof the annotations cover serving, since the warmup cannot enumerate
+      batch sizes). Measured on gfx90a against the previous production image, a
+      cold cache and a 10 922-token prefill: TTFT 2 068.8 -> 1 056.4 ms
+      (-48.9 %), the gap to the second request 1 031.5 -> 28.0 ms, and the JIT
+      monitor records no QSA compile during inference where it recorded four.
+      What the annotations cost: the split-K prefill launch is unchanged
+      (27.864 -> 27.872 ms) and the MQA prefill pays +0.033 ms a launch, ~0.03 %
+      of a 10.9k-token step. The `lm_head` skinny-GEMM cap was measured in the
+      same campaign and left as shipped: raising it disables LLMM1, so n=1 goes
+      385.0 -> 490.9 us (+27.5 %) for 13-16 % at n=2..4. Probes and tables:
+      `research/qwen4-prefill-opt-2026-12-18/RAPPORT-QSA-WARMUP-LMHEAD.md` in
+      the aragorn tree.
