@@ -3,6 +3,7 @@
 """Correctness tests for the AMD Qwen4Exp hyper-connection kernels."""
 
 from dataclasses import dataclass
+from typing import Any
 
 import pytest
 import torch
@@ -347,3 +348,122 @@ def test_gated_residual_two_stage_needs_bf16(
     with torch.device("cuda"):
         module = hyperconnection.GatedResidual(config)
     assert module.hc_two_stage_max_tokens == 0
+
+
+class _KernelSpy:
+    """Records the grid of every launch of a Triton kernel it wraps."""
+
+    def __init__(self, kernel: Any, grids: list[tuple[int, ...]]) -> None:
+        self._kernel = kernel
+        self._grids = grids
+
+    def __getitem__(self, grid: tuple[int, ...]):
+        def launch(*args: Any, **kwargs: Any) -> Any:
+            self._grids.append(grid)
+            return self._kernel[grid](*args, **kwargs)
+
+        return launch
+
+
+@pytest.mark.parametrize("per_branch", [False, True])
+@pytest.mark.parametrize("num_tokens", [1024, 2048])
+def test_hc_combine_norm_row_grid_is_taken_and_bit_identical(
+    shape: Shape, num_tokens: int, per_branch: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The prefill grid must be reachable, and it must not change a single bit."""
+    from vllm.models.qwen4_exp.amd.ops import hc as hc_ops
+
+    assert num_tokens * HC >= hc_ops.COMBINE_NORM_ROW_MIN_CELLS
+    set_random_seed(0)
+    residual = _randn(num_tokens, shape.hyper)
+    block_output = _randn(num_tokens, shape.hidden)
+    injection = _injection(shape, num_tokens)
+    weight = _randn(_norm_size(shape, per_branch))
+
+    row_grids: list[tuple[int, ...]] = []
+    monkeypatch.setattr(
+        hc_ops,
+        "_hc_combine_norm_row_kernel",
+        _KernelSpy(hc_ops._hc_combine_norm_row_kernel, row_grids),
+    )
+
+    monkeypatch.setattr(hc_ops, "PREFILL_FUSION", False)
+    cell = hc_combine_norm(residual, block_output, injection, weight, EPS, HC)
+    assert row_grids == [], "the cell grid must be the one the decode band takes"
+
+    monkeypatch.setattr(hc_ops, "PREFILL_FUSION", True)
+    row = hc_combine_norm(residual, block_output, injection, weight, EPS, HC)
+    assert row_grids == [(num_tokens,)], "one program per row at prefill scale"
+
+    for actual, expected in zip(row, cell):
+        assert torch.equal(actual, expected)
+
+
+def test_hc_combine_norm_row_grid_stays_out_of_the_decode_band(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A decode batch (<= max_num_seqs) must never cross the prefill threshold."""
+    from vllm.models.qwen4_exp.amd.ops import hc as hc_ops
+
+    assert 128 * HC < hc_ops.COMBINE_NORM_ROW_MIN_CELLS
+
+
+@pytest.mark.parametrize("hc_per_branch_norm", [False, True])
+def test_gated_residual_up_gate_mix_fusion(
+    dist_init, monkeypatch: pytest.MonkeyPatch, shape: Shape, hc_per_branch_norm: bool
+) -> None:
+    """The fused epilogue must be reachable at prefill scale, and only there."""
+    from vllm.models.qwen4_exp.common.hyperconnection import HyperConnectionConfig
+
+    config = HyperConnectionConfig(
+        hc_count=HC,
+        hidden_size=shape.hidden,
+        hc_lowrank=shape.lora_rank,
+        rms_norm_eps=EPS,
+        hc_per_branch_norm=hc_per_branch_norm,
+    )
+    with torch.device("cuda"):
+        module = hyperconnection.GatedResidual(config)
+    assert module.hc_fused_up_gate, "bf16 with the module's own weight must qualify"
+    assert module.hc_two_stage_max_tokens < 2048, "2048 tokens is not the decode band"
+
+    set_random_seed(0)
+    norm_weight = module.hc_norm.weight
+    w_down_inject = module.input_mix_weight_down_block_inject.weight
+    w_up = module.input_mix_weight_up.weight
+    with torch.no_grad():
+        norm_weight.copy_(_randn(norm_weight.numel()))
+        w_down_inject.copy_(_randn(shape.down_n, shape.hyper) / shape.hyper**0.5)
+        w_down_inject[shape.lora_rank + HC :] = 0
+        w_up.copy_(_randn(shape.hyper, shape.lora_rank) / shape.lora_rank**0.5)
+    module.process_weights_after_loading()
+
+    fused_rows: list[int] = []
+    chain_rows: list[int] = []
+    fused = hyperconnection.hc_up_gate_mix
+    chain = hyperconnection.hc_gate_mix
+
+    def fused_spy(*args: Any) -> torch.Tensor:
+        fused_rows.append(args[0].shape[0])
+        return fused(*args)
+
+    def chain_spy(*args: Any) -> torch.Tensor:
+        chain_rows.append(args[0].shape[0])
+        return chain(*args)
+
+    monkeypatch.setattr(hyperconnection, "hc_up_gate_mix", fused_spy)
+    monkeypatch.setattr(hyperconnection, "hc_gate_mix", chain_spy)
+
+    for num_tokens, expect_fused in ((4096, True), (512, False)):
+        fused_rows.clear()
+        chain_rows.clear()
+        residual = _randn(num_tokens, shape.hyper)
+        block_output = _randn(num_tokens, shape.hidden)
+        injection = _injection(shape, num_tokens)
+        with torch.no_grad():
+            actual = module.combine_and_mix(residual, block_output, injection)
+        assert (fused_rows == [num_tokens]) is expect_fused
+        assert (chain_rows == [num_tokens]) is (not expect_fused)
+        _assert_combine_and_mix_close(
+            actual, residual, block_output, injection, norm_weight, w_down_inject, w_up
+        )
