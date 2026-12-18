@@ -223,7 +223,7 @@ class GatedResidual(nn.Module):
         # tiling is chosen at the chunk's token count. Under batch invariance the
         # op must not be able to change with the token count at all.
         self.hc_fused_up_gate = (
-            envs.VLLM_HC_PREFILL_FUSION
+            envs.VLLM_HC_FUSED_UP_GATE
             and not envs.VLLM_BATCH_INVARIANT
             and self.hc_count == 4
             and config.params_dtype == act_dtype == torch.bfloat16

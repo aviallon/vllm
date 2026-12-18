@@ -413,8 +413,11 @@ def test_gated_residual_up_gate_mix_fusion(
     dist_init, monkeypatch: pytest.MonkeyPatch, shape: Shape, hc_per_branch_norm: bool
 ) -> None:
     """The fused epilogue must be reachable at prefill scale, and only there."""
+    from vllm import envs
     from vllm.models.qwen4_exp.common.hyperconnection import HyperConnectionConfig
 
+    # The path ships off (see VLLM_HC_FUSED_UP_GATE): the test opts in.
+    monkeypatch.setattr(envs, "VLLM_HC_FUSED_UP_GATE", True)
     config = HyperConnectionConfig(
         hc_count=HC,
         hidden_size=shape.hidden,
