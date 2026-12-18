@@ -22,6 +22,7 @@ mod seed_oss;
 mod step5;
 #[cfg(any(test, feature = "test-util"))]
 pub mod test_utils;
+mod wild;
 use std::collections::{BTreeMap, btree_map};
 use std::sync::Once;
 
@@ -49,6 +50,7 @@ use serde_json::Value;
 pub use step5::Step5ToolParser;
 use tracing::warn;
 use vllm_tokenizer::{DecodedText, DynTokenizer};
+pub use wild::{WildCall, WildCallScan};
 use xgrammar_structural_tag::ToolChoice;
 pub use xgrammar_structural_tag::builders::StructuralTagBuilder;
 use xgrammar_structural_tag::format::Format;

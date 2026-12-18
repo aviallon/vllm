@@ -1,0 +1,581 @@
+{
+  "version": 1,
+  "tools": [
+    {
+      "name": "bash",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "command"
+        ]
+      }
+    },
+    {
+      "name": "read",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "offset": {
+            "type": "integer"
+          },
+          "limit": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path"
+        ]
+      }
+    },
+    {
+      "name": "todo",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "goal": {
+            "type": "string"
+          },
+          "replace": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "text": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "enum": [
+                        "pending",
+                        "in_progress",
+                        "done"
+                      ]
+                    },
+                    "note": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "clear": {
+            "type": "boolean"
+          },
+          "clearGoal": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  ],
+  "cases": [
+    {
+      "id": "normal-prose",
+      "file": "00-normal-prose.txt",
+      "class": "normal",
+      "calls": [],
+      "text_equals": "The answer is 4: 2 + 2, nothing else to do.",
+      "text_contains": null,
+      "wild": false,
+      "note": "Ordinary answer: no marker, no report."
+    },
+    {
+      "id": "fenced-example-is-parsed",
+      "file": "01-fenced-example-is-parsed.txt",
+      "class": "fenced",
+      "calls": [
+        {
+          "name": "bash",
+          "arguments": {
+            "command": "ls"
+          }
+        }
+      ],
+      "text_equals": null,
+      "text_contains": "the model writes it only when it calls",
+      "wild": false,
+      "note": "A fenced example is a real call to this parser: it sees the text, not the markdown, and executes the block a model was only documenting. Not a parser's job to know fences — recorded because it is the operator's worst case for an accidental call."
+    },
+    {
+      "id": "normal-fenced-body",
+      "file": "02-normal-fenced-body.txt",
+      "class": "normal",
+      "calls": [],
+      "text_equals": null,
+      "text_contains": "No wrapper, so nothing is called.",
+      "wild": false,
+      "note": "Fenced markup that stays text: the detector's fence rule is what keeps this silent, and the case fails if it is removed."
+    },
+    {
+      "id": "normal-inline-mention",
+      "file": "03-normal-inline-mention.txt",
+      "class": "normal",
+      "calls": [],
+      "text_equals": "The template inserts `",
+      "text_contains": null,
+      "wild": false,
+      "note": "A bare opener in prose is consumed as a block start, so the sentence's tail is dropped at end of stream. No marker reaches the client, so nothing is reported: the loss is silent, and that is a fact about the parser, not about the detector."
+    },
+    {
+      "id": "open-bare-function",
+      "file": "04-open-bare-function.txt",
+      "class": "open",
+      "calls": [],
+      "text_equals": null,
+      "text_contains": "<function=bash>",
+      "wild": true,
+      "note": "No `<tool_call>` opener: the text mode only enters a block on the wrapper, so this stays text."
+    },
+    {
+      "id": "open-tool-call-only",
+      "file": "05-open-tool-call-only.txt",
+      "class": "open",
+      "calls": [],
+      "text_equals": "\n</tool_call>",
+      "text_contains": null,
+      "wild": false,
+      "note": "An empty block: the opener is consumed, the body fails and latches. Only the closer reaches the client, which is one distinct marker — below the detector's floor of two, so this loss is reported as silence. Documented blind spot."
+    },
+    {
+      "id": "open-duplicated-two",
+      "file": "06-open-duplicated-two.txt",
+      "class": "open",
+      "calls": [
+        {
+          "name": "bash",
+          "arguments": {
+            "command": "ls"
+          }
+        }
+      ],
+      "text_equals": "",
+      "text_contains": null,
+      "wild": false,
+      "note": "Production shape A: the model wrote the opener twice, so the block re-opens it. `skip_reopened_block` (release .20) recovers the call."
+    },
+    {
+      "id": "open-duplicated-three",
+      "file": "07-open-duplicated-three.txt",
+      "class": "open",
+      "calls": [
+        {
+          "name": "bash",
+          "arguments": {
+            "command": "ls"
+          }
+        }
+      ],
+      "text_equals": "",
+      "text_contains": null,
+      "wild": false,
+      "note": "The same, three openers: the skipped prefix is tags only, so any count is skipped."
+    },
+    {
+      "id": "open-junk-before-reopened",
+      "file": "08-open-junk-before-reopened.txt",
+      "class": "open",
+      "calls": [
+        {
+          "name": "bash",
+          "arguments": {
+            "command": "cd /tmp && rg -in '(dx11|d3d11)' sc2strings.txt"
+          }
+        }
+      ],
+      "text_equals": "",
+      "text_contains": null,
+      "wild": false,
+      "note": "Production capture `proton-sub554`: a stray `<126>` tag between the two openers. The skipped prefix is tags and spaces only, so the call is recovered (it was lost)."
+    },
+    {
+      "id": "open-space-inside-tag",
+      "file": "09-open-space-inside-tag.txt",
+      "class": "open",
+      "calls": [],
+      "text_equals": null,
+      "text_contains": "<function=bash>",
+      "wild": true,
+      "note": "A space inside the opener breaks the literal trigger, so the block stays text."
+    },
+    {
+      "id": "open-newline-inside-tag",
+      "file": "10-open-newline-inside-tag.txt",
+      "class": "open",
+      "calls": [],
+      "text_equals": null,
+      "text_contains": "<function=bash>",
+      "wild": true,
+      "note": "Same with a newline: the wrapper must be byte-exact."
+    },
+    {
+      "id": "open-truncated-tag",
+      "file": "11-open-truncated-tag.txt",
+      "class": "open",
+      "calls": [],
+      "text_equals": null,
+      "text_contains": "<=call>",
+      "wild": true,
+      "note": "`<=call>` is a foreign opener the text mode does not know, so nothing is parsed; the foreign tier catches it."
+    },
+    {
+      "id": "open-numbered-prefix",
+      "file": "12-open-numbered-prefix.txt",
+      "class": "open",
+      "calls": [
+        {
+          "name": "bash",
+          "arguments": {
+            "command": "ls"
+          }
+        }
+      ],
+      "text_equals": "<126>",
+      "text_contains": null,
+      "wild": false,
+      "note": "Junk *before* a well-formed opener is ordinary text: the block itself parses."
+    },
+    {
+      "id": "open-json-object",
+      "file": "13-open-json-object.txt",
+      "class": "open",
+      "calls": [],
+      "text_equals": "{\"name\": \"bash\", \"arguments\": {\"command\": \"ls\"}}",
+      "text_contains": null,
+      "wild": false,
+      "note": "A JSON call the qwen parser cannot read, and the detector cannot see either: no XML marker at all. Documented blind spot."
+    },
+    {
+      "id": "open-fenced-json",
+      "file": "14-open-fenced-json.txt",
+      "class": "open",
+      "calls": [],
+      "text_equals": null,
+      "text_contains": "\"name\": \"bash\"",
+      "wild": false,
+      "note": "The same inside a fence: no marker, no report."
+    },
+    {
+      "id": "open-double-dialect",
+      "file": "15-open-double-dialect.txt",
+      "class": "open",
+      "calls": [],
+      "text_equals": null,
+      "text_contains": "<invoke name=",
+      "wild": true,
+      "note": "Production capture `proton-turn134`: the whole call is another dialect, and only the leftovers of it reach the text."
+    },
+    {
+      "id": "param-nested-xml-brief",
+      "file": "16-param-nested-xml-brief.txt",
+      "class": "param",
+      "calls": [],
+      "text_equals": null,
+      "text_contains": "<goal>Plan SC2 display control",
+      "wild": true,
+      "note": "The operator's example (2026-12-17): no opener, a leading space on every line, the argument written as nested XML named after the tool's own schema keys, and the closers in reverse order with a duplicate `</tool_call>` inside the value."
+    },
+    {
+      "id": "param-nameless-then-json",
+      "file": "17-param-nameless-then-json.txt",
+      "class": "param",
+      "calls": [],
+      "text_equals": null,
+      "text_contains": "Create the worktree",
+      "wild": true,
+      "note": "Production capture `store-turn208`: a nameless `<parameter>` then a bare JSON array. Nothing names the argument, so recovering it would be invention."
+    },
+    {
+      "id": "param-nameless-then-named",
+      "file": "18-param-nameless-then-named.txt",
+      "class": "param",
+      "calls": [
+        {
+          "name": "todo",
+          "arguments": {
+            "replace": [
+              {
+                "note": "worktree ready",
+                "status": "done",
+                "text": "Create the worktree"
+              }
+            ]
+          }
+        }
+      ],
+      "text_equals": "",
+      "text_contains": null,
+      "wild": false,
+      "note": "Production capture `store-turn218` block 1: the nameless opener is dropped and the named one carries the value, converted to the array branch of pi's real schema. Class D of the 2026-12-16 report (the argument as a string) is reproduced only when the tool is unknown to the parser — the schema, not the parser, decides."
+    },
+    {
+      "id": "param-unclosed",
+      "file": "19-param-unclosed.txt",
+      "class": "param",
+      "calls": [],
+      "text_equals": null,
+      "text_contains": "<parameter=path>",
+      "wild": true,
+      "note": "`</parameter>` missing: the value would end at `</function>`, which may truncate an argument, so the block fails rather than guess."
+    },
+    {
+      "id": "param-extra-close",
+      "file": "20-param-extra-close.txt",
+      "class": "param",
+      "calls": [
+        {
+          "name": "bash",
+          "arguments": {
+            "command": "ls | head"
+          }
+        }
+      ],
+      "text_equals": "",
+      "text_contains": null,
+      "wild": false,
+      "note": "A duplicated `</parameter>` is markup noise between parameters: dropped, warned."
+    },
+    {
+      "id": "param-multiline",
+      "file": "21-param-multiline.txt",
+      "class": "param",
+      "calls": [
+        {
+          "name": "bash",
+          "arguments": {
+            "command": "cd /tmp\nls -la\nrg -n foo bar"
+          }
+        }
+      ],
+      "text_equals": "",
+      "text_contains": null,
+      "wild": false,
+      "note": "The normal multiline case, so a repair is never measured against broken input only."
+    },
+    {
+      "id": "param-json-object-value",
+      "file": "22-param-json-object-value.txt",
+      "class": "param",
+      "calls": [
+        {
+          "name": "todo",
+          "arguments": {
+            "replace": [
+              {
+                "text": "a",
+                "status": "done"
+              }
+            ]
+          }
+        }
+      ],
+      "text_equals": "",
+      "text_contains": null,
+      "wild": false,
+      "note": "A valid JSON array converts to the array branch of pi's real `replace` schema."
+    },
+    {
+      "id": "param-unquoted-quotes",
+      "file": "23-param-unquoted-quotes.txt",
+      "class": "param",
+      "calls": [
+        {
+          "name": "todo",
+          "arguments": {
+            "replace": "[{\"text\": \"a\"b\", \"status\": \"done\"}]"
+          }
+        }
+      ],
+      "text_equals": "",
+      "text_contains": null,
+      "wild": false,
+      "note": "Unescaped quotes make the JSON unreadable, so the value falls back to a string: the call is delivered, its argument is not what the model meant."
+    },
+    {
+      "id": "param-two-functions-one-block",
+      "file": "24-param-two-functions-one-block.txt",
+      "class": "param",
+      "calls": [],
+      "text_equals": null,
+      "text_contains": "<function=bash>",
+      "wild": true,
+      "note": "Parallel calls belong to separate blocks; two functions in one block fail, and the block stays text."
+    },
+    {
+      "id": "param-in-prose",
+      "file": "25-param-in-prose.txt",
+      "class": "param",
+      "calls": [],
+      "text_equals": null,
+      "text_contains": "Bon, je vais appeler l'outil",
+      "wild": true,
+      "note": "A call announced in prose, with no wrapper: prose before a function must never be skipped by a repair."
+    },
+    {
+      "id": "param-in-thinking",
+      "file": "26-param-in-thinking.txt",
+      "class": "param",
+      "calls": [],
+      "text_equals": null,
+      "text_contains": "I should check the directory first.",
+      "wild": true,
+      "note": "The same body behind a sentence of reasoning, with no wrapper."
+    },
+    {
+      "id": "param-cut-mid-value",
+      "file": "27-param-cut-mid-value.txt",
+      "class": "param",
+      "calls": [],
+      "text_equals": "",
+      "text_contains": null,
+      "wild": false,
+      "note": "`max_tokens` cut the value: the unfinished block is dropped, so the content carries no marker and the detector stays silent. The signal is `finish_reason`."
+    },
+    {
+      "id": "param-cut-mid-name",
+      "file": "28-param-cut-mid-name.txt",
+      "class": "param",
+      "calls": [],
+      "text_equals": "",
+      "text_contains": null,
+      "wild": false,
+      "note": "Cut inside the parameter name: same drop, same silence."
+    },
+    {
+      "id": "param-cut-after-parameter",
+      "file": "29-param-cut-after-parameter.txt",
+      "class": "param",
+      "calls": [],
+      "text_equals": "",
+      "text_contains": null,
+      "wild": false,
+      "note": "Cut after a complete parameter: the value is whole but the function never closed, so the block is dropped. Conservative on purpose — a partial call may miss an argument its tool requires, and `max_tokens` is visible in `finish_reason`."
+    },
+    {
+      "id": "close-tool-call-inside-value",
+      "file": "30-close-tool-call-inside-value.txt",
+      "class": "close",
+      "calls": [],
+      "text_equals": null,
+      "text_contains": "<goal>x</goal>",
+      "wild": true,
+      "note": "The first `</tool_call>` closes the block *inside* the parameter value, so the body is cut before `</parameter>`: nothing can be recovered without inventing the end of a value."
+    },
+    {
+      "id": "close-function-missing",
+      "file": "31-close-function-missing.txt",
+      "class": "close",
+      "calls": [
+        {
+          "name": "bash",
+          "arguments": {
+            "command": "ls"
+          }
+        }
+      ],
+      "text_equals": "",
+      "text_contains": null,
+      "wild": false,
+      "note": "`</function>` dropped from an otherwise complete block: every value is closed, so ending at `</tool_call>` loses no byte (repair added on this branch)."
+    },
+    {
+      "id": "close-tool-call-missing",
+      "file": "32-close-tool-call-missing.txt",
+      "class": "close",
+      "calls": [
+        {
+          "name": "bash",
+          "arguments": {
+            "command": "ls"
+          }
+        }
+      ],
+      "text_equals": "",
+      "text_contains": null,
+      "wild": false,
+      "note": "Complete function block, missing wrapper closer: recovered at `finish` (release .20 behaviour, pinned here)."
+    },
+    {
+      "id": "close-duplicated-wrapper",
+      "file": "33-close-duplicated-wrapper.txt",
+      "class": "close",
+      "calls": [
+        {
+          "name": "bash",
+          "arguments": {
+            "command": "ls"
+          }
+        }
+      ],
+      "text_equals": "\n</tool_call>",
+      "text_contains": null,
+      "wild": false,
+      "note": "A duplicated wrapper closer *after* a valid block: the call is parsed and the stray closer stays as text. One marker alone, so the detector stays silent — a false-positive class it deliberately does not cover."
+    },
+    {
+      "id": "close-inverted",
+      "file": "34-close-inverted.txt",
+      "class": "close",
+      "calls": [
+        {
+          "name": "bash",
+          "arguments": {
+            "command": "ls"
+          }
+        }
+      ],
+      "text_equals": "\n</tool_call>",
+      "text_contains": null,
+      "wild": false,
+      "note": "Same with two wrapper closers: same verdict."
+    },
+    {
+      "id": "prod-reopened-bash",
+      "file": "35-prod-reopened-bash.txt",
+      "class": "prod",
+      "calls": [
+        {
+          "name": "bash",
+          "arguments": {
+            "command": "fd research/ research/sc2-display 2>/dev/null | head; ls research/ 2>/dev/null | grep -i sc2; ls research/sc2-display/ 2>/dev/null | head"
+          }
+        }
+      ],
+      "text_equals": null,
+      "text_contains": "The worker put its report in /tmp scratch.",
+      "wild": false,
+      "note": "`proton-turn136` replayed on the release .20 parser: the doubled opener is repaired and the call comes back (it was lost on release justai11)."
+    },
+    {
+      "id": "prod-foreign-dialect-tail",
+      "file": "36-prod-foreign-dialect-tail.txt",
+      "class": "prod",
+      "calls": [
+        {
+          "name": "bash",
+          "arguments": {
+            "command": "cd /tmp && rg -in '(dx11|d3d11)' sc2strings.txt -n | head -10"
+          }
+        }
+      ],
+      "text_equals": null,
+      "text_contains": "<function_calls>",
+      "wild": true,
+      "note": "`proton-sub554` in full: the qwen block is recovered and the foreign dialect behind it stays text — a call nothing here can read, which is exactly what the report must say out loud."
+    }
+  ]
+}

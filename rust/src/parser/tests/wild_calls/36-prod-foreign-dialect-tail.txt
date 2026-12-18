@@ -1,0 +1,13 @@
+
+<126><tool_call>
+<function=bash>
+<parameter=command>
+cd /tmp && rg -in '(dx11|d3d11)' sc2strings.txt -n | head -10
+</parameter>
+</function>
+</tool_call>
+<function_calls>
+<invoke name="bash">
+<parameter name>command>cd /tmp && timeout 60 rg -in '(launch|command)' sc2strings.txt
+</parameter>
+</invoke>

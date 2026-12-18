@@ -12,6 +12,7 @@ use asynk_strim_attr::{TryYielder, try_stream};
 use futures::{StreamExt as _, pin_mut};
 use thiserror_ext::AsReport;
 use tracing::warn;
+use vllm_parser::tool::WildCallScan;
 use vllm_parser::unified::{UnifiedParser, UnifiedParserEvent, UnifiedParserOutput};
 use vllm_text::output::{DecodedText, DecodedTextEvent, SampledDelta};
 
@@ -35,6 +36,10 @@ struct UnifiedParserState {
     /// produce the final count on `Done`; per-delta counts are carried by
     /// each `TextDelta` event itself.
     reasoning_tokens: usize,
+    /// Every visible text delta, scanned for call markup the parser left in it.
+    wild_calls: WildCallScan,
+    /// How many tool calls this stream emitted, for the wild-call report.
+    tool_calls: usize,
 }
 
 impl UnifiedParserState {
@@ -45,14 +50,17 @@ impl UnifiedParserState {
             parser_failed: false,
             open_call_index: None,
             reasoning_tokens: 0,
+            wild_calls: WildCallScan::new(),
+            tool_calls: 0,
         }
     }
 
     /// Convert one decoded text delta into zero or more parsed assistant events.
     fn process_delta(&mut self, delta: DecodedText) -> Result<Vec<AssistantEvent>> {
         if self.parser_failed {
-            self.open_call_index = None;
-            return Ok(text_event(AssistantBlockKind::Text, delta.text).into_iter().collect());
+            let mut events = Vec::new();
+            self.push_text(&mut events, delta.text);
+            return Ok(events);
         }
 
         // The parser consumes the delta; keep its text for the fallback path
@@ -78,9 +86,9 @@ impl UnifiedParserState {
 
                 let recovered = self.parser.reset();
                 if recovered.is_empty() && events.is_empty() {
-                    push_text_delta(&mut events, AssistantBlockKind::Text, fallback_text);
+                    self.push_text(&mut events, fallback_text);
                 } else {
-                    push_text_delta(&mut events, AssistantBlockKind::Text, recovered);
+                    self.push_text(&mut events, recovered);
                 }
                 Ok(events)
             }
@@ -91,32 +99,66 @@ impl UnifiedParserState {
     fn finish(&mut self) -> Result<Vec<AssistantEvent>> {
         let mut events = Vec::new();
 
-        if self.parser_failed {
-            return Ok(events);
-        }
-
-        match self.parser.finish() {
-            Ok(output) => self.process_parser_output(output, &mut events)?,
-            // The output stopped inside a tool call (`max_tokens`, a stop
-            // string): drop the unfinished markup like Python's parser engine
-            // instead of returning it as text. Earlier events stand.
-            Err(error) if error.is_incomplete_tool_call() => {
-                self.open_call_index = None;
-                let _ = self.parser.reset();
-            }
-            Err(error) => {
-                warn!(
-                    error = %error.as_report(),
-                    "unified parser finish failed; closing open parser state"
-                );
-                self.parser_failed = true;
-                self.open_call_index = None;
-                let recovered = self.parser.reset();
-                push_text_delta(&mut events, AssistantBlockKind::Text, recovered);
+        if !self.parser_failed {
+            match self.parser.finish() {
+                Ok(output) => self.process_parser_output(output, &mut events)?,
+                // The output stopped inside a tool call (`max_tokens`, a stop
+                // string): drop the unfinished markup like Python's parser engine
+                // instead of returning it as text. Earlier events stand.
+                Err(error) if error.is_incomplete_tool_call() => {
+                    self.open_call_index = None;
+                    let _ = self.parser.reset();
+                }
+                Err(error) => {
+                    warn!(
+                        error = %error.as_report(),
+                        "unified parser finish failed; closing open parser state"
+                    );
+                    self.parser_failed = true;
+                    self.open_call_index = None;
+                    let recovered = self.parser.reset();
+                    self.push_text(&mut events, recovered);
+                }
             }
         }
 
+        self.report_wild_call();
         Ok(events)
+    }
+
+    /// Emit one visible text delta and keep it for wild-call detection.
+    fn push_text(&mut self, events: &mut Vec<AssistantEvent>, delta: String) {
+        if delta.is_empty() {
+            return;
+        }
+        self.open_call_index = None;
+        self.wild_calls.push_str(&delta);
+        events.push(AssistantEvent::TextDelta {
+            kind: AssistantBlockKind::Text,
+            delta,
+            token_count: None,
+        });
+    }
+
+    /// Say out loud when a call ended up in the text instead of in `tool_calls`.
+    ///
+    /// The text is left exactly as the client will read it — this reports, it
+    /// never repairs. One line per response, bounded, so the rate of a new
+    /// dialect stays measurable from the log alone.
+    fn report_wild_call(&mut self) {
+        let Some(call) = self.wild_calls.report() else {
+            return;
+        };
+        warn!(
+            markers = %call.markers_summary(),
+            foreign_dialect = call.is_foreign(),
+            fenced_markers = call.fenced,
+            text_bytes = call.text_len,
+            tool_calls = self.tool_calls,
+            parser_failed = self.parser_failed,
+            excerpt = %call.excerpt,
+            "WILD_TOOL_CALL: a tool call was left in plain text"
+        );
     }
 
     /// Apply one parsed unified output to the current stream state.
@@ -128,8 +170,7 @@ impl UnifiedParserState {
         for event in output.events {
             match event {
                 UnifiedParserEvent::Text(delta) => {
-                    self.open_call_index = None;
-                    push_text_delta(events, AssistantBlockKind::Text, delta);
+                    self.push_text(events, delta);
                 }
                 UnifiedParserEvent::Reasoning(piece) => {
                     self.open_call_index = None;
@@ -166,6 +207,7 @@ impl UnifiedParserState {
                     .map(str::to_string)
                     .unwrap_or_else(generate_tool_call_id);
                 self.open_call_index = Some(item.tool_index);
+                self.tool_calls += 1;
                 events.push(AssistantEvent::ToolCallStart { id, name });
             }
         }
@@ -194,26 +236,6 @@ impl UnifiedParserState {
             delta: item.arguments,
         });
         Ok(())
-    }
-}
-
-/// Build one plain text event with no measured tokens, if `delta` is
-/// non-empty.
-fn text_event(kind: AssistantBlockKind, delta: String) -> Option<AssistantEvent> {
-    if delta.is_empty() {
-        return None;
-    }
-    Some(AssistantEvent::TextDelta {
-        kind,
-        delta,
-        token_count: None,
-    })
-}
-
-/// Push one plain text delta if it is non-empty.
-fn push_text_delta(events: &mut Vec<AssistantEvent>, kind: AssistantBlockKind, delta: String) {
-    if let Some(event) = text_event(kind, delta) {
-        events.push(event);
     }
 }
 
@@ -310,7 +332,9 @@ pub(crate) async fn unified_event_stream(
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
+
+    use tracing_subscriber::layer::SubscriberExt as _;
 
     use futures::{StreamExt as _, stream};
     use vllm_parser::reasoning::ReasoningError;
@@ -1014,5 +1038,211 @@ mod tests {
                 .collect();
             assert_eq!(text, "Checking the weather. ", "deltas: {deltas:?}");
         }
+    }
+
+    /// Everything the tracing subscriber wrote while one stream ran.
+    #[derive(Clone, Default)]
+    struct Captured(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Captured {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Captured {
+        /// Everything written so far, as one string.
+        fn text(&self) -> String {
+            String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
+        }
+    }
+
+    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Captured {
+        type Writer = Captured;
+
+        fn make_writer(&'a self) -> Self::Writer {
+            self.clone()
+        }
+    }
+
+    /// Run one response through the real Qwen parser, returning its events and
+    /// every log line the stream wrote.
+    async fn run_qwen(chunks: &[&str]) -> (Vec<AssistantEvent>, String) {
+        run_qwen_with(&[], chunks).await
+    }
+
+    /// The same, with the tools the request declared.
+    async fn run_qwen_with(tools: &[Tool], chunks: &[&str]) -> (Vec<AssistantEvent>, String) {
+        use vllm_parser::tool::{Qwen3CoderToolParser, ToolParser as _};
+
+        let capture = Captured::default();
+        let layer = tracing_subscriber::fmt::layer().with_writer(capture.clone()).with_ansi(false);
+        let _guard = tracing::subscriber::set_default(tracing_subscriber::registry().with(layer));
+
+        let qwen = Qwen3CoderToolParser::create(tools, Arc::new(TestTokenizer::new())).unwrap();
+        let parser = vllm_parser::unified::CombinedParser::new(None, Some(qwen));
+        let (last, rest) = chunks.split_last().expect("at least one chunk");
+        let events = rest
+            .iter()
+            .map(|chunk| Ok(decoded_delta(chunk)))
+            .chain([Ok(finished_delta(last))])
+            .collect::<Vec<_>>();
+        let events = unified_event_stream(stream::iter(events), Box::new(parser))
+            .collect::<Vec<_>>()
+            .await
+            .into_iter()
+            .collect::<crate::Result<Vec<_>>>()
+            .unwrap();
+        (events, capture.text())
+    }
+
+    /// Whether the captured log carries a wild-tool-call report.
+    fn reported_wild(log: &str) -> bool {
+        log.contains("WILD_TOOL_CALL")
+    }
+
+    /// The response the operator reported on 2026-12-17: no wrapper, the
+    /// argument written as nested XML, and the closers in reverse order.
+    const WILD_NESTED_XML: &str = " <function=todo>\n \
+         <parameter=replace>\n \
+           <goal>Plan SC2 display control</goal>\n \
+           <items><item><text>Add the flags</text><status>pending</status></item></items>\n \
+         </tool_call>\n \
+         </parameter>\n \
+         </function>\n \
+         </tool_call>";
+
+    #[tokio::test]
+    async fn unified_stream_reports_a_tool_call_left_in_text() {
+        let (events, log) = run_qwen(&[WILD_NESTED_XML]).await;
+
+        assert!(
+            !events.iter().any(|event| matches!(event, AssistantEvent::ToolCallStart { .. })),
+            "nothing may be parsed out of this"
+        );
+        assert!(reported_wild(&log), "no report in: {log}");
+        assert!(log.contains("foreign_dialect=false"), "{log}");
+        assert!(log.contains("tool_calls=0"), "{log}");
+        assert!(log.contains("excerpt="), "{log}");
+    }
+
+    #[tokio::test]
+    async fn unified_stream_reports_another_dialect_as_foreign() {
+        let (_, log) = run_qwen(&[
+            "<function_calls>\n<invoke name=\"bash\">\n<command>ls</command>\n</invoke>\n</function_calls>",
+        ])
+        .await;
+
+        assert!(reported_wild(&log), "no report in: {log}");
+        assert!(log.contains("foreign_dialect=true"), "{log}");
+    }
+
+    #[tokio::test]
+    async fn unified_stream_stays_quiet_on_a_parsed_call() {
+        let (events, log) = run_qwen(&[
+            "<tool_call>\n<function=bash>\n<parameter=command>ls</parameter>\n</function>\n</tool_call>",
+        ])
+        .await;
+
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AssistantEvent::ToolCallStart { name, .. } if name == "bash"
+        )));
+        assert!(!reported_wild(&log), "false report in: {log}");
+    }
+
+    #[tokio::test]
+    async fn unified_stream_stays_quiet_on_prose_and_a_fenced_example() {
+        for text in [
+            "The answer is 4.",
+            "A call looks like `<tool_call>` and nothing here calls one.",
+            "```\n<tool_call>\n<function=bash>\n<parameter=command>ls</parameter>\n</function>\n</tool_call>\n```",
+        ] {
+            let (_, log) = run_qwen(&[text]).await;
+            assert!(!reported_wild(&log), "false report on {text:?}: {log}");
+        }
+    }
+
+    /// A declared tool whose arguments are the only thing the cases need.
+    fn weather_tool() -> Tool {
+        Tool {
+            name: "get_weather".to_string(),
+            description: None,
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": { "location": { "type": "string" } }
+            }),
+            strict: None,
+            defer_loading: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn unified_stream_delivers_a_repaired_call_canonically() {
+        // What the client stores and replays is these events: the call, and text
+        // that no longer carries the markup the model wrote twice.
+        let (events, log) = run_qwen_with(
+            &[weather_tool()],
+            &["<tool_call><tool_call>\n<function=get_weather>\n\
+                 <parameter=location>SF</parameter>\n</function>\n</tool_call>"],
+        )
+        .await;
+
+        assert!(
+            events.iter().any(|event| matches!(
+                event,
+                AssistantEvent::ToolCallStart { name, .. } if name == "get_weather"
+            )),
+            "{events:#?}"
+        );
+        let arguments: String = events
+            .iter()
+            .filter_map(|event| match event {
+                AssistantEvent::ToolCallArgumentsDelta { delta } => Some(delta.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(arguments, r#"{"location": "SF"}"#);
+        let text: String = events
+            .iter()
+            .filter_map(|event| match event {
+                AssistantEvent::TextDelta {
+                    kind: AssistantBlockKind::Text,
+                    delta,
+                    ..
+                } => Some(delta.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(text.is_empty(), "markup reached the text: {text:?}");
+        assert!(
+            !reported_wild(&log),
+            "a repaired call was reported as wild: {log}"
+        );
+    }
+
+    #[tokio::test]
+    async fn unified_stream_reports_a_call_to_an_undeclared_tool() {
+        // Well-formed, parsed, and unexecutable by the client that declared the
+        // list: the same failure as text markup, one layer later.
+        let (events, log) = run_qwen_with(
+            &[weather_tool()],
+            &["<tool_call>\n<function=bash>\n<parameter=command>ls</parameter>\n</function>\n</tool_call>"],
+        )
+        .await;
+
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AssistantEvent::ToolCallStart { name, .. } if name == "bash"
+        )));
+        assert!(
+            log.contains("did not declare") && log.contains("tool=bash"),
+            "no undeclared-tool report in: {log}"
+        );
     }
 }

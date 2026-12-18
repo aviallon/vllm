@@ -1,0 +1,11 @@
+ <function=todo>
+ <parameter=replace>
+   <goal>Plan SC2 display control under Proton-Wineland: switch to windowed 1280x720 through the launcher's flags, then verify the swapchain.</goal>
+   <items>
+     <item><text>Read the launcher config</text><status>done</status><note>lives in ~/.local/share/Steam</note></item>
+     <item><text>Add -window -width 1280 -height 720</text><status>pending</status></item>
+   </items>
+ </tool_call>
+ </parameter>
+ </function>
+ </tool_call>

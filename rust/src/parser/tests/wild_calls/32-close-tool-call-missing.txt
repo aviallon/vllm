@@ -1,0 +1,4 @@
+<tool_call>
+<function=bash>
+<parameter=command>ls</parameter>
+</function>

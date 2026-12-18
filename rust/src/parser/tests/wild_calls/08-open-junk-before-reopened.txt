@@ -1,0 +1,7 @@
+<tool_call><126><tool_call>
+<function=bash>
+<parameter=command>
+cd /tmp && rg -in '(dx11|d3d11)' sc2strings.txt
+</parameter>
+</function>
+</tool_call>
