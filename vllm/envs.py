@@ -362,6 +362,7 @@ if TYPE_CHECKING:
     VLLM_XPU_USE_SAMPLER_KERNEL: bool = True
     VLLM_XPU_INC_WNA16_BACKEND: Literal["auto", "ark", "w4a16", "w4a8"] = "auto"
     VLLM_LORA_ENABLE_DUAL_STREAM: bool = False
+    VLLM_LORA_DENSE_ONE_SHOT: bool = True
     VLLM_GPU_NIC_PCIE_MAPPING: str = ""
     VLLM_NIC_SELECTION_VARS: str = ""
     VLLM_ENABLE_HPC_OPS: bool = False
@@ -2515,6 +2516,11 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # overlap the base layer compute with the LoRA fast path).
     "VLLM_LORA_ENABLE_DUAL_STREAM": lambda: bool(
         int(os.getenv("VLLM_LORA_ENABLE_DUAL_STREAM", "0"))
+    ),
+    # Apply a dense LoRA in one launch (shrink and expand in the same kernel)
+    # for decode-sized batches instead of the buffer/shrink/expand sequence.
+    "VLLM_LORA_DENSE_ONE_SHOT": lambda: bool(
+        int(os.getenv("VLLM_LORA_DENSE_ONE_SHOT", "1"))
     ),
     # If set to 1, use Python spinloop extension to poll in a more efficient
     # way when using the mp backend.

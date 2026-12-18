@@ -157,7 +157,28 @@ class BaseLinearLayerWithLoRA(BaseLayerWithLoRA):
         )
         self.output_slices = (self.lora_b_stacked[0].shape[2],)
 
+    @property
+    def slot_used(self) -> torch.Tensor:
+        """One int per adapter slot: does this module carry weights for it?
+
+        Read by the fused dense kernel to skip a module the loaded adapter does
+        not touch -- most LoRA-wrapped modules are cold for a narrow adapter, and
+        a decode step otherwise applies all of them. Device-resident, so a
+        replayed graph reads the value of the adapter that is active now rather
+        than the one that was active when the graph was captured.
+        """
+        buf = getattr(self, "_slot_used", None)
+        if buf is None:
+            buf = torch.zeros(
+                self.lora_config.max_loras + 1,
+                dtype=torch.int32,
+                device=self.device,
+            )
+            self._slot_used = buf
+        return buf
+
     def reset_lora(self, index: int):
+        self.slot_used[index] = 0
         for s_index in range(self.n_slices):
             self.lora_a_stacked[s_index][index] = 0
             self.lora_b_stacked[s_index][index] = 0
@@ -189,6 +210,7 @@ class BaseLinearLayerWithLoRA(BaseLayerWithLoRA):
         self.lora_b_stacked[0][index, 0, : lora_b.shape[0], : lora_b.shape[1]].copy_(
             lora_b, non_blocking=True
         )
+        self.slot_used[index] = 1
 
     def _get_quant_method(self) -> QuantizeMethodBase:
         quant_method = self.base_layer.quant_method
@@ -233,7 +255,13 @@ class BaseLinearLayerWithLoRA(BaseLayerWithLoRA):
             x = x.flatten(0, 1)
 
         lora_output: torch.Tensor | None = self.punica_wrapper.add_lora_linear(
-            output, x, self.lora_a_stacked, self.lora_b_stacked, 1.0, self.output_slices
+            output,
+            x,
+            self.lora_a_stacked,
+            self.lora_b_stacked,
+            1.0,
+            self.output_slices,
+            slot_used=self.slot_used,
         )
         if not current_platform.can_update_inplace():
             output = lora_output
@@ -283,6 +311,7 @@ class BaseLinearLayerWithLoRA(BaseLayerWithLoRA):
                 1.0,
                 self.output_slices,
                 add_inputs=False,
+                slot_used=self.slot_used,
             )
             return lora_output
 
