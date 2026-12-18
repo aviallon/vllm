@@ -161,6 +161,7 @@ if TYPE_CHECKING:
     VLLM_ROCM_USE_AITER_MOE_A4W4_DSV4: bool | None = None
     VLLM_MHC_FUSED_SEAM: str = ""
     VLLM_HC_AR_FUSION: bool = True
+    VLLM_HC_PREFILL_FUSION: bool = True
     VLLM_ROCM_USE_AITER_MOE_SITUV2: Literal["auto", "a4w4", "a8w4", "a16w4"] = "auto"
     VLLM_ROCM_USE_AITER_RMSNORM: bool = True
     VLLM_ROCM_USE_AITER_MLA: bool = True
@@ -1464,6 +1465,20 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # switch exists so the control arm stays one character away.
     # (research/w4a8-c8-harvest/REPORT-ITEM2.md section 4)
     "VLLM_HC_AR_FUSION": lambda: bool(int(os.getenv("VLLM_HC_AR_FUSION", "1") or 0)),
+    # The prefill-scale mHC glue: at the chunk's token count the two elementwise
+    # kernels are pure HBM traffic (1.8 and 1.1 ms a call) and pay for bytes that
+    # nobody reads. Two changes, both keyed on the token count, for which the
+    # decode kernels stay exactly as they are:
+    #   * combine+norm takes one program per row, so a row's one-stream block
+    #     loads once instead of once per HC stream (the four cells of a row are
+    #     a whole grid pass apart, so that duplication is HBM, not L2);
+    #   * the gate's up-projection absorbs the gated mean as its epilogue, so the
+    #     [M, HC*HC_DIM] gate is never materialized (128 MB written, not 512 MB,
+    #     and the 512 MB read back is gone).
+    # 0 = the control arm, byte for byte the chain before this option.
+    "VLLM_HC_PREFILL_FUSION": lambda: bool(
+        int(os.getenv("VLLM_HC_PREFILL_FUSION", "1") or 0)
+    ),
     # MoE sorting dispatch policy for AITER fused MoE kernels.
     #   0 = auto (default): single-pass for small batches, multi-pass
     #       for large batches

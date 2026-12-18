@@ -42,6 +42,7 @@ from ..common.hyperconnection import (
     HyperConnectionConfig,
 )
 from .ops.hc import (
+    UP_GATE_MIX_MIN_ROWS,
     _hc_combine_norm,
     _hc_gate_mix,
     _hc_silu,
@@ -50,6 +51,7 @@ from .ops.hc import (
     hc_combine_norm,
     hc_gate_mix,
     hc_silu,
+    hc_up_gate_mix,
 )
 from .ops.hc_ar import hc_combine_norm_ar
 
@@ -215,6 +217,18 @@ class GatedResidual(nn.Module):
         model_config = get_current_vllm_config().model_config
         act_dtype = config.params_dtype if model_config is None else model_config.dtype
         self.hc_two_stage_max_tokens = 0
+        # The gate's up-projection can absorb the gated mean as its epilogue,
+        # but only where the fused kernel exists (four streams, bf16, the
+        # module's own weight) and only above the decode band -- the fused
+        # tiling is chosen at the chunk's token count. Under batch invariance the
+        # op must not be able to change with the token count at all.
+        self.hc_fused_up_gate = (
+            envs.VLLM_HC_PREFILL_FUSION
+            and not envs.VLLM_BATCH_INVARIANT
+            and self.hc_count == 4
+            and config.params_dtype == act_dtype == torch.bfloat16
+            and isinstance(self.input_mix_weight_up, ReplicatedLinear)
+        )
         if (
             use_combine
             and not envs.VLLM_BATCH_INVARIANT
@@ -280,10 +294,18 @@ class GatedResidual(nn.Module):
             injection = None
 
         lowrank = hc_silu(lowrank, self.hc_count)
-        gate = self.input_mix_weight_up(lowrank)  # [M, D]
-        block_input = hc_gate_mix(xn, gate, self.hc_count)
+        block_input = self._up_gate_mix(lowrank, xn)
 
         return hidden_states, block_input, injection
+
+    def _up_gate_mix(self, lowrank: torch.Tensor, xn: torch.Tensor) -> torch.Tensor:
+        """The gate's up-projection, with its mean where they can share a launch."""
+        if self.hc_fused_up_gate and lowrank.shape[0] >= UP_GATE_MIX_MIN_ROWS:
+            return hc_up_gate_mix(
+                lowrank, self.input_mix_weight_up.weight, xn, self.hc_count
+            )
+        gate = self.input_mix_weight_up(lowrank)  # [M, D]
+        return hc_gate_mix(xn, gate, self.hc_count)
 
     def combine_and_mix(
         self,
@@ -352,8 +374,7 @@ class GatedResidual(nn.Module):
             injection = None
 
         lowrank = hc_silu(lowrank, self.hc_count)
-        gate = self.input_mix_weight_up(lowrank)  # [M, D]
-        block_input = hc_gate_mix(xn, gate, self.hc_count)
+        block_input = self._up_gate_mix(lowrank, xn)
 
         return hidden_states, block_input, injection
 
