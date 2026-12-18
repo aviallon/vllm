@@ -1892,7 +1892,7 @@ __global__ void __launch_bounds__(WAVES * 64, MINW > 0 ? MINW : 1)
     int8_t* __restrict__ y_q, float* __restrict__ y_scale,
     float* __restrict__ out, const float* __restrict__ topk_weights,
     const int32_t* __restrict__ inv_slot, int ksplit = 1,
-    int* __restrict__ ks_done = nullptr) {
+    int* __restrict__ ks_done = nullptr, int gnmajor = 0) {
   constexpr int NW_M = BM / 16;          // row-waves (MFMA M=16 atom)
   constexpr int NW_N = WAVES / NW_M;     // col-waves
   constexpr int NF = BNV / (16 * NW_N); // column fragments per wave
@@ -2058,10 +2058,10 @@ __global__ void __launch_bounds__(WAVES * 64, MINW > 0 ? MINW : 1)
   __shared__ int32_t sSorted[BM];    // slot -> flat id (<0 = tail row)
   __shared__ int sExpert, sRow0, sNrows;
 
-  const int b = blockIdx.x;
+  const int b = gnmajor ? blockIdx.y : blockIdx.x;
   if (b >= *num_blocks)
     return; // surplus grid block (worst-case bound): exit
-  const int n0 = blockIdx.y * BNV;
+  const int n0 = (gnmajor ? blockIdx.x : blockIdx.y) * BNV;
   const int tid = threadIdx.x;
   const int lane = tid & 63;
   const int w = tid >> 6;      // wave index
@@ -3777,6 +3777,14 @@ struct Cfg {
   // stall-bound, gemm2 has 4 and is prologue-bound), so they get separate
   // knobs. 0 = same as --block-k.
   int block_k2 = 0;
+  // WAVE 16 (prefill A-reuse): which grid axis carries the N (column) tile.
+  // 0 = blockIdx.y (the campaign's whole history: a wave of blocks sweeps
+  // ROW blocks for one column tile, so the 8 gate_up column tiles read the
+  // same A rows 8 generations apart and every one of them re-fetches them
+  // from HBM). 1 = blockIdx.x, i.e. the column tiles of ONE row block are
+  // dispatched adjacently and the 8 blocks share an A tile out of L2.
+  // Runtime (not a template parameter) so the A/B is one binary.
+  int grid_nmajor = 0;
   // WAVE 8: which packed-weight layout the device reads. 0 = V1 (row-major,
   // one output row contiguous along K — every wave up to 7), 1 = V2 (tile
   // transposed, FORMAT-V2.md). The host generates the weights ONCE in V1
@@ -4955,6 +4963,7 @@ int main(int argc, char** argv) {
       else if (v == "off") cfg.gemv = false;
       else { fprintf(stderr, "--gemv must be on or off\n"); exit(2); }
     }
+    else if (a == "--grid-nmajor") cfg.grid_nmajor = need("--grid-nmajor");
     else if (a == "--block-m") cfg.block_m = need("--block-m");
     else if (a == "--waves") cfg.waves = need("--waves");
     else if (a == "--block-k") cfg.block_k = need("--block-k");
@@ -5936,7 +5945,11 @@ int main(int argc, char** argv) {
       // WAVE 13 (M=1): a K-split gate_up writes fp32 partials (EPI 4) into
       // inter, which the standalone silu_quant32 kernel then turns into
       // y_q/y_scale; the unsplit path keeps the fused epilogue (EPI 1).
-      dim3 grid(nblocks_max, N1 / bn1, ks1_on ? ksplit1 : 1);
+      // WAVE 16: gnmajor puts the N tile on blockIdx.x so the column tiles
+      // of ONE row block are dispatched adjacently (L2 reuse of the A tile).
+      dim3 grid(cfg.grid_nmajor ? N1 / bn1 : nblocks_max,
+                cfg.grid_nmajor ? nblocks_max : N1 / bn1,
+                ks1_on ? ksplit1 : 1);
       void* c1 = cfg.pipeline_separate ? (void*)d_inter_p
                  : ks1_on         ? (void*)d_inter_p
                  : ABL_E1 ? (void*)d_abl_p
@@ -5951,7 +5964,8 @@ int main(int argc, char** argv) {
             N1, Ng1, topk, 0, cks_expert, d_ck1, d_yq_p,
             cfg.pipeline_separate ? nullptr : d_ys32_p, nullptr, nullptr,
             nullptr, ks1_on ? ksplit1 : 1,
-            (ks1_on && MOE_SILU_IN_GEMM) ? d_ksdone : nullptr));
+            (ks1_on && MOE_SILU_IN_GEMM) ? d_ksdone : nullptr,
+            cfg.grid_nmajor));
       };
       if (cfg.pipeline_separate)
         dispatch_gemm<0>(L, BM1, wv1, bk1, cfg.bmode, pf_gemm, bn1);
@@ -6018,7 +6032,9 @@ int main(int argc, char** argv) {
       // WAVE 13: the fused gemm2 already accumulates with atomics, so a K-split
       // costs it nothing but the extra grid dimension (each block's flush is
       // per-32-K, i.e. the partial is already scaled).
-      dim3 grid(nblocks_max, N2 / bn2, ksplit2 > 1 ? ksplit2 : 1);
+      dim3 grid(cfg.grid_nmajor ? N2 / bn2 : nblocks_max,
+                cfg.grid_nmajor ? nblocks_max : N2 / bn2,
+                ksplit2 > 1 ? ksplit2 : 1);
       void* c2 = cfg.pipeline_separate ? (void*)d_eout_p
                  : cfg.reduce_bf16 ? d_eout_bf_p
                  : ABL_E2         ? (void*)d_abl_p
@@ -6032,7 +6048,8 @@ int main(int argc, char** argv) {
             d_w2s, cfg.wlayout, cfg.wpad, d_sorted, d_bexpert, d_brow0, d_bnrows,
             d_nblocks, c2, I, N2,
             Ng2, topk, 1, cks_expert, d_ck2, nullptr, nullptr, d_out_p,
-            d_topkw, d_inv, ksplit2 > 1 ? ksplit2 : 1, nullptr));
+            d_topkw, d_inv, ksplit2 > 1 ? ksplit2 : 1, nullptr,
+            cfg.grid_nmajor));
       };
       if (cfg.pipeline_separate)
         dispatch_gemm<0>(L, BM, wv2, bk2, cfg.bmode, pf_gemm2, bn2);
