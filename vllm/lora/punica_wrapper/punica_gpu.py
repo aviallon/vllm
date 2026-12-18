@@ -25,10 +25,10 @@ if HAS_TRITON:
         lora_shrink,
     )
     from vllm.lora.ops.triton_ops.lora_linear_op import (
-        _lora_linear_one_shot as one_shot_linear,
+        _supports_one_shot as supports_one_shot,
     )
     from vllm.lora.ops.triton_ops.lora_linear_op import (
-        _supports_one_shot as supports_one_shot,
+        lora_linear_one_shot as one_shot_linear,
     )
 
 from vllm import _custom_ops as ops
