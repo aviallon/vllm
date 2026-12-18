@@ -1201,3 +1201,69 @@ branches:
       (54.1 vs 98.4 tok/s) and -42 % to the whole step when mixed with a base
       request, because the delta is paid by every row of the step. The kernel is
       to be optimised after the rollout, not before.
+
+  - name: feat/moe/w4a8-lora-delta-perf
+    domain: moe
+    status: ready
+    commit: "[Perf][MoE] Use the native fp32 atomic add in the LoRA delta (JUSTAI)"
+    body: >-
+      `atomicAdd(float *)` is lowered on gfx90a to a cmpswap loop that retries,
+      and at c=1 the eight pairs of a token write the same K line of the fp32
+      accumulator, so the loop fights itself. `moe_atomic_add_f32` -- the
+      builtin the vendored kernel ships for that reason -- performs the same
+      fp32 addition without the retries: 14.88 -> 8.83 us at M=1 (-41 %), and
+      the outputs agree to 1.1e-7 relative, an atomic fp32 add having no order
+      either way. The pass also drops the dead machinery the in-op delta left
+      behind (`export_h`, the `h` buffer, `_lora_buf`, the Punica w2 path),
+      which a reader of the W4A8 expert layer would take for the live path.
+    order: 270
+    depends_on: []
+    tests:
+      - path: tests/kernels/moe/test_moe_w4a8_gfx90a_lora.py
+        needs_gpu: true
+    notes: >-
+      In the engine (vLLM's own profiler, one decode step at c=1, TP=2) the
+      delta kernel goes 17.44 -> 12.24 us per launch (-30 %) and 0.70 -> 0.49
+      ms per step. Throughput stays in the noise (adapter c=1 54.6 against 54.1
+      tok/s on the reference image, base 100.4 against 98.4), and that is the
+      finding worth keeping: the 806 Punica launches per step were 8.83 of the
+      9.37 ms an adapter request cost, the delta 0.56 ms of it -- so an op-side
+      optimisation could not pay, and the next branch went after the launches.
+      The no-LoRA path is bit-identical. Record:
+      `research/qwen4-lora-2026-12-16/RAPPORT-W4A8-LORA-PERF-OPT.md`. The
+      branch was rebased onto the release tip before this entry: cut on
+      `81412f3f64`, it conflicted on the three files the serve squash had
+      rewritten in the same regions (the fold's base is the fork point
+      `c36c09dfa1`, not the squash), so the rebase keeps the release's variant
+      plus this feature's delta and nothing else (`e4d92219f4`, `939ef54ea6`).
+
+  - name: feat/moe/w4a8-lora-dense-perf
+    domain: moe
+    status: ready
+    commit: "[Perf][LoRA] Skip the cold dense LoRA sites, fuse the live ones (JUSTAI)"
+    body: >-
+      With `--enable-lora` and no `--lora-target-modules`, the manager wraps
+      every one of the 403 dense modules whose terminal name it supports, and
+      it does so at model construction, before an adapter exists. An adapter
+      fills 52 of them; the other 351 are cold, hold the zeros `reset_lora`
+      writes, and still ran three Triton launches per step. Each site now
+      carries a flag built once at wrapper construction and read inside the
+      kernel, so a cold site returns without a launch, and a live site is
+      applied by one registered op (`add_lora_linear`) instead of the Punica
+      shrink/expand pair.
+    order: 280
+    depends_on:
+      - feat/moe/w4a8-lora-delta-perf
+    tests:
+      - path: tests/lora/test_punica_ops.py
+        needs_gpu: true
+    notes: >-
+      806 -> 403 launches per step and the dense LoRA 8.83 -> 2.45 ms of it; at
+      the throughput, the adapter goes 54.6 -> 85.8 tok/s at c=1, 220.3 -> 358.1
+      at c=8 and 88.2 -> 144.5 mixed at c=2, so its overhead at c=1 moves from
+      -45.6 % to -14.8 % while the base stays bit-identical. Parity over 112
+      cases: 0.0 in 108, 1 ulp in 4. `VLLM_LORA_DENSE_ONE_SHOT` defaults to 1
+      and governs the fused op; a cold site is skipped whatever it says.
+      Record: `research/qwen4-lora-2026-12-16/RAPPORT-W4A8-LORA-DENSE-PERF.md`.
+      Rebased onto the rebased `feat/moe/w4a8-lora-delta-perf` for the same
+      reason; tip `f8bde15dc9`.
