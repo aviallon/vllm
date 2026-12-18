@@ -1267,3 +1267,44 @@ branches:
       Record: `research/qwen4-lora-2026-12-16/RAPPORT-W4A8-LORA-DENSE-PERF.md`.
       Rebased onto the rebased `feat/moe/w4a8-lora-delta-perf` for the same
       reason; tip `f8bde15dc9`.
+
+  - name: feat/build/parser-wild-calls
+    domain: build
+    status: ready
+    commit: "[Bugfix][Frontend] Report and repair wild Qwen tool calls (JUSTAI)"
+    body: >-
+      An answer whose tool markup stays outside the grammar reaches the client as
+      text it will never execute, and nothing said so: 2 of 643 production
+      requests failed the parse in 74 minutes and both were silent. The parser
+      now counts the call markup a response left as text -- this fork's dialects
+      and foreign ones apart, fenced markup counted aside, one marker not being
+      enough -- and warns `WILD_TOOL_CALL` once per response with the markers,
+      the number of calls, whether parsing had already failed and a bounded
+      excerpt. It also names a parsed call to a tool the request did not declare,
+      and ends a function at the end of a body that reached `</tool_call>` with
+      every parameter closed but `</function>` missing (`unterminated_function`).
+
+      Nothing is rewritten: the repair `qwen_coder` already had stays what
+      repairs, this reports what is left.
+
+      Assisted-by: deepseek/deepseek-v4.1-flash-1017
+    order: 290
+    depends_on: []
+    tests: []
+    notes: >-
+      The corpus pins the detector as data (`rust/src/parser/tests/wild_calls/`,
+      37 answers, 6 classes, each played twice -- one delta, then one character
+      per delta -- through the frontend's own failure path): 13 of the 21 answers
+      that stay text still carry markup and are reported, the 8 others are silent
+      losses or normal content. A repaired call is proved to reach the client as
+      canonical `tool_calls` with no markup left in the text, which is the
+      invariant the client's replay depends on. The production rate is a count,
+      not a rate: 2 parse failures in 643 requests over 74 minutes (0.31 %), 0
+      repairs, and the served image does not carry this branch, so no production
+      request has exercised the new `warn!`. Tests on this machine: 712 in
+      `vllm-parser` (+25) and 583 in `vllm-chat` (+6), with five mutations that
+      each fail a named test, recorded in
+      `research/qwen4-toolcall-malformed-2026-12-17/WILD-TOOL-CALLS.md`. The
+      selection is empty for the same reason as the other parser branches: the
+      container has no cargo, so the crate's tests cannot run there and the
+      release image's gates are what prove the built binary.
