@@ -6,15 +6,21 @@ from __future__ import annotations
 
 import functools
 import math
+from dataclasses import dataclass
 from types import ModuleType
 
 import torch
 
 from vllm import _custom_ops as ops
 from vllm._aiter_ops import rocm_aiter_ops
+from vllm.model_executor.warmup.jit_warmup_triton_helper import (
+    TritonWarmupTensor,
+    triton_ptr_range,
+)
 from vllm.platforms import current_platform
 from vllm.platforms.rocm import get_cdna_version
 from vllm.triton_utils import HAS_TRITON, tl, triton
+from vllm.utils.torch_utils import canonicalize_singleton_dim_strides
 
 _LOGITS_WORKSPACE_BYTES = 128 * 1024 * 1024
 _TOPK_WORKSPACE_BYTES = 1024 * 1024
@@ -48,7 +54,97 @@ def splitk_prefill_under_atom(
     return cdna_version == 2 and is_bf16 and base_programs > 512 and block_m < MFMA_M
 
 
-@triton.jit
+@dataclass(frozen=True, slots=True)
+class SparsePagedProfile:
+    """The constexpr config `qsa_sparse_paged_attention` launches."""
+
+    block_m: int
+    block_n: int
+    num_splits: int
+    num_tiles: int
+    num_warps: int
+
+
+def sparse_paged_profile(
+    num_rows: int,
+    num_kv_heads: int,
+    group_size: int,
+    is_bf16: bool,
+    selection_width: int,
+) -> SparsePagedProfile:
+    """The launch config the sparse attention picks for this call.
+
+    Shared with the warmup so the two cannot drift apart.
+    """
+    block_m = triton.next_power_of_2(group_size)
+    base_programs = num_rows * num_kv_heads
+    cdna_version = get_cdna_version()
+    cdna_bf16 = cdna_version in (3, 4) and is_bf16
+    if cdna_bf16:
+        # tl.dot with fewer than 16 rows is slow on CDNA3/4; pad the head group.
+        block_m = max(block_m, 16)
+    gfx90a_prefill = splitk_prefill_under_atom(
+        cdna_version, is_bf16, base_programs, block_m
+    )
+    if gfx90a_prefill:
+        block_m = max(block_m, MFMA_M)
+    small_profile_limit = 8 if block_m <= 8 else 4
+
+    if cdna_bf16 and base_programs >= 32:
+        # Narrow tiles, one warp, and enough splits for about 2048 programs.
+        # CDNA4 decode prefers about 1024 programs with four warps.
+        block_n = 16
+        target_splits = min(16, triton.next_power_of_2(-(-2048 // base_programs)))
+        num_warps = 2 if base_programs <= 128 else 1
+        if cdna_version == 4 and base_programs <= 128:
+            target_splits = triton.next_power_of_2(-(-1024 // base_programs))
+            num_warps = 4
+    # The shared profiles were tuned on GB300 for the Qwen-Air TP1, TP2, and TP4
+    # attention shapes. Narrow tiles favor decode; wide tiles improve throughput
+    # for prefill.
+    elif base_programs <= small_profile_limit:
+        block_n, target_splits, num_warps = 16, 64, 4
+    elif base_programs < 32:
+        block_n, target_splits, num_warps = 16, 32, 4
+    elif base_programs <= 256:
+        block_n, target_splits, num_warps = 64, 8, 2
+    elif base_programs <= 512:
+        block_n, target_splits, num_warps = 64, 4, 2
+    elif gfx90a_prefill:
+        # gfx90a has the same 16-row tl.dot atom as CDNA3/4 and the head group
+        # of a TP=2 rank (8) is half of it, so the atom is what the tile is put
+        # on: measured on MI210 at the 32768-row prefill shape, 45.1 -> 26.9 ms
+        # (-40%) with the column tile narrowed to the atom as well
+        # (research/qwen4-prefill-opt-2026-12-16). One split: at prefill the
+        # grid is already ~32k programs, so split-K only adds a merge pass.
+        block_n, target_splits, num_warps = GFX90A_PREFILL_BLOCK_N, 1, 2
+    else:
+        block_n, target_splits, num_warps = 64, 1, 2
+        if cdna_version in (3, 4):
+            # FP8 K/V on CDNA3 and CDNA4 is faster with one warp per program.
+            num_warps = 1
+    num_tiles = triton.cdiv(selection_width, block_n)
+    # Avoid empty splits when the selection width is smaller than the profile.
+    max_useful_splits = 1 << (num_tiles.bit_length() - 1)
+    return SparsePagedProfile(
+        block_m=block_m,
+        block_n=block_n,
+        num_splits=min(max_useful_splits, target_splits),
+        num_tiles=num_tiles,
+        num_warps=num_warps,
+    )
+
+
+# The row, column and request bounds vary with every batch, and a cache-sized
+# stride that of the batch's longest sequence. Their 16-divisibility hints would
+# put each serving shape in a compile key of its own; the row-indexed views are
+# offset slices, so their pointer alignment varies too. Without these, one shape
+# warms up nothing and any new batch recompiles mid-inference;
+# `warmup_qsa_select_paged_tokens` below relies on them.
+@triton.jit(
+    do_not_specialize=["num_rows", "num_columns", "num_requests", "stride_logits_row"],
+    do_not_specialize_on_alignment=["token_to_req_ptr", "query_positions_ptr"],
+)
 def _qsa_mqa_paged_kernel(
     q_ptr,
     k_cache_ptr,
@@ -177,7 +273,10 @@ def _qsa_mqa_paged_kernel(
     )
 
 
-@triton.jit
+@triton.jit(
+    do_not_specialize=["num_columns", "num_requests", "stride_logits_row"],
+    do_not_specialize_on_alignment=["token_to_req_ptr", "query_positions_ptr"],
+)
 def _qsa_mqa_paged_rows_kernel(
     q_ptr,
     k_cache_ptr,
@@ -274,7 +373,14 @@ def _qsa_mqa_paged_rows_kernel(
     )
 
 
-@triton.jit
+@triton.jit(
+    do_not_specialize=["rows", "num_requests"],
+    do_not_specialize_on_alignment=[
+        "query_positions_ptr",
+        "token_to_req_ptr",
+        "output_ptr",
+    ],
+)
 def _expand_qsa_indices_kernel(
     block_indices_ptr,
     query_positions_ptr,
@@ -345,7 +451,10 @@ def _expand_qsa_indices_kernel(
     )
 
 
-@triton.jit
+@triton.jit(
+    do_not_specialize=["num_rows", "num_cache_blocks", "num_requests"],
+    do_not_specialize_on_alignment=["token_to_req_ptr"],
+)
 def _qsa_sparse_paged_gqa_splitk_kernel(
     q_ptr,
     k_cache_ptr,
@@ -523,7 +632,7 @@ def _qsa_sparse_paged_gqa_splitk_kernel(
         )
 
 
-@triton.jit
+@triton.jit(do_not_specialize=["num_rows"])
 def _qsa_merge_splitk_kernel(
     partial_output_ptr,
     partial_lse_ptr,
@@ -1214,6 +1323,150 @@ def qsa_select_paged_tokens(
     return out
 
 
+def qsa_mqa_uses_aiter(k_cache: torch.Tensor, page_table: torch.Tensor) -> bool:
+    """Whether `qsa_select_paged_tokens` hands this cache's scoring to AITER.
+
+    `_use_aiter_mqa` also inspects Q, which the indexer passes contiguous at the
+    cache's own dtype, so the cache and its page table decide it.
+    """
+    probe = torch.empty(
+        (1, 1, k_cache.shape[3]), dtype=k_cache.dtype, device=k_cache.device
+    )
+    return _use_aiter_mqa(probe, k_cache, page_table)
+
+
+def warmup_qsa_select_paged_tokens(
+    k_cache: torch.Tensor,
+    page_table: torch.Tensor,
+    *,
+    num_heads: int,
+    head_dim: int,
+    compress_ratio: int,
+    token_topk: int,
+) -> tuple[str, ...]:
+    """Compile the selection kernels this cache geometry can dispatch.
+
+    One compile per constexpr config, because the batch bounds are
+    `do_not_specialize` in the kernels: the warmed variant serves every shape.
+    """
+    dtype = k_cache.dtype
+    is_fp8 = dtype in (torch.float8_e4m3fn, torch.float8_e4m3fnuz)
+    page_size = k_cache.shape[1]
+    page_table_width = page_table.shape[1]
+    columns = page_table_width * page_size
+    block_topk = token_topk // compress_ratio
+    output_width = token_topk + compress_ratio - 1
+    warmed: list[str] = []
+
+    if not qsa_mqa_uses_aiter(k_cache, page_table):
+        # num_rows only sets the grid and is do_not_specialize, so one row
+        # count covers prefill chunks and decode rows alike.
+        num_rows = 16
+        q_ptr = TritonWarmupTensor(dtype, shape=(num_rows, num_heads, head_dim))
+        k_cache_ptr = TritonWarmupTensor(
+            dtype,
+            shape=tuple(k_cache.shape),
+            strides=tuple(k_cache.stride()),
+            ptr_range_bytes=triton_ptr_range(k_cache),
+        )
+        page_table_ptr = TritonWarmupTensor(
+            page_table.dtype,
+            shape=tuple(page_table.shape),
+            strides=tuple(page_table.stride()),
+            ptr_range_bytes=triton_ptr_range(page_table),
+        )
+        logits_ptr = TritonWarmupTensor(torch.float32, shape=(num_rows, columns))
+        visible_blocks_ptr = TritonWarmupTensor(torch.int32)
+        token_to_req_ptr = TritonWarmupTensor(torch.int32)
+        query_positions_ptr = TritonWarmupTensor(torch.int64)
+        sequence_lengths_ptr = TritonWarmupTensor(torch.int32)
+        build = (
+            q_ptr,
+            k_cache_ptr,
+            page_table_ptr,
+            token_to_req_ptr,
+            query_positions_ptr,
+            sequence_lengths_ptr,
+            visible_blocks_ptr,
+            logits_ptr,
+        )
+        strides = (
+            num_heads * head_dim,
+            head_dim,
+            1,
+            k_cache.stride(0),
+            k_cache.stride(1),
+            k_cache.stride(3),
+            page_table.stride(0),
+            page_table.stride(1),
+            columns,
+        )
+        constexprs = {
+            "PAGE_SIZE": page_size,
+            "PAGE_TABLE_WIDTH": page_table_width,
+            "NUM_HEADS": num_heads,
+            "HEAD_DIM": head_dim,
+            "BLOCK_D": triton.next_power_of_2(head_dim),
+            "COMPRESS_RATIO": compress_ratio,
+        }
+        rows_profile = _ROWS_KERNEL_PROFILES.get(get_cdna_version())
+        _qsa_mqa_paged_kernel.warmup(
+            *build,
+            *strides,
+            num_rows,
+            columns,
+            k_cache.shape[0],
+            page_table.shape[0],
+            float(head_dim) ** -0.5,
+            **constexprs,
+            BLOCK_M=16,
+            BLOCK_N=64,
+            UPCAST_FP8=is_fp8 and get_cdna_version() != 3,
+            num_warps=4,
+            grid=(triton.cdiv(num_rows, 16), triton.cdiv(columns, 64)),
+        )
+        warmed.append("mqa")
+        if rows_profile is not None:
+            # Single-row decode scores row by row on CDNA3/4 instead.
+            _, rows_block_n, rows_warps = rows_profile
+            _qsa_mqa_paged_rows_kernel.warmup(
+                *build,
+                *strides,
+                columns,
+                k_cache.shape[0],
+                page_table.shape[0],
+                float(head_dim) ** -0.5,
+                **constexprs,
+                BLOCK_N=rows_block_n,
+                num_warps=rows_warps,
+                grid=(num_rows, triton.cdiv(columns, rows_block_n)),
+            )
+            warmed.append("mqa_rows")
+
+    _expand_qsa_indices_kernel.warmup(
+        TritonWarmupTensor(torch.int32, shape=(16, block_topk)),
+        TritonWarmupTensor(torch.int64),
+        TritonWarmupTensor(torch.int32),
+        TritonWarmupTensor(torch.int32),
+        TritonWarmupTensor(torch.int32, shape=(16, output_width)),
+        block_topk,
+        1,
+        output_width,
+        1,
+        16,
+        page_table.shape[0],
+        BLOCK_TOPK=block_topk,
+        COMPRESS_RATIO=compress_ratio,
+        TOKEN_TOPK=token_topk,
+        OUTPUT_WIDTH=output_width,
+        COLUMN_BLOCK=256,
+        num_warps=4,
+        grid=(16, triton.cdiv(output_width, 256)),
+    )
+    warmed.append("expand")
+    return tuple(warmed)
+
+
 def qsa_sparse_paged_attention(
     q: torch.Tensor,
     k_cache: torch.Tensor,
@@ -1264,61 +1517,17 @@ def qsa_sparse_paged_attention(
         return out
 
     group_size = q.shape[1] // k_cache.shape[2]
-    block_m = triton.next_power_of_2(group_size)
-    base_programs = q.shape[0] * k_cache.shape[2]
-    cdna_version = get_cdna_version()
-    cdna_bf16 = cdna_version in (3, 4) and k_cache.dtype == torch.bfloat16
-    if cdna_bf16:
-        # tl.dot with fewer than 16 rows is slow on CDNA3/4; pad the head group.
-        block_m = max(block_m, 16)
-    gfx90a_prefill = splitk_prefill_under_atom(
-        cdna_version, k_cache.dtype == torch.bfloat16, base_programs, block_m
+    profile = sparse_paged_profile(
+        q.shape[0],
+        k_cache.shape[2],
+        group_size,
+        k_cache.dtype == torch.bfloat16,
+        logical_indices.shape[1],
     )
-    if gfx90a_prefill:
-        block_m = max(block_m, MFMA_M)
-    small_profile_limit = 8 if block_m <= 8 else 4
-
-    if cdna_bf16 and base_programs >= 32:
-        # Narrow tiles, one warp, and enough splits for about 2048 programs.
-        # CDNA4 decode prefers about 1024 programs with four warps.
-        block_n = 16
-        target_splits = min(16, triton.next_power_of_2(-(-2048 // base_programs)))
-        partial_warps = 2 if base_programs <= 128 else 1
-        if cdna_version == 4 and base_programs <= 128:
-            target_splits = triton.next_power_of_2(-(-1024 // base_programs))
-            partial_warps = 4
-    # The shared profiles were tuned on GB300 for the Qwen-Air TP1, TP2, and TP4
-    # attention shapes. Narrow tiles favor decode; wide tiles improve throughput
-    # for prefill.
-    elif base_programs <= small_profile_limit:
-        block_n, target_splits, partial_warps = 16, 64, 4
-    elif base_programs < 32:
-        block_n, target_splits, partial_warps = 16, 32, 4
-    elif base_programs <= 256:
-        block_n, target_splits, partial_warps = 64, 8, 2
-    elif base_programs <= 512:
-        block_n, target_splits, partial_warps = 64, 4, 2
-    elif gfx90a_prefill:
-        # gfx90a has the same 16-row tl.dot atom as CDNA3/4 and the head group
-        # of a TP=2 rank (8) is half of it, so the atom is what the tile is put
-        # on: measured on MI210 at the 32768-row prefill shape, 45.1 -> 26.9 ms
-        # (-40%) with the column tile narrowed to the atom as well
-        # (research/qwen4-prefill-opt-2026-12-16). One split: at prefill the
-        # grid is already ~32k programs, so split-K only adds a merge pass.
-        block_n, target_splits, partial_warps = GFX90A_PREFILL_BLOCK_N, 1, 2
-    else:
-        block_n, target_splits, partial_warps = 64, 1, 2
-        if cdna_version in (3, 4):
-            # FP8 K/V on CDNA3 and CDNA4 is faster with one warp per program.
-            partial_warps = 1
     # gfx942 and gfx950 have a 64 KiB LDS limit. One software-pipelining
     # stage keeps the wide TP4 tile within that shared-memory budget.
     partial_stages = 1 if current_platform.is_rocm() else 2
-
-    num_tiles = triton.cdiv(logical_indices.shape[1], block_n)
-    # Avoid empty splits when the selection width is smaller than the profile.
-    max_useful_splits = 1 << (num_tiles.bit_length() - 1)
-    num_splits = min(max_useful_splits, target_splits)
+    num_splits = profile.num_splits
 
     # Split=1 writes output directly and compiles out all workspace accesses.
     if num_splits == 1:
@@ -1369,11 +1578,11 @@ def qsa_sparse_paged_attention(
         HEAD_DIM=q.shape[2],
         NUM_QUERY_HEADS=q.shape[1],
         NUM_SPLITS=num_splits,
-        NUM_TILES=num_tiles,
-        BLOCK_M=block_m,
-        BLOCK_N=block_n,
+        NUM_TILES=profile.num_tiles,
+        BLOCK_M=profile.block_m,
+        BLOCK_N=profile.block_n,
         IS_FP8=is_fp8,
-        num_warps=partial_warps,
+        num_warps=profile.num_warps,
         num_stages=partial_stages,
     )
     if num_splits == 1:
@@ -1394,6 +1603,145 @@ def qsa_sparse_paged_attention(
         num_stages=1,
     )
     return out
+
+
+def warmup_qsa_sparse_paged_attention(
+    kv_cache: torch.Tensor,
+    block_table: torch.Tensor,
+    *,
+    num_query_heads: int,
+    selection_width: int,
+    max_num_rows: int,
+) -> tuple[SparsePagedProfile, ...]:
+    """Compile the split-K and merge kernels for every profile the dispatch
+    can pick. The row count only selects the profile (it is enlarged by the
+    batch) and is `do_not_specialize`, so one compile per profile serves every
+    batch size."""
+    head_dim = kv_cache.shape[-1] // 2
+    key_cache, value_cache = kv_cache.transpose(1, 2).split(head_dim, dim=-1)
+    key_cache = canonicalize_singleton_dim_strides(key_cache)
+    value_cache = canonicalize_singleton_dim_strides(value_cache)
+    if kv_cache.dtype == torch.uint8:
+        # An fp8 cache is uint8 storage; the impl hands over the fp8 view.
+        fp8_dtype = current_platform.fp8_dtype()
+        key_cache = key_cache.view(fp8_dtype)
+        value_cache = value_cache.view(fp8_dtype)
+    num_kv_heads = key_cache.shape[2]
+    group_size = num_query_heads // num_kv_heads
+    profiles = {
+        sparse_paged_profile(
+            num_rows,
+            num_kv_heads,
+            group_size,
+            key_cache.dtype == torch.bfloat16,
+            selection_width,
+        )
+        for num_rows in range(1, max_num_rows + 1)
+    }
+
+    num_rows = 16
+    row_stride = num_query_heads * head_dim
+    q_ptr = TritonWarmupTensor(
+        torch.bfloat16, shape=(num_rows, num_query_heads, head_dim)
+    )
+    out_ptr = TritonWarmupTensor(
+        torch.bfloat16, shape=(num_rows, num_query_heads, head_dim)
+    )
+    pair = (
+        TritonWarmupTensor(
+            key_cache.dtype,
+            shape=tuple(key_cache.shape),
+            strides=tuple(key_cache.stride()),
+            ptr_range_bytes=triton_ptr_range(kv_cache),
+        ),
+        TritonWarmupTensor(
+            value_cache.dtype,
+            shape=tuple(value_cache.shape),
+            strides=tuple(value_cache.stride()),
+            ptr_range_bytes=triton_ptr_range(kv_cache),
+        ),
+    )
+    indices_ptr = TritonWarmupTensor(
+        torch.int32, shape=(num_rows, selection_width)
+    )
+    block_table_ptr = TritonWarmupTensor(
+        block_table.dtype,
+        shape=tuple(block_table.shape),
+        strides=tuple(block_table.stride()),
+        ptr_range_bytes=triton_ptr_range(block_table),
+    )
+    token_to_req_ptr = TritonWarmupTensor(torch.int32)
+    num_stages = 1 if current_platform.is_rocm() else 2
+
+    ordered = sorted(profiles, key=lambda p: (p.block_n, p.num_splits, p.num_warps))
+    for profile in ordered:
+        if profile.num_splits == 1:
+            partial_output_ptr = out_ptr
+            partial_lse_ptr = out_ptr
+        else:
+            partial_output_ptr = TritonWarmupTensor(
+                torch.float32,
+                shape=(profile.num_splits, num_rows, num_query_heads, head_dim),
+            )
+            partial_lse_ptr = TritonWarmupTensor(
+                torch.float32, shape=(profile.num_splits, num_rows, num_query_heads)
+            )
+        _qsa_sparse_paged_gqa_splitk_kernel.warmup(
+            q_ptr,
+            *pair,
+            indices_ptr,
+            block_table_ptr,
+            token_to_req_ptr,
+            partial_output_ptr,
+            partial_lse_ptr,
+            out_ptr,
+            row_stride,
+            head_dim,
+            key_cache.stride(0),
+            key_cache.stride(1),
+            key_cache.stride(2),
+            value_cache.stride(0),
+            value_cache.stride(1),
+            value_cache.stride(2),
+            selection_width,
+            block_table.stride(0),
+            row_stride,
+            head_dim,
+            num_rows,
+            key_cache.shape[0],
+            block_table.shape[0],
+            TOPK=selection_width,
+            PAGE_SIZE=key_cache.shape[1],
+            PAGE_TABLE_WIDTH=block_table.shape[1],
+            GROUP_SIZE=group_size,
+            HEAD_DIM=head_dim,
+            NUM_QUERY_HEADS=num_query_heads,
+            NUM_SPLITS=profile.num_splits,
+            NUM_TILES=profile.num_tiles,
+            BLOCK_M=profile.block_m,
+            BLOCK_N=profile.block_n,
+            IS_FP8=key_cache.dtype != torch.bfloat16,
+            num_warps=profile.num_warps,
+            num_stages=num_stages,
+            grid=(num_rows, num_kv_heads, profile.num_splits),
+        )
+        if profile.num_splits > 1:
+            _qsa_merge_splitk_kernel.warmup(
+                partial_output_ptr,
+                partial_lse_ptr,
+                out_ptr,
+                row_stride,
+                head_dim,
+                num_rows,
+                HEAD_DIM=head_dim,
+                NUM_QUERY_HEADS=num_query_heads,
+                NUM_SPLITS=profile.num_splits,
+                BLOCK_SPLITS=triton.next_power_of_2(profile.num_splits),
+                num_warps=2,
+                num_stages=1,
+                grid=(num_rows, num_query_heads),
+            )
+    return tuple(ordered)
 
 
 def qsa_store_cache_rows(
@@ -1548,10 +1896,15 @@ def qsa_compress_groups_with_ratio(
 
 
 __all__ = [
+    "SparsePagedProfile",
     "expand_qsa_block_indices_cuda",
     "qsa_compress_groups_with_ratio",
     "qsa_mqa_paged",
+    "qsa_mqa_uses_aiter",
     "qsa_select_paged_tokens",
     "qsa_sparse_paged_attention",
     "qsa_store_cache_rows",
+    "sparse_paged_profile",
+    "warmup_qsa_select_paged_tokens",
+    "warmup_qsa_sparse_paged_attention",
 ]

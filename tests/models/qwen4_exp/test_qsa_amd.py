@@ -920,3 +920,187 @@ def test_qsa_impl_constructs_with_fp8_kv(kv_cache_dtype: str) -> None:
         kv_cache_dtype=kv_cache_dtype,
     )
     assert impl.kv_cache_dtype == kv_cache_dtype
+
+
+def test_qsa_warmup_targets_the_platforms_own_modules() -> None:
+    """The QSA warmup must look up the modules this platform loads.
+
+    It looked up `…nvidia.qsa_indexer` and `…nvidia.qsa` on every platform and
+    returned when they were absent, so ROCm skipped its whole QSA warmup and the
+    selection and sparse-attention kernels compiled during the first prefill.
+    """
+    import sys
+
+    from vllm.model_executor.warmup import qwen4_exp_qsa_warmup as warmup
+
+    indexer_name, attention_name = warmup.qsa_module_owners()
+    assert indexer_name.endswith("qwen4_exp.amd.qsa_indexer")
+    assert attention_name.endswith("qwen4_exp.amd.qsa")
+    # The names must be the modules a ROCm engine actually loads, not a string
+    # that happens to match this platform.
+    assert indexer_name in sys.modules and attention_name in sys.modules
+
+
+@requires_qsa_kernels
+def test_qsa_kernels_do_not_respecialize_per_batch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A batch bound is not part of a QSA kernel's compile key.
+
+    The row, column and request counts and the row-indexed views change with
+    every batch; while they were specialized, one warmed shape covered nothing
+    and every new batch recompiled mid-inference.
+    """
+    from vllm.triton_utils import triton
+
+    monkeypatch.setattr(qsa_ops, "get_cdna_version", lambda: 2)
+    torch.manual_seed(11)
+    index_heads, index_head_dim = 4, 128
+    compress_ratio, token_topk = 4, 2048
+    page_size, pages_per_request, num_requests = 16, 4, 4
+    num_blocks = num_requests * pages_per_request
+    # Rounded to the page size, so a shorter sequence keeps the same columns.
+    cache = torch.randn(
+        num_blocks, page_size, 1, index_head_dim, device="cuda", dtype=torch.bfloat16
+    )
+    block_table = torch.arange(num_blocks, dtype=torch.int32).reshape(
+        num_requests, pages_per_request
+    )
+    qsa_ops.qsa_select_paged_tokens(
+        torch.zeros(
+            8, index_heads, index_head_dim, device="cuda", dtype=torch.bfloat16
+        ),
+        cache,
+        block_table,
+        torch.zeros(8, dtype=torch.int32, device="cuda"),
+        torch.arange(8, dtype=torch.int64, device="cuda"),
+        torch.full((num_requests,), 32, dtype=torch.int32, device="cuda"),
+        token_topk,
+        compress_ratio,
+    )
+
+    def fail_compile(**kwargs: Any) -> None:
+        pytest.fail(f"QSA compiled for a new batch: {kwargs.get('fn')}")
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(triton.knobs.runtime, "jit_post_compile_hook", fail_compile)
+        # A different row count, request count and column width, over views at
+        # odd row offsets, which move the pointers' alignment.
+        for num_rows, max_seq_len, views in (
+            (1, 16, False),
+            (37, 480, False),
+            (37, 480, True),
+            (16, 1280, True),
+        ):
+            rows = slice(1, 1 + num_rows) if views else slice(0, num_rows)
+            qsa_ops.qsa_select_paged_tokens(
+                cache.new_zeros(num_rows + 1, index_heads, index_head_dim)[rows],
+                cache,
+                block_table,
+                torch.arange(num_rows + 1, dtype=torch.int32, device="cuda")[rows],
+                torch.arange(num_rows + 1, dtype=torch.int64, device="cuda")[rows],
+                torch.full(
+                    (num_requests,), max_seq_len, dtype=torch.int32, device="cuda"
+                ),
+                token_topk,
+                compress_ratio,
+                max_seq_len=max_seq_len,
+                has_prefill=num_rows > 8,
+            )
+
+
+@requires_qsa_kernels
+def test_qsa_warmup_covers_every_serving_profile(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """After the warmup, serving must not compile a QSA kernel again.
+
+    The warmup cannot enumerate batch sizes, so this is the gate that the
+    `do_not_specialize` bounds really do collapse every serving shape onto the
+    warmed variant -- a prefill chunk, a single decode row, a sliced view.
+    """
+    from vllm.triton_utils import triton
+
+    monkeypatch.setattr(qsa_ops, "get_cdna_version", lambda: 2)
+    torch.manual_seed(13)
+    head_dim, num_query_heads, num_kv_heads = 256, 8, 1
+    index_heads, index_head_dim = 4, 128
+    compress_ratio, token_topk = 4, 2048
+    page_size, pages_per_request, num_requests = 64, 2, 4
+    num_blocks = num_requests * pages_per_request
+    selection_width = token_topk + compress_ratio - 1
+    kv_cache = torch.randn(
+        num_blocks,
+        page_size,
+        num_kv_heads,
+        2 * head_dim,
+        device="cuda",
+        dtype=torch.bfloat16,
+    )
+    index_cache = torch.randn(
+        num_blocks, page_size, 1, index_head_dim, device="cuda", dtype=torch.bfloat16
+    )
+    block_table = torch.arange(num_blocks, dtype=torch.int32).reshape(
+        num_requests, pages_per_request
+    )
+
+    warmed = qsa_ops.warmup_qsa_select_paged_tokens(
+        index_cache,
+        block_table,
+        num_heads=index_heads,
+        head_dim=index_head_dim,
+        compress_ratio=compress_ratio,
+        token_topk=token_topk,
+    )
+    assert "expand" in warmed
+    profiles = qsa_ops.warmup_qsa_sparse_paged_attention(
+        kv_cache,
+        block_table,
+        num_query_heads=num_query_heads,
+        selection_width=selection_width,
+        max_num_rows=520,
+    )
+    # Both tile families and every split count the row ranges can reach.
+    assert {p.block_n for p in profiles} == {16, 64}
+    assert {p.num_splits for p in profiles} == {1, 4, 8, 32, 64}
+
+    def fail_compile(**kwargs: Any) -> None:
+        pytest.fail(f"QSA compiled after warmup: {kwargs.get('fn')}")
+
+    key_cache, value_cache = kv_cache.transpose(1, 2).split(head_dim, dim=-1)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(triton.knobs.runtime, "jit_post_compile_hook", fail_compile)
+        for num_rows, max_seq_len in ((1, 16), (7, 32), (16, 64), (37, 96), (520, 128)):
+            token_to_req = torch.zeros(num_rows, dtype=torch.int32, device="cuda")
+            query_positions = torch.arange(
+                num_rows, dtype=torch.int64, device="cuda"
+            )
+            sequence_lengths = torch.full(
+                (num_requests,), max_seq_len, dtype=torch.int32, device="cuda"
+            )
+            q = torch.zeros(
+                num_rows, index_heads, index_head_dim, device="cuda"
+            )
+            selected = qsa_ops.qsa_select_paged_tokens(
+                q,
+                index_cache,
+                block_table,
+                token_to_req,
+                query_positions,
+                sequence_lengths,
+                token_topk,
+                compress_ratio,
+                max_seq_len=max_seq_len,
+                has_prefill=num_rows > 8,
+            )
+            assert selected.shape == (num_rows, selection_width)
+            qsa_ops.qsa_sparse_paged_attention(
+                torch.zeros(
+                    num_rows, num_query_heads, head_dim, device="cuda"
+                ),
+                key_cache,
+                value_cache,
+                selected,
+                block_table,
+                token_to_req,
+            )
