@@ -1343,7 +1343,10 @@ branches:
       batch sizes). Measured on gfx90a against the previous production image, a
       cold cache and a 10 922-token prefill: TTFT 2 068.8 -> 1 056.4 ms
       (-48.9 %), the gap to the second request 1 031.5 -> 28.0 ms, and the JIT
-      monitor records no QSA compile during inference where it recorded four.
+      monitor records no QSA compile during inference where it recorded two
+      (`_qsa_mqa_paged_kernel`, `_qsa_sparse_paged_gqa_splitk_kernel`; at that
+      regime the merge kernel is not launched, which is why it was never the
+      four the warmup has to cover).
       What the annotations cost: the split-K prefill launch is unchanged
       (27.864 -> 27.872 ms) and the MQA prefill pays +0.033 ms a launch, ~0.03 %
       of a 10.9k-token step. The `lm_head` skinny-GEMM cap was measured in the
