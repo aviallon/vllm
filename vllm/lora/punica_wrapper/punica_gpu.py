@@ -269,23 +269,23 @@ class PunicaWrapperGPU(PunicaWrapperBase):
         if envs.VLLM_LORA_DENSE_ONE_SHOT and supports_one_shot(
             x, lora_a_stacked, lora_b_stacked
         ):
-            meta = self.token_mapping_meta.meta_args(
-                x.size(0), self.lora_config.specialize_active_lora
+            # The no-LoRA exit and the active count are read inside the op: this
+            # function is traced, and a data-dependent host branch here cannot be
+            # guarded on.
+            one_shot_linear(
+                x,
+                list(lora_a_stacked),
+                list(lora_b_stacked),
+                y.view(-1, y.shape[-1]),
+                *self.token_mapping_meta.meta_args(
+                    x.size(0), self.lora_config.specialize_active_lora
+                ),
+                scale,
+                list(output_slices),
+                add_inputs=add_inputs,
+                slot_used=slot_used,
             )
-            if not meta[5].item():
-                one_shot_linear(
-                    x,
-                    list(lora_a_stacked),
-                    list(lora_b_stacked),
-                    y.view(-1, y.shape[-1]),
-                    *meta[:5],
-                    scale,
-                    list(output_slices),
-                    add_inputs=add_inputs,
-                    num_active=int(meta[6].item()),
-                    slot_used=slot_used,
-                )
-                return
+            return
         r = lora_b_stacked[0].size(-1)
         # We set the buffer to be float32 by default, refer to:
         # https://github.com/triton-lang/triton/issues/1387
