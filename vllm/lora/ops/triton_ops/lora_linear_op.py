@@ -207,11 +207,12 @@ def _lora_linear_one_shot(
     num_tokens_per_lora: torch.Tensor,
     lora_token_start_loc: torch.Tensor,
     lora_ids: torch.Tensor,
+    no_lora_flag_cpu: torch.Tensor,
+    num_active_loras: torch.Tensor,
     scaling: float,
     output_slices: list[int],
     offset_start: int = 0,
     add_inputs: bool = True,
-    num_active: int | None = None,
     slot_used: torch.Tensor | None = None,
 ) -> None:
     """Shrink and expand in one launch, with the same contract as Punica.
@@ -225,6 +226,10 @@ def _lora_linear_one_shot(
     assert lora_a_weights[0].dtype == output_tensor.dtype
     assert slot_used is None or slot_used.numel() >= lora_ids.numel()
     assert len(lora_a_weights) == len(lora_b_weights) == len(output_slices)
+    # Both exits live here rather than in the caller: `add_lora_linear` is traced,
+    # and a host read of a data-dependent value there cannot be guarded on.
+    if no_lora_flag_cpu.item() or inputs.size(0) == 0:
+        return
 
     M = inputs.size(0)
     K = lora_a_weights[0].size(-1)
@@ -255,11 +260,7 @@ def _lora_linear_one_shot(
     num_tiles_m = triton.cdiv(M, block_m)
     npid = _npid_factor(max_n)
 
-    grid = (
-        num_tiles_m * npid,
-        len(lora_a_weights),
-        num_active if num_active is not None else lora_ids.size(0),
-    )
+    grid = (num_tiles_m * npid, len(lora_a_weights), int(num_active_loras.item()))
     _lora_linear_kernel[grid](
         inputs,
         lora_ptr_tensor,
@@ -317,7 +318,7 @@ def _supports_one_shot(
     guard makes a cold module free at any batch size) and in the grid, which is
     computed at capture, where the token count is concrete.
     """
-    if not HAS_TRITON or inputs.size(0) == 0:
+    if not HAS_TRITON:
         return False
     rank = lora_a_weights[0].size(-2)
     if rank > MAX_RANK:

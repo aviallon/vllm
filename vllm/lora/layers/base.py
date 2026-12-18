@@ -96,6 +96,10 @@ class BaseLayerWithLoRA(nn.Module):
         punica_wrapper,
     ):
         self.punica_wrapper: PunicaWrapperBase = punica_wrapper
+        if isinstance(getattr(type(self), "slot_used", None), property):
+            # Allocate here, outside any traced region, rather than on the first
+            # forward: the buffer is per module and outlives the graph.
+            _ = self.slot_used
 
     @classmethod
     def can_replace_layer(

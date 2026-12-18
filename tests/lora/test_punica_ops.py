@@ -778,11 +778,10 @@ def _one_shot_vs_pair(
             list(a_weights),
             b_weights,
             one_shot,
-            *meta[:5],
+            *meta[:7],
             scaling,
             [hidden_size] * nslices,
             add_inputs=add_inputs,
-            num_active=int(meta[6].item()),
         )
     return (
         pair,
@@ -924,10 +923,11 @@ def test_lora_linear_one_shot_zero_factors_are_bit_identical(
             per_lora,
             start,
             lora_ids,
+            torch.tensor([0]),
+            torch.tensor([1], dtype=torch.int32),
             scale,
             [hidden_size] * nslices,
             add_inputs=True,
-            num_active=1,
             slot_used=used,
         )
     assert torch.equal(out, base)
@@ -980,10 +980,11 @@ def test_lora_linear_one_shot_skips_a_cold_module(
                 per_lora,
                 start,
                 lora_ids,
+                torch.tensor([0]),
+                torch.tensor([1], dtype=torch.int32),
                 scale,
                 [hidden_size] * nslices,
                 add_inputs=True,
-                num_active=1,
                 slot_used=torch.tensor([used, 0, 0], dtype=torch.int32, device=device),
             )
             outs[used] = out
