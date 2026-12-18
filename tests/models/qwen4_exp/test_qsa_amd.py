@@ -1081,7 +1081,11 @@ def test_qsa_warmup_covers_every_serving_profile(
                 (num_requests,), max_seq_len, dtype=torch.int32, device="cuda"
             )
             q = torch.zeros(
-                num_rows, index_heads, index_head_dim, device="cuda"
+                num_rows,
+                index_heads,
+                index_head_dim,
+                device="cuda",
+                dtype=torch.bfloat16,
             )
             selected = qsa_ops.qsa_select_paged_tokens(
                 q,
@@ -1098,7 +1102,11 @@ def test_qsa_warmup_covers_every_serving_profile(
             assert selected.shape == (num_rows, selection_width)
             qsa_ops.qsa_sparse_paged_attention(
                 torch.zeros(
-                    num_rows, num_query_heads, head_dim, device="cuda"
+                    num_rows,
+                    num_query_heads,
+                    head_dim,
+                    device="cuda",
+                    dtype=torch.bfloat16,
                 ),
                 key_cache,
                 value_cache,
