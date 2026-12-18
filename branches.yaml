@@ -1427,3 +1427,86 @@ branches:
       it is the campaign's own replayed-graph and checksum apair, recorded in
       `research/qwen4-prefill-opt-2026-12-18/RAPPORT-MOE-TILE.md` in the
       aragorn tree.
+
+  - name: feat/moe/prefill-warmup-oom
+    domain: moe
+    status: ready
+    commit: "[Bugfix][MoE][ROCm] Keep the fused mHC up-gate epilogue off (JUSTAI)"
+    body: >-
+      The up-gate epilogue buys 384 MB of HBM traffic with memory the prefill
+      role does not have. At the served chunk it leaves ~1.9 GiB more live at the
+      start of the compiled warm-up than the eager profiling pass the KV pool is
+      sized from accounts for, and the MoE layer's first transient then asks for
+      2 GiB against 1.88 GiB free: both ranks die in the warm-up before serving a
+      token. The fused epilogue now ships behind `VLLM_HC_FUSED_UP_GATE`, off by
+      default, and the row-grid combine+norm (`VLLM_HC_PREFILL_FUSION`) stays on,
+      which is the half that costs no memory.
+
+      Assisted-by: deepseek/deepseek-v4.1-flash-1017
+    order: 330
+    depends_on: []
+    tests:
+      - path: tests/models/qwen4_exp/test_hc_ops_amd.py
+        k: row_grid or up_gate_mix
+        needs_gpu: true
+    notes: >-
+      Found on the `.25` release image, which OOMs in production and is rolled
+      back. What the arms prove, on the same image: with the up+gate fusion off
+      the engine starts and serves (KV 30.28 GiB, peak of the profiling pass
+      identical at 4.87 GiB, two restarts, no OOM, `/health` and the smoke
+      request green); the row grid alone is clean; the MoE changes are
+      exonerated, they are in both arms. What is NOT identified: the exact
+      buffer that holds the extra ~1.9 GiB -- the gate's `[M, HC*HC_DIM]`
+      intermediate is the shape that would explain it, it is not proven. Cost of
+      the switch, at the served chunk: -26.4 ms/chunk, at most 0.83 %, since 81
+      calls of the fused site take 3 219.8 -> 2 564.1 us and the chain it
+      replaces is 2.0 ms of HBM a call. What the release keeps: the row grid
+      (-18.9 ms/chunk, -24.6 % a call) and the W4A8 prefill tile with its
+      128-row block (MoE +5.5 % measured at the engine, orders 310 and 320). Two
+      declarations, both `needs_gpu`: the row grid test, and the up+gate test,
+      which now opts in through `monkeypatch` because the path ships off -- it
+      would otherwise assert on a dispatch that no longer exists, and it is the
+      gate that keeps the fused kernel reachable. The rule that names a branch
+      `feat/<domain>/<slug>` is why this entry is `feat/moe/...`: the commits
+      are the `fix/moe/prefill-warmup-oom` branch's own (`97873e9faa`, signed),
+      which stays as the record of what they were found on. Report and raw arms:
+      `research/qwen4-prefill-opt-2026-12-18/RAPPORT-OOM-FIX25.md` in the aragorn
+      tree.
+
+  - name: feat/perf/qsa-splitk-prefill
+    domain: perf
+    status: ready
+    commit: "[Perf][Attention][ROCm] Run the QSA prefill split-K on one warp (JUSTAI)"
+    body: >-
+      The prefill profile of the split-K sparse attention kernel launched two
+      warps on a 16-row matrix atom, so each warp held eight of its rows. One
+      warp keeps the whole atom in a single wavefront: registers rise 144 -> 224
+      and waves per SIMD fall 3 -> 2, and the launch is faster, because the
+      kernel is bound by the gather it does, not by occupancy. One number in
+      `sparse_paged_profile`, and the warmup reads the profile, so the compile it
+      keys on cannot drift from the launch.
+
+      Assisted-by: deepseek/deepseek-v4.1-flash-1017
+    order: 340
+    depends_on: []
+    tests:
+      - path: tests/models/qwen4_exp/test_qsa_amd.py
+        k: qsa_sparse_paged_attention_matches_reference
+        needs_gpu: true
+    notes: >-
+      Measured at the production geometry (32 768 rows, one KV head a rank,
+      group 8, head 256, page 1088, 2 051-wide selection): 39.39 -> 35.31 ms a
+      call, -10.4 %, and -9.6 to -15.3 % across the three index distributions
+      tried (window, scatter, blocky). The output is bit-identical -- 8.4 M
+      elements compared at 1.000000 -- and the launch is the discriminator: 64
+      threads and 224 registers instead of 128 and 144. Worth +1.26 % of a
+      chunk by projection, not measured in an engine. What the closed arms cost
+      if anyone reopens them: `num_warps=4` +23 to +27 %, `num_stages=2` +6 to
+      +11 %, `BLOCK_N=32` +5 to +7 %, `BLOCK_N=8` +1000 % and the output wrong.
+      The declared selection is the reference agreement at the prefill shape,
+      which runs the shipped profile; **no test pins `num_warps`**, and none is
+      added -- the value is read by the warmup from the profile, and the
+      `qsa_warmup` gate (order 300) is what keeps that path exercised. Not
+      established: an in-engine chunk A/B with a two-way `rocprofv3` census.
+      Report: `research/qwen4-prefill-opt-2026-12-18/RAPPORT-QSA-SPLITK.md` in the
+      aragorn tree.
