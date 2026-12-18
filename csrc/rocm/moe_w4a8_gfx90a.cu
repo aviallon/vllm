@@ -465,7 +465,7 @@ moe_w4a8_moe_gfx90a(
   const bool separate = pick_pipeline_separate(M, total_l, E);
   const int bmode = pick_bmode_auto(total_l, separate, /*reduce_bf16=*/false);
   int BM = (separate && bmode == 2 && total_l > 8192)
-               ? 64
+               ? (pick_block_m(total, E) > 64 ? 128 : 64)
                : pick_block_m(total, E);
   const int WAVES = pick_waves(BM, /*override_waves=*/0);
   const int block_k = 64; // the harness default (wave-3 tile)

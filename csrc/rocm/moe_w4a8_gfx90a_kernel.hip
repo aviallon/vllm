@@ -3860,13 +3860,27 @@ static float bf16_round(float v) {
 // the tail-block compute waste, which dominates when each expert holds few
 // rows. Many rows per expert -> larger BLOCK_M amortizes the per-block B-tile
 // (weight) loads. Override with --block-m for testing every instantiation.
+//
+// WAVE 14 (prefill tile): the 128-row tier. BM sets the tile's arithmetic
+// intensity — 2*BM*BN/(BM + BN/2) FLOP/byte at int8 activations and int4
+// weights — so 85 FLOP/byte at BM=64 against the machine's 113 leaves the
+// prefill tile byte-limited, and 102 at BM=128 does not. The tier is gated on
+// the EXPECTED rows per expert (avg = total/E), which is the shape fact the
+// per-block B re-reads scale with: at the production chunk (M=32768, topk 8,
+// E=256 -> 1024 rows/expert) it halves the block count and doubles the rows a
+// staged B tile serves. Residency is the cost (LDS slot 8960 -> 13568 B, NF
+// 2 -> 4 at WAVES=8) and it is measured, not assumed: the tier only selects at
+// avg > kBlockM128Avg.
+static const double kBlockM128Avg = 512.0; // rows per expert
 static int pick_block_m(int total, int E) {
   double avg = (double)total / (double)E;
   if (avg <= 16.0)
     return 16;
   if (avg <= 64.0)
     return 32;
-  return 64;
+  if (avg <= kBlockM128Avg)
+    return 64;
+  return 128;
 }
 
 // WAVE-3 M-aware PIPELINE selection (--pipeline auto, the default). Rule
@@ -4647,6 +4661,14 @@ static bool gemm_combo_valid(int BM, int WAVES, int BK, int MODE, int EPI,
       return EPI == 1 || EPI == 2;
     return false;
   }
+  // WAVE 14: BM=128 at BLOCK_N=64 is NW_M=8 row-waves and, at WAVES=8, ONE
+  // column wave holding NF=4 fragments. Only the two epilogues the separate
+  // pipeline launches (gemm1 = EPI 0, gemm2 = EPI 2) are instantiated, and only
+  // the two MODEs the large-M band resolves to (0 = the wave-3 pipeline, the
+  // A/B arm; 2 = decode-once double-buffered, the measured best at this M).
+  if (BM == 128)
+    return WAVES == 8 && BK == 64 && (EPI == 0 || EPI == 2) &&
+           (MODE == 0 || MODE == 2);
   if ((BM == 32 || BM == 64) && WAVES == 8) {
     if (MODE == 0)
       return BK == 64 || (BK == 128 && (EPI == 0 || EPI == 2));
@@ -4769,6 +4791,21 @@ static void dispatch_gemm(L&& l, int BM, int WAVES, int BK, int MODE,
     }
     return;
   }
+  // WAVE 14: the 128-row prefill tile. Falling through (instead of returning)
+  // when nothing matches keeps an uninstantiated combination a FATAL, never a
+  // launch that silently writes nothing.
+  if (BM == 128) {
+    if constexpr (EPI == 0 || EPI == 2) {
+      if (WAVES == 8 && BK == 64 && MODE == 0) {
+        l(moe_gemm_w4a8_kernel<128, EPI, 8, 64, 0, MOE_PF, BLOCK_N, MINW>, dim3(8 * 64));
+        return;
+      }
+      if (WAVES == 8 && BK == 64 && MODE == 2) {
+        l(moe_gemm_w4a8_kernel<128, EPI, 8, 64, 2, MOE_PF, BLOCK_N, MINW>, dim3(8 * 64));
+        return;
+      }
+    }
+  }
   // BM=32/64 with WAVES=8: the prefill geometries.
   if ((BM == 32 || BM == 64) && WAVES == 8) {
     const bool bm32 = (BM == 32);
@@ -4828,7 +4865,7 @@ static void usage(const char* p) {
   fprintf(stderr,
           "usage: %s [--experts E] [--topk K] [--hidden H] [--inter I]\n"
           "          [--tokens M] [--seed S] [--bench] [--bench-reps N]\n"
-          "          [--block-m 0|16|32|64] [--waves 0|4|8]\n"
+          "          [--block-m 0|16|32|64|128] [--waves 0|4|8]\n"
           "          [--block-k 64|128] [--block-k2 0|64|128]\n"
           "          [--block-n 0|64|128|256] [--block-n2 0|64|128|256]\n"
           "          [--waves2 0|4|8] [--bmode auto|0|1|2]\n"
@@ -5072,10 +5109,10 @@ int main(int argc, char** argv) {
   int BM = cfg.block_m;
   if (BM == 0)
     BM = (cfg.pipeline_separate && cfg.bmode == 2 && total > 8192)
-             ? 64
+             ? (pick_block_m(total, E) > 64 ? 128 : 64)
              : pick_block_m(total, E);
-  if (BM != 16 && BM != 32 && BM != 64) {
-    fprintf(stderr, "--block-m must be 0 (auto), 16, 32 or 64\n");
+  if (BM != 16 && BM != 32 && BM != 64 && BM != 128) {
+    fprintf(stderr, "--block-m must be 0 (auto), 16, 32, 64 or 128\n");
     return 2;
   }
   // Grid bound on the ragged block count. Two upper bounds, and the TIGHT one
