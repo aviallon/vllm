@@ -1393,7 +1393,7 @@ branches:
       aragorn tree.
 
   - name: feat/moe/w4a8-prefill-tile
-    domain: perf
+    domain: moe
     status: ready
     commit: "[Perf][MoE][ROCm] Keep the prefill W4A8 tile-N axis in one wave (JUSTAI)"
     body: >-
