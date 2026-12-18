@@ -1354,3 +1354,76 @@ branches:
       385.0 -> 490.9 us (+27.5 %) for 13-16 % at n=2..4. Probes and tables:
       `research/qwen4-prefill-opt-2026-12-18/RAPPORT-QSA-WARMUP-LMHEAD.md` in
       the aragorn tree.
+
+  - name: feat/perf/mhc-elementwise-fusion
+    domain: perf
+    status: ready
+    commit: "[Perf][ROCm] Fuse the mHC prefill combine and gate epilogues (JUSTAI)"
+    body: >-
+      The mHC prefill glue launched its combine and the grouped norm as one
+      program per hyper-connection branch, so the block input was read as many
+      times as there are branches, and it materialised the branch mean in a
+      kernel of its own before the projection that produces the gates. At
+      prefill scale both sites now run one program per row, and the mean is
+      computed in the projection's epilogue; the decode band keeps the cell
+      grid, which is why a row threshold guards the dispatch rather than the
+      platform.
+    order: 310
+    depends_on: []
+    tests:
+      - path: tests/models/qwen4_exp/test_hc_ops_amd.py
+        k: row_grid or up_gate_mix
+        needs_gpu: true
+    notes: >-
+      Two sites, both at M = 32 768 on gfx90a against the served image, the old
+      kernel left in the same process so the comparison is on the same tensors
+      at the same clock: `_hc_combine_norm` 1 948.7 -> 1 461.5 us per call
+      (-25.0 %, and `out` and `y` bit-identical, 0 of 268 435 456 elements
+      differ), `hc.up` + `_hc_gate_mix` 3 219.8 -> 2 564.1 us per call
+      (-20.4 %, cos 1.0 against the chain, max 2 ULP bf16). 81 calls of each
+      site per chunk turn that into -92.6 ms/chunk, +3.0 % on the 3 165.7 ms
+      chunk measured on the served image and +2.9 % on the 16/12 profile. The
+      row grid is conditioned on `COMBINE_NORM_ROW_MIN_CELLS` (a decode batch
+      of `max_num_seqs` cannot reach it) and `VLLM_HC_PREFILL_FUSION` defaults
+      to on, so the fused path is what ships. Both declared gates are
+      `needs_gpu`: three tests, 13 passed / 83 deselected in the ROCm
+      integration container, and two mutations of the dispatch conditions fail
+      8 and 4 of them. Probes, tables and the container transcript:
+      `research/qwen4-prefill-opt-2026-12-18/RAPPORT-MHC-FUSION.md` in the
+      aragorn tree.
+
+  - name: feat/moe/w4a8-prefill-tile
+    domain: perf
+    status: ready
+    commit: "[Perf][MoE][ROCm] Keep the prefill W4A8 tile-N axis in one wave (JUSTAI)"
+    body: >-
+      Both grouped prefill GEMMs put the column tile on `blockIdx.y`, so one
+      generation of blocks swept the row blocks of a single column tile and the
+      next column tile came back to the same A tile a whole grid later, out of
+      cache. In the separate large-M band the column tiles now sit on
+      `blockIdx.x`, adjacent for a given row block, so they share the A tile
+      they were each reloading. One runtime kernel argument and the launch
+      geometry move; no quantized code and no summation order does.
+    order: 320
+    depends_on: []
+    tests: []
+    notes: >-
+      Same binary, four cells, M = 32768 on the per-rank serving shapes: the
+      expert path 21.895 -> 19.074 ms/layer (-12.9 %), `gemm1` 10.579 -> 9.129
+      (-13.7 %), `gemm2` 7.658 -> 6.366 (-16.9 %). At the weight layout the
+      production service reads (V5) it is 21.4057 -> 18.9146 ms/layer
+      (-11.6 %), i.e. 840.6 -> 742.7 ms/chunk: -97.9 ms and +3.2 % of prefill
+      throughput (3 165.7 -> 3 067.8 ms, 10 351 -> 10 682 tok/s for 32 768
+      tokens). Attribution from the same binary: `BLOCK_M=128` alone -2.0 %,
+      the grid alone on the geometry shipped today -11.0 %, both -14.6 %, so
+      the lever pays on its own and the 128-row tile pays more once it is
+      there. Parity is measured, not argued: the int32 pre-scale checksums are
+      identical in both geometries at M=4 and M=64. The geometry is taken only
+      when `separate && total > 8192`, so decode and small prefill keep the
+      dispatch they had, and `--grid-nmajor` is a runtime argument so the A/B
+      runs the same instruction stream. `docker/justai/Dockerfile` moves its
+      MoE kernel pin with the file. Nothing is declared here: the change is a
+      launch geometry inside a vendored kernel, and the selection that proves
+      it is the campaign's own replayed-graph and checksum apair, recorded in
+      `research/qwen4-prefill-opt-2026-12-18/RAPPORT-MOE-TILE.md` in the
+      aragorn tree.
