@@ -284,8 +284,19 @@ def test_the_op_returns_the_regions_the_seam_consumes():
     total = m * TOPK
     out = torch.empty_like(x)
     yq, ys, sorted_ids, ys_stride = _custom_ops.moe_w4a8_moe_gfx90a(
-        out, x, topk_ids, topk_weights, p13, s13, p2, s2, TOPK, layout, pad,
-        None, True,
+        out,
+        x,
+        topk_ids,
+        topk_weights,
+        p13,
+        s13,
+        p2,
+        s2,
+        TOPK,
+        layout,
+        pad,
+        None,
+        True,
     )
     assert yq is not None and ys is not None and sorted_ids is not None
     assert yq.dtype == torch.int8 and yq.shape == (total, IM), yq.shape
@@ -296,7 +307,17 @@ def test_the_op_returns_the_regions_the_seam_consumes():
     assert ys_stride in (1, IM // 32), f"unexpected scale stride {ys_stride}"
     # no LoRA context -> nothing returned, nothing allocated
     yq2, ys2, so2, st2 = _custom_ops.moe_w4a8_moe_gfx90a(
-        out, x, topk_ids, topk_weights, p13, s13, p2, s2, TOPK, layout, pad,
+        out,
+        x,
+        topk_ids,
+        topk_weights,
+        p13,
+        s13,
+        p2,
+        s2,
+        TOPK,
+        layout,
+        pad,
     )
     assert yq2 is None and ys2 is None and so2 is None and st2 == 0
 
@@ -552,15 +573,17 @@ def test_the_lora_path_allocates_nothing_per_forward():
     """A fresh buffer per forward is charged to EVERY captured graph.
 
     An allocation made while a CUDA graph is capturing is reserved for that
-    graph, so a per-forward `h` (and the fp32 reduction) costs its size once per
-    captured graph. With an adapter loaded the graph set is 102 piecewise + 70
-    full graphs, which is tens of GiB: the capture pool ran out and the first
-    replayed request died with HSA_STATUS_ERROR_MEMORY_FAULT (and at 8k of
-    context the capture never finished). Cutting the capture list to three
-    sizes made the same server serve, which is how the cause was named.
+    graph, so a per-forward buffer costs its size once per captured graph. With
+    an adapter loaded the graph set is 102 piecewise + 70 full graphs, which is
+    tens of GiB: the capture pool ran out and the first replayed request died
+    with HSA_STATUS_ERROR_MEMORY_FAULT (and at 8k of context the capture never
+    finished). Cutting the capture list to three sizes made the same server
+    serve, which is how the cause was named.
 
-    The buffers are therefore reused, and a buffer a captured graph may point
-    at is never freed -- replacing it would hand its memory to somebody else.
+    The in-op delta needs no buffer of its own (it reads the int8 activation the
+    down GEMM already produced), so the invariant is now stronger than "the same
+    buffers come back": repeated forwards must not grow the pool at all. A
+    per-forward `torch.empty` anywhere in the path makes this fail.
     """
     method, layer, _ckpt = _build_experts_stack()
     experts = method.moe_kernel.fused_experts
@@ -571,29 +594,14 @@ def test_the_lora_path_allocates_nothing_per_forward():
     experts.set_lora_context(
         _lora_context(a, b, adapter_enabled=_adapter_enabled(1), num_batches=m * TOPK)
     )
-    before = torch.cuda.memory_allocated()
     method.apply(layer, x, tw, ids, None, None)
-    first = {
-        n: [t.data_ptr() for t in bufs] for n, bufs in experts._lora_buffers.items()
-    }
-    assert set(first) == {"h"}, (
-        f"only the activation buffer survives the in-op delta, got {first}"
-    )
-    after_first = torch.cuda.memory_allocated()
-
-    method.apply(layer, x, tw, ids, None, None)
-    second = {
-        n: [t.data_ptr() for t in bufs] for n, bufs in experts._lora_buffers.items()
-    }
-    after_second = torch.cuda.memory_allocated()
-
-    assert second == first, (
-        "the LoRA path allocated a new buffer on its second forward; inside a "
-        f"CUDA-graph capture that costs every graph: {first} -> {second}"
-    )
-    assert after_second == after_first, (
-        f"the second forward allocated {after_second - after_first} bytes; the "
-        f"first one grew the pool by {after_first - before}"
+    first = torch.cuda.memory_allocated()
+    for _ in range(3):
+        method.apply(layer, x, tw, ids, None, None)
+    after = torch.cuda.memory_allocated()
+    assert after == first, (
+        f"the LoRA path allocated {after - first} bytes over three forwards; "
+        "inside a CUDA-graph capture that is charged to every graph"
     )
 
 
@@ -611,10 +619,10 @@ def test_a_captured_lora_forward_is_no_longer_refused():
         x, ids, tw = route(m, seed=44)
         x = x.to(torch.bfloat16)
         experts.set_lora_context(
-            _lora_context(a, b, adapter_enabled=_adapter_enabled(1),
-                          num_batches=m * TOPK)
+            _lora_context(
+                a, b, adapter_enabled=_adapter_enabled(1), num_batches=m * TOPK
+            )
         )
-        with mock.patch("torch.cuda.is_current_stream_capturing",
-                        return_value=True):
+        with mock.patch("torch.cuda.is_current_stream_capturing", return_value=True):
             method.apply(layer, x, tw, ids, None, None)
         method.apply(layer, x, tw, ids, None, None)
