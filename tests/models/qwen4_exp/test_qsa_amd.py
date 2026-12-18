@@ -963,7 +963,7 @@ def test_qsa_kernels_do_not_respecialize_per_batch(
     cache = torch.randn(
         num_blocks, page_size, 1, index_head_dim, device="cuda", dtype=torch.bfloat16
     )
-    block_table = torch.arange(num_blocks, dtype=torch.int32).reshape(
+    block_table = torch.arange(num_blocks, dtype=torch.int32, device="cuda").reshape(
         num_requests, pages_per_request
     )
     qsa_ops.qsa_select_paged_tokens(
@@ -1029,10 +1029,12 @@ def test_qsa_warmup_covers_every_serving_profile(
     page_size, pages_per_request, num_requests = 64, 2, 4
     num_blocks = num_requests * pages_per_request
     selection_width = token_topk + compress_ratio - 1
+    # [pages, kv heads, page, 2 * head]: the layout the impl transposes to
+    # [pages, page, kv heads, 2 * head] before splitting K and V.
     kv_cache = torch.randn(
         num_blocks,
-        page_size,
         num_kv_heads,
+        page_size,
         2 * head_dim,
         device="cuda",
         dtype=torch.bfloat16,
@@ -1040,7 +1042,7 @@ def test_qsa_warmup_covers_every_serving_profile(
     index_cache = torch.randn(
         num_blocks, page_size, 1, index_head_dim, device="cuda", dtype=torch.bfloat16
     )
-    block_table = torch.arange(num_blocks, dtype=torch.int32).reshape(
+    block_table = torch.arange(num_blocks, dtype=torch.int32, device="cuda").reshape(
         num_requests, pages_per_request
     )
 
