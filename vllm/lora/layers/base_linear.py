@@ -169,11 +169,15 @@ class BaseLinearLayerWithLoRA(BaseLayerWithLoRA):
         """
         buf = getattr(self, "_slot_used", None)
         if buf is None:
-            buf = torch.zeros(
-                self.lora_config.max_loras + 1,
-                dtype=torch.int32,
-                device=self.device,
-            )
+            # Created outside any inference-mode region: the flag is written when
+            # an adapter is activated, which runs outside one, and an inference
+            # tensor refuses in-place updates there.
+            with torch.inference_mode(False), torch.no_grad():
+                buf = torch.zeros(
+                    self.lora_config.max_loras + 1,
+                    dtype=torch.int32,
+                    device=self.device,
+                )
             self._slot_used = buf
         return buf
 
