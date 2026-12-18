@@ -993,12 +993,14 @@ def test_lora_linear_one_shot_skips_a_cold_module(
 
 
 @pytest.mark.parametrize("device", DEVICES)
-def test_lora_linear_one_shot_is_offered_only_for_decode_batches(device):
-    """The fused path is a decode-batch choice; prefill keeps the pair.
+def test_lora_linear_one_shot_offers_every_batch_size(device):
+    """The offer must not depend on the batch size.
 
-    The kernel recomputes the shrink per output tile, which is free at M <= 64
-    and wasteful above it, so the routing guard has to say no there -- and for
-    ranks the register-resident intermediate cannot hold.
+    A compiled piece is traced at the top of its token range and captured at a
+    much smaller one; with backed dynamic shapes and `evaluate_guards` off, a
+    batch-size test taken while tracing is baked into the piece, and every
+    decode step would silently take the two-kernel path instead. Rank and dtype
+    are static, so those are what the offer may look at.
     """
     torch.set_default_device(device)
     hidden, rank = 2048, 8
@@ -1006,16 +1008,11 @@ def test_lora_linear_one_shot_is_offered_only_for_decode_batches(device):
         [torch.zeros((2, rank, hidden), dtype=torch.bfloat16, device=device)],
         [torch.zeros((2, hidden, rank), dtype=torch.bfloat16, device=device)],
     )
-
-    assert _supports_one_shot(
-        torch.zeros((1, hidden), dtype=torch.bfloat16, device=device), *weights
-    )
-    assert _supports_one_shot(
-        torch.zeros((64, hidden), dtype=torch.bfloat16, device=device), *weights
-    )
-    assert not _supports_one_shot(
-        torch.zeros((65, hidden), dtype=torch.bfloat16, device=device), *weights
-    )
+    for tokens in (1, 64, 8192):
+        assert _supports_one_shot(
+            torch.zeros((tokens, hidden), dtype=torch.bfloat16, device=device),
+            *weights,
+        )
     wide = (
         [torch.zeros((2, MAX_RANK * 2, hidden), dtype=torch.bfloat16, device=device)],
         [torch.zeros((2, hidden, MAX_RANK * 2), dtype=torch.bfloat16, device=device)],
