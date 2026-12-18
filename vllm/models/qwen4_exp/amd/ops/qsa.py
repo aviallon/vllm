@@ -115,9 +115,12 @@ def sparse_paged_profile(
         # of a TP=2 rank (8) is half of it, so the atom is what the tile is put
         # on: measured on MI210 at the 32768-row prefill shape, 45.1 -> 26.9 ms
         # (-40%) with the column tile narrowed to the atom as well
-        # (research/qwen4-prefill-opt-2026-12-16). One split: at prefill the
+        # (research/qwen4-prefill-opt-2026-12-16). One warp keeps that atom in
+        # a single wavefront where two warps hold 8 of its 16 rows each, and
+        # measures a further -12% at the same shape
+        # (research/qwen4-prefill-opt-2026-12-18). One split: at prefill the
         # grid is already ~32k programs, so split-K only adds a merge pass.
-        block_n, target_splits, num_warps = GFX90A_PREFILL_BLOCK_N, 1, 2
+        block_n, target_splits, num_warps = GFX90A_PREFILL_BLOCK_N, 1, 1
     else:
         block_n, target_splits, num_warps = 64, 1, 2
         if cdna_version in (3, 4):
