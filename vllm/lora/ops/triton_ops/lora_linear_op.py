@@ -17,9 +17,11 @@ same sequence ``do_shrink_kernel`` + ``do_expand_kernel`` performs, so a test
 pins the two against each other at a tolerance.
 
 It is not a drop-in for every shape: the kernel recomputes the shrink per output
-tile, which is free while the batch is small and wasteful when it is not, so the
-caller keeps the two-kernel path for prefill-sized batches and for ranks the
-register-resident intermediate cannot hold.
+tile, so the caller keeps the two-kernel path for ranks the register-resident
+intermediate cannot hold, and for dtype mixes the kernel does not carry. A cold
+module (one the active adapter has no weights for) exits before that
+recomputation at any batch size, which is what keeps a prefill from paying for
+403 modules it does not need.
 """
 
 import torch
@@ -33,8 +35,6 @@ MIN_BLOCK_M = 16
 MAX_RANK = 64
 """Rank the fp32 (BLOCK_M, BLOCK_R) intermediate holds without rank tiling."""
 
-MAX_BATCH = 64
-"""Batch above which the per-tile shrink recomputation stops paying."""
 
 
 @triton.jit
@@ -188,16 +188,13 @@ def _lora_linear_kernel(
         tl.store(out_ptrs, acc, mask=out_mask)
 
 
-def _npid_factor(n_slice: int, num_tiles_m: int) -> int:
+def _npid_factor(n_slice: int) -> int:
     """How many programs share the N range of one (slice, LoRA) pair.
 
-    The shrink is recomputed per program, so widening the split buys latency
-    only while the grid still under-fills the device.
+    Independent of the batch size for the same reason `_supports_one_shot` is:
+    it feeds the grid, and only the grid may depend on a traced size.
     """
-    tiles = min(8, triton.cdiv(n_slice, 256))
-    while tiles > 1 and tiles * num_tiles_m > 32:
-        tiles //= 2
-    return max(1, tiles)
+    return max(1, min(8, triton.cdiv(n_slice, 256)))
 
 
 def _lora_linear_one_shot(
@@ -256,7 +253,7 @@ def _lora_linear_one_shot(
     block_n = 256 if max_n >= 256 else max(MIN_BLOCK_M, triton.next_power_of_2(max_n))
     block_k = 128
     num_tiles_m = triton.cdiv(M, block_m)
-    npid = _npid_factor(max_n, num_tiles_m)
+    npid = _npid_factor(max_n)
 
     grid = (
         num_tiles_m * npid,
@@ -309,8 +306,18 @@ def _supports_one_shot(
     lora_a_weights: list[torch.Tensor],
     lora_b_weights: list[torch.Tensor],
 ) -> bool:
-    """Shapes for which the register-resident intermediate is a win."""
-    if not HAS_TRITON or inputs.size(0) > MAX_BATCH or inputs.size(0) == 0:
+    """Whether this site can take the one-shot kernel at all.
+
+    Deliberately independent of the batch size: the choice is made while the
+    model is traced, and a compiled piece is traced at a mock token count (the
+    top of its range) while it is captured and replayed at a much smaller one --
+    with backed dynamic shapes and `evaluate_guards` off, a batch-size test taken
+    at trace time is baked and would send every decode step down the two-kernel
+    path. Batch-dependent cost is handled inside the kernel (the `slot_used`
+    guard makes a cold module free at any batch size) and in the grid, which is
+    computed at capture, where the token count is concrete.
+    """
+    if not HAS_TRITON or inputs.size(0) == 0:
         return False
     rank = lora_a_weights[0].size(-2)
     if rank > MAX_RANK:
