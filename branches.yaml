@@ -1546,9 +1546,46 @@ branches:
       lines (`Kyrie eleison`) die at 50 tokens at `10`, and a table of identical
       rows dies the same way -- literal consecutive repetition of one n-gram is
       the shape the rule is, and ten copies is the widest tolerance that still
-      bounds a loop. Declared to the `gpu-test` session that validates the
-      release image, not yet measured there: the 200-copy prompt must end
-      `finish_reason: "repetition"` / `stop_reason: "repetition_detected"` after
-      ten copies (~1 k tokens, against 438 at `4`), long code, French prose and
-      reasoning generations must run past 2 000 tokens untouched, and a request
-      that carries its own `repetition_detection` must override the default.
+      bounds a loop. What the `gpu-test` sessions on the `.27` image measured,
+      and what they did NOT: a request that carries its own
+      `repetition_detection` is stopped exactly as asked (`{64,2,4}`: 800 tokens,
+      4 copies, `finish_reason: "repetition"`; `{512,2,10}` on a 65-token unit:
+      935 tokens), but a request that carries NONE is not stopped at all (4 000
+      tokens, 79 copies, `finish_reason: "length"`) -- because the prod frontend
+      is the Rust one and it builds the engine request itself, so the Python
+      `InputProcessor` this branch extends is never in the path. That is what
+      order 360 (`feat/build/repetition-detection-rust`) exists for; this branch
+      is the same rule for the Python frontend, which `.28` keeps.
+
+  - name: feat/build/repetition-detection-rust
+    domain: build
+    status: ready
+    commit: "[Feature][Frontend] Serve the repetition detector as a default (JUSTAI)"
+    body: >-
+      The Rust frontend builds the engine request itself, so the served
+      generation config reached a request only through the keys
+      `SamplingDefaults` knew about, and `repetition_detection` was ignored
+      without a word: the value set in `--override-generation-config` never
+      reached the engine (measured on the `.27` image, order 350: a request that
+      names no detector ran 4 000 tokens through 79 copies of its own loop). The
+      field is now parsed as a sampling default and applied where the other
+      defaults are, in `lower_sampling_params`, before its validation: a request
+      that names its own keeps it, `max_pattern_size: 0` included.
+    order: 360
+    depends_on: [feat/build/repetition-detection-default]
+    tests: []
+    notes: >-
+      No declared selection: the manifest's tests are pytest invocations on the
+      fork tree and there is no pytest that exercises the Rust frontend, so what
+      proves this commit is `cargo test -p vllm-text` (140 tests, the two new
+      ones included: the hint is carried from the override map, and
+      `lower_sampling_params` applies it to a request that names none while a
+      request that names its own keeps it) plus `cargo clippy` on
+      `vllm-text`/`vllm-chat`/`vllm-server`, both green locally, and the image
+      build, which compiles the crate (its `rustbuilder` stage is the only place
+      the release's Rust is compiled at all -- the fold's compile check is C++
+      translation units). The end-to-end proof is the `gpu-test` session on the
+      `.28` image: the same 200-copy prompt that ran 4 000 tokens on `.27` must
+      now end `finish_reason: "repetition"` after ten copies, and the poem,
+      litany, prose, long-code, long-reasoning and LoRA arms must stay
+      untouched. 1 commit, 4 files, +97/-9.
