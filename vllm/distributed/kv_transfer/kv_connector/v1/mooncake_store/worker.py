@@ -776,6 +776,17 @@ class KVCacheStoreSendingThread(KVTransferThread):
                     [block_id],
                     shard_ids,
                 )
+                if _SYNC_DEBUG:
+                    logger.info(
+                        "Mooncake tail put: group=%d num_tokens=%d chunk=(%d,%d) "
+                        "hash=%s shard=%s",
+                        group_id,
+                        num_tokens,
+                        start,
+                        end,
+                        key_hash.hex()[-12:],
+                        list(shard_ids),
+                    )
                 for shard_id, addr, size in zip(shard_ids, addrs, sizes, strict=True):
                     puts.append(
                         (
@@ -1401,6 +1412,7 @@ class KVCacheStoreRecvingThread(KVTransferThread):
         key_list: list[str] = []
         block_id_list: list[int] = []
         chunk_ranges: list[tuple[int, int, int]] = []
+        _last_ranges: list[tuple[int, int, int]] = []
         for g_idx, db in enumerate(self.token_databases):
             if not self.group_participates[g_idx]:
                 continue
@@ -1422,6 +1434,7 @@ class KVCacheStoreRecvingThread(KVTransferThread):
                     block_hash = req_meta.block_hashes[
                         boundary_tokens // db.hash_block_size - 1
                     ]
+                _last_ranges.append((g_idx, start, end))
                 for store_shard_id in db.store_layout.local_shard_ids:
                     key_list.append(db.store_layout.key_for(store_shard_id, block_hash))
                     chunks.append((start, end))
@@ -1446,6 +1459,14 @@ class KVCacheStoreRecvingThread(KVTransferThread):
         size_list_c = _rotate_list(size_list, rotation)
         block_id_list_c = _rotate_list(block_id_list, rotation)
 
+        if _SYNC_DEBUG:
+            logger.info(
+                "Mooncake load tail shape: token_len=%d tail_boundaries=%s "
+                "last_ranges=%s",
+                token_len,
+                tail_key_boundaries,
+                [(g, start, end) for g, start, end in _last_ranges],
+            )
         if _SYNC_DEBUG:
             per_group: dict[str, list[int]] = {}
             for key in key_list:
@@ -1531,7 +1552,15 @@ class KVCacheStoreRecvingThread(KVTransferThread):
                     tiers_by_key = _get_replica_tiers_by_key(self.store, batch_keys)
                 # Reset so the recorded RPC duration excludes tier lookup.
                 load_get_start = time.perf_counter()
+                _t_get = time.perf_counter()
                 res = self.store_service.get(batch_keys, batch_addrs, batch_sizes)
+                if _SYNC_DEBUG:
+                    logger.info(
+                        "Mooncake load batch: keys=%d bytes=%d took=%.3fs",
+                        len(batch_keys),
+                        sum(_sum_batch_bytes(sz) for sz in (batch_sizes,)),
+                        time.perf_counter() - _t_get,
+                    )
                 if tiers_by_key is not None:
                     _log_mooncake_load_tier_summary(
                         req_id, batch_keys, res, tiers_by_key
