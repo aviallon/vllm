@@ -1510,3 +1510,45 @@ branches:
       established: an in-engine chunk A/B with a two-way `rocprofv3` census.
       Report: `research/qwen4-prefill-opt-2026-12-18/RAPPORT-QSA-SPLITK.md` in the
       aragorn tree.
+
+  - name: feat/build/repetition-detection-default
+    domain: build
+    status: ready
+    commit: "[Feature][Sampling] Apply repetition_detection from config (JUSTAI)"
+    body: >-
+      `--override-generation-config` was a silent no-op for `repetition_detection`:
+      `SamplingParams.update_from_generation_config` applied `eos_token_id` and
+      nothing else, and the engine read the model's own generation config alone, so
+      a key put there reached no request. The engine now reads the config the model
+      ships merged with the operator override, and a request that leaves
+      `repetition_detection` unset takes the configured detector; a request that
+      names its own value, including an off one, keeps it, and replay pins its
+      tokens so it never takes one.
+    order: 350
+    depends_on: []
+    tests:
+      - path: tests/test_sampling_params.py
+        k: detection or generation_config
+      - path: tests/v1/core/test_repetition_detection.py
+    notes: >-
+      Served as `{"max_pattern_size": 64, "min_pattern_size": 2, "min_count": 10}`
+      on both roles of the P/D release. `min_count` is the number of copies
+      tolerated: `4` is what the 2026-12-16 measurement used on a repeated sentence
+      (438 tokens, 0/24 false positives on the tool-call prompts), and it is
+      tightened to `10` here because a poem's refrain, an anaphora or a litany
+      repeats a whole line verbatim and 4 copies of it are ordinary writing.
+      Replaying the detector over the served tokenizer says what each value
+      stops: a 36-token sentence repeated with no separator dies at 145 tokens at
+      `4` and 361 at `10`; Verlaine's `Chant d'automne` (anaphora), Eluard's
+      `La terre est bleue` and a seven-line refrain are never touched at either
+      value; a binary-search loop whose argument changes per line is never
+      touched. What it still stops by construction: twelve identical litany
+      lines (`Kyrie eleison`) die at 50 tokens at `10`, and a table of identical
+      rows dies the same way -- literal consecutive repetition of one n-gram is
+      the shape the rule is, and ten copies is the widest tolerance that still
+      bounds a loop. Declared to the `gpu-test` session that validates the
+      release image, not yet measured there: the 200-copy prompt must end
+      `finish_reason: "repetition"` / `stop_reason: "repetition_detected"` after
+      ten copies (~1 k tokens, against 438 at `4`), long code, French prose and
+      reasoning generations must run past 2 000 tokens untouched, and a request
+      that carries its own `repetition_detection` must override the default.
