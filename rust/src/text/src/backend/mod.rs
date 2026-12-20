@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use serde_with::{DeserializeFromStr, SerializeDisplay};
 use vllm_engine_core_client::protocol::dtype::ModelDtype;
+use vllm_engine_core_client::protocol::sampling::RepetitionDetectionParams;
 use vllm_tokenizer::DynTokenizer;
 
 use crate::error::Result;
@@ -67,6 +68,8 @@ pub struct SamplingHints {
     pub default_repetition_penalty: Option<f32>,
     pub default_presence_penalty: Option<f32>,
     pub default_frequency_penalty: Option<f32>,
+    /// Applies when a request leaves `repetition_detection` unset.
+    pub default_repetition_detection: Option<RepetitionDetectionParams>,
     pub default_max_tokens: Option<DefaultMaxTokens>,
     /// Applies when a request leaves `skip_special_tokens` unset; see
     /// [`TextDecodeOptions::skip_special_tokens`](crate::output::TextDecodeOptions::skip_special_tokens).

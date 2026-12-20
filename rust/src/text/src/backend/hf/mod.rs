@@ -204,6 +204,7 @@ fn build_sampling_hints(
         default_repetition_penalty: defaults.repetition_penalty,
         default_presence_penalty: defaults.presence_penalty,
         default_frequency_penalty: defaults.frequency_penalty,
+        default_repetition_detection: defaults.repetition_detection,
         default_max_tokens,
         default_skip_special_tokens: defaults.skip_special_tokens,
     })
@@ -214,6 +215,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     use serde_json::{Map, Value};
+    use vllm_engine_core_client::protocol::sampling::RepetitionDetectionParams;
     use vllm_tokenizer::Tokenizer;
 
     use super::{
@@ -405,6 +407,7 @@ mod tests {
                     default_frequency_penalty: Some(
                         0.5,
                     ),
+                    default_repetition_detection: None,
                     default_max_tokens: Some(
                         Fallback(
                             4096,
@@ -426,6 +429,7 @@ mod tests {
                     default_repetition_penalty: None,
                     default_presence_penalty: None,
                     default_frequency_penalty: None,
+                    default_repetition_detection: None,
                     default_max_tokens: None,
                     default_skip_special_tokens: None,
                 },
@@ -436,6 +440,44 @@ mod tests {
 
     fn json_object(json: &str) -> Map<String, Value> {
         serde_json::from_str(json).unwrap()
+    }
+
+    #[tokio::test]
+    async fn override_generation_config_carries_the_repetition_detector() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("config.json"), r#"{"vocab_size": 128}"#).unwrap();
+        let files = ResolvedModelFiles::from_sources(&ModelFileSources {
+            model: ModelSource {
+                id: dir.path().to_str().unwrap().to_string(),
+                revision: None,
+            },
+            tokenizer: None,
+            hf_config: None,
+            skip_tokenizer_init: true,
+            hf_token: None,
+        })
+        .await
+        .unwrap();
+        let hints = HfTextBackend::from_resolved_model_files(
+            files,
+            "test-model".to_string(),
+            GenerationConfigMode::Vllm,
+            &json_object(
+                r#"{"repetition_detection":
+                    {"max_pattern_size": 64, "min_pattern_size": 2, "min_count": 10}}"#,
+            ),
+        )
+        .unwrap()
+        .sampling_hints()
+        .unwrap();
+        assert_eq!(
+            hints.default_repetition_detection,
+            Some(RepetitionDetectionParams {
+                max_pattern_size: 64,
+                min_pattern_size: 2,
+                min_count: 10,
+            })
+        );
     }
 
     #[tokio::test]
@@ -491,6 +533,7 @@ mod tests {
                     default_repetition_penalty: None,
                     default_presence_penalty: None,
                     default_frequency_penalty: None,
+                    default_repetition_detection: None,
                     default_max_tokens: Some(
                         Cap(
                             64,
@@ -514,6 +557,7 @@ mod tests {
                     default_repetition_penalty: None,
                     default_presence_penalty: None,
                     default_frequency_penalty: None,
+                    default_repetition_detection: None,
                     default_max_tokens: Some(
                         Cap(
                             64,
