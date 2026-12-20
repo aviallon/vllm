@@ -6662,3 +6662,98 @@ def test_aborted_request_keeps_hbm_until_native_get_returns(monkeypatch):
     )
     assert all(block.ref_cnt == 0 for block in blocks)
     assert scheduler.kv_cache_manager.block_pool.get_num_free_blocks() == free_before
+
+
+def test_fit_store_chunk_size_fits_each_group_page():
+    """A narrow page must not deny Store sharing to the rest of the model.
+
+    Qwen4 mixes a 4-token QSA ring page with 1088-token attention pages; the
+    requested chunk is fitted to the group instead of being rejected.
+    """
+    from vllm.distributed.kv_transfer.kv_connector.v1.mooncake_store.layout import (
+        AttentionStoreLayout,
+    )
+    from vllm.v1.kv_cache_interface import MLAAttentionSpec
+
+    wide = AttentionSpec(block_size=1088, num_kv_heads=1, head_size=64, dtype=None)
+    narrow = AttentionSpec(
+        block_size=4, num_kv_heads=1, head_size=64, head_size_v=0, dtype=None
+    )
+    compressed = MLAAttentionSpec(
+        block_size=1088,
+        num_kv_heads=1,
+        head_size=64,
+        dtype=None,
+        tokens_per_state=8,
+    )
+
+    assert AttentionStoreLayout.fit_store_chunk_size([wide], 16, 4) == 16
+    assert AttentionStoreLayout.fit_store_chunk_size([narrow], 16, 4) == 4
+    assert AttentionStoreLayout.fit_store_chunk_size([wide, narrow], 16, 4) == 4
+    # chunk / tokens_per_state must stay integral: 12 is a multiple of the hash
+    # granularity but not of the compressed state, so the chunk drops to 8
+    assert AttentionStoreLayout.fit_store_chunk_size([compressed], 16, 4) == 16
+    assert AttentionStoreLayout.fit_store_chunk_size([compressed], 12, 4) == 8
+    # never below the hash granularity
+    assert AttentionStoreLayout.fit_store_chunk_size([narrow], 16, 8) is None
+    assert AttentionStoreLayout.fit_store_chunk_size([compressed], 4, 4) is None
+
+
+def _make_mixed_page_kv_cache_config() -> KVCacheConfig:
+    """Qwen4-shaped hybrid: attention pages plus one 4-token ring page."""
+    wide = AttentionSpec(block_size=1088, num_kv_heads=1, head_size=64, dtype=None)
+    narrow = AttentionSpec(
+        block_size=4, num_kv_heads=1, head_size=64, head_size_v=0, dtype=None
+    )
+    return KVCacheConfig(
+        num_blocks=10,
+        kv_cache_tensors=[],
+        kv_cache_groups=[
+            make_kv_cache_group(["wide0", "wide1"], wide),
+            make_kv_cache_group(["ring0"], narrow),
+        ],
+        prefix_cache_retention_interval=0,
+    )
+
+
+def _store_tp_worker(monkeypatch, *, kv_cache_config=None):
+    store = MagicMock()
+    store.setup.return_value = 0
+    _install_fake_mooncake(monkeypatch, store)
+    _patch_worker_runtime(monkeypatch)
+    monkeypatch.setattr(
+        worker.MooncakeStoreConfig,
+        "load_from_config",
+        staticmethod(lambda: _make_config()),
+    )
+    vllm_config = _make_vllm_config(
+        extra_config={
+            "store_tp_size": 2,
+            "cache_prefix": "fit-chunk",
+            "store_chunk_size": 16,
+        },
+        tensor_parallel_size=2,
+        prefix_match_unit=4,
+        disable_hybrid_kv_cache_manager=False,
+    )
+    vllm_config.model_config.get_total_num_kv_heads = lambda: 2
+    return worker.MooncakeStoreWorker(
+        vllm_config,
+        kv_cache_config or _make_mixed_page_kv_cache_config(),
+    )
+
+
+def test_store_tp_sharing_survives_a_narrow_hybrid_group(monkeypatch):
+    """The 4-token ring page no longer forces the whole connector rank-local."""
+    from vllm.distributed.kv_transfer.kv_connector.v1.mooncake_store.layout import (
+        RankLocalStoreLayout,
+    )
+
+    w = _store_tp_worker(monkeypatch)
+
+    assert w.store_tp_size == 2
+    layouts = [db.store_layout for db in w.token_dbs]
+    assert not any(isinstance(layout, RankLocalStoreLayout) for layout in layouts)
+    # the chunk was fitted per group, never silently dropped
+    assert layouts[0].store_chunk_size == 16
+    assert layouts[1].store_chunk_size == 4

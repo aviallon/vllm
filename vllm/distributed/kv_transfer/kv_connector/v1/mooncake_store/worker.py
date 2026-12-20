@@ -201,6 +201,19 @@ def _resolve_attention_store_chunk(
             else None
         ),
     )
+    if store_chunk_size is None and requested_store_chunk_size is not None:
+        store_chunk_size = AttentionStoreLayout.fit_store_chunk_size(
+            attention_specs, requested_store_chunk_size, hash_block_size
+        )
+        if store_chunk_size is not None:
+            logger.info(
+                "Mooncake Store chunk %d does not fit every page of a hybrid "
+                "group (block sizes %s, tokens_per_state %s); using %d for it",
+                requested_store_chunk_size,
+                sorted({spec.block_size for spec in attention_specs}),
+                sorted({str(spec.tokens_per_state) for spec in attention_specs}),
+                store_chunk_size,
+            )
     if store_chunk_size is None or store_chunk_size % hash_block_size:
         return None
     return attention_specs, logical_tp_size, store_shard_count, store_chunk_size
@@ -1852,6 +1865,35 @@ class MooncakeStoreWorker:
         if fallback_reason is None:
             assert requested_store_tp_size is not None
             assert store_layout_cls is not None
+            if os.getenv("VLLM_MOONCAKE_STORE_LAYOUT_DEBUG", "").strip() == "1":
+                for dbg_index, (dbg_group, dbg_factor) in enumerate(
+                    zip(
+                        self._kv_cache_groups,
+                        self._group_tp_replication_factors,
+                        strict=True,
+                    )
+                ):
+                    logger.info(
+                        "Mooncake Store group %d: block_size=%d "
+                        "prefix_cacheable=%s manager=%s replication_factor=%d "
+                        "specs=%s",
+                        dbg_index,
+                        dbg_group.block_size,
+                        dbg_group.prefix_cacheable,
+                        dbg_group.manager_cls.__name__,
+                        dbg_factor,
+                        [
+                            (
+                                type(spec).__name__,
+                                getattr(spec, "num_kv_heads", None),
+                                getattr(spec, "num_head_slots", None),
+                                getattr(spec, "head_size", None),
+                                str(getattr(spec, "tokens_per_state", None)),
+                                spec.block_size,
+                            )
+                            for spec in _group_layer_specs(dbg_group)
+                        ],
+                    )
             for group_index, (group, replication_factor) in enumerate(
                 zip(
                     self._kv_cache_groups,
@@ -1869,10 +1911,23 @@ class MooncakeStoreWorker:
                     replication_factor,
                 )
                 if plan is None:
+                    # All-or-nothing on purpose: a hybrid model whose Mamba/GDN
+                    # group cannot be shared must not restore attention blocks
+                    # without the matching state snapshot.
                     fallback_reason = (
                         f"cache group {group_index} has an incompatible Store layout"
                     )
                     break
+                if os.getenv("VLLM_MOONCAKE_STORE_LAYOUT_DEBUG", "").strip() == "1":
+                    logger.info(
+                        "Mooncake Store group %d plan: shard_count=%d "
+                        "logical_tp=%d chunk=%s layout=%s",
+                        group_index,
+                        plan.store_shard_count,
+                        plan.logical_tp_size,
+                        plan.store_chunk_size,
+                        plan.layout_cls.store_format,
+                    )
                 plans.append(plan)
 
         if fallback_reason is None:

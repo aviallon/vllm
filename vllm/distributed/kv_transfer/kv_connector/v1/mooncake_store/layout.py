@@ -6,6 +6,7 @@
 """Store keys and tensor layouts for MooncakeStoreConnector."""
 
 import hashlib
+import math
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
@@ -540,6 +541,33 @@ class AttentionStoreLayout(TPShardedStoreLayout):
 
         block_sizes = {spec.block_size for spec in layer_specs}
         return block_sizes.pop() if len(block_sizes) == 1 else None
+
+    @staticmethod
+    def fit_store_chunk_size(
+        layer_specs: Sequence[AttentionSpec],
+        requested_store_chunk_size: int,
+        hash_block_size: int,
+    ) -> int | None:
+        """Largest Store chunk <= `requested` that fits every page of a group.
+
+        A hybrid model can mix page sizes inside the Store's world: Qwen4's QSA
+        ring cache is an `AttentionSpec` of block_size 4 (`compress_ratio` wide)
+        while its attention pages are 1088 tokens. Rejecting the group over that
+        narrow page denied Store TP sharing to every *other* group, so the chunk
+        is fitted to the group instead. The result depends only on the group's
+        specs, so every endpoint of a sharing set derives the same value.
+        """
+        page_gcd = math.gcd(*(spec.block_size for spec in layer_specs))
+        for chunk in range(min(requested_store_chunk_size, page_gcd), 0, -1):
+            if chunk % hash_block_size or page_gcd % chunk:
+                continue
+            if any(
+                (Fraction(chunk, 1) / spec.tokens_per_state).denominator != 1
+                for spec in layer_specs
+            ):
+                continue
+            return chunk
+        return None
 
     @staticmethod
     def schema_fingerprint(
