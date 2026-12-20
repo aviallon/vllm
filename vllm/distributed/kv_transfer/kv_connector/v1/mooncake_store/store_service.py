@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
+import os
 import queue
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -16,6 +18,8 @@ logger = init_logger(__name__)
 # 1088 keys -> 0/1088), which makes the save dedup skip real writes and the
 # lookup report a prefix the load then cannot read. Every call is therefore
 # chunked, and the per-key results are concatenated in order.
+_SYNC_DEBUG = os.getenv("VLLM_MOONCAKE_STORE_SYNC_DEBUG", "").strip() == "1"
+
 MAX_KEYS_PER_RPC = 128
 
 
@@ -73,15 +77,26 @@ class MooncakeStoreService:
         self, keys: list[str], addrs: list[list[int]], sizes: list[list[int]]
     ) -> list[int]:
         out: list[int] = []
-        for chunk_keys, chunk_addrs, chunk_sizes in zip(
-            _chunked(keys, MAX_KEYS_PER_RPC),
-            _chunked(addrs, MAX_KEYS_PER_RPC),
-            _chunked(sizes, MAX_KEYS_PER_RPC),
-            strict=True,
+        for chunk_index, (chunk_keys, chunk_addrs, chunk_sizes) in enumerate(
+            zip(
+                _chunked(keys, MAX_KEYS_PER_RPC),
+                _chunked(addrs, MAX_KEYS_PER_RPC),
+                _chunked(sizes, MAX_KEYS_PER_RPC),
+                strict=True,
+            )
         ):
+            chunk_start = time.perf_counter()
             results = self.store.batch_get_into_multi_buffers(
                 chunk_keys, chunk_addrs, chunk_sizes
             )
+            if _SYNC_DEBUG:
+                logger.info(
+                    "Mooncake get chunk %d: keys=%d bytes=%d took=%.3fs",
+                    chunk_index,
+                    len(chunk_keys),
+                    sum(sum(size) for size in chunk_sizes),
+                    time.perf_counter() - chunk_start,
+                )
             if not self._validate_results(results, len(chunk_keys)):
                 return [-1] * len(keys)
             out.extend(results)
