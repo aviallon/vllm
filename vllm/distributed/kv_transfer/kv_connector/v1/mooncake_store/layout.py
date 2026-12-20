@@ -815,7 +815,9 @@ class MambaStoreLayout(TPShardedStoreLayout):
             segments.append((state_offset, state_bytes, unit_size))
             state_offset += state_bytes
         for segment in segments:
-            MambaStoreLayout._shard_slice(segment, 0, shards_per_rank)
+            MambaStoreLayout._shard_slice(
+                segment, 0, shards_per_rank, spec.tp_replicated
+            )
         return tuple(segments)
 
     @staticmethod
@@ -823,6 +825,7 @@ class MambaStoreLayout(TPShardedStoreLayout):
         segment: tuple[int, int, int],
         shard_index: int,
         shards_per_rank: int,
+        replicated: bool = False,
     ) -> tuple[int, int]:
         offset, size, unit_size = segment
         if size % unit_size:
@@ -835,6 +838,12 @@ class MambaStoreLayout(TPShardedStoreLayout):
             # A local state unit can serve several finer Store shards.
             copies_per_unit = shards_per_rank // unit_count
             return offset + shard_index // copies_per_unit * unit_size, unit_size
+        if replicated:
+            # A state every TP rank already holds in full (Qwen4's PLE short-conv
+            # cache declares `tp_replicated`): its units cannot be split, so each
+            # Store shard carries the whole segment. The per-shard size is then
+            # the same at every TP size, which keeps the key schema shared.
+            return offset, size
         raise ValueError("Mamba state units cannot be mapped evenly to Store shards")
 
     @classmethod

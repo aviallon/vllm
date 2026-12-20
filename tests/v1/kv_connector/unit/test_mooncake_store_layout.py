@@ -686,3 +686,32 @@ def test_tp_shared_layout_handles_kernel_blocked_compressed_states():
 
     assert sizes == [[8, 8, 8, 8]]
     assert _read_segments(addrs[0], sizes[0]) == bytes(range(32))
+
+
+def test_mamba_replicated_state_replicates_instead_of_failing():
+    """A TP-replicated state cannot be split, so every Store shard holds it.
+
+    Qwen4's PLE short-conv cache declares `tp_replicated`; at TP1 with a Store TP
+    of 2 its state units do not divide the shard count, and refusing the group
+    made the whole connector rank-local (the observed `cache group 3` fallback).
+    """
+    from vllm.distributed.kv_transfer.kv_connector.v1.mooncake_store.layout import (
+        MambaStoreLayout,
+    )
+
+    segment = (128, 3 * 4096, 4096)  # 3 state units of 4096 bytes
+
+    # 3 units over 2 shards: no even mapping, so the whole segment is replicated
+    assert MambaStoreLayout._shard_slice(segment, 0, 2, True) == (128, 3 * 4096)
+    assert MambaStoreLayout._shard_slice(segment, 1, 2, True) == (128, 3 * 4096)
+    # ... and the shard size is the same as a single-shard Store, so the key
+    # schema does not depend on the TP size
+    assert MambaStoreLayout._shard_slice(segment, 0, 1) == (128, 3 * 4096)
+
+    # a split-capable state keeps sharding
+    even = (0, 4 * 1024, 1024)
+    assert MambaStoreLayout._shard_slice(even, 1, 2) == (2 * 1024, 2 * 1024)
+
+    # without the replicated flag the refusal is unchanged
+    with pytest.raises(ValueError, match="cannot be mapped evenly"):
+        MambaStoreLayout._shard_slice(segment, 0, 2, False)
