@@ -15,6 +15,7 @@ import functools
 import math
 import os
 import queue
+import re
 import socket
 import threading
 import time
@@ -125,6 +126,26 @@ class _StoreGroupPlan:
     layout_cls: type[StoreLayout]
     schema_fingerprint: str
     store_chunk_size: int | None = None
+
+
+_SYNC_DEBUG = os.getenv("VLLM_MOONCAKE_STORE_SYNC_DEBUG", "").strip() == "1"
+_GROUP_IN_KEY = re.compile(r"@group:(\d+)@")
+
+
+def _group_of_key(key: str) -> str:
+    match = _GROUP_IN_KEY.search(key)
+    return match.group(1) if match else "?"
+
+
+def _ranges_by_group(
+    group_indices: Sequence[int], starts: Sequence[int], ends: Sequence[int]
+) -> dict[int, tuple[int, int, int]]:
+    """(count, first start, last end) per cache group."""
+    out: dict[int, tuple[int, int, int]] = {}
+    for group_index, start, end in zip(group_indices, starts, ends, strict=True):
+        count, first, last = out.get(group_index, (0, start, end))
+        out[group_index] = (count + 1, min(first, start), max(last, end))
+    return out
 
 
 _STORE_SPEC_FAMILIES: dict[type[KVCacheSpec], Literal["attention", "mamba"]] = {
@@ -1018,6 +1039,16 @@ class KVCacheStoreSendingThread(KVTransferThread):
                 save_completed = not missing_source_blocks
                 return
 
+            if _SYNC_DEBUG:
+                logger.info(
+                    "Mooncake save plan: req=%s checkpoint_len=%d save_start=%d "
+                    "keys=%d per_group(count,first_start,last_end)=%s",
+                    req_id,
+                    checkpoint_len,
+                    save_start,
+                    len(keys),
+                    _ranges_by_group(group_indices, starts, ends),
+                )
             # Check which blocks already exist (dedup)
             exists_states = self._check_keys_exist(req_id, keys)
             if exists_states is None:
@@ -1025,6 +1056,19 @@ class KVCacheStoreSendingThread(KVTransferThread):
             missing_indices = [
                 i for i, exists in enumerate(exists_states) if exists != 1
             ]
+            if _SYNC_DEBUG:
+                existing_by_group: dict[int, int] = {}
+                for index, exists in enumerate(exists_states):
+                    if exists == 1:
+                        group = group_indices[index]
+                        existing_by_group[group] = existing_by_group.get(group, 0) + 1
+                logger.info(
+                    "Mooncake save exists: existing=%d missing=%d "
+                    "existing_per_group=%s",
+                    len(exists_states) - len(missing_indices),
+                    len(missing_indices),
+                    existing_by_group,
+                )
 
             if not missing_indices:
                 save_completed = not missing_source_blocks
@@ -1356,6 +1400,7 @@ class KVCacheStoreRecvingThread(KVTransferThread):
         size_list: list[list[int]] = []
         key_list: list[str] = []
         block_id_list: list[int] = []
+        chunk_ranges: list[tuple[int, int, int]] = []
         for g_idx, db in enumerate(self.token_databases):
             if not self.group_participates[g_idx]:
                 continue
@@ -1380,6 +1425,7 @@ class KVCacheStoreRecvingThread(KVTransferThread):
                 for store_shard_id in db.store_layout.local_shard_ids:
                     key_list.append(db.store_layout.key_for(store_shard_id, block_hash))
                     chunks.append((start, end))
+                    chunk_ranges.append((start, end, store_shard_id))
                     store_shard_ids.append(store_shard_id)
             g_addrs, g_sizes, g_block_ids = db.store_layout.prepare_values(
                 chunks,
@@ -1400,6 +1446,17 @@ class KVCacheStoreRecvingThread(KVTransferThread):
         size_list_c = _rotate_list(size_list, rotation)
         block_id_list_c = _rotate_list(block_id_list, rotation)
 
+        if _SYNC_DEBUG:
+            per_group: dict[str, list[int]] = {}
+            for key in key_list:
+                per_group.setdefault(_group_of_key(key), []).append(1)
+            logger.info(
+                "Mooncake load plan: req=%s token_len=%d keys=%d per_group=%s",
+                req_id,
+                token_len,
+                len(key_list),
+                {group: len(items) for group, items in per_group.items()},
+            )
         load_batches = [
             (
                 key_list_c,
@@ -1495,6 +1552,33 @@ class KVCacheStoreRecvingThread(KVTransferThread):
                     num_failed_keys=len(failed),
                 )
                 if failed:
+                    if _SYNC_DEBUG:
+                        failed_by_group: dict[str, int] = {}
+                        for key, _value, _block_id in failed:
+                            group = _group_of_key(key)
+                            failed_by_group[group] = failed_by_group.get(group, 0) + 1
+                        first_by_group: dict[str, str] = {}
+                        for key, value, _block_id in failed:
+                            first_by_group.setdefault(
+                                _group_of_key(key), f"{key[-24:]}={value}"
+                            )
+                        failed_positions = []
+                        for index, (key, _value, _bid) in enumerate(
+                            zip(batch_keys, res, batch_block_ids, strict=True)
+                        ):
+                            if _value >= 0:
+                                continue
+                            original = (index + rotation) % len(chunk_ranges)
+                            start, end, shard = chunk_ranges[original]
+                            failed_positions.append((start, end, shard, _value))
+                        logger.info(
+                            "Mooncake load failed per group: %s first=%s "
+                            "positions(first 8 of %d)=%s",
+                            failed_by_group,
+                            first_by_group,
+                            len(failed_positions),
+                            sorted(failed_positions)[:8],
+                        )
                     self._report_load_error(
                         req_id,
                         [block_id for _, _, block_id in failed]

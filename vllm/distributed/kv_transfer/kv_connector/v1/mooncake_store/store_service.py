@@ -11,6 +11,18 @@ from vllm.logger import init_logger
 logger = init_logger(__name__)
 
 
+# A single store RPC is bounded: the 0.3.14 ROCm build answers a 1088-key
+# `batch_is_exist` with zeros (measured on aragorn: 136 keys -> 136/136 found,
+# 1088 keys -> 0/1088), which makes the save dedup skip real writes and the
+# lookup report a prefix the load then cannot read. Every call is therefore
+# chunked, and the per-key results are concatenated in order.
+MAX_KEYS_PER_RPC = 128
+
+
+def _chunked(values: list, size: int) -> list[list]:
+    return [values[i : i + size] for i in range(0, len(values), size)]
+
+
 class MooncakeStoreService:
     """Own cache I/O queues; transfer threads retain CUDA buffer ownership."""
 
@@ -27,10 +39,13 @@ class MooncakeStoreService:
         return False
 
     def check_save_exists(self, keys: list[str]) -> list[int]:
-        results = self.store.batch_is_exist(keys)
-        return (
-            results if self._validate_results(results, len(keys)) else [-1] * len(keys)
-        )
+        out: list[int] = []
+        for chunk in _chunked(keys, MAX_KEYS_PER_RPC):
+            results = self.store.batch_is_exist(chunk)
+            if not self._validate_results(results, len(chunk)):
+                return [-1] * len(keys)
+            out.extend(results)
+        return out
 
     def put(
         self,
@@ -39,25 +54,46 @@ class MooncakeStoreService:
         sizes: list[list[int]],
         replicate_config: Any,
     ) -> list[int]:
-        results = self.store.batch_put_from_multi_buffers(
-            keys, addrs, sizes, replicate_config
-        )
-        return (
-            results if self._validate_results(results, len(keys)) else [-1] * len(keys)
-        )
+        out: list[int] = []
+        for chunk_keys, chunk_addrs, chunk_sizes in zip(
+            _chunked(keys, MAX_KEYS_PER_RPC),
+            _chunked(addrs, MAX_KEYS_PER_RPC),
+            _chunked(sizes, MAX_KEYS_PER_RPC),
+            strict=True,
+        ):
+            results = self.store.batch_put_from_multi_buffers(
+                chunk_keys, chunk_addrs, chunk_sizes, replicate_config
+            )
+            if not self._validate_results(results, len(chunk_keys)):
+                return [-1] * len(keys)
+            out.extend(results)
+        return out
 
     def get(
         self, keys: list[str], addrs: list[list[int]], sizes: list[list[int]]
     ) -> list[int]:
-        results = self.store.batch_get_into_multi_buffers(keys, addrs, sizes)
-        return (
-            results if self._validate_results(results, len(keys)) else [-1] * len(keys)
-        )
+        out: list[int] = []
+        for chunk_keys, chunk_addrs, chunk_sizes in zip(
+            _chunked(keys, MAX_KEYS_PER_RPC),
+            _chunked(addrs, MAX_KEYS_PER_RPC),
+            _chunked(sizes, MAX_KEYS_PER_RPC),
+            strict=True,
+        ):
+            results = self.store.batch_get_into_multi_buffers(
+                chunk_keys, chunk_addrs, chunk_sizes
+            )
+            if not self._validate_results(results, len(chunk_keys)):
+                return [-1] * len(keys)
+            out.extend(results)
+        return out
 
     def lookup_exists(
         self, keys: list[str], exists_fn: Callable[[list[str]], list[int]]
     ) -> list[int]:
-        results = exists_fn(keys)
-        if not self._validate_results(results, len(keys)):
-            results = [-1] * len(keys)
-        return results
+        out: list[int] = []
+        for chunk in _chunked(keys, MAX_KEYS_PER_RPC):
+            results = exists_fn(chunk)
+            if not self._validate_results(results, len(chunk)):
+                return [-1] * len(keys)
+            out.extend(results)
+        return out

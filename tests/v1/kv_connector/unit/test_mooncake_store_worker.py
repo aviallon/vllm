@@ -6757,3 +6757,48 @@ def test_store_tp_sharing_survives_a_narrow_hybrid_group(monkeypatch):
     # the chunk was fitted per group, never silently dropped
     assert layouts[0].store_chunk_size == 16
     assert layouts[1].store_chunk_size == 4
+
+
+def test_store_service_chunks_every_rpc():
+    """No store RPC may carry more than MAX_KEYS_PER_RPC keys.
+
+    Measured on aragorn with Mooncake 0.3.14 (ROCm, TCP): `batch_is_exist` over
+    1088 keys answers 0/1088 while 136-key calls answer 136/136, so the save
+    dedup skipped real writes and the lookup announced a prefix the load could
+    not read.
+    """
+    from vllm.distributed.kv_transfer.kv_connector.v1.mooncake_store.store_service import (  # noqa: E501
+        MAX_KEYS_PER_RPC,
+        MooncakeStoreService,
+    )
+
+    calls: list[int] = []
+
+    class FakeStore:
+        def batch_is_exist(self, keys):
+            calls.append(len(keys))
+            return [1] * len(keys)
+
+        def batch_put_from_multi_buffers(self, keys, addrs, sizes, cfg):
+            calls.append(len(keys))
+            assert len(addrs) == len(sizes) == len(keys)
+            return [1] * len(keys)
+
+        def batch_get_into_multi_buffers(self, keys, addrs, sizes):
+            calls.append(len(keys))
+            assert len(addrs) == len(sizes) == len(keys)
+            return [1] * len(keys)
+
+    service = MooncakeStoreService(FakeStore())
+    count = 1000
+    keys = [f"key-{index}" for index in range(count)]
+    addrs = [[index] for index in range(count)]
+    sizes = [[1] for _ in range(count)]
+
+    assert service.check_save_exists(keys) == [1] * count
+    assert service.put(keys, addrs, sizes, None) == [1] * count
+    assert service.get(keys, addrs, sizes) == [1] * count
+    assert service.lookup_exists(keys, service.store.batch_is_exist) == [1] * count
+
+    assert calls and max(calls) <= MAX_KEYS_PER_RPC
+    assert sum(calls) == 4 * count
