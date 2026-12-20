@@ -715,3 +715,40 @@ def test_mamba_replicated_state_replicates_instead_of_failing():
     # without the replicated flag the refusal is unchanged
     with pytest.raises(ValueError, match="cannot be mapped evenly"):
         MambaStoreLayout._shard_slice(segment, 0, 2, False)
+
+
+def test_mamba_conv_only_state_keeps_the_schema_tp_invariant():
+    """Qwen4's PLE cache is one short-conv state and no temporal state.
+
+    `derive_mamba_conv_split` indexes `dtypes[1]`, so such a spec used to abort
+    the group (the `cache group 3` fallback). Its page is TP-replicated, so every
+    Store shard must carry the whole region and the key schema must not depend on
+    the TP size — otherwise TP1 and TP2 cannot share the object.
+    """
+    import torch
+
+    from vllm.distributed.kv_transfer.kv_connector.v1.mooncake_store.layout import (
+        MambaStoreLayout,
+    )
+    from vllm.model_executor.layers.mamba.mamba_utils import (
+        MambaStateDtypeCalculator,
+        MambaStateShapeCalculator,
+    )
+    from vllm.v1.kv_cache_interface import MambaSpec
+
+    shapes = MambaStateShapeCalculator.short_conv_state_shape(
+        tp_world_size=1, intermediate_size=8192, conv_kernel=10, num_spec=0
+    )
+    dtypes = MambaStateDtypeCalculator.short_conv_state_dtype(torch.bfloat16, "auto")
+    spec = MambaSpec(
+        shapes=shapes, dtypes=dtypes, block_size=-1, tp_replicated=True
+    )
+
+    segments = MambaStoreLayout._state_segments(spec, 1, 2)
+    assert len(segments) == 1
+    offset, size, unit = segments[0]
+    assert offset == 0 and size == shapes[0][0] * shapes[0][1] * 2
+
+    tp1 = MambaStoreLayout.schema_fingerprint((spec,), 1, 2)
+    tp2 = MambaStoreLayout.schema_fingerprint((spec,), 2, 2)
+    assert tp1 == tp2

@@ -789,6 +789,18 @@ class MambaStoreLayout(TPShardedStoreLayout):
     def _state_segments(
         spec: MambaSpec, local_tp_size: int, shards_per_rank: int
     ) -> tuple[tuple[int, int, int], ...]:
+        if len(spec.shapes) == 1:
+            # A short-conv-only state (Qwen4's PLE cache: one short-conv state and
+            # no temporal state) has no `shapes[1]`, which the shared conv-split
+            # helper assumes. Its whole page is one region; a row is one state.
+            dim_first = is_conv_state_dim_first()
+            dim, rows = spec.shapes[0] if dim_first else spec.shapes[0][::-1]
+            element_size = torch.empty((), dtype=spec.dtypes[0]).element_size()
+            segment = (0, rows * dim * element_size, dim * element_size)
+            MambaStoreLayout._shard_slice(
+                segment, 0, shards_per_rank, spec.tp_replicated
+            )
+            return (segment,)
         conv = derive_mamba_conv_split(spec, local_tp_size, require_dim_first=False)
         segments = []
         dim_first = is_conv_state_dim_first()
@@ -831,6 +843,12 @@ class MambaStoreLayout(TPShardedStoreLayout):
         if size % unit_size:
             raise ValueError("Mamba state segment contains a partial state unit")
         unit_count = size // unit_size
+        if replicated:
+            # A state every TP rank already holds in full (Qwen4's PLE short-conv
+            # cache declares `tp_replicated`): each Store shard carries the whole
+            # segment, so the per-shard size is the same at every TP size and the
+            # key schema stays shared across TP1 and TP2.
+            return offset, size
         if unit_count % shards_per_rank == 0:
             shard_size = size // shards_per_rank
             return offset + shard_index * shard_size, shard_size
@@ -838,12 +856,6 @@ class MambaStoreLayout(TPShardedStoreLayout):
             # A local state unit can serve several finer Store shards.
             copies_per_unit = shards_per_rank // unit_count
             return offset + shard_index // copies_per_unit * unit_size, unit_size
-        if replicated:
-            # A state every TP rank already holds in full (Qwen4's PLE short-conv
-            # cache declares `tp_replicated`): its units cannot be split, so each
-            # Store shard carries the whole segment. The per-shard size is then
-            # the same at every TP size, which keeps the key schema shared.
-            return offset, size
         raise ValueError("Mamba state units cannot be mapped evenly to Store shards")
 
     @classmethod
@@ -858,7 +870,9 @@ class MambaStoreLayout(TPShardedStoreLayout):
             (
                 type(spec).__name__,
                 tuple(
-                    cls._shard_slice(segment, 0, shards_per_rank)[1]
+                    cls._shard_slice(
+                        segment, 0, shards_per_rank, spec.tp_replicated
+                    )[1]
                     for segment in cls._state_segments(
                         spec, local_tp_size, shards_per_rank
                     )
