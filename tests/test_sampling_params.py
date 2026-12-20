@@ -8,8 +8,9 @@ import pytest
 from vllm import SamplingParams
 from vllm.config.diffusion import DiffusionConfig
 from vllm.exceptions import VLLMValidationError
+from vllm.sampling_params import RepetitionDetectionParams
 from vllm.utils.diffusion import validate_diffusion_sampling_params
-from vllm.v1.engine.input_processor import InputProcessor
+from vllm.v1.engine.input_processor import InputProcessor, effective_generation_config
 
 
 @dataclass(slots=True)
@@ -302,3 +303,67 @@ def test_extra_args_preserves_custom_objects_and_shared_containers():
     assert params.extra_args is not None
     assert params.extra_args["first"][0] is custom
     assert params.extra_args["first"] is params.extra_args["second"]
+
+
+# The triple the serving chart passes: ten identical copies, so a litany or a
+# refrain survives and only a loop that is literal for longer is stopped.
+_DETECTION = {"max_pattern_size": 64, "min_pattern_size": 2, "min_count": 10}
+
+
+def test_generation_config_supplies_the_detection_default():
+    """A request that sets nothing gets the config's detector."""
+    params = SamplingParams()
+    params.update_from_generation_config(dict(repetition_detection=_DETECTION))
+    assert params.repetition_detection == RepetitionDetectionParams(**_DETECTION)
+
+
+def test_request_detection_wins_over_the_generation_config_default():
+    """An explicit per-request value, including an off one, keeps the hand."""
+    params = SamplingParams(
+        repetition_detection=RepetitionDetectionParams(max_pattern_size=8, min_count=3)
+    )
+    params.update_from_generation_config(dict(repetition_detection=_DETECTION))
+    assert params.repetition_detection == RepetitionDetectionParams(
+        max_pattern_size=8, min_count=3
+    )
+
+
+def test_generation_config_absent_detection_stays_off():
+    params = SamplingParams()
+    params.update_from_generation_config({})
+    assert params.repetition_detection is None
+
+
+def test_generation_config_detection_is_validated():
+    """The configured value goes through the same checks as a request's."""
+    params = SamplingParams()
+    with pytest.raises(VLLMValidationError, match="min_count"):
+        params.update_from_generation_config(
+            dict(repetition_detection={"max_pattern_size": 64, "min_count": 1})
+        )
+    assert params.repetition_detection is None
+
+
+def test_generation_config_detection_rejects_a_non_object():
+    params = SamplingParams()
+    with pytest.raises(VLLMValidationError, match="must be an object"):
+        params.update_from_generation_config(dict(repetition_detection=4))
+
+
+def test_trace_replay_never_takes_the_detection_default():
+    """Replay pins its tokens; the two are refused together at admission."""
+    params = SamplingParams(trace_decode_token_ids=[1, 2])
+    params.update_from_generation_config(dict(repetition_detection=_DETECTION))
+    assert params.repetition_detection is None
+
+
+def test_input_processor_merges_the_operator_override_into_the_config():
+    """`--override-generation-config` reaches requests where the config does."""
+    model_config = SimpleNamespace(
+        try_get_generation_config=lambda: {"eos_token_id": 2},
+        override_generation_config={"min_p": 0.01, "repetition_detection": _DETECTION},
+    )
+    fields = effective_generation_config(model_config)
+    assert fields["eos_token_id"] == 2
+    assert fields["min_p"] == 0.01
+    assert fields["repetition_detection"] == _DETECTION

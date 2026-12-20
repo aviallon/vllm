@@ -842,6 +842,20 @@ class SamplingParams(
                     eos_ids.update(self.stop_token_ids)
                     self.stop_token_ids = list(eos_ids)
 
+        # A request that names its own detection keeps it; the config supplies
+        # the default for the ones that leave the field unset. Replay pins its
+        # tokens, so it never takes one.
+        if self.repetition_detection is None and self.trace_decode_token_ids is None:
+            detection = generation_config.get("repetition_detection")
+            if detection is not None:
+                if not isinstance(detection, dict):
+                    raise VLLMValidationError(
+                        "repetition_detection in the generation config must be an "
+                        f"object, got {type(detection).__name__}.",
+                        parameter="repetition_detection",
+                    )
+                self.repetition_detection = RepetitionDetectionParams(**detection)
+
     def update_from_tokenizer(self, tokenizer: TokenizerLike) -> None:
         if not self.bad_words:
             return
