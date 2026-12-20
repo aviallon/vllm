@@ -22,7 +22,12 @@ from vllm.model_executor.layers.mamba.mamba_utils import is_conv_state_dim_first
 from vllm.utils.torch_utils import is_non_overlapping_and_dense
 from vllm.v1.attention.backends.registry import MambaAttentionBackendEnum
 from vllm.v1.core.kv_cache_utils import BlockHash
-from vllm.v1.kv_cache_interface import AttentionSpec, MambaSpec, group_kernel_blocks
+from vllm.v1.kv_cache_interface import (
+    AttentionSpec,
+    MLAAttentionSpec,
+    MambaSpec,
+    group_kernel_blocks,
+)
 from vllm.v1.kv_cache_layout import KVCacheLayout
 
 
@@ -471,6 +476,22 @@ class _AttentionCache(NamedTuple):
     num_heads: int
 
 
+def _layer_global_head_slots(spec: AttentionSpec, local_tp_size: int) -> int:
+    """Distinct head slots this layer has across the whole TP group.
+
+    An MLA cache (the compressed index key of a sparse-attention model) has one
+    slot and is replicated on every rank, exactly as the worker treats it in
+    `_group_tp_replication_factor`; multiplying by the local TP size there would
+    make the Store shard count depend on the TP size, which breaks sharing.
+    """
+    if isinstance(spec, MLAAttentionSpec):
+        return spec.num_heads
+    slots = spec.num_heads * local_tp_size
+    if spec.max_tp_shards is not None:
+        slots = min(slots, spec.max_tp_shards)
+    return slots
+
+
 class AttentionStoreLayout(TPShardedStoreLayout):
     store_format: str
 
@@ -496,17 +517,24 @@ class AttentionStoreLayout(TPShardedStoreLayout):
         )
         self.layer_specs = tuple(layer_specs)
         self.chunks_per_block = block_size // self.store_chunk_size
-        global_head_slots = {
-            spec.num_heads * local_tp_size for spec in self.layer_specs
-        }
-        if len(global_head_slots) != 1:
-            raise ValueError("Attention layers in a Store group need equal head slots")
-        global_num_head_slots = global_head_slots.pop()
-        if global_num_head_slots % store_tp_size:
-            raise ValueError(
-                "Attention head slots must be divisible by the Store shard count"
-            )
-        self.heads_per_store_shard = global_num_head_slots // store_tp_size
+        # Head slots are counted GLOBALLY (a replicated layer reports the same
+        # slots on every rank), so the per-shard split depends on the Store TP
+        # only, never on the local TP. That is what lets a TP1 endpoint and a TP2
+        # endpoint address the same object.
+        self.layer_global_head_slots = tuple(
+            _layer_global_head_slots(spec, local_tp_size) for spec in self.layer_specs
+        )
+        for slots in self.layer_global_head_slots:
+            if slots % store_tp_size and slots != 1:
+                raise ValueError(
+                    "Attention head slots must be divisible by the Store shard "
+                    "count, or be a single replicated slot"
+                )
+        # 0 marks a replicated layer: every Store shard carries all of its heads.
+        self.layer_heads_per_store_shard = tuple(
+            0 if slots % store_tp_size else slots // store_tp_size
+            for slots in self.layer_global_head_slots
+        )
 
     @staticmethod
     def resolve_store_shard_count(
@@ -514,15 +542,32 @@ class AttentionStoreLayout(TPShardedStoreLayout):
         local_tp_size: int,
         requested_store_tp_size: int,
     ) -> int | None:
-        global_head_slots = {spec.num_heads * local_tp_size for spec in layer_specs}
-        if len(global_head_slots) != 1:
+        global_head_slots = {
+            _layer_global_head_slots(spec, local_tp_size) for spec in layer_specs
+        }
+        if len(global_head_slots) == 1:
+            # One slot count for the whole group: the physical shard count is the
+            # smaller of the Store TP and the slot count (an MQA group uses one).
+            global_num_head_slots = global_head_slots.pop()
+            smaller = min(requested_store_tp_size, global_num_head_slots)
+            larger = max(requested_store_tp_size, global_num_head_slots)
+            if larger % smaller or smaller < local_tp_size or smaller % local_tp_size:
+                return None
+            return smaller
+        # Mixed group (Qwen4 packs a replicated 1-slot index key with 2-slot GQA
+        # layers): every layer must split evenly, or hold a single slot that each
+        # shard carries whole. The result is the requested Store TP, which keeps
+        # the per-layer descriptor — and the key schema — independent of the TP.
+        if (
+            requested_store_tp_size < local_tp_size
+            or requested_store_tp_size % local_tp_size
+        ):
             return None
-        global_num_head_slots = global_head_slots.pop()
-        smaller = min(requested_store_tp_size, global_num_head_slots)
-        larger = max(requested_store_tp_size, global_num_head_slots)
-        if larger % smaller or smaller < local_tp_size or smaller % local_tp_size:
-            return None
-        return smaller
+        for spec in layer_specs:
+            slots = _layer_global_head_slots(spec, local_tp_size)
+            if slots % requested_store_tp_size and slots != 1:
+                return None
+        return requested_store_tp_size
 
     @staticmethod
     def resolve_store_chunk_size(
@@ -576,15 +621,19 @@ class AttentionStoreLayout(TPShardedStoreLayout):
         store_shard_count: int,
         store_chunk_size: int,
     ) -> str:
-        global_num_head_slots = layer_specs[0].num_heads * local_tp_size
-        heads_per_store_shard = global_num_head_slots // store_shard_count
         layers = tuple(
             (
                 type(spec).__name__,
                 store_chunk_size,
                 str(Fraction(store_chunk_size, 1) / spec.tokens_per_state),
                 spec.state_content_size_bytes,
-                heads_per_store_shard,
+                (
+                    "replicated"
+                    if _layer_global_head_slots(spec, local_tp_size)
+                    % store_shard_count
+                    else _layer_global_head_slots(spec, local_tp_size)
+                    // store_shard_count
+                ),
                 str(spec.dtype),
                 str(spec.kv_quant_mode),
                 str(getattr(spec, "cache_dtype_str", None)),
@@ -651,7 +700,9 @@ class AttentionStoreLayout(TPShardedStoreLayout):
             [([], [], []) for _ in range(self.shards_per_rank)]
             for _ in range(self.chunks_per_block)
         ]
-        for cache, spec in zip(kv_caches, self.layer_specs, strict=True):
+        for layer_index, (cache, spec) in enumerate(
+            zip(kv_caches, self.layer_specs, strict=True)
+        ):
             strides = self._cache_strides(cache, spec, num_blocks)
             for chunk_index, chunk_templates in enumerate(templates):
                 state_start, state_end = self._state_range(
@@ -664,9 +715,14 @@ class AttentionStoreLayout(TPShardedStoreLayout):
                     block_strides,
                     sizes,
                 ) in enumerate(chunk_templates):
-                    head_start = local_shard * self.heads_per_store_shard
+                    heads = self.layer_heads_per_store_shard[layer_index]
+                    if heads:
+                        head_start, head_count = local_shard * heads, heads
+                    else:
+                        # Replicated layer: every shard holds all of its heads.
+                        head_start, head_count = 0, spec.num_heads
                     for offset, size in self._shard_segments(
-                        strides, head_start, state_start, state_end
+                        strides, head_start, head_count, state_start, state_end
                     ):
                         addr_bases.append(cache.data_ptr() + offset)
                         block_strides.append(strides.block_stride)
@@ -678,6 +734,7 @@ class AttentionStoreLayout(TPShardedStoreLayout):
         self,
         cache: _AttentionCache,
         head_start: int,
+        head_count: int,
         state_start: int,
         state_end: int,
     ) -> Iterable[tuple[int, int]]:
@@ -693,6 +750,7 @@ class HeadMajorStoreLayout(AttentionStoreLayout):
         self,
         cache: _AttentionCache,
         head_start: int,
+        head_count: int,
         state_start: int,
         state_end: int,
     ) -> Iterable[tuple[int, int]]:
@@ -700,7 +758,7 @@ class HeadMajorStoreLayout(AttentionStoreLayout):
             raise ValueError(
                 "TP-shared Mooncake store requires a packed head-major layout"
             )
-        for head_index in range(head_start, head_start + self.heads_per_store_shard):
+        for head_index in range(head_start, head_start + head_count):
             state_index = state_start
             while state_index < state_end:
                 kernel_index, state_in_kernel = divmod(state_index, cache.num_states)
@@ -723,6 +781,7 @@ class TokenMajorStoreLayout(AttentionStoreLayout):
         self,
         cache: _AttentionCache,
         head_start: int,
+        head_count: int,
         state_start: int,
         state_end: int,
     ) -> Iterable[tuple[int, int]]:
@@ -739,7 +798,7 @@ class TokenMajorStoreLayout(AttentionStoreLayout):
                 kernel_index * cache.kernel_stride
                 + state_in_kernel * cache.state_stride
                 + head_start * cache.head_stride,
-                self.heads_per_store_shard * cache.content_bytes,
+                head_count * cache.content_bytes,
             )
 
 
@@ -913,7 +972,7 @@ class MambaStoreLayout(TPShardedStoreLayout):
             for shard_index, (addr_bases, block_strides, sizes) in enumerate(templates):
                 for segment in segments:
                     offset, shard_size = self._shard_slice(
-                        segment, shard_index, self.shards_per_rank
+                        segment, shard_index, self.shards_per_rank, spec.tp_replicated
                     )
                     addr_bases.append(cache.data_ptr() + offset)
                     block_strides.append(block_stride)

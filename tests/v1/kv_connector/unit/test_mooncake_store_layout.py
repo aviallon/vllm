@@ -752,3 +752,42 @@ def test_mamba_conv_only_state_keeps_the_schema_tp_invariant():
     tp1 = MambaStoreLayout.schema_fingerprint((spec,), 1, 2)
     tp2 = MambaStoreLayout.schema_fingerprint((spec,), 2, 2)
     assert tp1 == tp2
+
+
+def test_mixed_head_slot_group_shares_across_tp_sizes():
+    """Qwen4's attention group packs a 1-slot MLA key with 2-slot GQA layers.
+
+    At TP1 the two layer kinds hold different head-slot counts, which used to make
+    `resolve_store_shard_count` return None and drop the whole connector to a
+    rank-local namespace. The Store shard split must be derived from the GLOBAL
+    slots (the MLA key is replicated, never split), so TP1 and TP2 address the
+    same object.
+    """
+    from vllm.distributed.kv_transfer.kv_connector.v1.mooncake_store.layout import (
+        AttentionStoreLayout,
+    )
+    from vllm.v1.kv_cache_interface import AttentionSpec, MLAAttentionSpec
+
+    def group(tp: int):
+        gqa_heads = 2 // tp if tp > 1 else 2
+        return (
+            MLAAttentionSpec(
+                block_size=1088,
+                num_kv_heads=1,
+                head_size=128,
+                dtype=None,
+                tokens_per_state=4,
+            ),
+            AttentionSpec(
+                block_size=1088, num_kv_heads=gqa_heads, head_size=256, dtype=None
+            ),
+        )
+
+    fingerprints = {}
+    for tp in (1, 2):
+        specs = group(tp)
+        shards = AttentionStoreLayout.resolve_store_shard_count(specs, tp, 2)
+        assert shards == 2
+        fingerprints[tp] = AttentionStoreLayout.schema_fingerprint(specs, tp, shards, 16)
+
+    assert fingerprints[1] == fingerprints[2]
