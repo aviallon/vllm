@@ -22,12 +22,15 @@ never to `/tmp`.
 
 | file | what it is |
 |---|---|
-| `Dockerfile` | four stages: `rocrbuilder`, `rustbuilder`, `builder`, `final` |
+| `Dockerfile` | five stages: `rocrbuilder`, `mooncakebuilder`, `rustbuilder`, `builder`, `final` |
 | `build.sh` | attribution, context, a free tag, the build, the gates, the push |
-| `verify_image.py` | the gates, run against the INSTALLED package (`identity`, `stub`, `rocr`, `all`, `census`) |
+| `verify_image.py` | the gates, run against the INSTALLED package (`identity`, `stub`, `rocr`, `mooncake`, `all`, `census`) |
 | `compare_census.py` | diffs two censuses and names every difference that is not the commit moving |
 | `ROCR-PIN` | the ROCr source pin: repo, commit, why not a tag, and what the build checks |
 | `patches/rocr-named-socket-1.21.0.patch` | the named-socket fix, verbatim |
+| `MOONCAKE-PIN` | the Mooncake source pin: repo, tag, the two costs each patch pays for, and what the build checks |
+| `patches/mooncake-0001-hip-ipc-relocate-from-allocation-base.patch` | the HIP IPC allocation-base fix, verbatim |
+| `patches/mooncake-0002-hip-ipc-across-pods-shared-shm.patch` | the shared-`/dev/shm` opt-in, verbatim |
 | `nixl/__init__.py` | the stub module that makes `import nixl` work on ROCm |
 | `check_cmake_nesting.py`, `check_sources_nesting.py` | the two source gates the build runs before `cmake` |
 
@@ -60,15 +63,41 @@ dmabuf import cannot connect and KV transfer falls back to host staging
 its sha256 — byte equality with the library production runs — which is a real
 gate because the build is reproducible.
 
+### `mooncakebuilder` — the Mooncake HIP transport wheel
+
+`kvcache-ai/Mooncake` at tag `v0.3.14` (which the two patches are cut against)
+with `patches/mooncake-0001-*.patch` and `-0002-*.patch` applied, built by the
+tree's own `scripts/build_wheel.sh` under `HIP_BUILD=1` after the `dependencies.sh`
+upstream's release workflow runs. `MOONCAKE-PIN` carries the reasoning; the short
+version is that stock `v0.3.14` transfers a KV block to the wrong GPU address and
+still reports success (a HIP IPC handle covers the whole `hipMalloc` allocation,
+not the sub-buffer `registerLocalMemory` was handed — which is exactly what
+vLLM's caching allocator produces), and its locality gate compares hostnames, so
+two pods of one machine that share `/dev/shm` fall back to TCP. `engine.so` is
+gated on its sha256 — byte equality with the library the two-pod run proved —
+which is a real gate because the build is reproducible.
+
+The stage runs in `rocm/dev-ubuntu-22.04:7.2.3-complete` (pinned by digest), the
+image upstream's ROCm release workflow builds the official wheel in and the one
+the measured wheel came from, **not** in the runtime image: a wheel built against
+ROCm 10.1 headers would be a binary nothing has proven, and the cross-ROCm
+library resolves at run time (`libamdhip64.so.7`, `libhsa-runtime64.so.1`, both
+present in the runtime).
+
 ### `final` — the nightly, our wheel, our binary, the stub, the patched runtime
 
 `dist-packages/vllm` is replaced by our wheel; `vllm-rs` is installed where
 `envs._resolve_rust_cli_path()` looks; `nixl/__init__.py` is copied into
 `dist-packages/nixl/`; the patched `libhsa-runtime64.so.1.21.0` is copied into
 BOTH `_rocm_sdk_devel/lib/` (what the workers map) and `_rocm_sdk_core/lib/`
-(what other tools load). Four gates run in order, each after the layer it
-judges — `identity`, `stub`, `rocr`, then `all` — so a broken layer fails the
-build at the step that added it, not in a pod.
+(what other tools load); the PyPI `mooncake-transfer-engine-rocm` is uninstalled
+and our wheel installed in its place, and the layer refuses to finish if the
+package ends up with more than one `engine*.so` — the two distributions share a
+name, a version and a file name, so a pip that considered the requirement
+satisfied would leave the stock library and every later gate would still read
+plausible. Five gates run in order, each after the layer it judges — `identity`,
+`stub`, `rocr`, `mooncake`, then `all` — so a broken layer fails the build at the
+step that added it, not in a pod.
 
 ### The `nixl` stub
 
@@ -101,6 +130,12 @@ it is not the image's own copy.
 * `rocr` — both copies hash to the pinned sha256, carry `/dev/shm/xhsa%i`,
   the pinned build id and `hsa_amd_signal_create_v2@@ROCR_1`, with 283 exported
   symbols.
+* `mooncake` — exactly one `mooncake/engine.so`, hashing to the pinned sha256,
+  carrying both patch markers (`MC_HIP_SHARED_SHM_IPC` and the refusal of host
+  memory), with `mooncake.engine` reporting `SUPPORT_HIP=True` and
+  `SUPPORT_MULTI_PROTOCOL=True`, the installed distribution being
+  `mooncake-transfer-engine-rocm==0.3.14`, and no CUDA
+  `mooncake-transfer-engine` beside it.
 
 `census` asserts nothing: it records what the image contains, and
 `compare_census.py` diffs two of them. Two images built from the same tree differ

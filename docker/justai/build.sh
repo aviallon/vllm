@@ -9,11 +9,12 @@
 #     GATES_ONLY=1 IMAGE=<ref> docker/justai/build.sh   # re-run the gates on an image
 #
 # Everything the image needs is in this directory and in the tree it is in: the
-# Dockerfile, the pinned ROCr patch, the `nixl` stub module, the two source
-# nesting checks, the gate script, and this script. No harness, no cache, no
-# other repository -- `git archive` of the release commit plus this directory is
-# the whole build context, and the manifest of python hashes is generated from
-# `git cat-file blob HEAD:<path>`, i.e. from the commit, not from the worktree.
+# Dockerfile, the pinned ROCr and Mooncake patches, the `nixl` stub module, the
+# two source nesting checks, the gate script, and this script. No harness, no
+# cache, no other repository -- `git archive` of the release commit plus this
+# directory is the whole build context, and the manifest of python hashes is
+# generated from `git cat-file blob HEAD:<path>`, i.e. from the commit, not from
+# the worktree.
 #
 # What it does, in order:
 #
@@ -51,6 +52,11 @@ PODMAN="${PODMAN:-podman}"
 COMPARE_TO="${COMPARE_TO:-}"
 NIGHTLY="${NIGHTLY:-docker.io/vllm/vllm-openai-rocm@sha256:9a3186ce74fc4fa5a71a2921312188826c0f66593c33d289f4c6de79616a3e93}"
 ROCR_SO_SHA256="${ROCR_SO_SHA256:-78f24f5c97b9cd0e025ab98b040e076feef995bf5c2948b647218bfa047e9f9b}"
+# The Mooncake HIP transport: `mooncakebuilder` builds it from the pinned tag
+# plus `patches/mooncake-*.patch` and gates the produced `engine.so` on this
+# hash; `final` installs it over the PyPI wheel and the `mooncake` gate reads
+# what Python actually imports. `MOONCAKE-PIN` carries the source pin.
+MOONCAKE_ENGINE_SO_SHA256="${MOONCAKE_ENGINE_SO_SHA256:-e521deac6db41ae530a3be980d0d0daeee8a02d47c5bd1b050c1e2a7b04a286e}"
 REGISTRY="${REGISTRY:-y3992984.c1.gra9.container-registry.ovh.net}"
 REPO="${REPO:-$REGISTRY/brio/vllm-gfx90a}"
 REGISTRY_USER="${REGISTRY_USER:-robot\$aragorn}"
@@ -134,6 +140,7 @@ run_gates() {  # <image-ref> <evidence-dir>
     || die "$img carries a manifest that is not this commit's ($img_manifest)"
   timeout -k 5 900 "$PODMAN" run --rm -i --entrypoint python3 "$img" - \
       all "$VLLM_VERSION" /opt/manifest.sha256 "$ROCR_SO_SHA256" \
+      "$MOONCAKE_ENGINE_SO_SHA256" \
       < "$HERE/verify_image.py" 2>&1 | tee "$ev/gates.txt"
   rc="${PIPESTATUS[0]}"
   [ "$rc" = 0 ] || die "the identity gates failed on $img (rc=$rc), see $ev/gates.txt"
@@ -237,6 +244,8 @@ cp "$CTX/manifest.sha256" "$EV/manifest.sha256"
   echo "base image:   $NIGHTLY"
   echo "rocr:         ROCm/rocm-systems @ 4baa0670543683461635633d59c1f665c82a9fd8 + patches/rocr-named-socket-1.21.0.patch"
   echo "rocr .so:     sha256 $ROCR_SO_SHA256 (gated: byte equality with the shipped runtime)"
+  echo "mooncake:     kvcache-ai/Mooncake @ v0.3.14 e1ea5d31bb5e46ff2df9f90e7c2fbaf52fcdee8c + patches/mooncake-000{1,2}-*.patch"
+  echo "mooncake .so: sha256 $MOONCAKE_ENGINE_SO_SHA256 (gated: byte equality with the two-pod-proven engine.so)"
   echo "nixl stub:    nixl/__init__.py (re-exports nixl_rocm; aliases nixl._api, nixl._bindings)"
   echo "VLLM_VERSION  $VLLM_VERSION   MAX_JOBS $MAX_JOBS   PYTORCH_ROCM_ARCH=gfx90a"
   echo "compare to:   ${COMPARE_TO:-<none>}"
@@ -254,6 +263,7 @@ timeout -k 5 14400 "$PODMAN" build --build-arg "NIGHTLY=$NIGHTLY" \
   --build-arg "VLLM_VERSION=$VLLM_VERSION" --build-arg "MAX_JOBS=$MAX_JOBS" \
   --build-arg "VLLM_RS_BUILD_VERSION=$VLLM_VERSION" \
   --build-arg "ROCR_SO_SHA256=$ROCR_SO_SHA256" \
+  --build-arg "MOONCAKE_ENGINE_SO_SHA256=$MOONCAKE_ENGINE_SO_SHA256" \
   -t "$LOCAL" -f "$CTX/Dockerfile" "$CTX" > "$EV/build.log" 2>&1
 BUILD_RC=$?
 tail -40 "$EV/build.log"
