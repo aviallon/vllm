@@ -1,0 +1,131 @@
+The Mooncake HIP transport the image carries is built from ONE upstream tag plus
+two patches we wrote, and this file is why it is that tag and not something else.
+
+SOURCE
+  repo     https://github.com/kvcache-ai/Mooncake.git
+  tag      v0.3.14
+  commit   e1ea5d31bb5e46ff2df9f90e7c2fbaf52fcdee8c
+  package  mooncake-transfer-engine-rocm (the HIP_BUILD name variant)
+
+WHY NOT OUR BRANCH. The two fixes were developed on
+`fix/hip-ipc-across-pods-shared-shm` (94e1d0515db7, on top of 7412bbc94ff9 and
+the tag). That branch lives in a local clone and has never been pushed: its only
+remote is upstream, and publishing to upstream is not ours to do. So the build
+clones the TAG and applies the two commits as patch files -- the same shape as
+`ROCR-PIN` and its named-socket patch. A reader of this directory can rebuild the
+wheel from the source they can fetch, without a branch we hold privately.
+
+THE SYMPTOM EACH PATCH FIXES, because a patch that silently does nothing ships an
+image that behaves exactly like the unpatched one.
+
+  1. `mooncake-0001-hip-ipc-relocate-from-allocation-base.patch`
+     HipTransport published the address it was handed, but a HIP IPC handle
+     identifies the WHOLE `hipMalloc` allocation and `hipIpcOpenMemHandle` maps
+     that whole allocation. `relocateSharedMemoryAddress` then computed
+     `dest - entry.addr + shm_addr`, dropping `(addr - allocation_base)`: a copy
+     out of a sub-allocation landed at the wrong GPU address while still
+     returning success, which is exactly what vLLM's caching allocator hands out
+     for KV tensors. Measured before the fix: `transfer_sync_write` returned 0 in
+     0.69 ms for 8 MiB (12 GB/s, so bytes moved) and the peer's destination
+     buffer was unchanged (2 088 797 of 2 097 152 int32 diverged). The patch
+     publishes the allocation (`hipMemGetAddressRange`), reuses one descriptor
+     for further sub-buffers, and refuses host memory outright instead of
+     reporting success for a buffer no peer can resolve
+     (`research/qwen4-mooncake-hip-connector-2026-12-20`, sections 3, 8, 9).
+  2. `mooncake-0002-hip-ipc-across-pods-shared-shm.patch`
+     `isLocalIpcReachableTarget` compared segment HOSTNAMES, so two ranks in two
+     pods of one machine fell back to TCP even though they share the host's
+     /dev/shm (and `hostPID`), where the HSA named socket from the ROCr patch is
+     a rendezvous both can reach. `MC_HIP_SHARED_SHM_IPC=1` lifts that gate; it
+     is opt-in because the same gate must keep refusing a peer on another
+     machine, where no shared /dev/shm exists. Measured, same pair, only the
+     variable changed: `chosen=hip` x36 with it, `chosen=tcp` x36 without, and
+     both carried the same 278 316 672 bytes (section 14).
+
+THE BUILDING IMAGE IS NOT THE RUNTIME IMAGE, deliberately. The wheel is built in
+`rocm/dev-ubuntu-22.04:7.2.3-complete` (pinned by digest below), which is the
+image `release-rocm.yaml` builds the official ROCm wheel in and the one the
+measured wheel came from. The runtime image is ROCm 10.1 (therock): `engine.so`
+resolves `libamdhip64.so.7` and `libhsa-runtime64.so.1` there, which both exist,
+and the two-pod run above was measured with THIS wheel on THAT runtime. Building
+against 10.1 headers instead would produce a different binary that nothing has
+proven, and would give up the byte-equality gate below. A cross-ROCm build is
+the honest description of what this is.
+
+THE INTERPRETER IS PINNED AS AN IMMUTABLE TARBALL, at the exact path the proven
+`engine.so` embeds, and both halves of that are load-bearing:
+
+  * `engine.so` embeds the PYTHON INCLUDE PATH of every pybind11 header it
+    included (`/…/include/python3.14/cpython/listobject.h` and friends), so its
+    bytes are a function of WHERE the interpreter lives, not only of its version.
+    Measured: the same tree and the same flags with the interpreter extracted at
+    `/opt/python3.14` give `9df3410f…`, at the path named below they give the
+    proven `e521deac…`.
+  * `uv python install 3.14` is the wrong mechanism for a gate: it resolves the
+    newest release its index offers, and that index MOVED during this work
+    (3.14.11 at the first build, 3.14.8 an hour later), so the same Dockerfile
+    silently stopped reproducing its own pin. A tarball with a sha256 cannot.
+
+  url      https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.14.11%2B20261215-x86_64-unknown-linux-gnu-install_only.tar.gz
+  sha256   a4077fcbc4043af06bde0e6739bacc660dcbacb52d39d0f69287031f6113d018
+  path     /root/.local/share/uv/python/cpython-3.14.11-linux-x86_64-gnu
+  version  3.14.11 (asserted after extraction)
+
+The directory name still says `uv` because it is the path the measured wheel was
+built at; nothing here runs uv.
+
+WHAT THE BUILD CHECKS, in this order (all of it fails the BUILD):
+  1. after the clone, `git rev-parse HEAD` equals the tag commit above;
+  2. `extern/pybind11` is checked out -- `add_subdirectory(extern/pybind11)` is
+     how this tree gets `pybind11_add_module` outside a PEP-517 build, and a
+     clone without submodules fails configuration 40 lines later with
+     "Unknown CMake command";
+  3. both patches hash to the values below and `git apply --check` accepts each
+     against THIS tree;
+  4. after applying, the three markers of the patches are in the SOURCE:
+     `MC_HIP_SHARED_SHM_IPC` in `include/multi_transport_locality.h`,
+     `hipMemGetAddressRange` and `refusing to register non-device` in
+     `src/transport/hip_transport/hip_transport.cpp`;
+  5. the built `mooncake/engine.so` carries `MC_HIP_SHARED_SHM_IPC` and the
+     refusal message, and hashes to
+     e521deac6db41ae530a3be980d0d0daeee8a02d47c5bd1b050c1e2a7b04a286e.
+
+CHECK 5 IS BYTE EQUALITY WITH THE LIBRARY THE TWO-POD RUN PROVED, and it is
+reproducible: the recipe was rebuilt on 2026-12-21 in a different build directory
+and produced the same library, so a moved tag, a lost patch or a changed flag
+fails it. The other members of the wheel are NOT gated: the Go-built ones
+(`_store`, `mooncake_client`, `mooncake_master`) and `_fast_copy` differ between
+two builds by their build ids and Go's own DWARF, byte for byte in the same
+sizes, and none of them is the transport this pin is about. Two builds of this
+stage therefore produce the same `engine.so` and different wheel hashes, which is
+why the pin is the `.so` and the wheel's hash is recorded, not asserted.
+
+PROVENANCE OF THE SHIPPED LIBRARY
+
+  engine.so sha256  e521deac6db41ae530a3be980d0d0daeee8a02d47c5bd1b050c1e2a7b04a286e
+  size              6 102 649 bytes
+  installed         /usr/local/lib/python3.14/dist-packages/mooncake/engine.so
+                    (ONE copy: the PyPI `mooncake-transfer-engine-rocm` is
+                    uninstalled in the same layer, so no second `engine*.so`
+                    exists for anything to load)
+  measured wheel    sha256 9600e9575dae9043ccfda9c0ad009811825da43e374e479d8f0c6e5b86b92726
+                    (the wheel the two-pod run used). This recipe rebuilds the
+                    same engine.so, NOT the same wheel: a wheel built here with
+                    the pinned interpreter hashed to ca2afb3ee98f8924... and one
+                    built with the same source at another interpreter path to
+                    301fb0ff435e67a5... -- the RECORD and the Go-built members
+                    differ per build, and only engine.so is gated (see check 5)
+
+THE RUN-TIME PROOF that this is the library that runs: inside a GPU pod the
+process loads `mooncake/engine.so` with the sha256 above, `mooncake.engine`
+reports `SUPPORT_HIP=True` and `SUPPORT_MULTI_PROTOCOL=True`, the prefill's log
+says `MultiTransport::selectTransport route: ... local_ipc_reachable=1
+chosen=hip`, and the transfer counters move (`mooncake_bytes_transferred_count`
+6 transfers / 278 316 672 bytes, `mooncake_num_failed_transfers_total` 0,
+`external_kv_transfer` 21 on the decode).
+
+WHAT THIS DOES NOT SAY. `failover`/`abort` are not exercised; one prompt was
+replayed, not thirty; no throughput was measured (`278 MB in 0.346 s` is a
+transfer figure, not a tok/s). And the deployment is not changed by this pin: the
+chart needs `MC_HIP_SHARED_SHM_IPC=1` on both roles and a bootstrap that mints
+the `transfer_id` in front of the router, and the two roles have to be restarted.
