@@ -1017,3 +1017,46 @@ branches:
       unpatched (`C1-unpatched.txt`, `C2-patched-all.txt` in that directory).
       The `No W4A8 Int8 MoE backend supports the deployment configuration` path
       (`oracle/w4a8_int8.py:240`) is read, not executed.
+
+  - name: feat/build/mooncake-hip-gfx90a
+    domain: build
+    status: ready
+    commit: "[Build][ROCm] Build the patched Mooncake HIP transport (JUSTAI)"
+    body: >-
+      The image carried the PyPI `mooncake-transfer-engine-rocm`, whose HIP path
+      transfers a KV block to the wrong GPU address while reporting success (a
+      HIP IPC handle covers the whole hipMalloc allocation, not the sub-buffer
+      `registerLocalMemory` was handed -- which is what vLLM's caching allocator
+      produces), and whose locality gate compares hostnames, so two pods of one
+      machine that share /dev/shm fall back to TCP. Both matter for a P/D pair
+      in two pods.
+
+
+      New `mooncakebuilder` stage: upstream Mooncake at tag v0.3.14 plus the two
+      fixes as patch files (the branch they were developed on is local and never
+      pushed, so the build takes what a reader can fetch), built with the recipe
+      upstream's ROCm release workflow uses, and gated on the sha256 of the
+      produced `engine.so` -- byte equality with the library the two-pod run
+      proved. `final` uninstalls the PyPI distribution and installs ours, and the
+      new `mooncake` gate reads the installed engine.so, its two patch markers
+      and `SUPPORT_HIP` rather than trusting the install. `MOONCAKE-PIN` carries
+      the source pin and why the build runs in ROCm 7.2.3 while the runtime is
+      10.1.
+
+
+      Assisted-by: deepseek/deepseek-v4.1-flash-1017
+    order: 220
+    depends_on: []
+    tests: []
+    notes: >-
+      Found on the way to serving a P/D pair over HIP between two pods
+      (`research/qwen4-mooncake-hip-connector-2026-12-20`). The two fixes were
+      measured there: with the variable `chosen=hip` x36 and 278 316 672 bytes
+      transferred over 6 transfers with 0 failures, without it `chosen=tcp` x36
+      and the same bytes over TCP; the allocation-base fix was measured by a
+      write that returned 0 in 0.69 ms and left the peer's buffer unchanged
+      before it. What this branch does NOT prove: the wheel is built against
+      ROCm 7.2.3 headers and runs on 10.1 (the cross-ROCm resolution is the
+      `libamdhip64.so.7` / `libhsa-runtime64.so.1` NEEDED the runtime provides);
+      the Go-built wheel members and `_fast_copy` are not byte-reproducible and
+      are not gated (only `engine.so` is); and no throughput was measured.
