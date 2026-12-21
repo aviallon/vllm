@@ -3879,7 +3879,20 @@ static float bf16_round(float v) {
 // staged B tile serves. Residency is the cost (LDS slot 8960 -> 13568 B, NF
 // 2 -> 4 at WAVES=8) and it is measured, not assumed: the tier only selects at
 // avg > kBlockM128Avg.
-static const double kBlockM128Avg = 512.0; // rows per expert
+//
+// The band's lower edge is the row count at which the 128-row tile stops
+// paying, and it is BELOW 512: the TP=2 production chunk (M=32768, topk 8,
+// E=128 -> 2048 rows/expert) is not the geometry TP=1 runs. At TP=1 there are
+// twice the experts per rank (E=256), so the same 16 k chunk is 512 rows/expert
+// and the same 8 k chunk is 256 — half of what the TP=2 chunk gives. Measured
+// on this kernel with the engine's own prefill schedule (--grid-nmajor 1,
+// separate/MODE 2, layout v5, clocks locked, M*topk rows over E experts,
+// EXPERT_PATH median of 25 reps): BM=64 -> BM=128 is +4.2 % at 128 rows/expert
+// (M=4096, E=256), -0.7 % at 256, -3.4 % at 512 (M=16384, E=256), -4.9 % at
+// 1024 and -5.2 % at 1024 with E=128. 256 is therefore the last row count the
+// 64-row tile still wins or ties on, and the tier starts one expert-tile pair
+// above it.
+static const double kBlockM128Avg = 256.0; // rows per expert
 static int pick_block_m(int total, int E) {
   double avg = (double)total / (double)E;
   if (avg <= 16.0)
