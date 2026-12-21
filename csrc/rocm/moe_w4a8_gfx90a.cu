@@ -139,6 +139,19 @@ static inline int fuse_chain_flags() {
 constexpr int kBlockN = BLOCK_N; // 64, from the vendored file
 constexpr int kGroupK = GROUP_K; // 128, from the vendored file
 
+// BLOCK_M A/B seam, measurement only: 0 (absent) keeps the kernel's rows-per-
+// expert rule, 16/32/64/128 forces that instantiation. It is the harness's
+// --block-m reachable from the engine, so two tiles can be timed from ONE image
+// and the arm differs from the shipped path by nothing else. Read once.
+static inline int block_m_override() {
+  static const int v = [] {
+    const char* e = std::getenv("VLLM_W4A8_BLOCK_M");
+    if (e == nullptr || *e == '\0') return 0;
+    return std::atoi(e);
+  }();
+  return v;
+}
+
 // Weight-layout ids: the vendored kernel's own --wlayout argument values
 // (0 = V1 row-major, every wave up to 7; 1 = V2 tile-transposed; 4 = V5, V2's
 // bytes plus a per-row-block-region pad). One binary reads all three: the
@@ -467,6 +480,12 @@ moe_w4a8_moe_gfx90a(
   int BM = (separate && bmode == 2 && total_l > 8192)
                ? (pick_block_m(total, E) > 64 ? 128 : 64)
                : pick_block_m(total, E);
+  if (const int forced = vllm::gfx90a_w4a8::block_m_override(); forced != 0) {
+    TORCH_CHECK(forced == 16 || forced == 32 || forced == 64 || forced == 128,
+                "VLLM_W4A8_BLOCK_M must be 16, 32, 64 or 128 (unset = the "
+                "rows-per-expert rule), got ", forced);
+    BM = forced;
+  }
   const int WAVES = pick_waves(BM, /*override_waves=*/0);
   const int block_k = 64; // the harness default (wave-3 tile)
   // The wave-6/8/10 shipped prefetch depth, keyed on the layout: PF=6 at the
