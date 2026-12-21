@@ -10,7 +10,9 @@ image's own copy, which a broken layer could have replaced.
   identity <version> <manifest>   the image is the release tree
   stub                            `import nixl` works and re-exports `nixl_rocm`
   rocr <expected-sha256>          both loaded runtimes are the patched one
-  all <version> <manifest> <sha>  the three above, in one process
+  mooncake <expected-sha256>      the Mooncake HIP transport is our patched build
+  all <version> <manifest> <rocr-sha> <mooncake-sha>
+                                  the four above, in one process
   census                          what this image contains, as JSON on stdout
 
 What `identity` proves, and why each item is there:
@@ -69,6 +71,17 @@ BUILD_ID = b'ROCR BUILD ID: "1.21.0-local-build-4baa067054-dirty"'
 SIGNAL_NAME = b"hsa_amd_signal_create_v2\x00"
 SIGNAL_EXPORTED = "hsa_amd_signal_create_v2@@ROCR_1"
 EXPORTED_SYMBOLS = 283
+
+# The Mooncake HIP transport the image ships instead of the PyPI wheel: the
+# `engine.so` the two-pod run proved, the two strings the two patches add, and
+# the marker that the package was built with HIP at all (`SUPPORT_HIP` is a
+# compile-time constant of `mooncake.engine`, so reading it is a check on the
+# binary, not on an environment variable).
+MOONCAKE_DIR = SITE / "mooncake"
+MOONCAKE_ENGINE_SO = MOONCAKE_DIR / "engine.so"
+MOONCAKE_SHARED_SHM_MARKER = b"MC_HIP_SHARED_SHM_IPC"
+MOONCAKE_REFUSAL_MARKER = b"refusing to register non-device memory"
+MOONCAKE_ENGINE_SO_BYTES = 6102649
 
 # The release's own routing table, as the dispatcher will read it.
 PATH_N_SHAPES = {
@@ -322,6 +335,82 @@ def rocr(expected_sha256: str) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# mooncake
+# ---------------------------------------------------------------------------
+def mooncake(expected_sha256: str) -> dict:
+    facts: dict = {"expected_sha256": expected_sha256}
+
+    # Exactly one `engine*.so`: the wheel we install has the SAME distribution
+    # name and version as the PyPI one the base carries, so a pip that decided
+    # the requirement was already satisfied leaves the stock library in place
+    # and everything else here still reads plausible. One file, or nothing is
+    # proven.
+    engines = sorted(MOONCAKE_DIR.glob("engine*.so"))
+    facts["engine_copies"] = [str(p) for p in engines]
+    assert engines == [MOONCAKE_ENGINE_SO], (
+        "expected exactly one mooncake/engine.so, found",
+        [str(p) for p in engines],
+    )
+
+    data = MOONCAKE_ENGINE_SO.read_bytes()
+    got = hashlib.sha256(data).hexdigest()
+    facts["engine_so_sha256"] = got
+    facts["engine_so_bytes"] = len(data)
+    assert len(data) == MOONCAKE_ENGINE_SO_BYTES, (len(data), MOONCAKE_ENGINE_SO_BYTES)
+    assert got == expected_sha256, f"engine.so {got} != the pinned {expected_sha256}"
+    assert MOONCAKE_SHARED_SHM_MARKER in data, (
+        "no MC_HIP_SHARED_SHM_IPC: the shared-/dev/shm patch is absent, so a P/D "
+        "pair in two pods falls back to TCP"
+    )
+    assert MOONCAKE_REFUSAL_MARKER in data, (
+        "no 'refusing to register non-device memory': the allocation-base patch "
+        "is absent, so a KV copy out of a sub-buffer lands at the wrong GPU "
+        "address while reporting success"
+    )
+
+    # `SUPPORT_HIP` is a compile-time constant of the extension, so this reads
+    # the binary that got imported -- not an environment variable, and not the
+    # presence of a file. `SUPPORT_MULTI_PROTOCOL` is what makes the locality
+    # gate exist at all (`multi_transport.cpp`'s transport selection only runs
+    # on that path), so a wheel without it would make patch 2 a no-op.
+    import mooncake as mooncake_pkg
+    from mooncake import engine
+
+    facts["mooncake_file"] = mooncake_pkg.__file__
+    assert pathlib.Path(mooncake_pkg.__file__).parent == MOONCAKE_DIR, (
+        mooncake_pkg.__file__,
+        "the imported mooncake is not the image's package",
+    )
+    facts["support_hip"] = bool(getattr(engine, "SUPPORT_HIP", False))
+    facts["support_multi_protocol"] = bool(
+        getattr(engine, "SUPPORT_MULTI_PROTOCOL", False)
+    )
+    assert facts["support_hip"], "mooncake.engine reports SUPPORT_HIP=False"
+    assert facts["support_multi_protocol"], (
+        "mooncake.engine reports SUPPORT_MULTI_PROTOCOL=False: the transport "
+        "selection the shared-/dev/shm opt-in lives in is not compiled in"
+    )
+
+    # The installed distribution is the ROCm variant at the pinned version, and
+    # it is the distribution the file above belongs to: a stray `mooncake/`
+    # directory on `sys.path` would satisfy the import while pip's copy stays
+    # untouched.
+    dist_version = md.version("mooncake-transfer-engine-rocm")
+    facts["dist_version"] = dist_version
+    assert dist_version == "0.3.14", dist_version
+    assert not _has("mooncake-transfer-engine"), (
+        "the CUDA `mooncake-transfer-engine` distribution is installed beside the "
+        "ROCm one; both ship `mooncake/engine.so`"
+    )
+
+    print(
+        f"mooncake HIP transport OK: sha256 {got[:12]}, 6102649 bytes, "
+        "allocation-base + shared-/dev/shm patches present, SUPPORT_HIP=True"
+    )
+    return facts
+
+
+# ---------------------------------------------------------------------------
 # census
 # ---------------------------------------------------------------------------
 def census(manifest: pathlib.Path | None) -> dict:
@@ -331,6 +420,19 @@ def census(manifest: pathlib.Path | None) -> dict:
     }
     facts.update(identity(None, manifest))
     facts.update(stub())
+    # the mooncake transport is recorded, not asserted here: the census has to
+    # describe an image whose transport may differ from the pinned one (that is
+    # what it is for), and `mooncake` above is the gate that refuses one.
+    mooncake_present = MOONCAKE_ENGINE_SO.is_file()
+    facts["mooncake_engine_so_present"] = mooncake_present
+    facts["mooncake_engine_so_sha256"] = (
+        hashlib.sha256(MOONCAKE_ENGINE_SO.read_bytes()).hexdigest()
+        if mooncake_present
+        else "ABSENT"
+    )
+    facts["mooncake_engines"] = sorted(
+        str(p.name) for p in MOONCAKE_DIR.glob("engine*.so")
+    )
     # the census cannot assert a sha, it records the ones it finds
     for name, path in ROCR_COPIES.items():
         data = path.read_bytes() if path.is_file() else b""
@@ -364,6 +466,7 @@ def census(manifest: pathlib.Path | None) -> dict:
         "numpy",
         "triton",
         "nixl-rocm",
+        "mooncake-transfer-engine-rocm",
     ):
         facts["dist_versions"][name] = md.version(name) if _has(name) else "ABSENT"
     facts["dist_hash"] = hashlib.sha256(("\n".join(dists)).encode()).hexdigest()
@@ -389,10 +492,15 @@ def main(argv: list[str]) -> int:
         rocr(argv[2])
         print("ROCR PASS")
         return 0
+    if mode == "mooncake":
+        mooncake(argv[2])
+        print("MOONCAKE PASS")
+        return 0
     if mode == "all":
         identity(argv[2], pathlib.Path(argv[3]))
         stub()
         rocr(argv[4])
+        mooncake(argv[5])
         print("IMAGE PASS:", argv[2])
         return 0
     if mode == "census":
