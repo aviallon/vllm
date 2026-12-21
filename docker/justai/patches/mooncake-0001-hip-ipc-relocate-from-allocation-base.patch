@@ -1,0 +1,176 @@
+From 7412bbc94ff9647895f34099ccdeb75b00cf9c28 Mon Sep 17 00:00:00 2001
+From: Antoine Viallon <antoine@lesviallon.fr>
+Date: Sun, 20 Dec 2026 23:59:56 +0100
+Subject: [PATCH 1/2] [transport/hip] relocate HIP IPC transfers from the
+ allocation base
+
+HipTransport published the address handed to registerLocalMemory, but a HIP
+IPC handle identifies the whole hipMalloc allocation and hipIpcOpenMemHandle
+maps that whole allocation. relocateSharedMemoryAddress then computed
+`dest - entry.addr + shm_addr`, dropping (addr - allocation_base): a copy from a
+sub-allocation landed at the wrong GPU address while still returning success,
+which is what vLLM's caching allocator hands out for KV tensors.
+
+Register the allocation instead, reuse its descriptor for further sub-buffers,
+and refuse host memory outright instead of reporting success for a buffer no
+peer can resolve.
+
+Assisted-by: deepseek/deepseek-v4.1-flash-1017
+---
+ .../transport/hip_transport/hip_transport.cpp | 49 +++++++++++--
+ .../tests/hip_transport_test.cpp              | 70 +++++++++++++++++++
+ 2 files changed, 112 insertions(+), 7 deletions(-)
+
+diff --git a/mooncake-transfer-engine/src/transport/hip_transport/hip_transport.cpp b/mooncake-transfer-engine/src/transport/hip_transport/hip_transport.cpp
+index e24978b..7a45f4d 100644
+--- a/mooncake-transfer-engine/src/transport/hip_transport/hip_transport.cpp
++++ b/mooncake-transfer-engine/src/transport/hip_transport/hip_transport.cpp
+@@ -680,16 +680,51 @@ int HipTransport::registerLocalMemory(void* addr, size_t length,
+             // Clear any sticky error the failed query latched so it does not
+             // poison subsequent HIP calls made by the caller.
+             (void)hipGetLastError();
+-            if (globalConfig().trace) {
+-                LOG(INFO) << "HipTransport: skipping non-device memory " << addr
+-                          << ", leaving it to other transports";
++            // No HIP IPC handle exists for host memory. Reporting success here
++            // made such a buffer look registered while no peer could ever
++            // resolve it, so the failure surfaced much later as an unrelated
++            // "no matching buffer" at transfer time. Refuse it here instead.
++            LOG(WARNING) << "HipTransport: refusing to register non-device "
++                            "memory "
++                         << addr << " (hipPointerGetAttributes type "
++                         << attr.type << ")";
++            return -1;
++        }
++
++        // A HIP IPC handle identifies the WHOLE hipMalloc allocation, and
++        // hipIpcOpenMemHandle maps that whole allocation. Publishing the address
++        // we were handed made relocateSharedMemoryAddress() compute
++        // `dest - entry.addr + shm_addr`, which drops the
++        // (addr - allocation_base) offset: for any sub-allocation the copy went
++        // to the wrong GPU address while still returning success. Publish the
++        // allocation itself, exactly as the fabric path below already does.
++        void* real_addr = nullptr;
++        size_t real_size = 0;
++        if (!checkHip(hipMemGetAddressRange((hipDeviceptr_t*)&real_addr,
++                                            &real_size,
++                                            (hipDeviceptr_t)addr),
++                      "HipTransport: hipMemGetAddressRange failed")) {
++            return -1;
++        }
++
++        // Sub-buffers of one allocation share a single mapping, so they must
++        // share a single descriptor: registering the same range twice is
++        // rejected by the metadata as an overlapping region.
++        if (auto local = metadata_->getSegmentDescByID(LOCAL_SEGMENT_ID)) {
++            for (const auto& registered : local->buffers) {
++                if (registered.addr == (uint64_t)real_addr) {
++                    if (globalConfig().trace) {
++                        LOG(INFO) << "HipTransport: allocation at " << real_addr
++                                  << " already registered, reusing it";
++                    }
++                    return 0;
++                }
+             }
+-            return 0;
+         }
+ 
+         // Get IPC handle
+         hipIpcMemHandle_t handle;
+-        if (!checkHip(hipIpcGetMemHandle(&handle, addr),
++        if (!checkHip(hipIpcGetMemHandle(&handle, real_addr),
+                       "HipTransport: hipIpcGetMemHandle failed")) {
+             return -1;
+         }
+@@ -697,8 +732,8 @@ int HipTransport::registerLocalMemory(void* addr, size_t length,
+         // Register buffer with metadata
+         (void)remote_accessible;
+         BufferDesc desc;
+-        desc.addr = (uint64_t)addr;
+-        desc.length = length;
++        desc.addr = (uint64_t)real_addr;
++        desc.length = real_size;
+         desc.name = location;
+         desc.shm_name = serializeBinaryData(&handle, sizeof(hipIpcMemHandle_t));
+ #ifdef ENABLE_MULTI_PROTOCOL
+diff --git a/mooncake-transfer-engine/tests/hip_transport_test.cpp b/mooncake-transfer-engine/tests/hip_transport_test.cpp
+index 0da4f88..c7a8698 100644
+--- a/mooncake-transfer-engine/tests/hip_transport_test.cpp
++++ b/mooncake-transfer-engine/tests/hip_transport_test.cpp
+@@ -131,3 +131,73 @@ int main(int argc, char** argv) {
+     ::testing::InitGoogleTest(&argc, argv);
+     return RUN_ALL_TESTS();
+ }
++
++// A HIP IPC handle identifies a WHOLE hipMalloc allocation, and
++// hipIpcOpenMemHandle maps that whole allocation. Publishing the address handed
++// to registerLocalMemory() made the peer's relocation
++// `dest - entry.addr + shm_addr` drop (addr - allocation_base), so a copy from a
++// sub-buffer landed at the wrong GPU address while still reporting success.
++// Regression: the descriptor must advertise the allocation, and two sub-buffers
++// of one allocation must share a single descriptor.
++TEST(HipTransportTest, RegistersSubBufferAsItsWholeAllocation) {
++    int device_count = 0;
++    ASSERT_EQ(cudaGetDeviceCount(&device_count), cudaSuccess);
++    if (device_count < 1) GTEST_SKIP() << "Needs a GPU.";
++
++    auto engine = std::make_unique<TransferEngine>(false);
++    const std::string server_name = "127.0.0.1:17814";
++    if (engine->init(P2PHANDSHAKE, server_name, "127.0.0.1", 17814) != 0) {
++        GTEST_SKIP() << "TransferEngine init failed in this environment.";
++    }
++    if (engine->installTransport("hip", nullptr) == nullptr) {
++        GTEST_SKIP() << "HIP transport unavailable (built without -DUSE_HIP=ON?).";
++    }
++
++    // One allocation, two sub-buffers: the shape a caching allocator produces.
++    void* slab = allocOnDevice(2 * kLen, 0);
++    ASSERT_NE(slab, nullptr);
++    void* second = static_cast<char*>(slab) + kLen;
++
++    ASSERT_EQ(engine->registerLocalMemory(slab, kLen, GPU_PREFIX + "0"), 0);
++    // Same allocation again: must reuse the descriptor rather than register the
++    // sub-address (which the metadata would reject as an overlapping region).
++    EXPECT_EQ(engine->registerLocalMemory(second, kLen, GPU_PREFIX + "0"), 0);
++
++    auto desc = engine->getMetadata()->getSegmentDescByID(LOCAL_SEGMENT_ID);
++    ASSERT_TRUE(desc != nullptr);
++    size_t hip_buffers = 0;
++    for (const auto& buffer : desc->buffers) {
++#ifdef ENABLE_MULTI_PROTOCOL
++        if (buffer.protocol != "hip") continue;
++#endif
++        ++hip_buffers;
++        EXPECT_EQ(buffer.addr, reinterpret_cast<uint64_t>(slab))
++            << "the descriptor must advertise the allocation base, not the "
++               "sub-buffer address we passed in";
++        EXPECT_GE(buffer.length, 2 * kLen)
++            << "the descriptor must cover the whole allocation";
++    }
++    EXPECT_EQ(hip_buffers, 1u)
++        << "two sub-buffers of one allocation share one mapping";
++
++    cudaFree(slab);
++}
++
++// Host memory has no HIP IPC handle. Reporting success made such a buffer look
++// registered while no peer could ever resolve it, and the failure surfaced much
++// later as an unrelated "no matching buffer" at transfer time.
++TEST(HipTransportTest, RefusesNonDeviceMemory) {
++    auto engine = std::make_unique<TransferEngine>(false);
++    const std::string server_name = "127.0.0.1:17815";
++    if (engine->init(P2PHANDSHAKE, server_name, "127.0.0.1", 17815) != 0) {
++        GTEST_SKIP() << "TransferEngine init failed in this environment.";
++    }
++    if (engine->installTransport("hip", nullptr) == nullptr) {
++        GTEST_SKIP() << "HIP transport unavailable (built without -DUSE_HIP=ON?).";
++    }
++
++    std::vector<char> host(kLen);
++    EXPECT_NE(engine->registerLocalMemory(host.data(), host.size(), "cpu:0"), 0)
++        << "registering host memory through the HIP transport must fail loudly "
++           "instead of reporting success";
++}
+-- 
+2.55.0
+
