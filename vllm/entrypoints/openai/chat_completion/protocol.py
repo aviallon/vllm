@@ -37,6 +37,7 @@ from vllm.entrypoints.generate.base.protocol import (
     StreamOptions,
     ToolCall,
     TopLogprobsParam,
+    disaggregated_prefill_min_tokens,
     resolve_return_mm_kwargs_alias,
     structured_outputs_from_response_format,
     validate_cache_salt,
@@ -837,7 +838,9 @@ class ChatCompletionRequest(OpenAIBaseModel):
             logprob_token_ids=self.logprob_token_ids or None,
             ignore_eos=self.ignore_eos,
             max_tokens=max_tokens,
-            min_tokens=self.min_tokens,
+            min_tokens=disaggregated_prefill_min_tokens(
+                self.min_tokens, self.kv_transfer_params
+            ),
             skip_special_tokens=skip_special_tokens,
             spaces_between_special_tokens=self.spaces_between_special_tokens,
             include_stop_str_in_output=self.include_stop_str_in_output,
