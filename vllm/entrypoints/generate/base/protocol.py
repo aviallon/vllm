@@ -110,6 +110,23 @@ def validate_request_mm_kwargs(
         )
 
 
+def disaggregated_prefill_min_tokens(
+    min_tokens: int, kv_transfer_params: dict[str, Any] | None
+) -> int:
+    """Return the ``min_tokens`` that may constrain this request.
+
+    A P/D router splits the client's request in two and primes the prefill leg to a
+    single token: that engine only populates the KV cache and its sampled token is
+    discarded. The client's ``min_tokens`` is unsatisfiable on that leg, so the
+    ``min_tokens <= max_tokens`` check rejects the whole prefill request, no KV is
+    published, and the decode leg waits for it until the connector times out.
+    ``min_tokens`` therefore only applies to the decode half of the handoff.
+    """
+    if kv_transfer_params and kv_transfer_params.get("do_remote_decode"):
+        return 0
+    return min_tokens
+
+
 class PromptProgress(OpenAIBaseModel):
     """Prefill progress reported on a streaming response.
 
