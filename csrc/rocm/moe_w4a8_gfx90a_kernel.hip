@@ -4685,6 +4685,15 @@ static bool gemm_combo_valid(int BM, int WAVES, int BK, int MODE, int EPI,
   // pipeline launches (gemm1 = EPI 0, gemm2 = EPI 2) are instantiated, and only
   // the two MODEs the large-M band resolves to (0 = the wave-3 pipeline, the
   // A/B arm; 2 = decode-once double-buffered, the measured best at this M).
+#ifdef MOE_PROTO_BM256
+  // PROTO (wave 2): the 256-row tile. NW_M = BM/16 = 16 row-waves, NW_N = 1,
+  // NF = BNV/(16*NW_N) = 4. One block per CU still holds 16 waves, and the
+  // ring is LDS-bound at PF=1 (two ~22 KB slots) — i.e. the bytes-per-barrier
+  // of the 128-row tile with half the B traffic.
+  if (BM == 256)
+    return WAVES == 16 && BK == 64 && MODE == 2 && BNV == 64 &&
+           (EPI == 0 || EPI == 2);
+#endif
   if (BM == 128) {
 #ifdef MOE_PROTO_BK128
     // PROTO: BK=128 at the prefill tile — the contiguity arm at the occupancy
@@ -4696,6 +4705,13 @@ static bool gemm_combo_valid(int BM, int WAVES, int BK, int MODE, int EPI,
     // PROTO: 16 waves at the prefill tile — NW_M = BM/16 = 8 row-waves, so
     // NW_N = 2 col-waves and NF = 64/(16*2) = 2 column fragments per wave.
     if (WAVES == 16 && BK == 64 && MODE == 2 && (EPI == 0 || EPI == 2))
+      return true;
+#endif
+#if defined(MOE_PROTO_BK128) && defined(MOE_PROTO_W16)
+    // PROTO (wave 2): BK=128 AND 16 waves — the contiguity arm restores 16
+    // waves/CU only if LDS (50.7 KB at 8 waves) leaves room at 16, which is
+    // exactly what this cell asks. NF = 64/(16*1) = 4.
+    if (WAVES == 16 && BK == 128 && MODE == 2 && (EPI == 0 || EPI == 2))
       return true;
 #endif
     return WAVES == 8 && BK == 64 && (EPI == 0 || EPI == 2) &&
@@ -4835,6 +4851,19 @@ static void dispatch_gemm(L&& l, int BM, int WAVES, int BK, int MODE,
   // WAVE 14: the 128-row prefill tile. Falling through (instead of returning)
   // when nothing matches keeps an uninstantiated combination a FATAL, never a
   // launch that silently writes nothing.
+#ifdef MOE_PROTO_BM256
+  // PROTO (wave 2): the 256-row tile, MODE 2 only. dim3(16*64) = the kernel's
+  // launch-bounds ceiling; BLOCK_N stays 64 (NF = 4).
+  if (BM == 256) {
+    if constexpr (EPI == 0 || EPI == 2) {
+      if (WAVES == 16 && BK == 64 && MODE == 2) {
+        l(moe_gemm_w4a8_kernel<256, EPI, 16, 64, 2, MOE_PF, BLOCK_N, MINW>,
+          dim3(16 * 64));
+        return;
+      }
+    }
+  }
+#endif
   if (BM == 128) {
     if constexpr (EPI == 0 || EPI == 2) {
 #ifdef MOE_PROTO_BK128
@@ -4852,6 +4881,14 @@ static void dispatch_gemm(L&& l, int BM, int WAVES, int BK, int MODE,
       // failure, not a slow arm.
       if (WAVES == 16 && BK == 64 && MODE == 2) {
         l(moe_gemm_w4a8_kernel<128, EPI, 16, 64, 2, MOE_PF, BLOCK_N, MINW>,
+          dim3(16 * 64));
+        return;
+      }
+#endif
+#if defined(MOE_PROTO_BK128) && defined(MOE_PROTO_W16)
+      // PROTO (wave 2): BK=128 at 16 waves. 1024 threads, NF=4.
+      if (WAVES == 16 && BK == 128 && MODE == 2) {
+        l(moe_gemm_w4a8_kernel<128, EPI, 16, 128, 2, MOE_PF, BLOCK_N, MINW>,
           dim3(16 * 64));
         return;
       }
@@ -5029,7 +5066,7 @@ int main(int argc, char** argv) {
     } else if (a == "--waves2") {
       int v = need("--waves2");
       bool ok = (v == 0 || v == 4 || v == 8);
-#ifdef MOE_PROTO_W16
+#if defined(MOE_PROTO_W16) || defined(MOE_PROTO_BM256)
       ok = ok || (v == 16);
 #endif
       if (!ok) {
@@ -5178,8 +5215,16 @@ int main(int argc, char** argv) {
              ? (pick_block_m(total, E) > 64 ? 128 : 64)
              : pick_block_m(total, E);
   if (BM != 16 && BM != 32 && BM != 64 && BM != 128) {
+#ifdef MOE_PROTO_BM256
+    if (BM != 256) {
+      fprintf(stderr, "--block-m must be 0 (auto), 16, 32, 64, 128 or 256"
+                      " (256 in a MOE_PROTO_BM256 build)\n");
+      return 2;
+    }
+#else
     fprintf(stderr, "--block-m must be 0 (auto), 16, 32, 64 or 128\n");
     return 2;
+#endif
   }
   // Grid bound on the ragged block count. Two upper bounds, and the TIGHT one
   // wins: every expert adds at most one partial block beyond total/BM, and
@@ -5326,7 +5371,9 @@ int main(int argc, char** argv) {
     }
   }
   bool waves_ok = (WAVES == 4 || WAVES == 8);
-#ifdef MOE_PROTO_W16
+#if defined(MOE_PROTO_W16) || defined(MOE_PROTO_BM256)
+  // 16 waves is what the BM=256 cell requires (NW_M = 16) and what the 16-wave
+  // prefill arms measure; refused in a build without either macro.
   waves_ok = waves_ok || (WAVES == 16);
 #endif
   if (!waves_ok) {
