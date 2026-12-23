@@ -514,13 +514,21 @@ moe_w4a8_moe_gfx90a(
   const bool use_gemv = (MOE_GEMV_M1 != 0) && (M <= 4) && (total <= 32) &&
                         !separate && gemv_shape;
 
+  // The prefill fast path: fp16 (scaled) gemm2 partials, the warp-per-slot
+  // silu_mul_quant and the vectorised half reduce — the measured band only
+  // (separate pipeline, BM=128, MODE 2, BK=64, one value per lane). Every other
+  // geometry keeps the shipped path bit for bit.
+  const bool fp16_vec = separate && (BM == 128) && (bmode == 2) &&
+                        (block_k == 64) && ((I & 31) == 0) &&
+                        ((I >> 5) <= 32);
+
   // Belt-and-suspenders: every instantiation this run will dispatch is
   // validated with the kernel's own matrix gate BEFORE launch, so a bad
   // resolve throws (TORCH_CHECK) instead of reaching dispatch_gemm's exit(2)
   // (which would kill the server process).
   {
     const int g1_epi = separate ? 0 : 1;
-    const int g2_epi = separate ? 0 : 2; // reduce_bf16=false -> variant A
+    const int g2_epi = separate ? (fp16_vec ? 5 : 0) : 2; // variant A
     TORCH_CHECK(gemm_combo_valid(BM, WAVES, block_k, bmode, g1_epi, bn1),
                 "moe_w4a8_moe_gfx90a: no gemm1 instantiation for (BM=", BM,
                 ", WAVES=", WAVES, ", BK=", block_k, ", MODE=", bmode,
@@ -752,9 +760,15 @@ moe_w4a8_moe_gfx90a(
   // ---- silu-mul + quant: SEPARATE pipeline only. Reads the interleaved
   // fp32 intermediate, emits y_q + PER-ROW y scales (the old quantization).
   if (separate) {
-    size_t sh = (static_cast<size_t>(I) + 256) * sizeof(float);
-    hipLaunchKernelGGL(moe_silu_mul_quant_kernel, dim3(total), dim3(256), sh,
-                       stream, d_inter, d_yq, d_ys, I);
+    if (fp16_vec) {
+      // 8 slots per block, one warp each, no LDS and no barrier.
+      hipLaunchKernelGGL(moe_silu_mul_quant_warp_kernel, dim3((total + 7) / 8),
+                         dim3(256), 0, stream, d_inter, d_yq, d_ys, I, total);
+    } else {
+      size_t sh = (static_cast<size_t>(I) + 256) * sizeof(float);
+      hipLaunchKernelGGL(moe_silu_mul_quant_kernel, dim3(total), dim3(256), sh,
+                         stream, d_inter, d_yq, d_ys, I);
+    }
   }
 
   // ---- gemm2 (down).
@@ -798,9 +812,14 @@ moe_w4a8_moe_gfx90a(
                            topk_i, 1, -1, d_ck2, nullptr, nullptr, d_out,
                            d_topkw, d_inv, 1, nullptr, gnmajor ? 1 : 0);
       };
-      if (separate)
-        dispatch_gemm<0>(L, BM, WAVES, block_k, bmode, pf, bn2);
-      else
+      if (separate) {
+        // EPI 5 = the scaled fp16 partials; eout stays the same over-sized
+        // fp32 buffer, written at half width.
+        if (fp16_vec)
+          dispatch_gemm<5>(L, BM, WAVES, block_k, bmode, pf, bn2);
+        else
+          dispatch_gemm<0>(L, BM, WAVES, block_k, bmode, pf, bn2);
+      } else
         dispatch_gemm<2>(L, BM, WAVES, block_k, bmode, pf, bn2);
     }
   }
@@ -808,9 +827,17 @@ moe_w4a8_moe_gfx90a(
   // ---- weighted reduction: SEPARATE pipeline only (fp32 expert partials ->
   // out). Fused variant A: the reduction IS the gemm2 epilogue; nothing here.
   if (separate) {
-    dim3 grid(M, (K + 255) / 256);
-    hipLaunchKernelGGL(moe_reduce_kernel<float>, grid, dim3(256), 0, stream,
-                       d_eout, d_topkw, d_inv, d_out, K, topk_i);
+    if (fp16_vec) {
+      // Half the traffic, one routing lookup per thread, 16 B loads.
+      dim3 grid(M, (K + 2047) / 2048);
+      hipLaunchKernelGGL(moe_reduce_half_vec_kernel, grid, dim3(256), 0, stream,
+                         reinterpret_cast<const __half*>(d_eout), d_topkw, d_inv,
+                         d_out, K, topk_i);
+    } else {
+      dim3 grid(M, (K + 255) / 256);
+      hipLaunchKernelGGL(moe_reduce_kernel<float>, grid, dim3(256), 0, stream,
+                         d_eout, d_topkw, d_inv, d_out, K, topk_i);
+    }
   }
 
   // ---- cast fp32 accumulator down to the output dtype ----
