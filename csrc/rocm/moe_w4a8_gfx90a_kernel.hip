@@ -3084,6 +3084,24 @@ __global__ void __launch_bounds__(WAVES * 64, MINW > 0 ? MINW : 1)
 #endif
   } else {
     // EPI 0: legacy plain fp32 write
+#ifdef MOE_PROTO_BF16PART
+    // PROTO (wave 3): the SEPARATE pipeline's partials in bf16. The format is
+    // unchanged otherwise — one value per (slot, h), no per-32 scales — so the
+    // quantized gemm2 input and the fused path's EPI1/EPI3 scales are not
+    // involved. gemm2 writes half the bytes and the reduce reads half; the
+    // output pays ONE bf16 rounding of each partial (documented, and the
+    // output gate is the honest judge).
+    __hip_bfloat16* Cb = reinterpret_cast<__hip_bfloat16*>(C);
+#pragma unroll
+    for (int f = 0; f < NF; f++)
+#pragma unroll
+      for (int i = 0; i < 4; i++) {
+        int r = wr * 16 + (q << 2) + i;
+        if (r < nrows)
+          Cb[(size_t)(row0 + r) * N + n0 + (wc * NF + f) * 16 + ncol] =
+              __float2bfloat16(accf[f][i]);
+      }
+#else
     float* Cf = reinterpret_cast<float*>(C);
 #pragma unroll
     for (int f = 0; f < NF; f++)
@@ -3094,6 +3112,7 @@ __global__ void __launch_bounds__(WAVES * 64, MINW > 0 ? MINW : 1)
           Cf[(size_t)(row0 + r) * N + n0 + (wc * NF + f) * 16 + ncol] =
               accf[f][i];
       }
+#endif
   }
 }
 // -----------------------------------------------------------------------------
@@ -3661,6 +3680,48 @@ __global__ void moe_silu_quant32_kernel(const float* __restrict__ inter,
   if (lane == 0)
     y_scale[(size_t)slot * ng + g] = sc;
 }
+
+#ifdef MOE_PROTO_SILU_WARP
+// PROTO (wave 3): silu_mul_quant, ONE WARP PER SLOT.
+// The shipped kernel is one 256-thread block per slot with an LDS staging buffer
+// and two barriers; the math is per-j independent and the only cross-lane value
+// is the row maximum, which a 5-step __shfl_xor gives EXACTLY (integer-identical
+// bytes, no shared memory, no barrier). Eight warps per block keeps the grid at
+// total/8 blocks. Requires I/32 <= 32 (one value per lane per 32-j group); the
+// host falls back to the shipped kernel outside that bound.
+__global__ void moe_silu_mul_quant_warp_kernel(const float* __restrict__ inter,
+                                              int8_t* __restrict__ y_q,
+                                              float* __restrict__ y_scale,
+                                              int I, int slots) {
+  const int s = blockIdx.x * 8 + (threadIdx.x >> 5);
+  const int lane = threadIdx.x & 31;
+  if (s >= slots)
+    return;
+  const int qn = I >> 5; // 32-j groups == values per lane
+  const float* irow = inter + (size_t)s * 2 * I;
+  float vals[32];
+  float m = 0.0f;
+  for (int q = 0; q < qn; q++) {
+    const int j = lane + (q << 5);
+    const float g = irow[j << 1];
+    const float u = irow[(j << 1) | 1];
+    const float y = moe_silu(g) * u;
+    vals[q] = y;
+    m = fmaxf(m, fabsf(y));
+  }
+#pragma unroll
+  for (int st = 16; st > 0; st >>= 1)
+    m = fmaxf(m, __shfl_xor(m, st));
+  float sc = m / 127.0f;
+  if (sc == 0.0f)
+    sc = 1.0f;
+  int8_t* orow = y_q + (size_t)s * I;
+  for (int q = 0; q < qn; q++)
+    orow[lane + (q << 5)] = (int8_t)moe_q8(vals[q], sc);
+  if (lane == 0)
+    y_scale[s] = sc;
+}
+#endif
 
 // -----------------------------------------------------------------------------
 // 7. reduce: out [M, K] fp32 = sum_k topk_w[t,k] * expert_out[inv_slot][h].
@@ -6090,10 +6151,24 @@ int main(int argc, char** argv) {
     //    per-row y quantization.
     tick(4, timed && stage_active[4]);
     if (cfg.pipeline_separate && want(4)) {
+#ifdef MOE_PROTO_SILU_WARP
+      if ((I >> 5) <= 32) {
+        HIP_LAUNCH(hipLaunchKernelGGL(moe_silu_mul_quant_warp_kernel,
+                                      dim3((total + 7) / 8), dim3(256), 0,
+                                      g_stream, d_inter_p, d_yq_p, d_ys_p, I,
+                                      total));
+      } else {
+        size_t sh = ((size_t)I + 256) * sizeof(float);
+        HIP_LAUNCH(hipLaunchKernelGGL(moe_silu_mul_quant_kernel, dim3(total),
+                                      dim3(256), sh, g_stream, d_inter_p,
+                                      d_yq_p, d_ys_p, I));
+      }
+#else
       size_t sh = ((size_t)I + 256) * sizeof(float);
       HIP_LAUNCH(hipLaunchKernelGGL(moe_silu_mul_quant_kernel, dim3(total),
                                     dim3(256), sh, g_stream, d_inter_p,
                                     d_yq_p, d_ys_p, I));
+#endif
     } else if (ks1_on && (MOE_SILU_IN_GEMM == 0) && want(4)) {
       // the split-K gemm1's epilogue, standalone: per-32-group scales, which
       // is exactly what the fused gemm2 consumes.
@@ -6177,9 +6252,16 @@ int main(int argc, char** argv) {
     if ((cfg.pipeline_separate || cfg.reduce_bf16) && want(6)) {
       dim3 grid(M, (K + 255) / 256);
       if (cfg.pipeline_separate) {
+#ifdef MOE_PROTO_BF16PART
+        HIP_LAUNCH(hipLaunchKernelGGL(
+            moe_reduce_kernel<__hip_bfloat16>, grid, dim3(256), 0, g_stream,
+            reinterpret_cast<const __hip_bfloat16*>(d_eout_p), d_topkw, d_inv,
+            d_out_p, K, topk));
+#else
         HIP_LAUNCH(hipLaunchKernelGGL(
             moe_reduce_kernel<float>, grid, dim3(256), 0, g_stream, d_eout_p, d_topkw,
             d_inv, d_out_p, K, topk));
+#endif
       } else {
         HIP_LAUNCH(hipLaunchKernelGGL(
             moe_reduce_kernel<__hip_bfloat16>, grid, dim3(256), 0, g_stream,
