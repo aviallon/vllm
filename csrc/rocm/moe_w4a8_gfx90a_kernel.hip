@@ -2084,8 +2084,11 @@ __global__ void __launch_bounds__(WAVES * 64, MINW > 0 ? MINW : 1)
     sSorted[tid] = (tid < nrows) ? sorted_token_ids[row0 + tid] : -1;
     // per-row A scale staging — only the per-row-flush instantiations
     // (EPI 0/1) use sAs; the fused gemm2 (EPI 2/3) stages its per-32 scales
-    // in sSc through the pipelined phases instead.
-    if constexpr (EPI == 0 || EPI == 1 || EPI == 4) {
+    // in sSc through the pipelined phases instead. EPI 6 is EPI 0 everywhere
+    // but the final store's dtype, so it MUST load sAs — omitting it leaves the
+    // scale at zero and multiplies gemm2's output away (the same class of bug
+    // as wave 3's bf16 cast on gemm1).
+    if constexpr (EPI == 0 || EPI == 1 || EPI == 4 || EPI == 6) {
       float as = 0.0f;
       if (tid < nrows) {
         if (a_is_slot) {
@@ -3082,15 +3085,15 @@ __global__ void __launch_bounds__(WAVES * 64, MINW > 0 ? MINW : 1)
       }
     }
 #endif
-  } else {
-    // EPI 0: legacy plain fp32 write
-#ifdef MOE_PROTO_BF16PART
-    // PROTO (wave 3): the SEPARATE pipeline's partials in bf16. The format is
-    // unchanged otherwise — one value per (slot, h), no per-32 scales — so the
-    // quantized gemm2 input and the fused path's EPI1/EPI3 scales are not
-    // involved. gemm2 writes half the bytes and the reduce reads half; the
-    // output pays ONE bf16 rounding of each partial (documented, and the
-    // output gate is the honest judge).
+  } else if constexpr (EPI == 6) {
+    // PROTO (wave 4): the SEPARATE pipeline's gemm2 partials in bf16 — and
+    // ONLY gemm2. Wave 3 cast every EPI0, which includes gemm1: its `inter`
+    // buffer feeds silu_mul_quant in fp32, so the arm produced garbage and
+    // its numbers were not a verdict. EPI 6 is a distinct epilogue for that
+    // one GEMM; EPI 0 (gemm1, and every build without the macro) is unchanged.
+    // The format is otherwise identical to EPI0: one value per (slot, h), no
+    // per-32 scales, so the quantized gemm2 input and the fused path's
+    // EPI1/EPI3 groups are untouched.
     __hip_bfloat16* Cb = reinterpret_cast<__hip_bfloat16*>(C);
 #pragma unroll
     for (int f = 0; f < NF; f++)
@@ -3101,7 +3104,8 @@ __global__ void __launch_bounds__(WAVES * 64, MINW > 0 ? MINW : 1)
           Cb[(size_t)(row0 + r) * N + n0 + (wc * NF + f) * 16 + ncol] =
               __float2bfloat16(accf[f][i]);
       }
-#else
+  } else {
+    // EPI 0: legacy plain fp32 write
     float* Cf = reinterpret_cast<float*>(C);
 #pragma unroll
     for (int f = 0; f < NF; f++)
@@ -3112,7 +3116,6 @@ __global__ void __launch_bounds__(WAVES * 64, MINW > 0 ? MINW : 1)
           Cf[(size_t)(row0 + r) * N + n0 + (wc * NF + f) * 16 + ncol] =
               accf[f][i];
       }
-#endif
   }
 }
 // -----------------------------------------------------------------------------
@@ -4756,6 +4759,18 @@ static bool gemm_combo_valid(int BM, int WAVES, int BK, int MODE, int EPI,
            (EPI == 0 || EPI == 2);
 #endif
   if (BM == 128) {
+#ifdef MOE_PROTO_BF16PART
+    // PROTO (wave 4): EPI 6 — gemm2's bf16 partials — on the two wave counts
+    // the prefill arms use (8 waves, and 16 under MOE_PROTO_W16).
+    if (EPI == 6 && BK == 64 && MODE == 2) {
+      if (WAVES == 8)
+        return true;
+#ifdef MOE_PROTO_W16
+      if (WAVES == 16)
+        return true;
+#endif
+    }
+#endif
 #ifdef MOE_PROTO_BK128
     // PROTO: BK=128 at the prefill tile — the contiguity arm at the occupancy
     // that can survive it (production runs BM=128, WAVES=8, BK=64).
@@ -4926,6 +4941,24 @@ static void dispatch_gemm(L&& l, int BM, int WAVES, int BK, int MODE,
   }
 #endif
   if (BM == 128) {
+#ifdef MOE_PROTO_BF16PART
+    if constexpr (EPI == 6) {
+      // PROTO (wave 4): gemm2's bf16 partials, the same two geometries the
+      // fp32 EPI0 instantiation uses.
+      if (WAVES == 8 && BK == 64 && MODE == 2) {
+        l(moe_gemm_w4a8_kernel<128, EPI, 8, 64, 2, MOE_PF, BLOCK_N, MINW>,
+          dim3(8 * 64));
+        return;
+      }
+#ifdef MOE_PROTO_W16
+      if (WAVES == 16 && BK == 64 && MODE == 2) {
+        l(moe_gemm_w4a8_kernel<128, EPI, 16, 64, 2, MOE_PF, BLOCK_N, MINW>,
+          dim3(16 * 64));
+        return;
+      }
+#endif
+    }
+#endif
     if constexpr (EPI == 0 || EPI == 2) {
 #ifdef MOE_PROTO_BK128
       // PROTO: BK=128 at the production tile. Same PF/MINW as the BK=64
@@ -5466,16 +5499,43 @@ int main(int argc, char** argv) {
       epis[1] = cfg.reduce_bf16 ? 3 : 2;
       n_epis = 2;
     }
-    for (int i = 0; i < n_epis; i++)
-      if (!gemm_combo_valid(BM1, wv1, bk1, cfg.bmode, epis[i], bn1) ||
-          !gemm_combo_valid(BM, wv2, bk2, cfg.bmode, epis[i], bn2)) {
+    if (cfg.pipeline_separate) {
+      // The separate pipeline launches TWO epilogues: gemm1 (EPI 0, the fp32
+      // `inter` silu_mul_quant reads) and gemm2 (EPI 0, or EPI 6 under
+      // MOE_PROTO_BF16PART). Validated per GEMM, because BM/WAVES/BK/BN are
+      // resolved per GEMM too.
+      bool ok1 = gemm_combo_valid(BM1, wv1, bk1, cfg.bmode, 0, bn1);
+#ifdef MOE_PROTO_BF16PART
+      bool ok2 = gemm_combo_valid(BM, wv2, bk2, cfg.bmode, 6, bn2);
+#else
+      bool ok2 = gemm_combo_valid(BM, wv2, bk2, cfg.bmode, 0, bn2);
+#endif
+      if (!ok1 || !ok2) {
         fprintf(stderr,
-                "FATAL: (BM=%d, WAVES=%d/%d, BK=%d/%d, MODE=%d, EPI=%d, "
-                "BN=%d/%d) is not in the wave-7 instantiation matrix — see "
-                "gemm_combo_valid\n",
-                BM, wv1, wv2, bk1, bk2, cfg.bmode, epis[i], bn1, bn2);
+                "FATAL: (BM=%d, WAVES=%d/%d, BK=%d/%d, MODE=%d, BN=%d/%d) is "
+                "not in the instantiation matrix (separate: EPI 0 on gemm1, "
+                "EPI %d on gemm2) — see gemm_combo_valid\n",
+                BM, wv1, wv2, bk1, bk2, cfg.bmode, bn1, bn2,
+#ifdef MOE_PROTO_BF16PART
+                6
+#else
+                0
+#endif
+        );
         return 2;
       }
+    } else {
+      for (int i = 0; i < n_epis; i++)
+        if (!gemm_combo_valid(BM1, wv1, bk1, cfg.bmode, epis[i], bn1) ||
+            !gemm_combo_valid(BM, wv2, bk2, cfg.bmode, epis[i], bn2)) {
+          fprintf(stderr,
+                  "FATAL: (BM=%d, WAVES=%d/%d, BK=%d/%d, MODE=%d, EPI=%d, "
+                  "BN=%d/%d) is not in the wave-7 instantiation matrix — see "
+                  "gemm_combo_valid\n",
+                  BM, wv1, wv2, bk1, bk2, cfg.bmode, epis[i], bn1, bn2);
+          return 2;
+        }
+    }
   }
   // WAVE 7: N must tile exactly at the resolved widths (gemm1 emits the
   // y_q/y_scale groups, so a partial column tile would also mean a partial
@@ -6235,9 +6295,13 @@ int main(int argc, char** argv) {
             d_topkw, d_inv, ksplit2 > 1 ? ksplit2 : 1, nullptr,
             cfg.grid_nmajor));
       };
-      if (cfg.pipeline_separate)
+      if (cfg.pipeline_separate) {
+#ifdef MOE_PROTO_BF16PART
+        dispatch_gemm<6>(L, BM, wv2, bk2, cfg.bmode, pf_gemm2, bn2);
+#else
         dispatch_gemm<0>(L, BM, wv2, bk2, cfg.bmode, pf_gemm2, bn2);
-      else if (cfg.reduce_bf16)
+#endif
+      } else if (cfg.reduce_bf16)
         dispatch_gemm<3>(L, BM, wv2, bk2, cfg.bmode, pf_gemm2, bn2);
       else
         dispatch_gemm<2>(L, BM, wv2, bk2, cfg.bmode, pf_gemm2, bn2);
