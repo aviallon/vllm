@@ -4630,6 +4630,17 @@ static bool gemm_combo_valid(int BM, int WAVES, int BK, int MODE, int EPI,
   //     epilogue is 8-way contended per output element at topk=8, and its
   //     cost grows with the slot count while the weight streaming does not.
   if (BNV != 64) {
+#ifdef MOE_PROTO_BN128
+    // PROTO (prefill-only-proto): the 128-col wide tile at the PREFILL
+    // geometry. The wave-7 family above is decode-only by construction (BM=16,
+    // MODE 0, EPI 1..3); this cell claims NF = BNV/(16*NW_N) = 8 column
+    // fragments per wave at BM=128/WAVES=8, i.e. the same per-thread
+    // accumulator shape the 64-col tile has with NF=4, one tile wider. Nothing
+    // else is admitted: MODE 2 and EPI 0/2 only, the two the separate prefill
+    // pipeline launches.
+    if (BM == 128 && WAVES == 8 && BK == 64 && MODE == 2 && BNV == 128)
+      return EPI == 0 || EPI == 2;
+#endif
     if (BM != 16 || MODE != 0) return false;
     // WAVE 11: EPI 0 joins the wide family. The separate pipeline's GEMMs were
     // locked to the 64-col tile by this line, so wave 10 could only test it at
@@ -4674,9 +4685,22 @@ static bool gemm_combo_valid(int BM, int WAVES, int BK, int MODE, int EPI,
   // pipeline launches (gemm1 = EPI 0, gemm2 = EPI 2) are instantiated, and only
   // the two MODEs the large-M band resolves to (0 = the wave-3 pipeline, the
   // A/B arm; 2 = decode-once double-buffered, the measured best at this M).
-  if (BM == 128)
+  if (BM == 128) {
+#ifdef MOE_PROTO_BK128
+    // PROTO: BK=128 at the prefill tile — the contiguity arm at the occupancy
+    // that can survive it (production runs BM=128, WAVES=8, BK=64).
+    if (WAVES == 8 && BK == 128 && MODE == 2 && (EPI == 0 || EPI == 2))
+      return true;
+#endif
+#ifdef MOE_PROTO_W16
+    // PROTO: 16 waves at the prefill tile — NW_M = BM/16 = 8 row-waves, so
+    // NW_N = 2 col-waves and NF = 64/(16*2) = 2 column fragments per wave.
+    if (WAVES == 16 && BK == 64 && MODE == 2 && (EPI == 0 || EPI == 2))
+      return true;
+#endif
     return WAVES == 8 && BK == 64 && (EPI == 0 || EPI == 2) &&
            (MODE == 0 || MODE == 2);
+  }
   if ((BM == 32 || BM == 64) && WAVES == 8) {
     if (MODE == 0)
       return BK == 64 || (BK == 128 && (EPI == 0 || EPI == 2));
@@ -4701,6 +4725,15 @@ static void dispatch_gemm(L&& l, int BM, int WAVES, int BK, int MODE,
   // part of the y_q row and still look "deterministic").
   if (BNV != 64) {
     if constexpr (EPI == 0 || EPI == 1 || EPI == 2 || EPI == 3) {
+#ifdef MOE_PROTO_BN128
+      // PROTO: the prefill geometry at BNV=128, MODE 2. dim3 stays 8*64: the
+      // wave count is what carries the column fragments, not the block size.
+      if (BM == 128 && WAVES == 8 && BK == 64 && MODE == 2 && BNV == 128) {
+        l(moe_gemm_w4a8_kernel<128, EPI, 8, 64, 2, MOE_PF, 128, MINW>,
+          dim3(8 * 64));
+        return;
+      }
+#endif
       // WAVE 7d: the one-big-tile cell (BK=128 x BNV=256 => NF=2, 37 KB LDS,
       // occupancy 1). Bounded-risk extreme of the bytes-per-barrier axis.
       if (BM == 16 && WAVES == 8 && BK == 128 && MODE == 0 && BNV == 256) {
@@ -4804,6 +4837,25 @@ static void dispatch_gemm(L&& l, int BM, int WAVES, int BK, int MODE,
   // launch that silently writes nothing.
   if (BM == 128) {
     if constexpr (EPI == 0 || EPI == 2) {
+#ifdef MOE_PROTO_BK128
+      // PROTO: BK=128 at the production tile. Same PF/MINW as the BK=64
+      // instantiation above: this arm changes the K-tile width only.
+      if (WAVES == 8 && BK == 128 && MODE == 2) {
+        l(moe_gemm_w4a8_kernel<128, EPI, 8, 128, 2, MOE_PF, BLOCK_N, MINW>,
+          dim3(8 * 64));
+        return;
+      }
+#endif
+#ifdef MOE_PROTO_W16
+      // PROTO: 16 waves at the production tile. WAVES*64 = 1024 threads, which
+      // is the kernel's __launch_bounds__ ceiling — 2048 would be a launch
+      // failure, not a slow arm.
+      if (WAVES == 16 && BK == 64 && MODE == 2) {
+        l(moe_gemm_w4a8_kernel<128, EPI, 16, 64, 2, MOE_PF, BLOCK_N, MINW>,
+          dim3(16 * 64));
+        return;
+      }
+#endif
       if (WAVES == 8 && BK == 64 && MODE == 0) {
         l(moe_gemm_w4a8_kernel<128, EPI, 8, 64, 0, MOE_PF, BLOCK_N, MINW>, dim3(8 * 64));
         return;
@@ -4976,8 +5028,13 @@ int main(int argc, char** argv) {
       cfg.block_k2 = v;
     } else if (a == "--waves2") {
       int v = need("--waves2");
-      if (v != 0 && v != 4 && v != 8) {
-        fprintf(stderr, "--waves2 must be 0 (auto), 4 or 8\n");
+      bool ok = (v == 0 || v == 4 || v == 8);
+#ifdef MOE_PROTO_W16
+      ok = ok || (v == 16);
+#endif
+      if (!ok) {
+        fprintf(stderr, "--waves2 must be 0 (auto), 4 or 8"
+                        " (16 in a MOE_PROTO_W16 build)\n");
         exit(2);
       }
       cfg.waves2 = v;
@@ -5268,8 +5325,13 @@ int main(int argc, char** argv) {
       }
     }
   }
-  if (WAVES != 4 && WAVES != 8) {
-    fprintf(stderr, "--waves must be 0 (auto), 4 or 8\n");
+  bool waves_ok = (WAVES == 4 || WAVES == 8);
+#ifdef MOE_PROTO_W16
+  waves_ok = waves_ok || (WAVES == 16);
+#endif
+  if (!waves_ok) {
+    fprintf(stderr, "--waves must be 0 (auto), 4 or 8"
+                    " (16 in a MOE_PROTO_W16 build)\n");
     return 2;
   }
   const int nw_m = BM / 16, nw_n = wv1 / nw_m, nw_n2 = wv2 / nw_m,
