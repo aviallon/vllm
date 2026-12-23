@@ -112,6 +112,10 @@
 
 #include <hip/hip_runtime.h>
 #include <hip/hip_bf16.h>
+// Unconditional on purpose: `if constexpr (EPI == 7)` PARSES its body even when
+// uninstantiated, so the `__half` type must exist in every build — the include
+// and the overload below are a declaration, not a runtime cost.
+#include <hip/hip_fp16.h>
 
 #include <algorithm>
 #include <cmath>
@@ -383,6 +387,12 @@ __device__ __host__ static inline size_t w_off(int layout, int e, int n, int kb,
 __device__ static inline float moe_partial_to_f32(float v) { return v; }
 __device__ static inline float moe_partial_to_f32(__hip_bfloat16 v) {
   return __bfloat162float(v);
+}
+// PROTO (wave 5): fp16 partials — 10 mantissa bits for the same 2 bytes, i.e.
+// ~8x the bf16 precision at the same traffic. Declared unconditionally for the
+// same reason as the include: an `if constexpr` branch must PARSE.
+__device__ static inline float moe_partial_to_f32(__half v) {
+  return __half2float(v);
 }
 
 // HBM_MUTATION: compile-time switch used ONLY by the gate-discrimination
@@ -2084,11 +2094,11 @@ __global__ void __launch_bounds__(WAVES * 64, MINW > 0 ? MINW : 1)
     sSorted[tid] = (tid < nrows) ? sorted_token_ids[row0 + tid] : -1;
     // per-row A scale staging — only the per-row-flush instantiations
     // (EPI 0/1) use sAs; the fused gemm2 (EPI 2/3) stages its per-32 scales
-    // in sSc through the pipelined phases instead. EPI 6 is EPI 0 everywhere
-    // but the final store's dtype, so it MUST load sAs — omitting it leaves the
-    // scale at zero and multiplies gemm2's output away (the same class of bug
-    // as wave 3's bf16 cast on gemm1).
-    if constexpr (EPI == 0 || EPI == 1 || EPI == 4 || EPI == 6) {
+    // in sSc through the pipelined phases instead. EPI 6/7 are EPI 0 everywhere
+    // but the final store's dtype, so they MUST load sAs — omitting it leaves
+    // the scale at zero and multiplies gemm2's output away (the wave-3 bug
+    // class).
+    if constexpr (EPI == 0 || EPI == 1 || EPI == 4 || EPI == 6 || EPI == 7) {
       float as = 0.0f;
       if (tid < nrows) {
         if (a_is_slot) {
@@ -3085,6 +3095,20 @@ __global__ void __launch_bounds__(WAVES * 64, MINW > 0 ? MINW : 1)
       }
     }
 #endif
+  } else if constexpr (EPI == 7) {
+    // PROTO (wave 5): fp16 partials for the SEPARATE pipeline's gemm2 — the
+    // bf16 arm's hypothesis at 10 mantissa bits instead of 7, same 2 bytes.
+    // Everything except the final cast is EPI 0's path (sAs, flush, indexing).
+    __half* Ch = reinterpret_cast<__half*>(C);
+#pragma unroll
+    for (int f = 0; f < NF; f++)
+#pragma unroll
+      for (int i = 0; i < 4; i++) {
+        int r = wr * 16 + (q << 2) + i;
+        if (r < nrows)
+          Ch[(size_t)(row0 + r) * N + n0 + (wc * NF + f) * 16 + ncol] =
+              __float2half(accf[f][i]);
+      }
   } else if constexpr (EPI == 6) {
     // PROTO (wave 4): the SEPARATE pipeline's gemm2 partials in bf16 — and
     // ONLY gemm2. Wave 3 cast every EPI0, which includes gemm1: its `inter`
@@ -3747,6 +3771,65 @@ __global__ void moe_reduce_kernel(const T* __restrict__ expert_out,
   }
   out[(size_t)t * K + h] = acc;
 }
+
+#ifdef MOE_PROTO_REDUCE_VEC
+// PROTO (wave 5): the separate pipeline's reduce, 8 contiguous columns per
+// thread and one block per (token, 2048-column slice), so the 2-D grid is
+// (M, (K+2047)/2048) and K=2048 is exactly one block per token. Each thread
+// loads the topk routing ONCE, then reads 16 B per (slot, k) — one uint4 for
+// the 2-byte partials, two float4 for fp32 — and writes its 8 outputs with the
+// same vector width. Summation order is the shipped kernel's (k ascending), so
+// the arms differ in traffic and launch count, not in arithmetic order.
+template <typename T>
+__global__ void moe_reduce_vec_kernel(const T* __restrict__ expert_out,
+                                      const float* __restrict__ topk_weights,
+                                      const int32_t* __restrict__ inv_slot,
+                                      float* __restrict__ out, int K, int topk) {
+  const int t = blockIdx.x;
+  const int h0 = blockIdx.y * 2048 + threadIdx.x * 8;
+  if (h0 >= K)
+    return;
+  const bool full = (h0 + 8 <= K);
+  float acc[8] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+  for (int k = 0; k < topk; k++) {
+    const int slot = inv_slot[(size_t)t * topk + k];
+    const float w = topk_weights[(size_t)t * topk + k];
+    const T* row = expert_out + (size_t)slot * (size_t)K + h0;
+    if (full) {
+      if constexpr (sizeof(T) == 2) {
+        const uint4 raw = *reinterpret_cast<const uint4*>(row);
+        const T* v = reinterpret_cast<const T*>(&raw);
+#pragma unroll
+        for (int i = 0; i < 8; i++)
+          acc[i] += w * moe_partial_to_f32(v[i]);
+      } else {
+        const float4 a = *reinterpret_cast<const float4*>(row);
+        const float4 b = *reinterpret_cast<const float4*>(row + 4);
+        acc[0] += w * a.x;
+        acc[1] += w * a.y;
+        acc[2] += w * a.z;
+        acc[3] += w * a.w;
+        acc[4] += w * b.x;
+        acc[5] += w * b.y;
+        acc[6] += w * b.z;
+        acc[7] += w * b.w;
+      }
+    } else {
+      for (int i = 0; i < 8 && h0 + i < K; i++)
+        acc[i] += w * moe_partial_to_f32(row[i]);
+    }
+  }
+  if (full) {
+    *reinterpret_cast<float4*>(out + (size_t)t * K + h0) =
+        make_float4(acc[0], acc[1], acc[2], acc[3]);
+    *reinterpret_cast<float4*>(out + (size_t)t * K + h0 + 4) =
+        make_float4(acc[4], acc[5], acc[6], acc[7]);
+  } else {
+    for (int i = 0; i < 8 && h0 + i < K; i++)
+      out[(size_t)t * K + h0 + i] = acc[i];
+  }
+}
+#endif
 
 // =============================================================================
 // Host: RNG, quantization (defines the format), CPU reference
@@ -4771,6 +4854,11 @@ static bool gemm_combo_valid(int BM, int WAVES, int BK, int MODE, int EPI,
 #endif
     }
 #endif
+#ifdef MOE_PROTO_FP16PART
+    // PROTO (wave 5): EPI 7 — gemm2's fp16 partials — same geometry as EPI 6.
+    if (EPI == 7 && BK == 64 && MODE == 2 && WAVES == 8)
+      return true;
+#endif
 #ifdef MOE_PROTO_BK128
     // PROTO: BK=128 at the prefill tile — the contiguity arm at the occupancy
     // that can survive it (production runs BM=128, WAVES=8, BK=64).
@@ -4941,6 +5029,16 @@ static void dispatch_gemm(L&& l, int BM, int WAVES, int BK, int MODE,
   }
 #endif
   if (BM == 128) {
+#ifdef MOE_PROTO_FP16PART
+    if constexpr (EPI == 7) {
+      // PROTO (wave 5): gemm2's fp16 partials at the fp32 EPI0 geometry.
+      if (WAVES == 8 && BK == 64 && MODE == 2) {
+        l(moe_gemm_w4a8_kernel<128, EPI, 8, 64, 2, MOE_PF, BLOCK_N, MINW>,
+          dim3(8 * 64));
+        return;
+      }
+    }
+#endif
 #ifdef MOE_PROTO_BF16PART
     if constexpr (EPI == 6) {
       // PROTO (wave 4): gemm2's bf16 partials, the same two geometries the
@@ -5505,7 +5603,9 @@ int main(int argc, char** argv) {
       // MOE_PROTO_BF16PART). Validated per GEMM, because BM/WAVES/BK/BN are
       // resolved per GEMM too.
       bool ok1 = gemm_combo_valid(BM1, wv1, bk1, cfg.bmode, 0, bn1);
-#ifdef MOE_PROTO_BF16PART
+#ifdef MOE_PROTO_FP16PART
+      bool ok2 = gemm_combo_valid(BM, wv2, bk2, cfg.bmode, 7, bn2);
+#elif defined(MOE_PROTO_BF16PART)
       bool ok2 = gemm_combo_valid(BM, wv2, bk2, cfg.bmode, 6, bn2);
 #else
       bool ok2 = gemm_combo_valid(BM, wv2, bk2, cfg.bmode, 0, bn2);
@@ -6296,7 +6396,9 @@ int main(int argc, char** argv) {
             cfg.grid_nmajor));
       };
       if (cfg.pipeline_separate) {
-#ifdef MOE_PROTO_BF16PART
+#ifdef MOE_PROTO_FP16PART
+        dispatch_gemm<7>(L, BM, wv2, bk2, cfg.bmode, pf_gemm2, bn2);
+#elif defined(MOE_PROTO_BF16PART)
         dispatch_gemm<6>(L, BM, wv2, bk2, cfg.bmode, pf_gemm2, bn2);
 #else
         dispatch_gemm<0>(L, BM, wv2, bk2, cfg.bmode, pf_gemm2, bn2);
@@ -6316,15 +6418,43 @@ int main(int argc, char** argv) {
     if ((cfg.pipeline_separate || cfg.reduce_bf16) && want(6)) {
       dim3 grid(M, (K + 255) / 256);
       if (cfg.pipeline_separate) {
-#ifdef MOE_PROTO_BF16PART
-        HIP_LAUNCH(hipLaunchKernelGGL(
-            moe_reduce_kernel<__hip_bfloat16>, grid, dim3(256), 0, g_stream,
-            reinterpret_cast<const __hip_bfloat16*>(d_eout_p), d_topkw, d_inv,
-            d_out_p, K, topk));
+        // PROTO (wave 5): the reduce reads the dtype gemm2 wrote — float (EPI0),
+        // bf16 (EPI6) or half (EPI7) — and, under MOE_PROTO_REDUCE_VEC, the
+        // 8-column vector kernel over the same buffer.
+        dim3 vgrid(M, (K + 2047) / 2048);
+#ifdef MOE_PROTO_FP16PART
+        const __half* src = reinterpret_cast<const __half*>(d_eout_p);
+#ifdef MOE_PROTO_REDUCE_VEC
+        HIP_LAUNCH(hipLaunchKernelGGL(moe_reduce_vec_kernel<__half>, vgrid,
+                                      dim3(256), 0, g_stream, src, d_topkw, d_inv,
+                                      d_out_p, K, topk));
 #else
-        HIP_LAUNCH(hipLaunchKernelGGL(
-            moe_reduce_kernel<float>, grid, dim3(256), 0, g_stream, d_eout_p, d_topkw,
-            d_inv, d_out_p, K, topk));
+        HIP_LAUNCH(hipLaunchKernelGGL(moe_reduce_kernel<__half>, grid, dim3(256),
+                                      0, g_stream, src, d_topkw, d_inv, d_out_p,
+                                      K, topk));
+#endif
+#elif defined(MOE_PROTO_BF16PART)
+        const __hip_bfloat16* src =
+            reinterpret_cast<const __hip_bfloat16*>(d_eout_p);
+#ifdef MOE_PROTO_REDUCE_VEC
+        HIP_LAUNCH(hipLaunchKernelGGL(moe_reduce_vec_kernel<__hip_bfloat16>,
+                                      vgrid, dim3(256), 0, g_stream, src, d_topkw,
+                                      d_inv, d_out_p, K, topk));
+#else
+        HIP_LAUNCH(hipLaunchKernelGGL(moe_reduce_kernel<__hip_bfloat16>, grid,
+                                      dim3(256), 0, g_stream, src, d_topkw, d_inv,
+                                      d_out_p, K, topk));
+#endif
+#else
+#ifdef MOE_PROTO_REDUCE_VEC
+        HIP_LAUNCH(hipLaunchKernelGGL(moe_reduce_vec_kernel<float>, vgrid,
+                                      dim3(256), 0, g_stream, d_eout_p, d_topkw,
+                                      d_inv, d_out_p, K, topk));
+#else
+        HIP_LAUNCH(hipLaunchKernelGGL(moe_reduce_kernel<float>, grid, dim3(256),
+                                      0, g_stream, d_eout_p, d_topkw, d_inv,
+                                      d_out_p, K, topk));
+#endif
 #endif
       } else {
         HIP_LAUNCH(hipLaunchKernelGGL(
