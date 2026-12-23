@@ -388,11 +388,18 @@ __device__ static inline float moe_partial_to_f32(float v) { return v; }
 __device__ static inline float moe_partial_to_f32(__hip_bfloat16 v) {
   return __bfloat162float(v);
 }
-// PROTO (wave 5): fp16 partials — 10 mantissa bits for the same 2 bytes, i.e.
-// ~8x the bf16 precision at the same traffic. Declared unconditionally for the
-// same reason as the include: an `if constexpr` branch must PARSE.
+// PROTO (wave 5): fp16 partials. Declared unconditionally for the same reason
+// as the include: an `if constexpr` branch must PARSE.
+// PROTO (wave 6): MOE_PROTO_FP16_SCALE — the fp16 range is [−65504, 65504] and
+// gemm2's partials exceed it, so the epilogue divides by this power-of-two
+// factor and the reader multiplies it back (exact, no rounding on the scale
+// itself). 1 = the unscaled wave-5 arm. Only an FP16PART build instantiates
+// EPI7, so nothing else can pay it.
+#ifndef MOE_PROTO_FP16_SCALE
+#define MOE_PROTO_FP16_SCALE 1
+#endif
 __device__ static inline float moe_partial_to_f32(__half v) {
-  return __half2float(v);
+  return __half2float(v) * (float)MOE_PROTO_FP16_SCALE;
 }
 
 // HBM_MUTATION: compile-time switch used ONLY by the gate-discrimination
@@ -3099,6 +3106,10 @@ __global__ void __launch_bounds__(WAVES * 64, MINW > 0 ? MINW : 1)
     // PROTO (wave 5): fp16 partials for the SEPARATE pipeline's gemm2 — the
     // bf16 arm's hypothesis at 10 mantissa bits instead of 7, same 2 bytes.
     // Everything except the final cast is EPI 0's path (sAs, flush, indexing).
+    // PROTO (wave 6): the store is SCALED so the partial stays inside fp16's
+    // [−65504, 65504]; moe_partial_to_f32 multiplies the factor back, so the
+    // reduce (plain or vec) sees the same value it would have read from an
+    // unscaled partial. The factor is a power of two, i.e. exact.
     __half* Ch = reinterpret_cast<__half*>(C);
 #pragma unroll
     for (int f = 0; f < NF; f++)
@@ -3107,7 +3118,8 @@ __global__ void __launch_bounds__(WAVES * 64, MINW > 0 ? MINW : 1)
         int r = wr * 16 + (q << 2) + i;
         if (r < nrows)
           Ch[(size_t)(row0 + r) * N + n0 + (wc * NF + f) * 16 + ncol] =
-              __float2half(accf[f][i]);
+              __float2half(accf[f][i] *
+                           (1.0f / (float)MOE_PROTO_FP16_SCALE));
       }
   } else if constexpr (EPI == 6) {
     // PROTO (wave 4): the SEPARATE pipeline's gemm2 partials in bf16 — and
