@@ -400,7 +400,7 @@ COPY vllm/ /src/vllm/
 # and the launch geometry, no arithmetic.
 RUN set -eux; \
     cd /src/vllm; \
-    echo "b10d1b705ccbdc6e5c0e9958072547b1167c144ccb26441689123b6c23bb2934  csrc/rocm/moe_w4a8_gfx90a_kernel.hip" | sha256sum -c -; \
+    echo "dbd4ddef170164934f3620383ad1e8e34a90d6b1a3c86d5278b5c9c914dcf6aa  csrc/rocm/moe_w4a8_gfx90a_kernel.hip" | sha256sum -c -; \
     echo "07050040918a5d6416dc3cbe87dcbd6d70771aa7915d7cc81f1ce10d47539c89  csrc/rocm/dense_gemm_bf16_gfx90a_kernel.hip" | sha256sum -c -; \
     grep -q 'moe_gemm_w4a8_kernel' csrc/rocm/moe_w4a8_gfx90a_kernel.hip; \
     grep -q 'dense_gemm_n_kernel' csrc/rocm/dense_gemm_bf16_gfx90a_kernel.hip; \

@@ -396,6 +396,31 @@ constexpr int MOE_FP16_PART_SCALE = 1024;
 __device__ static inline float moe_half_partial_to_f32(__half v) {
   return __half2float(v) * (float)MOE_FP16_PART_SCALE;
 }
+// MODE bit 23 is FP16_OVFL: with it set an overflowing fp16 result is clamped
+// to +/- 65504 instead of becoming Inf. It buys nothing at the scale above —
+// measured, the output is identical — and costs ~0.15 % of the layer, so it is
+// here as the net under a shape that would overflow, not as a lever.
+// The IMMEDIATE form is required: `s_setreg_b32 hwreg(...), %0` with a register
+// operand is refused at link time. MODE is per-WAVE state, so the bit is read,
+// set and restored inside the waves that convert, and cannot leak to another
+// kernel. HW_REG_MODE is resolved from its symbolic name by the assembler.
+__device__ static inline unsigned moe_fp16ovfl_get() {
+  unsigned v;
+  __asm__ volatile("s_getreg_b32 %0, hwreg(HW_REG_MODE, 23, 1)" : "=s"(v));
+  return v;
+}
+__device__ static inline void moe_fp16ovfl_on() {
+  __asm__ volatile("s_setreg_imm32_b32 hwreg(HW_REG_MODE, 23, 1), 1");
+}
+__device__ static inline void moe_fp16ovfl_off() {
+  __asm__ volatile("s_setreg_imm32_b32 hwreg(HW_REG_MODE, 23, 1), 0");
+}
+__device__ static inline void moe_fp16ovfl_restore(unsigned old) {
+  if (old & 1u)
+    moe_fp16ovfl_on();
+  else
+    moe_fp16ovfl_off();
+}
 // A half reader that forgets the scale is a silent wrong answer, not a type
 // clash: the plain overload is DELETED so `moe_partial_to_f32(__half)` cannot
 // be reached by accident, and half partials have exactly one reader above.
@@ -3101,6 +3126,11 @@ __global__ void __launch_bounds__(WAVES * 64, MINW > 0 ? MINW : 1)
   } else if constexpr (EPI == 5) {
     // The SEPARATE pipeline's gemm2 partials in fp16, scaled: EPI 0's indexing,
     // flush and per-row scale, one `__float2half` at the very end.
+    // These — and only these — are the float->half conversions of the band, so
+    // the saturating bit is set around the whole block and the caller's MODE is
+    // put back afterwards. The reduce's half->float reads cannot overflow.
+    const unsigned ovfl_old = moe_fp16ovfl_get();
+    moe_fp16ovfl_on();
     __half* Ch = reinterpret_cast<__half*>(C);
 #pragma unroll
     for (int f = 0; f < NF; f++)
@@ -3111,6 +3141,7 @@ __global__ void __launch_bounds__(WAVES * 64, MINW > 0 ? MINW : 1)
           Ch[(size_t)(row0 + r) * N + n0 + (wc * NF + f) * 16 + ncol] =
               __float2half(accf[f][i] * (1.0f / (float)MOE_FP16_PART_SCALE));
       }
+    moe_fp16ovfl_restore(ovfl_old);
   } else {
     // EPI 0: legacy plain fp32 write
     float* Cf = reinterpret_cast<float*>(C);
