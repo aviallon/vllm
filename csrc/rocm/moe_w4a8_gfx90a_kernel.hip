@@ -398,6 +398,25 @@ __device__ static inline float moe_partial_to_f32(__hip_bfloat16 v) {
 #ifndef MOE_PROTO_FP16_SCALE
 #define MOE_PROTO_FP16_SCALE 1
 #endif
+#ifdef MOE_PROTO_FP16_SAT
+// PROTO (wave 8): MODE bit 23 = FP16_OVFL. AMD's ISA MODE table reads
+// "FP16_OVFL 23 — If set, an overflowed FP16 result is clamped to +/- MAX_FP16,
+// regardless of round mode, while still preserving true INF values", and LLVM's
+// intrinsic documents the mechanism: `llvm.amdgcn.s.setreg(hwmode, value)`, the
+// register being HW_REG_MODE (the assembler resolves the id from the symbolic
+// name, so nothing here guesses a numeric register). MODE is per-WAVE state,
+// so the bit is set and cleared inside the waves that convert.
+// IMMEDIATE operands only: `s_setreg_b32 hwreg(...), %0` with a variable is
+// refused at link time ("invalid operand for instruction ... v0"), and the
+// immediate form is also what the register wants — this arm only ever toggles
+// the one bit between 1 and the default 0.
+__device__ static inline void moe_fp16ovfl_on() {
+  __asm__ volatile("s_setreg_imm32_b32 hwreg(HW_REG_MODE, 23, 1), 1");
+}
+__device__ static inline void moe_fp16ovfl_off() {
+  __asm__ volatile("s_setreg_imm32_b32 hwreg(HW_REG_MODE, 23, 1), 0");
+}
+#endif
 __device__ static inline float moe_partial_to_f32(__half v) {
   return __half2float(v) * (float)MOE_PROTO_FP16_SCALE;
 }
@@ -3110,7 +3129,13 @@ __global__ void __launch_bounds__(WAVES * 64, MINW > 0 ? MINW : 1)
     // [−65504, 65504]; moe_partial_to_f32 multiplies the factor back, so the
     // reduce (plain or vec) sees the same value it would have read from an
     // unscaled partial. The factor is a power of two, i.e. exact.
+    // PROTO (wave 8): MOE_PROTO_FP16_SAT additionally makes the conversion
+    // SATURATING (MODE.FP16_OVFL), so a partial above the range clamps instead
+    // of becoming Inf — the scale alone is what keeps them in range today.
     __half* Ch = reinterpret_cast<__half*>(C);
+#ifdef MOE_PROTO_FP16_SAT
+    moe_fp16ovfl_on();
+#endif
 #pragma unroll
     for (int f = 0; f < NF; f++)
 #pragma unroll
@@ -3121,6 +3146,9 @@ __global__ void __launch_bounds__(WAVES * 64, MINW > 0 ? MINW : 1)
               __float2half(accf[f][i] *
                            (1.0f / (float)MOE_PROTO_FP16_SCALE));
       }
+#ifdef MOE_PROTO_FP16_SAT
+    moe_fp16ovfl_off();
+#endif
   } else if constexpr (EPI == 6) {
     // PROTO (wave 4): the SEPARATE pipeline's gemm2 partials in bf16 — and
     // ONLY gemm2. Wave 3 cast every EPI0, which includes gemm1: its `inter`
@@ -3843,8 +3871,27 @@ __global__ void moe_reduce_vec_kernel(const T* __restrict__ expert_out,
 }
 #endif
 
-// =============================================================================
-// Host: RNG, quantization (defines the format), CPU reference
+#ifdef MOE_PROTO_FP16_SAT
+// PROTO (wave 8): the clamp proof in isolation. Same conversion, same values,
+// MODE.FP16_OVFL clear then set: the ONLY difference between the two columns is
+// the bit, so an arm that reports "no inf" cannot be the evidence for it.
+__global__ void moe_fp16_ovfl_probe_kernel(const float* __restrict__ in,
+                                           float* __restrict__ out_default,
+                                           float* __restrict__ out_sat,
+                                           int n) {
+  for (int i = threadIdx.x; i < n; i += blockDim.x)
+    out_default[i] = __half2float(__float2half(in[i]));
+  __syncthreads();
+  if (threadIdx.x == 0)
+    moe_fp16ovfl_on();
+  __syncthreads();
+  for (int i = threadIdx.x; i < n; i += blockDim.x)
+    out_sat[i] = __half2float(__float2half(in[i]));
+  __syncthreads();
+  if (threadIdx.x == 0)
+    moe_fp16ovfl_off();
+}
+#endif
 // =============================================================================
 
 struct Cfg {
@@ -3912,6 +3959,7 @@ struct Cfg {
   // the timed path, exactly as the op runs them. Default ON keeps the
   // correctness harness identical to every earlier wave.
   bool checksum = true;
+  bool fp16_probe = false;   // PROTO (wave 8): MODE.FP16_OVFL clamp proof
   bool dump_stages = false; // print raw per-rep stage samples (CSV) for A/B
   int block_m = 0;     // 0 = auto (pick from shape); else force 16/32/64
   int waves = 0;       // WAVE 3: 0 = auto (BM=16 -> 4 waves, else 8); force 4/8
@@ -5219,6 +5267,7 @@ int main(int argc, char** argv) {
       else if (v == "off") cfg.checksum = false;
       else { fprintf(stderr, "--checksum must be on or off\n"); exit(2); }
     }
+    else if (a == "--fp16-probe") cfg.fp16_probe = true;
     else if (a == "--bench-reps") cfg.bench_reps = need("--bench-reps");
     else if (a == "--gemv-gmax") cfg.gemv_gmax = need("--gemv-gmax");
     else if (a == "--gemv-force") {
@@ -6072,6 +6121,35 @@ int main(int argc, char** argv) {
   // swaps in a created stream, because hipStreamBeginCapture on the legacy
   // default stream is not a legal capture.
   hipStream_t g_stream = 0;
+
+#ifdef MOE_PROTO_FP16_SAT
+  // PROTO (wave 8): the clamp proof, run before anything else and on its own.
+  // "No inf in the campaign" is not evidence — this is: the same __float2half
+  // on the same values, with MODE.FP16_OVFL clear then set.
+  if (cfg.fp16_probe) {
+    const float vals[6] = {1.0e6f, -1.0e6f, 7.0e4f, 65504.0f, 65520.0f, 131008.0f};
+    float* d_in = nullptr, *d_def = nullptr, *d_sat = nullptr;
+    HIP_CHECK(hipMalloc(&d_in, sizeof(vals)));
+    HIP_CHECK(hipMalloc(&d_def, sizeof(vals)));
+    HIP_CHECK(hipMalloc(&d_sat, sizeof(vals)));
+    HIP_CHECK(hipMemcpy(d_in, vals, sizeof(vals), hipMemcpyHostToDevice));
+    hipLaunchKernelGGL(moe_fp16_ovfl_probe_kernel, dim3(1), dim3(64), 0, g_stream,
+                       d_in, d_def, d_sat, 6);
+    HIP_CHECK(hipDeviceSynchronize());
+    float def[6] = {0}, sat[6] = {0};
+    HIP_CHECK(hipMemcpy(def, d_def, sizeof(vals), hipMemcpyDeviceToHost));
+    HIP_CHECK(hipMemcpy(sat, d_sat, sizeof(vals), hipMemcpyDeviceToHost));
+    printf("FP16OVFLPROBE scale=%d\n", (int)MOE_PROTO_FP16_SCALE);
+    for (int i = 0; i < 6; i++)
+      printf("FP16OVFLPROBE in=%.1f default=%.1f saturating=%.1f %s\n", vals[i],
+             def[i], sat[i],
+             (def[i] != def[i] ? "default-NaN" : ""));
+    hipFree(d_in);
+    hipFree(d_def);
+    hipFree(d_sat);
+    return 0;
+  }
+#endif
 
   // Per-stage GPU timing in --bench mode. One sample per rep: rep 0 is a
   // warmup and excluded from the stats, then --bench-reps timed reps.
