@@ -489,21 +489,19 @@ __global__ __launch_bounds__(64 * NW) void decode_mfma(
         }
 
           // A of fragment 4 s + d: dim 16 col + 4 s + d of tokens 4 gq .. + 3.
-          // One perm per token pair transposes the biased bytes and widens
-          // them to fp16 [b, 0x00] (selector 0x0C), i.e. the exact denormal
-          // b * 2^-24.
+          // tr4 gathers the four tokens of one dim into a dword, then
+          // bytes_to_h4 widens each biased byte to fp16 1024 + b (normal and
+          // exact). A [b, 0x00] denormal encoding is flushed to zero by CDNA2
+          // MFMA, which would wipe the PV product.
     #pragma unroll
         for (int s = 0; s < 4; ++s) {
-          uint32_t a[4];
+          uint32_t a[4], t[4];
     #pragma unroll
           for (int e = 0; e < 4; ++e) a[e] = v_bytes(vr[e], s);
+          tr4(a[0], a[1], a[2], a[3], t);
     #pragma unroll
           for (int d = 0; d < 4; ++d) {
-            constexpr uint32_t kSel = 0x0C000C00u;
-            const uint32_t sel = kSel | ((4u + d) << 16) | (uint32_t)d;
-            const h4v A = __builtin_bit_cast(
-                h4v, (uint2){__builtin_amdgcn_perm(a[1], a[0], sel),
-                             __builtin_amdgcn_perm(a[3], a[2], sel)});
+            const h4v A = bytes_to_h4(t[d]);
             O[4 * s + d] = __builtin_amdgcn_mfma_f32_16x16x16f16(
                 A, pb, O[4 * s + d], 0, 0, 0);
           }
@@ -516,9 +514,9 @@ __global__ __launch_bounds__(64 * NW) void decode_mfma(
         float* op = mid_o + (int64_t)(grp * QG + qv / hpk) * smo +
                     (int64_t)(kvh * hpk + qv % hpk) * smh + (int64_t)si * sms;
         const bool any = m != -INFINITY;
-        // O holds sum hp (x + 128) 2^-24.
-        const float corr = 128.0f * 0x1p-24f * cp;
-        constexpr float kOut = 0x1p24f / (PSCALE * LUT_ONE);
+        // O holds sum hp (x + 1152) (biased byte u fed as fp16 1024 + u).
+        const float corr = 1152.0f * cp;
+        constexpr float kOut = 1.0f / (PSCALE * LUT_ONE);
     #pragma unroll
         for (int e = 0; e < 4; ++e) {
           float* dp = op + 16 * (4 * gq + e);
