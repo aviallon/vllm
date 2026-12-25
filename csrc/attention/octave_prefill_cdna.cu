@@ -288,16 +288,16 @@ __global__ __launch_bounds__(NT1) void prefix_attn(
   const bool qlive = qv < nqv;
   constexpr int QS = OCTAVE_CDNA_K16 ? 16 : 8;
   constexpr int QW = OCTAVE_CDNA_K16 ? 4 : 8;
+  constexpr int SPB = QS / 4;  // steps per 64-dim block
   long Ql[QS];
   int Qi[QS];
-  float qsc;
+  float qsc[4];
   {
     const int qtok = qlive ? qv / hpk : 0;
     const int qhead = kvh * hpk + (qlive ? qv % hpk : 0);
     const __half* qrow =
         q + (int64_t)(q0 + qtok) * sq_tok + (int64_t)qhead * sq_head;
     _Float16 x[QS][QW];
-    float qmax = 1e-8f;
     #pragma unroll
     for (int s = 0; s < QS; ++s) {
       const u4v r =
@@ -309,18 +309,29 @@ __global__ __launch_bounds__(NT1) void prefix_attn(
                          : (u2v){};
       __builtin_memcpy(x[s], OCTAVE_CDNA_K16 ? (const void*)&r2 : (const void*)&r,
                        QW * 2);
-    #pragma unroll
-      for (int e = 0; e < QW; ++e) qmax = fmaxf(qmax, fabsf((float)x[s][e]));
     }
-    qmax = qmax4(qmax);
-    const float qinv = 127.0f / qmax;
-    qsc = qmax * (1.0f / 127.0f);
+    // One int8 query scale per 64-dim K block (the K codebook has its own
+    // per-block scale); a single global query scale cost ~1e-2 error.
+    float qinv[4];
+    #pragma unroll
+    for (int b = 0; b < 4; ++b) {
+      float qmax = 1e-8f;
+      #pragma unroll
+      for (int s = b * SPB; s < (b + 1) * SPB; ++s)
+        #pragma unroll
+        for (int e = 0; e < QW; ++e)
+          qmax = fmaxf(qmax, fabsf((float)x[s][e]));
+      qmax = qmax4(qmax);
+      qinv[b] = 127.0f / qmax;
+      qsc[b] = qmax * (1.0f / 127.0f);
+    }
     #pragma unroll
     for (int s = 0; s < QS; ++s) {
+      const float inv = qinv[s / SPB];
       uint64_t word = 0;
     #pragma unroll
       for (int e = 0; e < QW; ++e) {
-        int v = (int)lrintf((float)x[s][e] * qinv);
+        int v = (int)lrintf((float)x[s][e] * inv);
         v = max(-127, min(127, v));
         word |= ((uint64_t)(uint8_t)(int8_t)v) << (8 * e);
       }
@@ -334,7 +345,7 @@ __global__ __launch_bounds__(NT1) void prefix_attn(
   f4v O[FR];
     #pragma unroll
   for (int c = 0; c < FR; ++c) O[c] = (f4v){0, 0, 0, 0};
-  const float c1 = sm_scale * qsc * (1.4426950408889634f / LUT_ONE);
+  const float c1 = sm_scale * (1.4426950408889634f / LUT_ONE);
   float m = -INFINITY, l = 0.f;
 
   // Pipeline: iteration i computes tile i from LDS while the loads of tile
@@ -357,23 +368,29 @@ __global__ __launch_bounds__(NT1) void prefix_attn(
       Sf[j] = (f4v){0, 0, 0, 0};
       const int tq = 16 * j + 4 * gq;
       if constexpr (KC) {
-        i4v Si = {0, 0, 0, 0};
-        if constexpr (OCTAVE_CDNA_K16) {
-          const int8_t* krow = &sK[bf][16 * j + col][4 * gq];
+        float acc[4] = {0.f, 0.f, 0.f, 0.f};
+        #pragma unroll
+        for (int b = 0; b < 4; ++b) {
+          i4v Si = {0, 0, 0, 0};
+          if constexpr (OCTAVE_CDNA_K16) {
+            const int8_t* krow = &sK[bf][16 * j + col][4 * gq];
     #pragma unroll
-          for (int s = 0; s < 16; ++s)
-            Si = __builtin_amdgcn_mfma_i32_16x16x16i8(
-                *(const int*)(krow + 16 * s), Qi[s], Si, 0, 0, 0);
-        } else {
-          const int8_t* krow = &sK[bf][16 * j + col][8 * gq];
+            for (int s = 4 * b; s < 4 * b + 4; ++s)
+              Si = __builtin_amdgcn_mfma_i32_16x16x16i8(
+                  *(const int*)(krow + 16 * s), Qi[s], Si, 0, 0, 0);
+          } else {
+            const int8_t* krow = &sK[bf][16 * j + col][8 * gq];
     #pragma unroll
-          for (int s = 0; s < 8; ++s)
-            Si = __builtin_amdgcn_mfma_i32_16x16x32_i8(
-                *(const long*)(krow + 32 * s), Ql[s], Si, 0, 0, 0);
+            for (int s = 2 * b; s < 2 * b + 2; ++s)
+              Si = __builtin_amdgcn_mfma_i32_16x16x32_i8(
+                  *(const long*)(krow + 32 * s), Ql[s], Si, 0, 0, 0);
+          }
+    #pragma unroll
+          for (int e = 0; e < 4; ++e) acc[e] += qsc[b] * (float)Si[e];
         }
     #pragma unroll
         for (int e = 0; e < 4; ++e)
-          Sf[j][e] = sKs[bf][0][tq + e] * (float)Si[e];
+          Sf[j][e] = sKs[bf][0][tq + e] * acc[e];
       } else {
     #pragma unroll
         for (int b = 0; b < 4; ++b) {
@@ -393,7 +410,7 @@ __global__ __launch_bounds__(NT1) void prefix_attn(
           }
     #pragma unroll
           for (int e = 0; e < 4; ++e)
-            Sf[j][e] += sKs[bf][b][tq + e] * (float)Si[e];
+            Sf[j][e] += sKs[bf][b][tq + e] * qsc[b] * (float)Si[e];
         }
       }
     }
