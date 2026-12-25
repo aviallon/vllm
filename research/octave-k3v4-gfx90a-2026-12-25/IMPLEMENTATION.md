@@ -153,3 +153,84 @@ créé. Aucun build/push d'image, aucun déploiement, aucun push git.
 - **Couverture de tests gfx90a** : `test_rocm_octave.py` est skip si l'op
   `octave_decode` n'est pas enregistré ; une image gfx90a sans
   `VLLM_GPU_ARCHES` contenant `gfx90a` ne doit pas être utilisée pour valider.
+
+## Correction 2026-12-25 (soir) — tier MFMA CDNA2 réel, et état des vérifications
+
+La conclusion « pas de MFMA sur CDNA2 » était fausse : `v_mfma_i32_16x16x32_i8`
+est CDNA3-seulement, mais CDNA2 a `v_mfma_i32_16x16x16i8` (16×16×16 int8, un
+dword par lane) et `v_mfma_f32_16x16x16f16` (déjà utilisée par le PV). Intrinsics
+vérifiées par compilation réelle (hipcc 7.16 / clang 24, `-O2 -g -DNDEBUG
+-std=gnu++20 -DUSE_ROCM --offload-arch=gfx90a`) et confirmées en assembleur :
+`v_mfma_i32_16x16x16i8 v[0:3], v0, v1, 0` et `v_mfma_f32_16x16x16f16 v[0:3],
+v[4:5], v[8:9], 0`.
+
+### Implémentation (commit `146d445ae1`, branche `feat/kv/octave-k3v4-gfx90a`)
+
+- `csrc/attention/octave_decode_mfma_cdna.cu` : le QK int8 prend la largeur au
+  compile (`OCTAVE_MFMA_K16` sur `__gfx90a__`, `__gfx942__` inchangé). La
+  requête est empaquetée en 16 dwords de 4 int8 (au lieu de 8 longs) et chaque
+  bloc de 64 dims fait 4 pas de MFMA 16×16×16 au lieu de 2 pas de 16×16×32 ;
+  mapping des dims identique au chemin CDNA3 (`dim = 64b + 16gq + 4h + e`), donc
+  K et Q se rencontrent dim pour dim.
+- `csrc/attention/octave_prefill_cdna.cu` : même largeur choisie au compile
+  pour la phase prefix (16 pas de 16 dims par lane au lieu de 8 pas de 32) ;
+  la phase chunk (fp16) et la PV sont communes (le fp16 16×16×16 est identique
+  sur CDNA2 et CDNA3).
+- `csrc/attention/octave_prefill_rdna3.cu` / `octave_decode_wmma_rdna3.cu` :
+  `gfx90a` dispatche vers le tier MFMA (le tier portable reste joignable pour
+  référence, `VLLM_OCTAVE_PREFILL_PORTABLE=1` pour le prefill).
+- `vllm/v1/attention/backends/rocm_octave_attn.py` : `_kernel_tier()` rend
+  `mfma` sur CDNA2, layouts `LBHNC` seulement, `_split_cap = 256`.
+- `tests/v1/attention/test_rocm_attention_backends_selection.py`,
+  `docs/design/rocm_octave.md`, `csrc/attention/octave_arch.cuh` mis à jour.
+
+Compilation locale des 5 TU aux flags de livraison (`-O2 -g -DNDEBUG -std=gnu++20`,
+`-DUSE_ROCM`) pour `gfx90a`, `gfx942`, `gfx1100` : 15/15 OK.
+
+### Validation GPU réelle sur MI210 (gfx90a, wave64) — sessions `gpu-test`
+
+Harnais autonome (sans torch, shim `torch/all.h` fonctionnel, détection d'arch
+réelle via `hipGetDeviceProperties`) compilant les vrais objets Octave pour
+`gfx90a` puis comparant à la référence PyTorch/`rocm_octave.py` :
+
+| Test (sessions 8–9) | Résultat |
+| --- | --- |
+| cache store k3v4 | bit-exact (rel K 0.0, V 0.0) |
+| sparse decode QSA (portable) | PASS : off 7.4e-5, on 6.2e-5, 339 hits exacts |
+| prefill MFMA CDNA2 (Qwen4 GQA 8:1, préfixe 2 splits) | **PASS : 4.0e-4** |
+| decode dense MFMA CDNA2 (GQA 8:1, 37 splits) | **ÉCHEC : rel 6.31** |
+| sonde fragment `v_mfma_i32_16x16x16i8` | layout confirmé : C = col `l%16`, lignes `4*(l/16)+i` |
+
+Le **decode MFMA est encore faux sur CDNA2** : la sortie est monospike (dim 0 =
+42, tout le reste nul) et diffère aussi du portable (rel 1.008). Le prefill
+MFMA, qui partage la même intrinsèque et le même mapping dims→k, passe à 4e-4 :
+la faute est donc dans le chemin decode (`decode_mfma`), pas dans la largeur
+MFMA ni dans la lay-out des fragments. Je n'ai pas pu la localiser dans le
+temps imparti (le kernel `decode_mfma` n'avait jamais été exécuté sur du
+matériel avant ces sessions). **Sans correction, le tier MFMA ne doit pas être
+activé pour le decode en prod.**
+
+### Microbench (même GPU, MI210, clocks verrouillés, 50 iters chaudes, splits 37)
+
+| num_q | MFMA (ms) | portable (ms) | ratio |
+| --- | --- | --- | --- |
+| 1 | 0.0291 | 0.0715 | 2.46× |
+| 2 | 0.0320 | 0.0731 | 2.29× |
+| 8 | 0.0353 | 0.1468 | 4.16× |
+| 16 | 0.0395 | 0.2197 | 5.57× |
+| 64 | 0.1106 | 0.8837 | 7.99× |
+
+(Ce sont des timings de noyau isolé, pas des benchmarks `aiperf` ; **aucune
+comparaison contre le chemin prod BF16** n'a été produite : le harnais autonome
+ne peut pas compiler les en-têtes C++ de torch dans l'image de session
+(`c10/cuda/impl/cuda_cmake_macros.h` absent, `torch/all.h` absent), et je n'ai
+pas construit de kernel flash-attention BF16 de référence dans la session.
+La baseline réellement mesurée est le tier portable k3v4, pas la prod.)
+
+### Ce qui reste
+
+1. Corriger `decode_mfma` sur CDNA2 (bug non localisé ; prefill OK).
+2. Benchmark vs prod BF16 (Qwen4 full-attention / QSA) : nécessite soit une
+   image torch compilable dans la session, soit un harnais flash-attention
+   BF16 autonome ; puis la campagne b=1…128 et prefill 1k…32k.
+3. Validation queue réelle avec le tier MFMA activé après correction.
