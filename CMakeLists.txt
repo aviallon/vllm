@@ -373,10 +373,11 @@ if(VLLM_GPU_LANG STREQUAL "HIP")
   set(VLLM_EXT_SRC
     "csrc/rocm/quickreduce/torch_bindings.cpp"
     "csrc/rocm/quickreduce/custom_quickreduce.cu")
-  # Octave KV cache (store, decode, rotation, prefill): only built for the
-  # validated architectures, gfx1100 (RDNA3) and gfx942 (MI300).
+  # Octave KV cache (store, decode, rotation, prefill): built for the
+  # validated architectures, gfx1100 (RDNA3), gfx942 (MI300) and
+  # gfx90a (CDNA2, portable tier; see docs/design/rocm_octave.md).
   set(VLLM_OCTAVE_KV OFF)
-  if(VLLM_GPU_ARCHES MATCHES "gfx942|gfx1100")
+  if(VLLM_GPU_ARCHES MATCHES "gfx90a|gfx942|gfx1100")
     set(VLLM_OCTAVE_KV ON)
     list(APPEND VLLM_EXT_SRC
       "csrc/attention/octave_torch_bindings.cpp"

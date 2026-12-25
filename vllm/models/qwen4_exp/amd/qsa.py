@@ -259,6 +259,12 @@ class Qwen4ExpQSAImpl(AttentionImplBase[Qwen4ExpQSAMetadata]):
                 )
                 self.octave_fmt = self._octave_rdna4.layout(self.kv_cache_dtype)
             else:
+                if (self.head_size, rope_dim) != (256, 64):
+                    raise ValueError(
+                        "Qwen4Exp QSA Octave native kernels support only head "
+                        "dimension 256 with 64 RoPE dimensions; got "
+                        f"D={self.head_size}, RoPE={rope_dim}"
+                    )
                 self.octave_fmt = rocm_octave.OctaveFormat.from_cache_dtype(
                     self.kv_cache_dtype, self.head_size, rope_dim
                 )
