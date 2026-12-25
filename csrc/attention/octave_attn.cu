@@ -869,6 +869,48 @@ __global__ void __launch_bounds__(256)
 }
 
 // ---------------------------------------------------------------------------
+// Split combine for small split counts (the sparse QSA path returns 1..32
+// splits): one logical warp per (query, head) block pair, no shared memory or
+// block barriers; the inverse V rotation runs in warp shuffles.
+// ---------------------------------------------------------------------------
+template <typename OutT>
+__global__ void __launch_bounds__(64)
+    reduce_warp_kernel(const float* __restrict__ mid_o, OutT* __restrict__ out,
+                       const int* __restrict__ v_signs, int num_splits,
+                       int64_t smo, int64_t smh, int64_t sms, int64_t soo,
+                       int64_t soh, int hq) {
+  const int tid = threadIdx.x, w = tid >> 5, lane = tid & 31;
+  const int qi = blockIdx.x, hi = blockIdx.y * 2 + w;
+  if (hi >= hq) return;
+  const float* base = mid_o + qi * smo + hi * smh;
+  float m = -INFINITY;
+  for (int s = 0; s < num_splits; ++s) m = fmaxf(m, base[s * sms + D]);
+  float l = 0.0f, o[DPL] = {0, 0, 0, 0, 0, 0, 0, 0};
+  for (int s = 0; s < num_splits; ++s) {
+    const float ms = base[s * sms + D];
+    if (ms == -INFINITY) continue;
+    const float a = exp2f(ms - m);
+    l += base[s * sms + D + 1] * a;
+    const float4 x = *(const float4*)(base + s * sms + lane * 8);
+    const float4 y = *(const float4*)(base + s * sms + lane * 8 + 4);
+    o[0] += x.x * a;
+    o[1] += x.y * a;
+    o[2] += x.z * a;
+    o[3] += x.w * a;
+    o[4] += y.x * a;
+    o[5] += y.y * a;
+    o[6] += y.z * a;
+    o[7] += y.w * a;
+  }
+  fwht_wave<16>(o, lane);
+  const float inv = l > 0.0f ? 0.0625f / l : 0.0f;
+  OutT* op = out + qi * soo + hi * soh + lane * 8;
+  #pragma unroll
+  for (int d = 0; d < 8; ++d)
+    op[d] = from_f<OutT>(o[d] * inv * sign_of(v_signs, lane * 8 + d));
+}
+
+// ---------------------------------------------------------------------------
 // In-place rotation of [T, H, 256] vectors for the prefill path, like K
 // (signs, then 64-dim Hadamard blocks) or like V (one 256-dim block);
 // `inverse` applies the transform then the signs. grid (T, H), block 32.
@@ -1170,9 +1212,10 @@ __global__ void __launch_bounds__(256) window_attn_kernel(
     int64_t sidx, int block_size, int max_blocks, int num_reqs,
     int num_phys_blocks, int hq, int hkv, int64_t sq0, int64_t sq1, int64_t smo,
     int64_t smh, int64_t sms) {
+  constexpr int CH = 28;  // shadow rows staged per chunk
   __shared__ int s_entry[kMaxWindowHits];
-  __shared__ float s_score[8][kMaxWindowHits];
   __shared__ int s_count;
+  __shared__ __attribute__((aligned(16))) T srow[CH * 2 * D];
   const int qi = blockIdx.x, kvh = blockIdx.y;
   const int tid = threadIdx.x, w = tid >> 5, lane = tid & 31;
   const int hpk = hq / hkv;
@@ -1203,6 +1246,10 @@ __global__ void __launch_bounds__(256) window_attn_kernel(
   __syncthreads();
   const int n = min(s_count, kMaxWindowHits);
   const float sl2 = sm_scale * 1.4426950408889634f;
+  auto row_of = [&](int e) {
+    const T* tab = (e >> 30) ? stab : wtab;
+    return tab + ((int64_t)(e & ((1 << 30) - 1)) * hkv + kvh) * (2 * D);
+  };
   // Uniform loop over head groups so the block barriers are reached by every
   // lane of every wave (wave64 on CDNA runs two logical warps per wave).
   for (int g0 = 0; g0 < hpk; g0 += 8) {
@@ -1215,34 +1262,45 @@ __global__ void __launch_bounds__(256) window_attn_kernel(
       q[d] = active
                  ? to_f<T>(query[qi * sq0 + head * sq1 + lane * DPL + d])
                  : 0.0f;
-    auto row_of = [&](int e) {
-      const T* tab = (e >> 30) ? stab : wtab;
-      return tab + ((int64_t)(e & ((1 << 30) - 1)) * hkv + kvh) * (2 * D);
-    };
     float m = -INFINITY;
-    if (active) {
-      for (int i = 0; i < n; ++i) {
-        const T* r = row_of(s_entry[i]);
-        float acc = 0.f;
-    #pragma unroll
-        for (int d = 0; d < DPL; ++d)
-          acc += q[d] * to_f<T>(r[lane * DPL + d]);
-        acc = xor_sum<16>(acc) * sl2;
-        if (lane == 0) s_score[w][i] = acc;
-        m = fmaxf(m, acc);
+    float l = 0.0f, o[DPL] = {0, 0, 0, 0, 0, 0, 0, 0};
+    // Stage CH selected rows (K and V, 2D values each) into shared memory in
+    // one coalesced burst, then run online softmax for all 8 heads in
+    // parallel from LDS. One pair of block barriers per chunk, not per token.
+    #pragma unroll 1
+    for (int c0 = 0; c0 < n; c0 += CH) {
+      const int cnt = min(CH, n - c0);
+      const int nvec = cnt * (2 * D / 8);
+      for (int c = tid; c < nvec; c += 256) {
+        const int t = c / (2 * D / 8);
+        const int oo = (c % (2 * D / 8)) * 8;
+        const T* r = row_of(s_entry[c0 + t]);
+        *(uint4*)&srow[t * (2 * D) + oo] = *(const uint4*)(r + oo);
       }
+      __syncthreads();
+      if (active) {
+        #pragma unroll 1
+        for (int t = 0; t < cnt; ++t) {
+          const T* r = &srow[t * (2 * D)];
+          float acc = 0.f;
+    #pragma unroll
+          for (int d = 0; d < DPL; ++d)
+            acc += q[d] * to_f<T>(r[lane * DPL + d]);
+          acc = xor_sum<16>(acc) * sl2;
+          const float mn = fmaxf(m, acc);
+          const float alpha =
+              m == -INFINITY ? 0.0f : __builtin_amdgcn_exp2f(m - mn);
+          const float pr = __builtin_amdgcn_exp2f(acc - mn);
+          m = mn;
+          l = l * alpha + pr;
+    #pragma unroll
+          for (int d = 0; d < DPL; ++d)
+            o[d] = o[d] * alpha + pr * to_f<T>(r[D + lane * DPL + d]);
+        }
+      }
+      __syncthreads();
     }
-    __syncthreads();
     if (active) {
-      float l = 0.f, o[DPL] = {0, 0, 0, 0, 0, 0, 0, 0};
-      for (int i = 0; i < n; ++i) {
-        const float pr = exp2f(s_score[w][i] - m);
-        l += pr;
-        const T* r = row_of(s_entry[i]) + D;
-    #pragma unroll
-        for (int d = 0; d < DPL; ++d)
-          o[d] += pr * to_f<T>(r[lane * DPL + d]);
-      }
       rotate_full(o, lane, v_signs);
       float* op = mid_o + qi * smo + head * smh + (int64_t)split * sms;
     #pragma unroll
@@ -1385,13 +1443,40 @@ bool octave_reduce_mfma(torch::Tensor out, torch::Tensor mid_o,
                         torch::Tensor v_signs, int num_splits,
                         cudaStream_t stream);
 
+static bool octave_reduce_warp(torch::Tensor out, torch::Tensor mid_o,
+                               torch::Tensor v_signs, int num_splits,
+                               cudaStream_t stream) {
+  if (num_splits < 1 || num_splits > 64 || out.size(2) != D ||
+      out.stride(2) != 1 || mid_o.stride(3) != 1)
+    return false;
+  const int hq = (int)out.size(1);
+  dim3 grid(out.size(0), (hq + 1) / 2);
+  if (out.dtype() == at::kBFloat16)
+    reduce_warp_kernel<__hip_bfloat16><<<grid, 64, 0, stream>>>(
+        mid_o.data_ptr<float>(), (__hip_bfloat16*)out.data_ptr(),
+        v_signs.data_ptr<int>(), num_splits, mid_o.stride(0), mid_o.stride(1),
+        mid_o.stride(2), out.stride(0), out.stride(1), hq);
+  else
+    reduce_warp_kernel<half><<<grid, 64, 0, stream>>>(
+        mid_o.data_ptr<float>(), (half*)out.data_ptr(), v_signs.data_ptr<int>(),
+        num_splits, mid_o.stride(0), mid_o.stride(1), mid_o.stride(2),
+        out.stride(0), out.stride(1), hq);
+  return true;
+}
+
 static void launch_reduce(torch::Tensor out, torch::Tensor mid_o,
                           torch::Tensor v_signs, int num_splits,
                           cudaStream_t stream) {
-  static const bool cdna3 =
-      std::string(at::cuda::getCurrentDeviceProperties()->gcnArchName)
-          .rfind("gfx942", 0) == 0;
+  static const std::string arch =
+      at::cuda::getCurrentDeviceProperties()->gcnArchName;
+  static const bool cdna3 = arch.rfind("gfx942", 0) == 0;
+  static const bool cdna2 = arch.rfind("gfx90a", 0) == 0;
   if (cdna3 && octave_reduce_mfma(out, mid_o, v_signs, num_splits, stream))
+    return;
+  // Large prefill grids win from the barrier-free warp reduce; small decode
+  // batches keep the 256-thread kernel (eight warps share one head's splits).
+  if (cdna2 && out.size(0) >= 256 &&
+      octave_reduce_warp(out, mid_o, v_signs, num_splits, stream))
     return;
   dim3 grid(out.size(0), out.size(1));
   if (out.dtype() == at::kBFloat16)

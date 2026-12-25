@@ -145,9 +145,9 @@ identifies other RDNA3 targets as unvalidated.
 | Piece | gfx1100 (RDNA3) | gfx942 (CDNA3 / MI300) | gfx90a (CDNA2 / MI210) | gfx1201/gfx1200 (RDNA4) |
 | --- | --- | --- | --- | --- |
 | int8 dot4 | `v_dot4_i32_iu8` | `v_dot4_i32_i8` | `v_dot4c_i32_i8_e32` (`__builtin_amdgcn_sdot4`) | Signed `sudot4` |
-| Cache store, reduce, rotate | portable | portable (decode reduce: gfx942 kernel) | portable (decode reduce: gfx942 kernel) | Native HIP |
+| Cache store, reduce, rotate | portable | portable (decode reduce: gfx942 kernel) | portable; barrier-free warp reduce for large prefill grids | Native HIP |
 | Decode | WMMA | MFMA (`v_mfma_i32_16x16x32_i8`) | MFMA (`v_mfma_i32_16x16x16i8`); GQA groups 1, 2, 4, 6, 8 | WMMA and scalar kernels |
-| Sparse decode (QSA) | WMMA + exact window | portable fallback + exact window | portable fallback + exact window | Packed HIP |
+| Sparse decode (QSA) | WMMA + exact window | MFMA (`16x16x16` int8 + fp16 PV) + exact window | MFMA (`16x16x16` int8 + fp16 PV) + exact window | Packed HIP |
 | Prefill | WMMA | MFMA (`16x16x32` int8, `16x16x16` fp16) | MFMA (`16x16x16` int8 and fp16) | Streamed WMMA, FP16-expanded WMMA, and packed HIP |
 
 CDNA2 has its own MFMA set: `v_mfma_i32_16x16x16i8` for int8 and
@@ -161,7 +161,12 @@ The portable tier uses `__builtin_amdgcn_sdot4` (assembles to
 `__builtin_amdgcn_perm` for the codebook LUTs, and 32-lane logical-wave
 shuffles (`__shfl_xor` masks <= 16) so the kernels are valid on wave32 and
 wave64. The exact-window kernel uses block barriers instead of wave barriers
-so its loop is uniform across wave64's two logical warps. No FP8 is used.
+so its loop is uniform across wave64's two logical warps, stages the shared
+K/V shadow rows in chunks (all head groups read them once from LDS) and runs
+online softmax from LDS. The sparse QSA tier shares each selected slot across
+the GQA heads of one query token (8 columns of the MFMA tile), keeps one
+pointer lookup per 16-token tile, and skips empty tiles/splits; the portable
+sparse kernel remains the reference. No FP8 is used.
 
 For RDNA4 targets, CMake compiles the kernels in `csrc/attention/octave_rdna4/`
 into the same `_C` extension. The kernels use the same Octave cache formats
@@ -179,7 +184,8 @@ prefill block (24 waves) fills a whole WGP and the block-K formats spill one
 VGPR.
 
 The portable dot4 decode stays as the reference tier the tests compare the
-native tiers against.
+native tiers against; on CDNA2 the native tier is used for dense decode and
+prefill as well as for sparse QSA decode/prefill.
 
 To add an architecture:
 

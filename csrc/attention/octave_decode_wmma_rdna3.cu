@@ -600,6 +600,13 @@ int octave_decode_mfma(torch::Tensor query, torch::Tensor cache,
                        torch::Tensor q_to_klen, torch::Tensor mid_o,
                        torch::Tensor k_signs, double sm_scale,
                        int64_t num_kv_splits, int64_t fmt, int64_t query_group);
+int octave_decode_mfma_sparse(torch::Tensor query, torch::Tensor cache,
+                              torch::Tensor block_table,
+                              torch::Tensor q_to_req, torch::Tensor indices,
+                              torch::Tensor mid_o, torch::Tensor k_signs,
+                              double sm_scale, int64_t num_kv_splits,
+                              int64_t fmt, const int* qpos, const int* wtags,
+                              int wmask, const int* stags, int smask);
 
 // Launches the WMMA decode when the shape is covered; returns the number of
 // splits it wrote (for the reduce), or 0 when the caller must use its own
@@ -626,12 +633,15 @@ int octave_decode_wmma(torch::Tensor query, torch::Tensor cache,
     if (name.rfind("gfx90a", 0) == 0) return 1;
     return -1;
   }();
-  if (arch == 1)
-    return indices.has_value()
-               ? 0
-               : octave_decode_mfma(query, cache, block_table, q_to_req,
-                                    q_to_klen, mid_o, k_signs, sm_scale,
-                                    num_kv_splits, fmt, query_group);
+  if (arch == 1) {
+    if (indices.has_value())
+      return octave_decode_mfma_sparse(
+          query, cache, block_table, q_to_req, *indices, mid_o, k_signs,
+          sm_scale, num_kv_splits, fmt, qpos, wtags, wmask, stags, smask);
+    return octave_decode_mfma(query, cache, block_table, q_to_req, q_to_klen,
+                              mid_o, k_signs, sm_scale, num_kv_splits, fmt,
+                              query_group);
+  }
   const bool arch_ok = arch == 0;
   const int num_q = query.size(0);
   const int num_q_heads = query.size(1);

@@ -3,8 +3,9 @@
 """Octave attention backend for AMD GPUs (native kernels: HIP or FlyDSL).
 
 KV cache format and reference: `vllm/v1/attention/ops/rocm_octave.py`.
-RDNA3/CDNA3 use the kernel tiers in `csrc/attention/octave_attn.cu`; CDNA2
-(gfx90a) runs the portable dot4 tier there. RDNA4 uses
+RDNA3/CDNA3 and CDNA2 use the native MFMA/WMMA kernel tiers in
+`csrc/attention/octave_attn.cu` (the portable dot4 tier stays as reference);
+RDNA4 uses
 `rocm_octave_rdna4_attn.py`. See `docs/design/rocm_octave.md`.
 
 Decode, MTP verification and short continuation chunks (every request with

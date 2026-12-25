@@ -407,3 +407,128 @@ au diagnostic session 12 : `win=0` 183.8 ms à splits 2/4/8 ~181 ms, `win=1`
 dense MFMA en revanche est 1.64×–22× plus rapide que le kernel prod en sélection
 dense équivalente. Détail complet et diag : `gfx90a-sessions/oct11-results/`,
 `oct12-results/`, harnais dans `bench-payload/`.
+
+## Correction 2026-12-25 (nuit 2) — tier MFMA sparse QSA (decode + prefill) sur gfx90a
+
+### Implémentation
+
+- `octave_decode_mfma_cdna.cu` : nouveau noyau `decode_mfma_sparse` (une wave
+  par `(query token, KV head, split)`), colonnes MFMA = les 8 têtes GQA du même
+  token ; K/V lus depuis `indices` (topk) avec `v_mfma_i32_16x16x16i8` (QK,
+  hi/lo query) et `v_mfma_f32_16x16x16f16` (PV), masquage de la fenêtre exacte
+  (`wtags`/`stags`, 64 récents + 4 sinks), skip des tuiles/splits vides,
+  double échelle de requête par bloc K dans `octave_prefill_cdna.cu`, dispatch
+  `octave_decode_wmma` → `octave_decode_mfma_sparse` sur gfx90a/gfx942, log
+  unique `[octave] sparse QSA: MFMA CDNA tier decode_mfma_sparse (arch=..., ns=...,
+  tps=..., topk=...)`. Le tier portable (`decode_sparse_kernel`) reste le repli.
+- Nombre de splits adaptatif (`ns_eff = min(num_kv_splits, ceil(832/waves))`) :
+  garde 26 splits pour b≤32, 13 pour b=64, 7 pour b=128, 1 pour les prefills
+  L≥832 (une wave par ligne de requête) ; réduit le staging de requête redondant
+  et les splits vides.
+- `octave_attn.cu` : `window_attn_kernel` réécrit — range CH=28 lignes K/V
+  exactes en LDS (une lecture par ligne pour les 8 têtes, online softmax depuis
+  LDS, 2 barrières par chunk au lieu de 2 par token, LDS 29 Ko → 2 blocs/CU).
+  `window_store_kernel` inchangé (hors coût mesuré). Nouveau `reduce_warp_kernel`
+  (un warp 32 lanes par tête, combinaison split + rotation V inverse en
+  shuffles sans barrière) utilisé sur gfx90a quand `num_q ≥ 256` et `ns ≤ 64`
+  (prefill) ; le reduce 256 threads reste pour les petits decodes.
+- Flags de livraison (`-O2 -g -DNDEBUG -std=gnu++20 -DUSE_ROCM`) : compilation
+  `gfx90a`, `gfx942`, `gfx1100` **15/15 OK** (logs `compile-sparse-mfma-9/`).
+
+### Validation MI210 (sessions `gpu-test` 13, 14, 18, 24, 25, 26 ; 1 GPU, horloges verrouillées)
+
+| Format | decode dense splits=37 | sparse off / on (fenêtre) | prefill MFMA | prefill portable |
+| --- | ---: | ---: | ---: | ---: |
+| k3v4 | 1.71e-3 | 5.59e-4 / 4.39e-4 | 8.35e-3 | 4.00e-4 |
+| k3v3 | 1.66e-3 | 5.59e-4 / 4.64e-4 | 8.40e-3 | 4.03e-4 |
+| compact | 1.67e-3 | 6.22e-4 / 4.86e-4 | 8.44e-3 | 3.92e-4 |
+
+Tous les checks `rel < 2e-2` passent, padding nul ; sparse QSA off/on validé à
+chaque étape, y compris le fix du shuffle divergent (source lue par une lane
+inactive → pointeur nul, corrigé en exécutant le shuffle sur toute la vague).
+Le préfill MFMA dense est passé de 9.9-10.2e-3 à 8.35-8.44e-3 par l'échelle de
+requête int8 **par bloc 64** (au lieu d'une échelle globale) ; le reste (~8e-3)
+vient de la quantification int8 simple de la requête (le portable fait un dot
+fp32 sur K déquantifié ; le decode dense MFMA utilise hi+lo int8). Le log de
+session 26 confirme le dispatch : `decode_mfma_sparse (arch=gfx90a..., ns=1,
+tps=2064, topk=2051)` pour le prefill et `ns=26` pour le decode.
+
+### Benchmark final vs prod (session 26, même MI210, horloges verrouillées, 1 couche kernel seul, ms)
+
+Prod = `qsa_sparse_paged_attention` BF16/QSA de l'image prod
+`v0.35.0-3e93fb489b-justai8` ; candidat = `octave_k3v4` MFMA CDNA2.
+`kernel_ms` = split-K + merge directs avec buffers préalloués.
+
+**Sparse QSA decode** (topk=2051), ratio candidat/prod :
+
+| b | KV=1k prod | k3v4 | ratio | KV=8k prod | k3v4 | ratio | KV=32k prod | k3v4 | ratio |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 0.1478 | 0.1560* | 1.055* | 0.1395 | 0.1269 | 0.909 | 0.1376 | 0.1283 | 0.933 |
+| 2 | 0.1675 | 0.1270 | 0.758 | 0.1666 | 0.1294 | 0.777 | 0.1640 | 0.1301 | 0.793 |
+| 4 | 0.1906 | 0.1270 | 0.667 | 0.1973 | 0.1288 | 0.653 | 0.1963 | 0.1290 | 0.657 |
+| 8 | 0.2578 | 0.1299 | 0.504 | 0.2624 | 0.1318 | 0.502 | 0.2610 | 0.1323 | 0.507 |
+| 16 | 0.3901 | 0.1354 | 0.347 | 0.4011 | 0.1371 | 0.342 | 0.3966 | 0.1370 | 0.345 |
+| 32 | 0.1728 | 0.1482 | 0.857 | 0.1741 | 0.1558 | 0.895 | 0.1774 | 0.1557 | 0.877 |
+| 64 | 0.2155 | 0.1859 | 0.863 | 0.2162 | 0.1946 | 0.900 | 0.2144 | 0.1931 | 0.901 |
+| 128 | 0.3022 | 0.2562 | 0.848 | 0.3059 | 0.3757 | 1.228 | 0.3050 | 0.3728 | 1.222 |
+
+*`min_ms` au premier point KV=1k = 0.1262 ms (médiane 0.1560, jitter de chauffe
+comme session 11) ; aux KV=8k/32k la médiane b=1 est 0.1269/0.1283 ms.
+
+**Sparse QSA prefill** (topk=2051) :
+
+| L | prod | k3v4 | ratio k3v4/prod |
+| ---: | ---: | ---: | ---: |
+| 1024 | 1.0533 | 1.0267 | 0.975 |
+| 2048 | 1.6374 | 2.2267 | 1.360 |
+| 4096 | 3.0966 | 4.7328 | 1.528 |
+| 8192 | 6.1799 | 5.5133 | 0.892 |
+| 16384 | 12.3980 | 7.5562 | 0.609 |
+| 32768 | 24.7679 | 23.6318 | 0.954 |
+
+**Dense MFMA k3v4** (rappel, reste 0.04-0.62× prod) : decode KV=1k ratio
+0.23-0.62, KV=8k 0.08-0.53, KV=32k 0.04-0.52 ; prefill L=1k..32k 0.32 / 0.25 /
+0.19 / 0.16 / 0.15 / 0.12. Aucune régression dense ; dense préfill L=32k =
+52.63 ms vs prod 433.6 ms.
+
+**Total 10 couches full-attention (kernel seul, ×10)** : sparse decode b=1
+KV=32k 1.38 ms prod vs 1.28 ms k3v4 ; b=16 3.97 vs 1.37 ms ; b=64 2.14 vs
+1.93 ms ; b=128 3.05 vs 3.73 ms ; sparse prefill L=1k 10.5 vs 10.3 ms, L=8k
+61.8 vs 55.1 ms, L=32k 247.7 vs 236.3 ms ; dense decode b=1 KV=32k 5.60 vs
+0.69 ms ; dense prefill L=32k 4.34 s vs 0.526 s.
+
+Débits équivalents (tok/s, 1 couche, décode dense = b/temps, sparse prefill =
+L/ms×1000, prod→k3v4) : sparse decode b=1 KV=32k 7 267→7 794, b=16 40→117,
+b=64 299→518, b=128 420→343 ; sparse prefill L=1k 971→999, L=8k 1331→1496,
+L=32k 1325→1389 ; dense decode b=1 KV=32k 1 785→14 407 ; dense prefill L=32k
+76→622 tok/s.
+
+### Régressions résiduelles nommées et plan
+
+1. **Sparse decode b=128 à KV≥8k, ratio 1.22** : `ns=7` (896 waves, une vague
+   complète de 832) et le noyau `window_attn_kernel` ajoute ~61 µs à b=128
+   (diag session 26 : win=0 0.301 ms, win=1 0.362 ms) — le window tourne encore
+   un bloc 256 threads par ligne et paie ~50 µs de latence de bloc sur 2
+   vagues de blocs. Plan : fusionner la fenêtre exacte (68 tokens) dans le
+   noyau MFMA sparse en fp16 MFMA, ou découper la fenêtre sur plusieurs blocs ;
+   pipeline le gather de la tuile suivante en registres pour gagner ~15 % de
+   plus. Les b≤64 sont tous ≤0.95× prod.
+2. **Sparse prefill L=2048/4096, ratio 1.36/1.53** (L=1024 et L≥8192 sont
+   ≤0.98×) : à `ns=1` la grille ne fait que 2048/4096 waves (2.5/4.9 vagues de
+   la concurrence 832) et la fenêtre exacte coûte 0.50/0.96 ms mesurés au diag
+   (win=0 1.72/3.76 ms, win=1 2.23/4.72 ms) ; pour ces L, 50 %/25 % des indices
+   sont -1 et le noyau scanne quand même les 129 itérations de tuiles et calcule
+   16 colonnes MFMA dont 8 inutiles (GQA 8:1). Plan : tuiler plusieurs lignes
+   de requête par bloc (façon BM16 prod) pour réduire le tail de vagues et
+   amortir le parcours des indices, et fusionner la fenêtre exacte (même
+   chantier que 1) ; à défaut, choisir `ns=2` pour ces L (plus de vagues, coût
+   de staging de requête doublé) — non retenu faute de mesure.
+3. **Précision préfill MFMA ~8.35e-3 vs portable 4e-4** : échelle de requête
+   par bloc 64 déjà ajoutée (9.9e-3 → 8.35e-3) ; le résidu est l'int8 simple
+   de la requête. Plan : packing hi+lo de la requête (comme le decode MFMA,
+   double le QK) si la précision portable devient une exigence, au prix de
+   2× QK sur un chemin qui garde 3-8× de marge sur prod.
+
+Preuves : `gfx90a-sessions/oct13..oct26-results/` (dont `oct26-results/bench/`
+prod_bench.jsonl, oct_*.txt, diag2.txt), `compile-sparse-mfma-*/` (15/15
+arch+flags), `session26-payload/` ; sessions 13-26 toutes archivées `done`.
