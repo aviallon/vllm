@@ -3,8 +3,9 @@
 """Octave attention backend for AMD GPUs (native kernels: HIP or FlyDSL).
 
 KV cache format and reference: `vllm/v1/attention/ops/rocm_octave.py`.
-RDNA3/CDNA3 use the kernel tiers in `csrc/attention/octave_attn.cu`.
-RDNA4 uses `rocm_octave_rdna4_attn.py`. See `docs/design/rocm_octave.md`.
+RDNA3/CDNA3 use the kernel tiers in `csrc/attention/octave_attn.cu`; CDNA2
+(gfx90a) runs the portable dot4 tier there. RDNA4 uses
+`rocm_octave_rdna4_attn.py`. See `docs/design/rocm_octave.md`.
 
 Decode, MTP verification and short continuation chunks (every request with
 at most `_DECODE_MAX_QUERY_LEN` query tokens) run the split-KV decode
@@ -61,8 +62,10 @@ def _kernel_tier() -> str:
         return "wmma"
     if get_cdna_version() == 3:
         return "mfma"
+    if get_cdna_version() == 2:
+        return "portable"
     raise NotImplementedError(
-        "ROCM_OCTAVE supports RDNA3 and CDNA3 only; "
+        "ROCM_OCTAVE supports RDNA3, CDNA2 and CDNA3 only; "
         "see the architecture contract in docs/design/rocm_octave.md"
     )
 
@@ -137,7 +140,9 @@ class RocmOctaveAttentionBackend(AttentionBackend):
 
         # DeviceCapability is unreliable on ROCm; use the gcnArchName.
         return current_platform.is_rocm() and (
-            3 <= get_rdna_version() < 4 or get_cdna_version() == 3 or _on_rdna4()
+            3 <= get_rdna_version() < 4
+            or get_cdna_version() in (2, 3)
+            or _on_rdna4()
         )
 
     @classmethod
@@ -164,17 +169,24 @@ class RocmOctaveAttentionBackend(AttentionBackend):
         """One packed K+V slot per (token, KV head)."""
         if spec.state_content_bytes is not None or not spec.kv_quant_mode.is_octave:
             return spec
+        rope_dim = sq.registered_rope_dim(spec.head_size)
         if _on_rdna4():
             from vllm.v1.attention.ops.rocm_octave_rdna4 import OctaveGeometry
 
-            fmt = OctaveGeometry(
-                spec.head_size, sq.registered_rope_dim(spec.head_size)
-            ).layout(spec.kv_quant_mode.name.lower())
+            fmt = OctaveGeometry(spec.head_size, rope_dim).layout(
+                spec.kv_quant_mode.name.lower()
+            )
         else:
+            if (spec.head_size, rope_dim) != (_KERNEL_HEAD_SIZE, _KERNEL_ROPE_DIM):
+                raise ValueError(
+                    "ROCM_OCTAVE native kernels support only head dimension 256 "
+                    f"with 64 RoPE dimensions; got D={spec.head_size}, "
+                    f"RoPE={rope_dim}"
+                )
             fmt = sq.OctaveFormat.from_cache_dtype(
                 spec.kv_quant_mode.name.lower(),
                 spec.head_size,
-                sq.registered_rope_dim(spec.head_size),
+                rope_dim,
             )
         return replace(spec, state_content_bytes=fmt.slot_bytes)
 

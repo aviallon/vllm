@@ -32,13 +32,16 @@ def _arch() -> str | None:
         return "rdna4"
     if 3 <= rdna < 4:  # RDNA3 and RDNA3.5 share the WMMA tier
         return "rdna3"
-    return "cdna3" if get_cdna_version() == 3 else None
+    cdna = get_cdna_version()
+    if cdna == 2:
+        return "cdna2"
+    return "cdna3" if cdna == 3 else None
 
 
 ARCH = _arch()
 pytestmark = pytest.mark.skipif(
     ARCH is None or (ARCH != "rdna4" and not hasattr(torch.ops._C, "octave_decode")),
-    reason="Octave kernels need RDNA3, RDNA4 or CDNA3",
+    reason="Octave kernels need RDNA3, RDNA4, CDNA2 or CDNA3",
 )
 
 HEAD, ROPE, BLOCK = 256, 64, 16
@@ -1014,6 +1017,127 @@ def test_prefill_replay_changes_live_prefix_and_repair_rows(path, heads, kernel)
     assert out[0, :, 4:].isfinite().all()
 
 
+@pytest.mark.skipif(ARCH != "cdna2", reason="CDNA2 Octave k3v4 Qwen4 shapes")
+@pytest.mark.parametrize("num_splits", [1, 37])
+@pytest.mark.parametrize("use_wmma", [True, False])
+def test_gfx90a_k3v4_qwen4_decode_matches_reference(num_splits, use_wmma):
+    """Qwen4 full-attention geometry on CDNA2: 8 local query heads per KV head
+    (TP=2), head size 256 with 64 RoPE dims, k3v4, BF16 queries."""
+    torch.manual_seed(101)
+    dev, fmt = "cuda", _format("octave_k3v4")
+    ksg = vsg = sq.sign_bits(HEAD).to(dev)
+    hkv, group, query_group = 1, 8, 4
+    lens = [1, 16, 37, 700, 2048]
+    cache = torch.zeros(512, hkv, BLOCK, fmt.slot_bytes, dtype=torch.uint8, device=dev)
+    max_blocks = max(math.ceil(n / BLOCK) for n in lens)
+    block_table = torch.zeros(len(lens), max_blocks, dtype=torch.int32, device=dev)
+    free = torch.randperm(512, device=dev)
+    q_to_req, q_to_klen, used = [], [], 0
+    for i, n in enumerate(lens):
+        nb = math.ceil(n / BLOCK)
+        block_table[i, :nb] = free[used : used + nb].int()
+        used += nb
+        k = torch.randn(n, hkv, HEAD, device=dev).bfloat16()
+        v = torch.randn(n, hkv, HEAD, device=dev).bfloat16()
+        _fill(cache, block_table[i, :nb], k, v, ksg, vsg, fmt)
+        nq = min(query_group, n)
+        for j in range(nq):
+            q_to_req.append(i)
+            q_to_klen.append(n - nq + 1 + j)
+    q_to_req.append(len(lens) + 3)
+    q_to_klen.append(0)
+    q_to_req = torch.tensor(q_to_req, dtype=torch.int32, device=dev)
+    q_to_klen = torch.tensor(q_to_klen, dtype=torch.int32, device=dev)
+    num_q = q_to_req.numel()
+    q = (torch.randn(num_q, hkv * group, HEAD, device=dev) * 2).bfloat16()
+    out = _decode(
+        cache,
+        q,
+        block_table,
+        q_to_req,
+        q_to_klen,
+        ksg,
+        fmt,
+        use_wmma,
+        num_splits=num_splits,
+        query_group=query_group,
+    )
+    ref = sq.reference_attention(
+        q.float(),
+        cache,
+        block_table,
+        q_to_req.clamp(max=len(lens) - 1),
+        q_to_klen,
+        fmt,
+        1 / 16,
+    )
+    assert _rel(out[:-1], ref[:-1]) < 2e-2
+    assert out[-1].abs().max().item() == 0
+
+
+@pytest.mark.skipif(ARCH != "cdna2", reason="CDNA2 Octave k3v4 Qwen4 prefill")
+def test_gfx90a_k3v4_qwen4_prefill_matches_reference():
+    """Chunked prefill on CDNA2 with the Qwen4 GQA 8:1 geometry, k3v4 and a
+    two-split cached prefix."""
+    torch.manual_seed(103)
+    dev, fmt = "cuda", _format("octave_k3v4")
+    ksg = vsg = sq.sign_bits(HEAD).to(dev)
+    hkv, group = 1, 8
+    query_lens = [33, 1, 65]
+    ctx_lens = [2051, 0, 2051]
+    seq_lens = [c + n for c, n in zip(ctx_lens, query_lens)]
+    max_blocks = max(math.ceil(n / BLOCK) for n in seq_lens)
+    nblk = sum(math.ceil(n / BLOCK) for n in seq_lens) + 8
+    cache = torch.zeros(nblk, hkv, BLOCK, fmt.slot_bytes, dtype=torch.uint8, device=dev)
+    block_table = torch.zeros(len(seq_lens), max_blocks, dtype=torch.int32, device=dev)
+    free, used = torch.randperm(nblk, device=dev), 0
+    ks, vs = [], []
+    for i, n in enumerate(seq_lens):
+        nb = math.ceil(n / BLOCK)
+        block_table[i, :nb] = free[used : used + nb].int()
+        used += nb
+        k = torch.randn(n, hkv, HEAD, device=dev).half()
+        v = torch.randn(n, hkv, HEAD, device=dev).half()
+        _fill(cache, block_table[i, :nb], k, v, ksg, vsg, fmt)
+        ks.append(k)
+        vs.append(v)
+    qsl = torch.tensor([0, *query_lens], device=dev).cumsum(0).int()
+    total = int(qsl[-1])
+    q = (torch.randn(total, hkv * group, HEAD, device=dev) * 2).half()
+    k_new = torch.cat([k[c:] for k, c in zip(ks, ctx_lens)])
+    v_new = torch.cat([v[c:] for v, c in zip(vs, ctx_lens)])
+    out = _prefill(
+        cache,
+        q,
+        k_new,
+        v_new,
+        block_table,
+        qsl,
+        torch.tensor(seq_lens, dtype=torch.int32, device=dev),
+        ksg,
+        fmt,
+    )
+    ref = torch.empty(total, hkv * group, HEAD, device=dev)
+    for i, (c, n) in enumerate(zip(ctx_lens, query_lens)):
+        k_all, v_all = ks[i][c:].float(), vs[i][c:].float()
+        if c > 0:
+            pos = torch.arange(c, device=dev)
+            slots = cache[block_table[i, pos // BLOCK].long(), :, pos % BLOCK]
+            k_pre, v_pre = sq.reference_dequantize(slots, fmt)
+            k_all, v_all = torch.cat([k_pre, k_all]), torch.cat([v_pre, v_all])
+        k_all = k_all.repeat_interleave(group, 1)
+        v_all = v_all.repeat_interleave(group, 1)
+        qi = q[int(qsl[i]) : int(qsl[i + 1])].float()
+        s = torch.einsum("qhd,thd->hqt", qi, k_all) / 16
+        mask = (
+            torch.arange(c + n, device=dev)[None]
+            > (c + torch.arange(n, device=dev))[:, None]
+        )
+        p = torch.softmax(s.masked_fill(mask, float("-inf")), -1)
+        ref[int(qsl[i]) : int(qsl[i + 1])] = torch.einsum("hqt,thd->qhd", p, v_all)
+    assert _rel(out, ref) < 2e-2
+
+
 def _decode(
     cache,
     q,
@@ -1392,7 +1516,8 @@ def _window_tables(entries, hkv, dev, dtype=torch.float16):
 
 
 @pytest.mark.skipif(
-    ARCH not in ("rdna3", "rdna4"), reason="sparse decode needs RDNA3 or RDNA4"
+    ARCH not in ("rdna3", "rdna4", "cdna2"),
+    reason="sparse decode needs RDNA3, RDNA4 or CDNA2",
 )
 @pytest.mark.parametrize("cache_dtype", CACHE_DTYPES)
 @pytest.mark.parametrize(
@@ -1405,6 +1530,15 @@ def _window_tables(entries, hkv, dev, dtype=torch.float16):
     + (
         [(1, 12, 32, "on", torch.bfloat16), (1, 12, 1, "evicted", torch.bfloat16)]
         if ARCH == "rdna4"
+        else []
+    )
+    + (
+        [
+            (1, 8, 16, "off", torch.bfloat16),
+            (1, 8, 32, "on", torch.bfloat16),
+            (1, 8, 2, "on", torch.bfloat16),
+        ]
+        if ARCH == "cdna2"
         else []
     ),
 )

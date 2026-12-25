@@ -720,6 +720,13 @@ void octave_prefill_cdna(torch::Tensor out, torch::Tensor q, torch::Tensor k,
                          torch::Tensor seq_lens, int64_t max_query_len,
                          double sm_scale, int64_t fmt, float* ws,
                          int num_splits);
+void octave_prefill_portable(torch::Tensor out, torch::Tensor q,
+                             torch::Tensor k, torch::Tensor v,
+                             torch::Tensor cache, torch::Tensor block_table,
+                             torch::Tensor cu_seqlens_q,
+                             torch::Tensor seq_lens, int64_t max_query_len,
+                             double sm_scale, int64_t fmt, float* ws,
+                             int num_splits);
 
 void octave_prefill(torch::Tensor out, torch::Tensor q, torch::Tensor k,
                     torch::Tensor v, torch::Tensor cache,
@@ -740,15 +747,18 @@ void octave_prefill(torch::Tensor out, torch::Tensor q, torch::Tensor k,
   TORCH_CHECK(cache.stride(2) % align == 0 && cache.stride(1) % align == 0 &&
                   cache.stride(0) % align == 0,
               "octave_prefill: misaligned slots");
-  // 0: gfx1100 or gfx1151 (WMMA), 1: gfx942 (MFMA, octave_prefill_cdna.cu).
+  // 0: gfx1100 or gfx1151 (WMMA), 1: gfx942 (MFMA, octave_prefill_cdna.cu),
+  // 2: gfx90a (portable tier, octave_prefill_portable in octave_attn.cu).
   static const int arch = [] {
     const std::string name =
         at::cuda::getCurrentDeviceProperties()->gcnArchName;
     if (octave::is_wmma_arch(name)) return 0;
     if (name.rfind("gfx942", 0) == 0) return 1;
+    if (name.rfind("gfx90a", 0) == 0) return 2;
     return -1;
   }();
-  TORCH_CHECK(arch >= 0, "octave_prefill: gfx1100, gfx1151 or gfx942 only");
+  TORCH_CHECK(arch >= 0,
+              "octave_prefill: gfx1100, gfx1151, gfx942 or gfx90a only");
   const int num_seqs = seq_lens.size(0);
   if (num_seqs == 0 || q.size(0) == 0) return;
   const at::cuda::OptionalCUDAGuard guard(device_of(q));
@@ -772,6 +782,12 @@ void octave_prefill(torch::Tensor out, torch::Tensor q, torch::Tensor k,
   if (arch == 1) {
     octave_prefill_cdna(out, q, k, v, cache, block_table, cu_seqlens_q,
                         seq_lens, max_query_len, sm_scale, fmt, ws, num_splits);
+    return;
+  }
+  if (arch == 2) {
+    octave_prefill_portable(out, q, k, v, cache, block_table, cu_seqlens_q,
+                            seq_lens, max_query_len, sm_scale, fmt, ws,
+                            num_splits);
     return;
   }
 

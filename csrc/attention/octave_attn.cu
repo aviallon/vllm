@@ -188,6 +188,108 @@ __device__ __forceinline__ void pack3(const int (&c)[DPL], int idx,
   }
 }
 
+// Unpack the dequantized K/V values of one packed slot for this lane's eight
+// dims (lane * 8 .. lane * 8 + 7). The codebook values are scaled by the
+// slot's hidden scales, so the caller sees x_hat = LUT[c] * scale / LUT_ONE.
+template <int VB, bool KC>
+__device__ __forceinline__ void load_k8_dequant(const uint8_t* p, int lane,
+                                                float (&k)[8]) {
+  using F = Format<VB, KC>;
+  const uint32_t* ps = reinterpret_cast<const uint32_t*>(p + F::OFF_SC);
+  if constexpr (KC) {
+    const float s0 = half_bits_to_f(ps[0] & 0xFFFFu) * (1.0f / LUT_ONE);
+    const int nl = lane;
+    const int lb = nl & 7, vb = lb >> 1;
+    const uint32_t lo =
+        *reinterpret_cast<const uint32_t*>(p + F::OFF_KN + 4 * (nl >> 1));
+    const uint32_t hi = *reinterpret_cast<const uint32_t*>(
+        p + F::OFF_KN + F::KN / 4 + 4 * (nl >> 2));
+    #pragma unroll
+    for (int k4 = 0; k4 < 2; ++k4) {
+      const int i = (lb & 1) * 2 + k4;
+      const uint32_t c = ((lo >> (2 * i)) & 0x03030303u) |
+                         (((hi >> (4 * (vb & 1) + i)) & 0x01010101u) << 2);
+      const uint32_t v = lut3(c);
+      #pragma unroll
+      for (int j = 0; j < 4; ++j)
+        k[4 * k4 + j] = (float)(int8_t)(v >> (8 * j)) * s0;
+    }
+  } else {
+    const uint32_t u0 = ps[0], u1 = ps[1];
+    const float ks[4] = {
+        half_bits_to_f(u0 & 0xFFFFu) * (1.0f / LUT_ONE),
+        half_bits_to_f(u0 >> 16) * (1.0f / LUT_ONE),
+        half_bits_to_f(u1 & 0xFFFFu) * (1.0f / LUT_ONE),
+        half_bits_to_f(u1 >> 16) * (1.0f / LUT_ONE)};
+    if (lane < 8) {
+      const uint32_t w = *reinterpret_cast<const uint32_t*>(p + 4 * lane);
+      const uint32_t lo = lut4(w & 0x0F0F0F0Fu);
+      const uint32_t hi = lut4((w >> 4) & 0x0F0F0F0Fu);
+      #pragma unroll
+      for (int j = 0; j < 4; ++j) {
+        k[j] = (float)(int8_t)(lo >> (8 * j)) * ks[0];
+        k[4 + j] = (float)(int8_t)(hi >> (8 * j)) * ks[0];
+      }
+    } else {
+      const int nl = lane - 8;
+      const int lb = nl & 7, vb = lb >> 1;
+      const uint32_t lo =
+          *reinterpret_cast<const uint32_t*>(p + F::OFF_KN + 4 * (nl >> 1));
+      const uint32_t hi = *reinterpret_cast<const uint32_t*>(
+          p + F::OFF_KN + F::KN / 4 + 4 * (nl >> 2));
+      const float ks_b = ks[1 + (nl >> 3)];
+      #pragma unroll
+      for (int k4 = 0; k4 < 2; ++k4) {
+        const int i = (lb & 1) * 2 + k4;
+        const uint32_t c = ((lo >> (2 * i)) & 0x03030303u) |
+                           (((hi >> (4 * (vb & 1) + i)) & 0x01010101u) << 2);
+        const uint32_t v = lut3(c);
+        #pragma unroll
+        for (int j = 0; j < 4; ++j)
+          k[4 * k4 + j] = (float)(int8_t)(v >> (8 * j)) * ks_b;
+      }
+    }
+  }
+}
+
+template <int VB, bool KC>
+__device__ __forceinline__ void load_v8_dequant(const uint8_t* p, int lane,
+                                                float (&v)[8]) {
+  using F = Format<VB, KC>;
+  const uint32_t* ps = reinterpret_cast<const uint32_t*>(p + F::OFF_SC);
+  const float vs = (KC ? half_bits_to_f(ps[0] >> 16)
+                       : half_bits_to_f(ps[2] & 0xFFFFu)) *
+                   (1.0f / LUT_ONE);
+  if constexpr (VB == 4) {
+    const uint32_t w =
+        *reinterpret_cast<const uint32_t*>(p + F::OFF_V + 4 * lane);
+    const uint32_t lo = lut4(w & 0x0F0F0F0Fu);
+    const uint32_t hi = lut4((w >> 4) & 0x0F0F0F0Fu);
+    #pragma unroll
+    for (int j = 0; j < 4; ++j) {
+      v[j] = (float)(int8_t)(lo >> (8 * j)) * vs;
+      v[4 + j] = (float)(int8_t)(hi >> (8 * j)) * vs;
+    }
+  } else {
+    const int nl = lane;
+    const int lb = nl & 7, vb = lb >> 1;
+    const uint32_t lo =
+        *reinterpret_cast<const uint32_t*>(p + F::OFF_V + 4 * (nl >> 1));
+    const uint32_t hi = *reinterpret_cast<const uint32_t*>(
+        p + F::OFF_V + D / 4 + 4 * (nl >> 2));
+    #pragma unroll
+    for (int k4 = 0; k4 < 2; ++k4) {
+      const int i = (lb & 1) * 2 + k4;
+      const uint32_t c = ((lo >> (2 * i)) & 0x03030303u) |
+                         (((hi >> (4 * (vb & 1) + i)) & 0x01010101u) << 2);
+      const uint32_t val = lut3(c);
+      #pragma unroll
+      for (int j = 0; j < 4; ++j)
+        v[4 * k4 + j] = (float)(int8_t)(val >> (8 * j)) * vs;
+    }
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Store: grid (num_tokens, num_kv_heads), block 32.
 // ---------------------------------------------------------------------------
@@ -277,6 +379,8 @@ __global__ void __launch_bounds__(32)
 // ---------------------------------------------------------------------------
 constexpr int WAVES = 4;
 constexpr int CHUNK = 32 * WAVES;
+constexpr int kWindow = 64;
+constexpr int kSinks = 4;
 
 template <int VB, bool KC, int G, int QG, typename QT>
 __global__ void __launch_bounds__(128)
@@ -574,6 +678,107 @@ __global__ void __launch_bounds__(128)
 }
 
 // ---------------------------------------------------------------------------
+// Sparse decode (QSA): one logical warp per (query row, query head, split),
+// block 64 (two logical warps, portable on wave32 and wave64: shuffles never
+// cross the 32-lane halves). Each selected position is read from the packed
+// cache; entries in the exact-window shadow tables are masked out here and
+// attended by window_attn_kernel as the last split.
+// ---------------------------------------------------------------------------
+template <int VB, bool KC, typename QT>
+__global__ void __launch_bounds__(64)
+    decode_sparse_kernel(const QT* __restrict__ Q,
+                         const uint8_t* __restrict__ cache,
+                         const int* __restrict__ block_table,
+                         const int* __restrict__ q_to_req,
+                         const int* __restrict__ indices,
+                         float* __restrict__ mid_o,
+                         const int* __restrict__ k_signs,
+                         const int* __restrict__ qpos,
+                         const int* __restrict__ wtags, int wmask,
+                         const int* __restrict__ stags, int smask,
+                         float sm_scale_log2, int num_q, int hq, int hkv,
+                         int block_size, int max_blocks, int num_reqs,
+                         int num_phys_blocks, int num_splits, int64_t sidx,
+                         int topk, int64_t sq0, int64_t sq1, int64_t scb,
+                         int64_t sch, int64_t sct, int64_t smo, int64_t smh,
+                         int64_t sms) {
+  const int qi = blockIdx.x;
+  const int head = blockIdx.y;
+  const int tid = threadIdx.x;
+  const int warp = tid >> 5;
+  const int lane = tid & 31;
+  const int si = blockIdx.z * 2 + warp;
+  if (si >= num_splits || qi >= num_q) return;
+  const int hpk = hq / hkv;
+  const int kvh = head / hpk;
+
+  int req = q_to_req[qi];
+  const bool req_ok = req >= 0 && req < num_reqs;
+  if (!req_ok) req = 0;
+
+  float x[8];
+  #pragma unroll
+  for (int i = 0; i < 8; ++i)
+    x[i] = to_f<QT>(Q[qi * sq0 + head * sq1 + lane * 8 + i]);
+  if constexpr (KC)
+    rotate_full(x, lane, k_signs);
+  else
+    rotate_k(x, lane, k_signs);
+
+  float* op =
+      mid_o + (int64_t)qi * smo + (int64_t)head * smh + (int64_t)si * sms;
+  float o[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+  float m = -INFINITY, l = 0.0f;
+
+  const int tps = (topk + num_splits - 1) / num_splits;
+  const int start = si * tps;
+  const int end = min(start + tps, topk);
+  if (req_ok && start < end) {
+    const int* irow = indices + (int64_t)qi * sidx;
+    for (int pos = start; pos < end; ++pos) {
+      const int t = irow[pos];
+      if (t < 0) continue;
+      const int lb = t / block_size;
+      if (lb >= max_blocks) continue;
+      const int pb = block_table[req * max_blocks + lb];
+      if (pb < 0 || pb >= num_phys_blocks) continue;
+      const int off = t - lb * block_size;
+      if (wtags) {
+        const int slot = pb * block_size + off;
+        const int d = qpos[qi] - t;
+        const bool in_win =
+            (d >= 0 && d < kWindow && wtags[slot & wmask] == slot) ||
+            (t < kSinks && stags[slot & smask] == slot);
+        if (in_win) continue;
+      }
+      const uint8_t* p = cache + (int64_t)pb * scb +
+                         (int64_t)kvh * sch + (int64_t)off * sct;
+      float kv[8], vv[8];
+      load_k8_dequant<VB, KC>(p, lane, kv);
+      float dot = 0.0f;
+      #pragma unroll
+      for (int i = 0; i < 8; ++i) dot += x[i] * kv[i];
+      dot = xor_sum<16>(dot);
+      const float score = dot * sm_scale_log2;
+      load_v8_dequant<VB, KC>(p, lane, vv);
+      const float m_new = fmaxf(m, score);
+      const float alpha = m == -INFINITY ? 0.0f : exp2f(m - m_new);
+      const float pr = exp2f(score - m_new);
+      l = l * alpha + pr;
+      m = m_new;
+      #pragma unroll
+      for (int i = 0; i < 8; ++i) o[i] = o[i] * alpha + pr * vv[i];
+    }
+  }
+  #pragma unroll
+  for (int i = 0; i < 8; ++i) op[lane * 8 + i] = o[i];
+  if (lane == 0) {
+    op[D] = m;
+    op[D + 1] = l;
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Decode stage 2: combine splits, rotate V back. grid (num_q, num_q_heads),
 // block 256. Up to 1024 splits: their weights at once, then 8 waves take the
 // splits round-robin (lane = 8 dims) and skip the ones that weigh zero.
@@ -698,14 +903,215 @@ __global__ void __launch_bounds__(32)
 }
 
 // ---------------------------------------------------------------------------
+// Portable prefill (CDNA2/gfx90a): one logical warp per query vector
+// (token, head), block 128 (four logical warps). No shared memory and no
+// block barriers, so wave64 halves run independently. Phase 1 attends to the
+// packed prefix (split over the prefix length) and writes (O, m, l)
+// partials; phase 2 merges them and attends causally to the chunk's own fp16
+// K/V. Both phases work in log2 softmax units, like the decode kernels.
+// ---------------------------------------------------------------------------
+constexpr int kPrefillWaves = 4;
+constexpr int kPrefillMinSplitTokens = 2048;
+__device__ __forceinline__ int prefill_used_splits(int ctx, int num_splits) {
+  if (ctx <= 0) return 0;
+  return min(num_splits,
+             (ctx + kPrefillMinSplitTokens - 1) / kPrefillMinSplitTokens);
+}
+__device__ __forceinline__ int prefill_split_len(int ctx, int used) {
+  return ((ctx + used - 1) / used + 31) / 32 * 32;
+}
+
+template <int VB, bool KC>
+__global__ void __launch_bounds__(128)
+    prefill_prefix_kernel(const __half* __restrict__ q,
+                          const uint8_t* __restrict__ cache,
+                          const int* __restrict__ block_table,
+                          const int* __restrict__ cu_seqlens_q,
+                          const int* __restrict__ seq_lens,
+                          float* __restrict__ ws, float sm_scale_log2, int hq,
+                          int hkv, int block_size, int max_blocks,
+                          int num_splits, int total_q, int64_t sq_tok,
+                          int64_t sq_head, int64_t scb, int64_t sch,
+                          int64_t sct, int rowtiles) {
+  const int seqrow = blockIdx.x;
+  const int seq = seqrow / rowtiles;
+  const int rowtile = seqrow % rowtiles;
+  const int kvh = blockIdx.y;
+  const int split = blockIdx.z;
+  const int tid = threadIdx.x;
+  const int warp = tid >> 5;
+  const int lane = tid & 31;
+
+  const int q0 = cu_seqlens_q[seq];
+  const int qlen = cu_seqlens_q[seq + 1] - q0;
+  const int hpk = hq / hkv;
+  const int nqv = qlen * hpk;
+  const int qv = rowtile * kPrefillWaves + warp;
+  if (qv >= nqv) return;
+  const int qtok = qv / hpk;
+  const int head = kvh * hpk + (qv % hpk);
+  const int ctx_raw = seq_lens[seq] - qlen;
+  const int ctx = max(0, min(ctx_raw, max_blocks * block_size));
+  const int used = prefill_used_splits(ctx, num_splits);
+  if (split >= used) return;
+
+  const int64_t split_stride = (int64_t)total_q * hq * (D + 2);
+  const int64_t row_base = ((int64_t)(q0 + qtok) * hq + head) * (D + 2);
+  float* wp = ws + (int64_t)split * split_stride + row_base;
+  auto write_empty = [&]() {
+    #pragma unroll
+    for (int i = 0; i < 8; ++i) wp[lane * 8 + i] = 0.0f;
+    if (lane == 0) {
+      wp[D] = -INFINITY;
+      wp[D + 1] = 0.0f;
+    }
+  };
+
+  const int klen = prefill_split_len(ctx, used);
+  const int k_begin = min(ctx, split * klen);
+  const int k_stop = min(ctx, k_begin + klen);
+  if (k_begin >= k_stop) {
+    write_empty();
+    return;
+  }
+
+  const __half* qrow = q + (int64_t)(q0 + qtok) * sq_tok +
+                       (int64_t)head * sq_head;
+  float xq[8];
+  #pragma unroll
+  for (int i = 0; i < 8; ++i) xq[i] = __half2float(qrow[lane * 8 + i]);
+
+  float o[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+  float m = -INFINITY, l = 0.0f;
+  for (int tok = k_begin; tok < k_stop; ++tok) {
+    const int lb = tok / block_size;
+    const int pb = block_table[seq * max_blocks + lb];
+    if (pb < 0) continue;
+    const uint8_t* p = cache + (int64_t)pb * scb + (int64_t)kvh * sch +
+                       (int64_t)(tok - lb * block_size) * sct;
+    float kv[8], vv[8];
+    load_k8_dequant<VB, KC>(p, lane, kv);
+    float dot = 0.0f;
+    #pragma unroll
+    for (int i = 0; i < 8; ++i) dot += xq[i] * kv[i];
+    dot = xor_sum<16>(dot);
+    const float score = dot * sm_scale_log2;
+    load_v8_dequant<VB, KC>(p, lane, vv);
+    const float m_new = fmaxf(m, score);
+    const float alpha = m == -INFINITY ? 0.0f : exp2f(m - m_new);
+    const float pr = exp2f(score - m_new);
+    l = l * alpha + pr;
+    m = m_new;
+    #pragma unroll
+    for (int i = 0; i < 8; ++i) o[i] = o[i] * alpha + pr * vv[i];
+  }
+  #pragma unroll
+  for (int i = 0; i < 8; ++i) wp[lane * 8 + i] = o[i];
+  if (lane == 0) {
+    wp[D] = m;
+    wp[D + 1] = l;
+  }
+}
+
+__global__ void __launch_bounds__(128)
+    prefill_chunk_kernel(__half* __restrict__ out,
+                         const float* __restrict__ ws,
+                         const __half* __restrict__ q,
+                         const __half* __restrict__ k,
+                         const __half* __restrict__ v,
+                         const int* __restrict__ cu_seqlens_q,
+                         const int* __restrict__ seq_lens, int hq, int hkv,
+                         int max_ctx, float sm_scale_log2, int num_splits,
+                         int total_q, int64_t sq_tok, int64_t sq_head,
+                         int64_t sk_tok, int64_t sk_head, int64_t sv_tok,
+                         int64_t sv_head, int64_t so_tok, int64_t so_head,
+                         int rowtiles) {
+  const int seqrow = blockIdx.x;
+  const int seq = seqrow / rowtiles;
+  const int rowtile = seqrow % rowtiles;
+  const int kvh = blockIdx.y;
+  const int tid = threadIdx.x;
+  const int warp = tid >> 5;
+  const int lane = tid & 31;
+
+  const int q0 = cu_seqlens_q[seq];
+  const int qlen = cu_seqlens_q[seq + 1] - q0;
+  const int hpk = hq / hkv;
+  const int nqv = qlen * hpk;
+  const int qv = rowtile * kPrefillWaves + warp;
+  if (qv >= nqv) return;
+  const int qtok = qv / hpk;
+  const int head = kvh * hpk + (qv % hpk);
+  const int ctx_raw = seq_lens[seq] - qlen;
+  const int ctx = max(0, min(ctx_raw, max_ctx));
+  const int used = prefill_used_splits(ctx, num_splits);
+
+  const __half* qrow = q + (int64_t)(q0 + qtok) * sq_tok +
+                       (int64_t)head * sq_head;
+  float xq[8];
+  #pragma unroll
+  for (int i = 0; i < 8; ++i) xq[i] = __half2float(qrow[lane * 8 + i]);
+
+  float o[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+  float m = -INFINITY, l = 0.0f;
+  const int64_t split_stride = (int64_t)total_q * hq * (D + 2);
+  const int64_t row_base = ((int64_t)(q0 + qtok) * hq + head) * (D + 2);
+  if (used > 0) {
+    float mp = -INFINITY;
+    for (int s = 0; s < used; ++s)
+      mp = fmaxf(mp, ws[(int64_t)s * split_stride + row_base + D]);
+    if (mp > -INFINITY) {
+      m = mp;
+      for (int s = 0; s < used; ++s) {
+        const float* wp = ws + (int64_t)s * split_stride + row_base;
+        const float ms = wp[D];
+        if (ms == -INFINITY) continue;
+        const float wgt = exp2f(ms - mp);
+        l += wp[D + 1] * wgt;
+        #pragma unroll
+        for (int i = 0; i < 8; ++i)
+          o[i] += wp[lane * 8 + i] * wgt;
+      }
+    }
+  }
+
+  for (int t = 0; t <= qtok; ++t) {
+    const int64_t krow = (int64_t)(q0 + t);
+    const __half* kp = k + krow * sk_tok + (int64_t)kvh * sk_head;
+    const __half* vp = v + krow * sv_tok + (int64_t)kvh * sv_head;
+    float kv[8], vv[8];
+    #pragma unroll
+    for (int i = 0; i < 8; ++i) {
+      kv[i] = __half2float(kp[lane * 8 + i]);
+      vv[i] = __half2float(vp[lane * 8 + i]);
+    }
+    float dot = 0.0f;
+    #pragma unroll
+    for (int i = 0; i < 8; ++i) dot += xq[i] * kv[i];
+    dot = xor_sum<16>(dot);
+    const float score = dot * sm_scale_log2;
+    const float m_new = fmaxf(m, score);
+    const float alpha = m == -INFINITY ? 0.0f : exp2f(m - m_new);
+    const float pr = exp2f(score - m_new);
+    l = l * alpha + pr;
+    m = m_new;
+    #pragma unroll
+    for (int i = 0; i < 8; ++i) o[i] = o[i] * alpha + pr * vv[i];
+  }
+  const float inv = l > 0.0f ? 1.0f / l : 0.0f;
+  __half* orow = out + (int64_t)(q0 + qtok) * so_tok +
+                 (int64_t)head * so_head;
+  #pragma unroll
+  for (int i = 0; i < 8; ++i) orow[lane * 8 + i] = __float2half(o[i] * inv);
+}
+
+// ---------------------------------------------------------------------------
 // Exact window (sparse decode). Direct-mapped fp16 shadow tables keyed by the
 // cache slot: entry slot & mask holds that token's exact K and V ([hkv, 2D])
 // and is valid while tags[entry] == slot. The recent table takes every stored
 // token, the sink table the first kSinks positions of a sequence. A lost
 // entry only means the token is read from the packed cache instead.
 // ---------------------------------------------------------------------------
-constexpr int kWindow = 64;
-constexpr int kSinks = 4;
 constexpr int kMaxWindowHits = 128;
 
 // One wave per token. The per-entry lock keeps two tokens that share an
@@ -797,45 +1203,56 @@ __global__ void __launch_bounds__(256) window_attn_kernel(
   __syncthreads();
   const int n = min(s_count, kMaxWindowHits);
   const float sl2 = sm_scale * 1.4426950408889634f;
-  for (int g = w; g < hpk; g += 8) {
-    const int head = kvh * hpk + g;
+  // Uniform loop over head groups so the block barriers are reached by every
+  // lane of every wave (wave64 on CDNA runs two logical warps per wave).
+  for (int g0 = 0; g0 < hpk; g0 += 8) {
+    const int g = g0 + w;
+    const bool active = g < hpk;
+    const int head = kvh * hpk + (active ? g : 0);
     float q[DPL];
   #pragma unroll
     for (int d = 0; d < DPL; ++d)
-      q[d] = to_f<T>(query[qi * sq0 + head * sq1 + lane * DPL + d]);
+      q[d] = active
+                 ? to_f<T>(query[qi * sq0 + head * sq1 + lane * DPL + d])
+                 : 0.0f;
     auto row_of = [&](int e) {
       const T* tab = (e >> 30) ? stab : wtab;
       return tab + ((int64_t)(e & ((1 << 30) - 1)) * hkv + kvh) * (2 * D);
     };
     float m = -INFINITY;
-    for (int i = 0; i < n; ++i) {
-      const T* r = row_of(s_entry[i]);
-      float acc = 0.f;
-  #pragma unroll
-      for (int d = 0; d < DPL; ++d) acc += q[d] * to_f<T>(r[lane * DPL + d]);
-      acc = xor_sum<16>(acc) * sl2;
-      if (lane == 0) s_score[w][i] = acc;
-      m = fmaxf(m, acc);
+    if (active) {
+      for (int i = 0; i < n; ++i) {
+        const T* r = row_of(s_entry[i]);
+        float acc = 0.f;
+    #pragma unroll
+        for (int d = 0; d < DPL; ++d)
+          acc += q[d] * to_f<T>(r[lane * DPL + d]);
+        acc = xor_sum<16>(acc) * sl2;
+        if (lane == 0) s_score[w][i] = acc;
+        m = fmaxf(m, acc);
+      }
     }
-    __builtin_amdgcn_fence(__ATOMIC_RELEASE, "wavefront");
-    __builtin_amdgcn_wave_barrier();
-    __builtin_amdgcn_fence(__ATOMIC_ACQUIRE, "wavefront");
-    float l = 0.f, o[DPL] = {0, 0, 0, 0, 0, 0, 0, 0};
-    for (int i = 0; i < n; ++i) {
-      const float pr = exp2f(s_score[w][i] - m);
-      l += pr;
-      const T* r = row_of(s_entry[i]) + D;
-  #pragma unroll
-      for (int d = 0; d < DPL; ++d) o[d] += pr * to_f<T>(r[lane * DPL + d]);
+    __syncthreads();
+    if (active) {
+      float l = 0.f, o[DPL] = {0, 0, 0, 0, 0, 0, 0, 0};
+      for (int i = 0; i < n; ++i) {
+        const float pr = exp2f(s_score[w][i] - m);
+        l += pr;
+        const T* r = row_of(s_entry[i]) + D;
+    #pragma unroll
+        for (int d = 0; d < DPL; ++d)
+          o[d] += pr * to_f<T>(r[lane * DPL + d]);
+      }
+      rotate_full(o, lane, v_signs);
+      float* op = mid_o + qi * smo + head * smh + (int64_t)split * sms;
+    #pragma unroll
+      for (int d = 0; d < DPL; ++d) op[lane * DPL + d] = o[d];
+      if (lane == 0) {
+        op[D] = n > 0 ? m : -INFINITY;
+        op[D + 1] = l;
+      }
     }
-    rotate_full(o, lane, v_signs);
-    float* op = mid_o + qi * smo + head * smh + (int64_t)split * sms;
-  #pragma unroll
-    for (int d = 0; d < DPL; ++d) op[lane * DPL + d] = o[d];
-    if (lane == 0) {
-      op[D] = n > 0 ? m : -INFINITY;
-      op[D + 1] = l;
-    }
+    __syncthreads();
   }
 }
 
@@ -1041,8 +1458,58 @@ void octave_decode(torch::Tensor out, torch::Tensor query, torch::Tensor cache,
   launch_reduce(out, mid_o, v_signs, ns, stream);
 }
 
+// Portable sparse decode tier (gfx90a and any target without a native
+// sparse WMMA kernel): returns the number of packed splits written.
+static int octave_decode_sparse_portable(
+    torch::Tensor query, torch::Tensor cache, torch::Tensor block_table,
+    torch::Tensor q_to_req, torch::Tensor indices, torch::Tensor mid_o,
+    torch::Tensor k_signs, double sm_scale, int64_t num_kv_splits,
+    int64_t fmt, const int* qpos, const int* wtags, int wmask,
+    const int* stags, int smask) {
+  const int num_q = query.size(0);
+  const int ns = (int)num_kv_splits;
+  TORCH_CHECK(ns >= 1, "octave_decode_sparse: invalid split count");
+  if (num_q == 0) return ns;
+  const int hq = query.size(1), hkv = cache.size(1);
+  const int topk = (int)indices.size(1);
+  const int64_t sidx = indices.stride(0);
+  const float sl2 = (float)sm_scale * 1.4426950408889634f;
+  const at::cuda::OptionalCUDAGuard guard(device_of(query));
+  auto stream = at::cuda::getCurrentCUDAStream().stream();
+  dim3 grid(num_q, hq, (ns + 1) / 2);
+  #define SQ_SPARSE(B, KC, T)                                               \
+    decode_sparse_kernel<B, KC, T><<<grid, 64, 0, stream>>>(                \
+        (const T*)query.data_ptr(), (const uint8_t*)cache.data_ptr(),       \
+        block_table.data_ptr<int>(), q_to_req.data_ptr<int>(),              \
+        indices.data_ptr<int>(), mid_o.data_ptr<float>(),                   \
+        k_signs.data_ptr<int>(), qpos, wtags, wmask, stags, smask, sl2,     \
+        num_q, hq, hkv, cache.size(2), block_table.size(1),                 \
+        block_table.size(0), cache.size(0), ns, sidx, topk,                 \
+        query.stride(0), query.stride(1), cache.stride(0), cache.stride(1), \
+        cache.stride(2), mid_o.stride(0), mid_o.stride(1), mid_o.stride(2))
+  const bool bf = query.dtype() == at::kBFloat16;
+  if (fmt == 4) {
+    if (bf)
+      SQ_SPARSE(4, false, __hip_bfloat16);
+    else
+      SQ_SPARSE(4, false, half);
+  } else if (fmt == 3) {
+    if (bf)
+      SQ_SPARSE(3, false, __hip_bfloat16);
+    else
+      SQ_SPARSE(3, false, half);
+  } else {
+    if (bf)
+      SQ_SPARSE(3, true, __hip_bfloat16);
+    else
+      SQ_SPARSE(3, true, half);
+  }
+  #undef SQ_SPARSE
+  return ns;
+}
+
 // Sparse decode: query row i attends to the logical positions indices[i, :]
-// of request q_to_req[i] (negative entries are skipped). WMMA tier only.
+// of request q_to_req[i] (negative entries are skipped).
 void octave_decode_sparse(torch::Tensor out, torch::Tensor query,
                           torch::Tensor cache, torch::Tensor block_table,
                           torch::Tensor q_to_req, torch::Tensor indices,
@@ -1074,15 +1541,22 @@ void octave_decode_sparse(torch::Tensor out, torch::Tensor query,
   TORCH_CHECK(
       !win || (((wmask + 1) & wmask) == 0 && ((smask + 1) & smask) == 0),
       "octave_decode_sparse: shadow tables must be powers of two");
-  const int ns = octave_decode_wmma(
+  int ns = octave_decode_wmma(
       query, cache, block_table, q_to_req, q_to_req, mid_o, k_signs, sm_scale,
       win ? num_kv_splits - 1 : num_kv_splits, fmt, indices,
       win ? positions->data_ptr<int>() : nullptr,
       win ? wtags->data_ptr<int>() : nullptr, wmask,
       win ? stags->data_ptr<int>() : nullptr, smask, 4);
+  if (ns <= 0) {
+    ns = octave_decode_sparse_portable(
+        query, cache, block_table, q_to_req, indices, mid_o, k_signs, sm_scale,
+        win ? num_kv_splits - 1 : num_kv_splits, fmt,
+        win ? positions->data_ptr<int>() : nullptr,
+        win ? wtags->data_ptr<int>() : nullptr, wmask,
+        win ? stags->data_ptr<int>() : nullptr, smask);
+  }
   TORCH_CHECK(ns > 0,
-              "octave_decode_sparse: needs the WMMA tier (gfx1100 or gfx1151, "
-              "head size 256, GQA group <= 8)");
+              "octave_decode_sparse: no sparse decode tier for this shape");
   if (!win) {
     launch_reduce(out, mid_o, v_signs, ns, stream);
     return;
@@ -1154,6 +1628,54 @@ void octave_rotate(torch::Tensor x, torch::Tensor signs, bool k_layout,
     rotate_kernel<half>
         <<<grid, 32, 0, stream>>>((half*)x.data_ptr(), signs.data_ptr<int>(),
                                   k_layout, inverse, x.stride(0), x.stride(1));
+}
+
+// Portable prefill launcher for CDNA2/gfx90a (see octave_prefill_rdna3.cu).
+void octave_prefill_portable(torch::Tensor out, torch::Tensor q,
+                             torch::Tensor k, torch::Tensor v,
+                             torch::Tensor cache, torch::Tensor block_table,
+                             torch::Tensor cu_seqlens_q,
+                             torch::Tensor seq_lens, int64_t max_query_len,
+                             double sm_scale, int64_t fmt, float* ws,
+                             int num_splits) {
+  const int num_seqs = seq_lens.size(0);
+  if (num_seqs == 0 || q.size(0) == 0) return;
+  const at::cuda::OptionalCUDAGuard guard(device_of(q));
+  auto stream = at::cuda::getCurrentCUDAStream().stream();
+  const int hq = q.size(1), hkv = cache.size(1), hpk = hq / hkv;
+  const int block_size = cache.size(2);
+  const int max_blocks = block_table.size(1);
+  const int total_q = q.size(0);
+  const int rowtiles =
+      (int)(((int64_t)max_query_len * hpk + kPrefillWaves - 1) /
+            kPrefillWaves);
+  if (rowtiles <= 0) return;
+  const float sl2 = (float)sm_scale * 1.4426950408889634f;
+  #define SQ_PREF_FMT(B, KC)                                                \
+    do {                                                                    \
+      dim3 grid1(num_seqs * rowtiles, hkv, num_splits);                     \
+      prefill_prefix_kernel<B, KC><<<grid1, 128, 0, stream>>>(              \
+          (const __half*)q.data_ptr(), cache.data_ptr<uint8_t>(),           \
+          block_table.data_ptr<int>(), cu_seqlens_q.data_ptr<int>(),        \
+          seq_lens.data_ptr<int>(), ws, sl2, hq, hkv, block_size,           \
+          max_blocks, num_splits, total_q, q.stride(0), q.stride(1),        \
+          cache.stride(0), cache.stride(1), cache.stride(2), rowtiles);     \
+      dim3 grid2(num_seqs * rowtiles, hkv);                                 \
+      prefill_chunk_kernel<<<grid2, 128, 0, stream>>>(                      \
+          (__half*)out.data_ptr(), ws, (const __half*)q.data_ptr(),         \
+          (const __half*)k.data_ptr(), (const __half*)v.data_ptr(),         \
+          cu_seqlens_q.data_ptr<int>(), seq_lens.data_ptr<int>(), hq, hkv,  \
+          max_blocks * block_size, sl2, num_splits, total_q, q.stride(0),   \
+          q.stride(1), k.stride(0), k.stride(1), v.stride(0), v.stride(1),  \
+          out.stride(0), out.stride(1), rowtiles);                          \
+    } while (0)
+  if (fmt == 4)
+    SQ_PREF_FMT(4, false);
+  else if (fmt == 3)
+    SQ_PREF_FMT(3, false);
+  else
+    SQ_PREF_FMT(3, true);
+  #undef SQ_PREF_FMT
 }
 
 #else
