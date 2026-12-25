@@ -21,6 +21,7 @@
 // merged with the phase-1 partials; writes the output.
 
 #include <cstdint>
+#include <cstdlib>
 #include <mutex>
 #include <unordered_map>
 #include <vector>
@@ -747,14 +748,17 @@ void octave_prefill(torch::Tensor out, torch::Tensor q, torch::Tensor k,
   TORCH_CHECK(cache.stride(2) % align == 0 && cache.stride(1) % align == 0 &&
                   cache.stride(0) % align == 0,
               "octave_prefill: misaligned slots");
-  // 0: gfx1100 or gfx1151 (WMMA), 1: gfx942 (MFMA, octave_prefill_cdna.cu),
-  // 2: gfx90a (portable tier, octave_prefill_portable in octave_attn.cu).
+  // 0: gfx1100 or gfx1151 (WMMA), 1: gfx942/gfx90a (MFMA,
+  // octave_prefill_cdna.cu; the int8 MFMA is 16x16x32 on CDNA3 and 16x16x16
+  // on CDNA2). 2: the portable tier, kept as a reference path
+  // (VLLM_OCTAVE_PREFILL_PORTABLE=1).
   static const int arch = [] {
     const std::string name =
         at::cuda::getCurrentDeviceProperties()->gcnArchName;
+    if (std::getenv("VLLM_OCTAVE_PREFILL_PORTABLE")) return 2;
     if (octave::is_wmma_arch(name)) return 0;
     if (name.rfind("gfx942", 0) == 0) return 1;
-    if (name.rfind("gfx90a", 0) == 0) return 2;
+    if (name.rfind("gfx90a", 0) == 0) return 1;
     return -1;
   }();
   TORCH_CHECK(arch >= 0,

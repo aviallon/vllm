@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 //
-// Octave decode on MFMA for CDNA3 (gfx942). Same scheme as the WMMA decode
+// Octave decode on MFMA for CDNA3 (gfx942) and CDNA2 (gfx90a). Same scheme as
+// the WMMA decode
 // (octave_decode_wmma_rdna3.cu): independent waves, one (split, 16-query row
 // tile) per wave, transposed orientation, codebook bytes fed to fp16 as
 // x + 1152 and debiased afterwards. With 16x16x16 MFMA on wave64 (lane l
@@ -27,8 +28,17 @@
 
   #include "octave_format.cuh"
 
-  #if defined(__HIP_DEVICE_COMPILE__) && !defined(__gfx942__)
+  #if defined(__HIP_DEVICE_COMPILE__) && !defined(__gfx942__) && \
+      !defined(__gfx90a__)
     #define OCTAVE_MFMA_STUB
+  #endif
+
+  // CDNA2 (gfx90a) multiplies int8 at 16x16x16, one dword per lane for each
+  // of A and B; CDNA3 (gfx942) at 16x16x32, two dwords per lane.
+  #if defined(__gfx90a__) && !defined(__gfx942__)
+    #define OCTAVE_MFMA_K16 1
+  #else
+    #define OCTAVE_MFMA_K16 0
   #endif
 
 namespace octave_mfma {
@@ -209,7 +219,12 @@ __global__ __launch_bounds__(64 * NW) void decode_mfma(
   // care how dims map to k, only that K uses the same map). Two int8 halves,
   // q ~ qsc (hi + lo / 256), keep ~16 bits of the query.
   const int qv = rt * 16 + col;
-  long Qh[8], Ql[8];
+  // Same x[64] order on both MFMAs: a K step is one dword on CDNA2 and one
+  // long on CDNA3, and the query packs the matching bytes.
+  constexpr int QN = OCTAVE_MFMA_K16 ? 16 : 8;
+  constexpr int QE = OCTAVE_MFMA_K16 ? 4 : 8;
+  long Qh_l[QN], Ql_l[QN];
+  int Qh_i[QN], Ql_i[QN];
   float qsc;
   {
     float x[64];
@@ -223,18 +238,23 @@ __global__ __launch_bounds__(64 * NW) void decode_mfma(
     const float inv = 127.0f / qmax;
     qsc = qmax * (1.0f / 127.0f);
     #pragma unroll
-    for (int st = 0; st < 8; ++st) {
+    for (int st = 0; st < QN; ++st) {
       uint64_t wh = 0, wl = 0;
     #pragma unroll
-      for (int e = 0; e < 8; ++e) {
-        const float y = x[8 * st + e] * inv;
+      for (int e = 0; e < QE; ++e) {
+        const float y = x[QE * st + e] * inv;
         const float h = rintf(y);
         const int lo = max(-127, min(127, (int)rintf((y - h) * 256.0f)));
         wh |= (uint64_t)(uint8_t)(int8_t)(int)h << (8 * e);
         wl |= (uint64_t)(uint8_t)(int8_t)lo << (8 * e);
       }
-      Qh[st] = (long)wh;
-      Ql[st] = (long)wl;
+      if constexpr (OCTAVE_MFMA_K16) {
+        Qh_i[st] = (int)(uint32_t)wh;
+        Ql_i[st] = (int)(uint32_t)wl;
+      } else {
+        Qh_l[st] = (long)wh;
+        Ql_l[st] = (long)wl;
+      }
     }
   }
   const float sm_q = sm_log2 * qsc * (1.0f / 256.0f);
@@ -402,14 +422,25 @@ __global__ __launch_bounds__(64 * NW) void decode_mfma(
     #pragma unroll
         for (int b = 0; b < 4; ++b) {
           const int g = KC ? 0 : b;
+          if constexpr (OCTAVE_MFMA_K16) {
     #pragma unroll
-          for (int h = 0; h < 2; ++h) {
-            const long a = (long)(((uint64_t)k_bytes(b, 2 * h + 1) << 32) |
-                                  k_bytes(b, 2 * h));
-            Sh[g] = __builtin_amdgcn_mfma_i32_16x16x32_i8(a, Qh[2 * b + h],
-                                                          Sh[g], 0, 0, 0);
-            Sl[g] = __builtin_amdgcn_mfma_i32_16x16x32_i8(a, Ql[2 * b + h],
-                                                          Sl[g], 0, 0, 0);
+            for (int h = 0; h < 4; ++h) {
+              const int a = (int)k_bytes(b, h);
+              Sh[g] = __builtin_amdgcn_mfma_i32_16x16x16i8(
+                  a, Qh_i[4 * b + h], Sh[g], 0, 0, 0);
+              Sl[g] = __builtin_amdgcn_mfma_i32_16x16x16i8(
+                  a, Ql_i[4 * b + h], Sl[g], 0, 0, 0);
+            }
+          } else {
+    #pragma unroll
+            for (int h = 0; h < 2; ++h) {
+              const long a = (long)(((uint64_t)k_bytes(b, 2 * h + 1) << 32) |
+                                    k_bytes(b, 2 * h));
+              Sh[g] = __builtin_amdgcn_mfma_i32_16x16x32_i8(
+                  a, Qh_l[2 * b + h], Sh[g], 0, 0, 0);
+              Sl[g] = __builtin_amdgcn_mfma_i32_16x16x32_i8(
+                  a, Ql_l[2 * b + h], Sl[g], 0, 0, 0);
+            }
           }
         }
         auto dot = [&](int g, int e) {

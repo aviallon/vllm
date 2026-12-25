@@ -311,8 +311,8 @@ def test_rdna4_octave_advertises_only_the_supported_head_size(monkeypatch):
     assert RocmOctaveAttentionBackend.get_supported_head_sizes() == [256]
 
 
-def test_octave_accepts_cdna2_and_exposes_the_portable_tier(monkeypatch):
-    """CDNA2/gfx90a is eligible for Octave k3v4 and runs the portable tier."""
+def test_octave_accepts_cdna2_and_exposes_the_mfma_tier(monkeypatch):
+    """CDNA2/gfx90a is eligible for Octave k3v4 and runs the MFMA tier."""
     from vllm.platforms import rocm
     from vllm.platforms.interface import DeviceCapability
     from vllm.v1.attention.backends import rocm_octave_attn as octave
@@ -323,10 +323,8 @@ def test_octave_accepts_cdna2_and_exposes_the_portable_tier(monkeypatch):
     monkeypatch.setattr(rocm, "on_rdna4", lambda: False)
     backend = octave.RocmOctaveAttentionBackend
     assert backend.supports_compute_capability(DeviceCapability(9, 0))
-    assert octave._kernel_tier() == "portable"
-    layouts = backend.supported_kv_cache_layouts()
-    assert KVCacheLayout.LBHNC in layouts
-    assert KVCacheLayout.LBNHC in layouts
+    assert octave._kernel_tier() == "mfma"
+    assert backend.supported_kv_cache_layouts() == (KVCacheLayout.LBHNC,)
 
 
 @pytest.mark.parametrize("head_dim,rope_dim", [(128, 64), (256, 32), (256, 128)])

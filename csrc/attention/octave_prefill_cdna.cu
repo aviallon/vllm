@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 //
-// Octave prefill for CDNA3 (gfx942), head size 256, fp16. Same contract as
+// Octave prefill for CDNA3 (gfx942) and CDNA2 (gfx90a), head size 256, fp16.
+// Same contract as
 // octave_prefill_rdna3.cu: reads the packed cache directly, everything in the
 // rotated space, phase 1 writes (O, m, l) partials over the cached prefix and
 // phase 2 runs causal attention over the chunk and merges.
@@ -9,7 +10,8 @@
 // Both phases compute transposed tiles so that every MFMA result is already in
 // the layout the next MFMA consumes (16x16 MFMA, wave64: lane l holds column
 // l % 16 and rows 4 (l / 16) .. 4 (l / 16) + 3):
-//   S^T[token][q] = K x Q^T      (phase 1: int8 16x16x32, phase 2: fp16)
+//   S^T[token][q] = K x Q^T      (phase 1: int8, 16x16x16 on CDNA2 and
+//                                 16x16x32 on CDNA3; phase 2: fp16)
 //   O^T[dim][q]  += V^T x P^T    (fp16 16x16x16)
 // so P^T comes straight out of the S^T accumulator, one query per lane.
 //
@@ -30,8 +32,18 @@
 
   #include "octave_format.cuh"
 
-  #if defined(__HIP_DEVICE_COMPILE__) && !defined(__gfx942__)
+  #if defined(__HIP_DEVICE_COMPILE__) && !defined(__gfx942__) && \
+      !defined(__gfx90a__)
     #define OCTAVE_CDNA_STUB
+  #endif
+
+  // CDNA2 (gfx90a) multiplies int8 at 16x16x16 (one dword per lane),
+  // CDNA3 (gfx942) at 16x16x32 (two dwords per lane). The fp16 MFMA is
+  // 16x16x16 on both, so phases and PV are shared.
+  #if defined(__gfx90a__) && !defined(__gfx942__)
+    #define OCTAVE_CDNA_K16 1
+  #else
+    #define OCTAVE_CDNA_K16 0
   #endif
 
 namespace octave_cdna {
@@ -270,38 +282,52 @@ __global__ __launch_bounds__(NT1) void prefix_attn(
     }
   };
 
-  // ---- this lane's query vector, int8 over dims 32 s + 8 gq .. + 7
+  // ---- this lane's query vector, int8: 16 dims per step on CDNA2 (dims
+  // 16 s + 4 gq .. + 3) and 32 per step on CDNA3 (dims 32 s + 8 gq .. + 7)
   const int qv = rowtile * QB1 + w * 16 + col;
   const bool qlive = qv < nqv;
-  long Q[8];
+  constexpr int QS = OCTAVE_CDNA_K16 ? 16 : 8;
+  constexpr int QW = OCTAVE_CDNA_K16 ? 4 : 8;
+  long Ql[QS];
+  int Qi[QS];
   float qsc;
   {
     const int qtok = qlive ? qv / hpk : 0;
     const int qhead = kvh * hpk + (qlive ? qv % hpk : 0);
     const __half* qrow =
         q + (int64_t)(q0 + qtok) * sq_tok + (int64_t)qhead * sq_head;
-    _Float16 x[8][8];
+    _Float16 x[QS][QW];
     float qmax = 1e-8f;
     #pragma unroll
-    for (int s = 0; s < 8; ++s) {
-      const u4v r = qlive ? *(const u4v*)(qrow + 32 * s + 8 * gq) : (u4v){};
-      __builtin_memcpy(x[s], &r, 16);
+    for (int s = 0; s < QS; ++s) {
+      const u4v r =
+          qlive && !OCTAVE_CDNA_K16
+              ? *(const u4v*)(qrow + QS * s + QW * gq)
+              : (u4v){};
+      const u2v r2 = qlive && OCTAVE_CDNA_K16
+                         ? *(const u2v*)(qrow + QS * s + QW * gq)
+                         : (u2v){};
+      __builtin_memcpy(x[s], OCTAVE_CDNA_K16 ? (const void*)&r2 : (const void*)&r,
+                       QW * 2);
     #pragma unroll
-      for (int e = 0; e < 8; ++e) qmax = fmaxf(qmax, fabsf((float)x[s][e]));
+      for (int e = 0; e < QW; ++e) qmax = fmaxf(qmax, fabsf((float)x[s][e]));
     }
     qmax = qmax4(qmax);
     const float qinv = 127.0f / qmax;
     qsc = qmax * (1.0f / 127.0f);
     #pragma unroll
-    for (int s = 0; s < 8; ++s) {
+    for (int s = 0; s < QS; ++s) {
       uint64_t word = 0;
     #pragma unroll
-      for (int e = 0; e < 8; ++e) {
+      for (int e = 0; e < QW; ++e) {
         int v = (int)lrintf((float)x[s][e] * qinv);
         v = max(-127, min(127, v));
         word |= ((uint64_t)(uint8_t)(int8_t)v) << (8 * e);
       }
-      Q[s] = (long)word;
+      if constexpr (OCTAVE_CDNA_K16)
+        Qi[s] = (int)(uint32_t)word;
+      else
+        Ql[s] = (long)word;
     }
   }
 
@@ -329,14 +355,22 @@ __global__ __launch_bounds__(NT1) void prefix_attn(
     #pragma unroll
     for (int j = 0; j < 2; ++j) {
       Sf[j] = (f4v){0, 0, 0, 0};
-      const int8_t* krow = &sK[bf][16 * j + col][8 * gq];
       const int tq = 16 * j + 4 * gq;
       if constexpr (KC) {
         i4v Si = {0, 0, 0, 0};
+        if constexpr (OCTAVE_CDNA_K16) {
+          const int8_t* krow = &sK[bf][16 * j + col][4 * gq];
     #pragma unroll
-        for (int s = 0; s < 8; ++s)
-          Si = __builtin_amdgcn_mfma_i32_16x16x32_i8(
-              *(const long*)(krow + 32 * s), Q[s], Si, 0, 0, 0);
+          for (int s = 0; s < 16; ++s)
+            Si = __builtin_amdgcn_mfma_i32_16x16x16i8(
+                *(const int*)(krow + 16 * s), Qi[s], Si, 0, 0, 0);
+        } else {
+          const int8_t* krow = &sK[bf][16 * j + col][8 * gq];
+    #pragma unroll
+          for (int s = 0; s < 8; ++s)
+            Si = __builtin_amdgcn_mfma_i32_16x16x32_i8(
+                *(const long*)(krow + 32 * s), Ql[s], Si, 0, 0, 0);
+        }
     #pragma unroll
         for (int e = 0; e < 4; ++e)
           Sf[j][e] = sKs[bf][0][tq + e] * (float)Si[e];
@@ -344,10 +378,19 @@ __global__ __launch_bounds__(NT1) void prefix_attn(
     #pragma unroll
         for (int b = 0; b < 4; ++b) {
           i4v Si = {0, 0, 0, 0};
+          if constexpr (OCTAVE_CDNA_K16) {
+            const int8_t* krow = &sK[bf][16 * j + col][4 * gq];
     #pragma unroll
-          for (int s = 2 * b; s < 2 * b + 2; ++s)
-            Si = __builtin_amdgcn_mfma_i32_16x16x32_i8(
-                *(const long*)(krow + 32 * s), Q[s], Si, 0, 0, 0);
+            for (int s = 4 * b; s < 4 * b + 4; ++s)
+              Si = __builtin_amdgcn_mfma_i32_16x16x16i8(
+                  *(const int*)(krow + 16 * s), Qi[s], Si, 0, 0, 0);
+          } else {
+            const int8_t* krow = &sK[bf][16 * j + col][8 * gq];
+    #pragma unroll
+            for (int s = 2 * b; s < 2 * b + 2; ++s)
+              Si = __builtin_amdgcn_mfma_i32_16x16x32_i8(
+                  *(const long*)(krow + 32 * s), Ql[s], Si, 0, 0, 0);
+          }
     #pragma unroll
           for (int e = 0; e < 4; ++e)
             Sf[j][e] += sKs[bf][b][tq + e] * (float)Si[e];
