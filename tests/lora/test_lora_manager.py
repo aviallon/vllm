@@ -460,6 +460,56 @@ def test_dummy_lora_covers_lm_head(
     assert manager.activate_adapter(1)
 
 
+def test_load_rank1_lm_head_adapter(tmp_path, monkeypatch):
+    """A PEFT adapter targeting only lm_head loads with scaling alpha / r."""
+    import json
+
+    from safetensors.torch import save_file
+
+    monkeypatch.setattr("vllm.lora.lora_model.PIN_MEMORY", False)
+
+    lora_dir = tmp_path / "anti-loop"
+    lora_dir.mkdir()
+    (lora_dir / "adapter_config.json").write_text(
+        json.dumps(
+            {
+                "peft_type": "LORA",
+                "r": 1,
+                "lora_alpha": 1.0,
+                "target_modules": ["lm_head"],
+                "bias": "none",
+                "fan_in_fan_out": False,
+            }
+        )
+    )
+    lora_a = torch.arange(1, 11, dtype=torch.float32).reshape(1, 10) / 10
+    lora_b = torch.arange(-32, 0, dtype=torch.float32).reshape(32, 1) / 100
+    save_file(
+        {
+            "base_model.model.lm_head.lora_A.weight": lora_a,
+            "base_model.model.lm_head.lora_B.weight": lora_b,
+        },
+        str(lora_dir / "adapter_model.safetensors"),
+    )
+
+    peft_helper = PEFTHelper.from_local_dir(str(lora_dir), None)
+    assert peft_helper.vllm_lora_scaling_factor == 1.0
+    lora = LoRAModel.from_local_checkpoint(
+        str(lora_dir),
+        {"lm_head"},
+        peft_helper,
+        lora_model_id=1,
+        device="cpu",
+        dtype=DEFAULT_DTYPE,
+    )
+    assert set(lora.loras) == {"lm_head"}
+    weights = lora.loras["lm_head"]
+    assert weights.lora_a.shape == (1, 10)
+    assert weights.lora_b.shape == (32, 1)
+    assert torch.equal(weights.lora_a, lora_a)
+    assert torch.equal(weights.lora_b, lora_b)
+
+
 def test_skip_unsupported_matched_modules(default_vllm_config, dist_init, dummy_model):
     class UnsupportedContainer(nn.Module):
         def __init__(self):
