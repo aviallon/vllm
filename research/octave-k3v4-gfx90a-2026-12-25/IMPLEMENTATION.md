@@ -234,3 +234,176 @@ La baseline réellement mesurée est le tier portable k3v4, pas la prod.)
    image torch compilable dans la session, soit un harnais flash-attention
    BF16 autonome ; puis la campagne b=1…128 et prefill 1k…32k.
 3. Validation queue réelle avec le tier MFMA activé après correction.
+
+## Correction 2026-12-25 (nuit) — cause du bug decode, validation MI210 et benchmark vs prod BF16
+
+### Cause et correctif de `decode_mfma` sur CDNA2 (commit `b766c8afb2`)
+
+Le PV CDNA2 construisait le fragment A du MFMA fp16 en élargissant chaque octet
+biaisé du codebook en fp16 **dénominal** `[b, 0x00]` (sélecteur `v_perm` `0x0C`),
+soit `b * 2^-24`. Or `v_mfma_f32_16x16x16f16` sur gfx90a **flushe à zéro les
+entrées fp16 dénormales** : A = 0, donc O = 0, et la sortie écrite devenait
+`-corr * kOut` **constant sur les 256 dims**. La rotation inverse FWHT du
+`reduce_kernel` transforme un vecteur constant en pic unique en dim 0 — exactement
+le `[42.0, -0.0, 0.0, ...]` observé (norme 518 vs 83, rel 6.31).
+
+Le correctif réutilise le schéma déjà valide du prefill/WMMA : `tr4` rassemble les
+4 tokens d'une dim dans un dword, `bytes_to_h4` élargit chaque octet biaisé en
+fp16 **normal** `1024 + b` (exact), et le débiaisage devient
+`corr = 1152 * cp`, `kOut = 1 / (PSCALE * LUT_ONE)`. Aucun test/harnais modifié.
+
+### Validation MI210 réelle (sessions `gpu-test` 10 et 11, 1 GPU, horloges verrouillées)
+
+Compilation locale aux flags de livraison (`-O2 -g -DNDEBUG -std=gnu++20
+-DUSE_ROCM --offload-arch=<arch>`) des 5 TU Octave pour gfx90a, gfx942,
+gfx1100 : **15/15 OK** (logs `compile-3arch/`).
+
+Harnais réel sur MI210 (session 10, `octave-k3v4-gfx90a-10`, résultats
+`gfx90a-sessions/oct10-results/`) :
+
+| Test (gfx90a) | k3v4 | k3v3 | compact |
+| --- | ---: | ---: | ---: |
+| store K/V rel | 0.0 / 0.0 | 0.0 / 1.6e-5 | 0.0 / 1.6e-5 |
+| decode MFMA splits=1 qg=4 | 1.708e-3 | 1.659e-3 | 1.666e-3 |
+| decode MFMA splits=37 qg=4 | 1.708e-3 | 1.659e-3 | 1.666e-3 |
+| decode MFMA splits=37 qg=1 | 1.708e-3 | 1.659e-3 | 1.666e-3 |
+| decode portable splits=37 | 7.07e-3 | 7.05e-3 | 6.57e-3 |
+| sparse QSA off / on | 7.4e-5 / 2.4e-4 | 2.1e-5 / 1.9e-5 | 1.2e-4 / 4.6e-5 |
+| prefill MFMA cdna (préfixe 2 splits, GQA 8:1) | 9.91e-3 | 9.96e-3 | 1.02e-2 |
+| prefill portable (référence) | 4.0e-4 | 4.0e-4 | 3.9e-4 |
+
+Tous les checks `rel < 2e-2` passent, padding nul. L'écart du prefill MFMA
+(~1e-2) vient de la quantification int8 de la query du préfixe (le portable fait
+un dot fp32 déquantifié) ; c'est le comportement d'origine du prefill CDNA, pas
+une régression introduite ici.
+
+### Benchmark comparatif vs prod BF16 (session 11, même MI210, horloges verrouillées)
+
+- **Prod** : harnais Python dans l'image de prod (`vllm-gfx90a:v0.35.0-3e93fb489b-justai8`),
+  appelle le vrai `vllm.models.qwen4_exp.amd.ops.qsa.qsa_sparse_paged_attention`
+  (kernel Triton split-K + merge) avec la géométrie Qwen4 TP=2 locale : 8 query
+  heads, 1 KV head (GQA 8:1), D=256, cache BF16 **entrelacé** `[blocks, PAGE=1088,
+  1, 2*D]`, `selection_width` prod = 2051 (budget 2048 + ratio 4 − 1). Le profil
+  est celui choisi par `sparse_paged_profile()` (CDNA2) : decode b≤8
+  `BM8/BN16/splits64/w4`, b=16 `BM8/BN16/splits32/w4`, b≥32
+  `BM8/BN64/splits8/w2` ; prefill `BM16/BN16/splits1/w1` (déjà celui de la
+  branche `feat/perf/qsa-prefill-tile`). `kernel_ms` = split-K + merge directs
+  avec buffers préalloués (sans l'allocation `torch.empty` de l'API) ; `api_ms`
+  inclut cette allocation (~0.04–0.06 ms, dans `prod_bench.jsonl`).
+- **Candidat** : harnais C++ autonome (stub torch) compilé et lié aux vrais
+  objets Octave (mêmes flags de livraison, `--offload-arch=gfx90a`), cache k3v4
+  (slot 248 B, BLOCK=16, 32768 tokens), qui appelle les launchers réels
+  `octave_decode` (MFMA dense), `octave_prefill_cdna` (chunk dense, ctx=0) et
+  `octave_decode_sparse` (tier portable QSA gfx90a : sparse + fenêtre exacte
+  fp16 + reduce). Temps = **1 couche d'attention, kernel seul**, buffers
+  préalloués. Note : la baseline « dense prod » = kernel QSA prod avec
+  `logical_indices` = toutes les clés (même noyau, sélection dense) ; sparse =
+  sélection récente `topk=2051` des deux côtés. Côté candidat : dense decode
+  `num_kv_splits` d'entrée 256 (le noyau plafonne `ns = min(256, ceil(8×CU/groupes))`),
+  sparse decode `splits=32`, sparse prefill `splits = max(2, min(32, 65536/L))`
+  = 32/32/16/8/4/2 pour L=1k…32k.
+
+**Decode dense (MFMA k3v4 vs prod BF16 QSA kernel en sélection dense)**, ms/layer :
+
+| b | KV=1024 prod | k3v4 | ratio k3v4/prod | KV=32768 prod | k3v4 | ratio |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 0.1346 | 0.0800* | 0.59 | 0.5576 | 0.0710 | 0.13 |
+| 2 | 0.1296 | 0.0526 | 0.41 | 1.002 | 0.0910 | 0.09 |
+| 4 | 0.1466 | 0.0531 | 0.36 | 1.459 | 0.1043 | 0.07 |
+| 8 | 0.1826 | 0.0514 | 0.28 | 2.375 | 0.1346 | 0.06 |
+| 16 | 0.2504 | 0.0597 | 0.24 | 4.620 | 0.2067 | 0.04 |
+| 32 | 0.1315 | 0.0701 | 0.53 | 1.305 | 0.4738 | 0.36 |
+| 64 | 0.1515 | 0.0864 | 0.57 | 1.927 | 0.8955 | 0.46 |
+| 128 | 0.1978 | 0.1203 | 0.61 | 3.180 | 1.647 | 0.52 |
+
+KV=8192 est dans la même veine (prod 0.215–0.874 ms, k3v4 0.0566–0.463 ms,
+ratio 0.12–0.53 ; min/max sur b). *Premier point mesuré de la session : médiane
+0.0800 ms, minimum 0.0490 ms (jitter de chauffe) ; la médiane reste reportée.
+
+**Prefill dense (chunk MFMA vs prod sélection dense)**, ms/layer :
+
+| L | prod | k3v4 | ratio k3v4/prod |
+| ---: | ---: | ---: | ---: |
+| 1024 | 0.5554 | 0.1784 | 0.32 |
+| 2048 | 1.558 | 0.3864 | 0.25 |
+| 4096 | 5.672 | 1.070 | 0.19 |
+| 8192 | 22.04 | 3.532 | 0.16 |
+| 16384 | 87.97 | 13.46 | 0.15 |
+| 32768 | 428.9 | 52.31 | 0.12 |
+
+**Sparse QSA decode (chemin prod réel, topk=2051)**, ms/layer :
+
+| b | KV=1024 prod | k3v4 | ratio | KV=32768 prod | k3v4 | ratio |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 0.1398 | 0.2864 | 2.05 | 0.1362 | 0.2696 | 1.98 |
+| 2 | 0.1667 | 0.2819 | 1.69 | 0.1627 | 0.2677 | 1.65 |
+| 4 | 0.1994 | 0.2723 | 1.37 | 0.1936 | 0.2789 | 1.44 |
+| 8 | 0.2571 | 0.2880 | 1.12 | 0.2608 | 0.3101 | 1.19 |
+| 16 | 0.3878 | 0.3117 | 0.80 | 0.3958 | 0.3864 | 0.98 |
+| 32 | 0.1739 | 0.4261 | 2.45 | 0.1747 | 0.5906 | 3.38 |
+| 64 | 0.2123 | 0.6055 | 2.85 | 0.2163 | 0.9736 | 4.50 |
+| 128 | 0.3018 | 1.021 | 3.38 | 0.3040 | 1.750 | 5.76 |
+
+(KV=8192 : identique à KV=32768 à ±0.2 %.)
+
+**Sparse QSA prefill (chemin prod réel, topk=2051)**, ms/layer :
+
+| L | prod | k3v4 | ratio k3v4/prod |
+| ---: | ---: | ---: | ---: |
+| 1024 | 1.045 | 4.186 | 4.00 |
+| 2048 | 1.632 | 13.01 | 7.97 |
+| 4096 | 3.089 | 39.20 | 12.69 |
+| 8192 | 6.124 | 42.10 | 6.87 |
+| 16384 | 12.28 | 49.32 | 4.02 |
+| 32768 | 24.52 | 346.8 | 14.14 |
+
+**Total 10 couches full-attention Qwen4 (kernel seul, ×10)** : decode dense b=1
+KV=1k 1.35 ms prod vs 0.80 ms k3v4 ; b=128 KV=32k 31.8 vs 16.5 ms ; dense prefill
+L=32k 4.29 s vs 0.52 s ; sparse decode b=1 KV=32k 1.36 vs 2.70 ms ; sparse decode
+b=128 KV=32k 3.04 vs 17.5 ms ; sparse prefill L=1k 10.5 vs 41.9 ms, L=32k 245 vs
+3468 ms. Les deux tableaux par forme ci-dessus donnent le reste (×10 direct).
+
+**Débits équivalents (tok/s, kernel seul, 1 couche ; diviser par 10 pour les 10
+couches full-attention), prod → k3v4 :**
+
+| b | dense decode KV=1k | KV=8k | KV=32k |
+| ---: | ---: | ---: | ---: |
+| 1 | 7432→12500 | 4647→17655 | 1793→14077 |
+| 2 | 15432→37994 | 6155→30414 | 1996→21968 |
+| 4 | 27292→75301 | 9042→51440 | 2742→38344 |
+| 8 | 43821→155763 | 11787→97656 | 3369→59453 |
+| 16 | 63897→268097 | 12920→166113 | 3463→77399 |
+| 32 | 243307→456621 | 81168→191388 | 24525→67545 |
+| 64 | 422384→740741 | 115673→246002 | 33211→71466 |
+| 128 | 647243→1063830 | 146385→276339 | 40251→77722 |
+
+| b | sparse QSA decode KV=1k | KV=8k | KV=32k |
+| ---: | ---: | ---: | ---: |
+| 1 | 7151→3492 | 7225→3711 | 7344→3709 |
+| 2 | 11996→7094 | 12255→7521 | 12291→7472 |
+| 4 | 20064→14689 | 20593→14327 | 20661→14343 |
+| 8 | 31114→27778 | 30712→25893 | 30675→25800 |
+| 16 | 41254→51335 | 40322→41322 | 40420→41408 |
+| 32 | 183992→75103 | 184501→54245 | 183148→54185 |
+| 64 | 301430→105706 | 296294→65638 | 295855→65735 |
+| 128 | 424174→125312 | 421270→73059 | 421050→73152 |
+
+| L | dense prefill prod→k3v4 | sparse QSA prefill prod→k3v4 |
+| ---: | ---: | ---: |
+| 1024 | 1843832→5739910 | 979633→244637 |
+| 2048 | 1314832→5300207 | 1255015→157390 |
+| 4096 | 722158→3826571 | 1326002→104478 |
+| 8192 | 371720→2319136 | 1337746→194603 |
+| 16384 | 186247→1217485 | 1334121→332218 |
+| 32768 | 76408→626380 | 1336193→94474 |
+
+Régressions nommées (toutes sur le **tier sparse portable**, pas le MFMA) :
+sparse decode 1.37×–5.76× plus lent que prod (pas de MFMA, un warp par
+(row, head) sans partage GQA, moitié de vague wave64 perdue quand `ns=1`) ;
+sparse prefill 4.0×–14.1× plus lent (même tier; à L=32768 `splits=2` donc
+`ns=1` → 1026→2051 clés par demi-vague active et working set 8 Mo > L2, mesuré
+au diagnostic session 12 : `win=0` 183.8 ms à splits 2/4/8 ~181 ms, `win=1`
+348/241/210 ms — le coût est bien le noyau portable, pas la fenêtre). Le tier
+dense MFMA en revanche est 1.64×–22× plus rapide que le kernel prod en sélection
+dense équivalente. Détail complet et diag : `gfx90a-sessions/oct11-results/`,
+`oct12-results/`, harnais dans `bench-payload/`.
