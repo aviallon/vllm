@@ -416,6 +416,98 @@ def test_lm_head_exempt_from_dedup(default_vllm_config, dist_init, dummy_model):
     assert "lm_head" in manager.modules
 
 
+@pytest.mark.parametrize("target_modules", [["lm_head"], ["dense1", "lm_head"], None])
+def test_dummy_lora_covers_lm_head(
+    default_vllm_config, dist_init, dummy_model, target_modules
+):
+    """The warmup dummy LoRA must include lm_head. Its LoRA wrapper is
+    registered as `lm_head` but mounted at `logits_processor`, so it is not
+    found by walking the module tree. With an lm_head-only target the dummy
+    LoRA was empty and adding it raised StopIteration.
+    """
+    from vllm.lora.layers import LogitsProcessorWithLoRA
+
+    rank = 8
+    manager = LoRAModelManager(
+        dummy_model,
+        1,
+        1,
+        1,
+        LoRAConfig(
+            max_lora_rank=rank,
+            max_cpu_loras=8,
+            max_loras=8,
+            lora_dtype=DEFAULT_DTYPE,
+            target_modules=target_modules,
+            enable_embedding_modules=target_modules is None,
+        ),
+        torch.device(DEVICES[0]),
+        default_vllm_config,
+    )
+    lm_head = manager.modules["lm_head"]
+    assert isinstance(lm_head, LogitsProcessorWithLoRA)
+
+    dummy = manager.create_dummy_lora(1, rank, EMBEDDING_MODULES)
+
+    assert set(dummy.loras) == set(manager.modules)
+    lm_head_lora = dummy.loras["lm_head"]
+    assert lm_head_lora.lora_a.shape == (rank, lm_head.lora_a_stacked[0].shape[-1])
+    assert lm_head_lora.lora_b.shape == (lm_head.lora_b_stacked[0].shape[-2], rank)
+
+    assert manager.add_adapter(dummy)
+    assert manager.activate_adapter(1)
+
+
+def test_load_rank1_lm_head_adapter(tmp_path, monkeypatch):
+    """A PEFT adapter targeting only lm_head loads with scaling alpha / r."""
+    import json
+
+    from safetensors.torch import save_file
+
+    monkeypatch.setattr("vllm.lora.lora_model.PIN_MEMORY", False)
+
+    lora_dir = tmp_path / "anti-loop"
+    lora_dir.mkdir()
+    (lora_dir / "adapter_config.json").write_text(
+        json.dumps(
+            {
+                "peft_type": "LORA",
+                "r": 1,
+                "lora_alpha": 1.0,
+                "target_modules": ["lm_head"],
+                "bias": "none",
+                "fan_in_fan_out": False,
+            }
+        )
+    )
+    lora_a = torch.arange(1, 11, dtype=torch.float32).reshape(1, 10) / 10
+    lora_b = torch.arange(-32, 0, dtype=torch.float32).reshape(32, 1) / 100
+    save_file(
+        {
+            "base_model.model.lm_head.lora_A.weight": lora_a,
+            "base_model.model.lm_head.lora_B.weight": lora_b,
+        },
+        str(lora_dir / "adapter_model.safetensors"),
+    )
+
+    peft_helper = PEFTHelper.from_local_dir(str(lora_dir), None)
+    assert peft_helper.vllm_lora_scaling_factor == 1.0
+    lora = LoRAModel.from_local_checkpoint(
+        str(lora_dir),
+        {"lm_head"},
+        peft_helper,
+        lora_model_id=1,
+        device="cpu",
+        dtype=DEFAULT_DTYPE,
+    )
+    assert set(lora.loras) == {"lm_head"}
+    weights = lora.loras["lm_head"]
+    assert weights.lora_a.shape == (1, 10)
+    assert weights.lora_b.shape == (32, 1)
+    assert torch.equal(weights.lora_a, lora_a)
+    assert torch.equal(weights.lora_b, lora_b)
+
+
 def test_skip_unsupported_matched_modules(default_vllm_config, dist_init, dummy_model):
     class UnsupportedContainer(nn.Module):
         def __init__(self):
@@ -584,8 +676,7 @@ def test_dummy_3d_moe_lora_is_sized_by_global_experts(ep_size):
             self.w13_lora_a_stacked = (torch.zeros(1, local, rank, 8),)
             self.global_num_experts = global_experts
 
-    manager = _bare_manager()
-    manager.model = nn.ModuleDict({"experts": FusedMoE3DWithLoRA()})
+    manager = _bare_manager(modules={"experts": FusedMoE3DWithLoRA()})
     manager.supported_lora_modules = ["experts"]
     manager._match_target_modules = lambda name: True
     manager._get_punica_wrapper = lambda name: object()
