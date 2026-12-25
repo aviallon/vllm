@@ -20,7 +20,7 @@ is bounded by compute. The existing options on ROCm were:
   fused multi-step MTP draft.
 
 Octave KV targets the same bit budget as TurboQuant with HIP kernels written for
-the AMD matrix instructions (WMMA on RDNA3 and RDNA4, MFMA on CDNA3),
+the AMD matrix instructions (WMMA on RDNA3 and RDNA4, MFMA on CDNA2 and CDNA3),
 reading the packed cache directly in decode, and with
 multi-token verification (MTP / speculative decoding) as a first-class case.
 
@@ -38,14 +38,14 @@ Models with full RoPE (Llama, Qwen3, Mistral, ...) or other head sizes are
 rejected with an explicit error. Sliding window, ALiBi, attention
 sinks, soft-capping and encoder attention are not supported.
 
-RDNA3, CDNA2 (portable tier) and CDNA3 decode support GQA groups of 1, 2, 4,
-6, or 8 query heads per KV head. RDNA4 dense decode also supports these groups
+RDNA3 and CDNA2/CDNA3 decode support GQA groups of 1, 2, 4, 6, or 8 query heads
+per KV head. RDNA4 dense decode also supports these groups
 and has a generic kernel for other positive integer ratios. The ratio is
 computed per GPU. For example, Qwen3.5-122B-A10B has 32 query heads and 2 KV
 heads. TP=2 gives a local ratio of 16, which RDNA4 can handle. TP=4 gives a
 local ratio of 8, which all tiers support. Qwen4 QSA with TP=2 uses a local
-ratio of 8 (8 query heads per KV head), covered by the CDNA2 portable sparse
-decode and exact-window kernels.
+ratio of 8 (8 query heads per KV head), covered by the CDNA2 sparse decode and
+exact-window kernels.
 
 ## Format
 
@@ -113,9 +113,9 @@ scores are those of the unrotated vectors.
 | Step | Kernel | File |
 | --- | --- | --- |
 | Cache write | `octave_cache_store`: one wave per slot, rotate + quantize + pack | `csrc/attention/octave_attn.cu` |
-| Decode / MTP verify (≤128 query tokens per request) | `octave_decode`: split-KV; WMMA tier on gfx11, MFMA tier on gfx942, portable dot4 tier on gfx90a; consecutive query tokens of a request share each K/V read | `octave_decode_wmma_rdna3.cu`, `octave_decode_mfma_cdna.cu`, `octave_attn.cu` |
+| Decode / MTP verify (≤128 query tokens per request) | `octave_decode`: split-KV; WMMA tier on gfx11, MFMA tier on gfx942 and gfx90a, portable dot4 tier as reference; consecutive query tokens of a request share each K/V read | `octave_decode_wmma_rdna3.cu`, `octave_decode_mfma_cdna.cu`, `octave_attn.cu` |
 | Split reduce + inverse V rotation | `reduce_kernel` | `octave_attn.cu` |
-| Prefill | `octave_prefill`: phase 1 reads the cached prefix from the packed cache (int8 WMMA for QK with per-segment scales, fp16 WMMA for PV), phase 2 attends to the chunk's own unquantized K/V and merges; CDNA2 uses the portable warp-level prefill in `octave_attn.cu` | `octave_prefill_rdna3.cu`, `octave_prefill_cdna.cu`, `octave_attn.cu` |
+| Prefill | `octave_prefill`: phase 1 reads the cached prefix from the packed cache (int8 WMMA for QK with per-segment scales, fp16 WMMA for PV), phase 2 attends to the chunk's own unquantized K/V and merges; CDNA2 and CDNA3 share the MFMA prefill (`16x16x16` int8 on CDNA2, `16x16x32` on CDNA3) | `octave_prefill_rdna3.cu`, `octave_prefill_cdna.cu`, `octave_attn.cu` |
 | Q/K/V chunk rotation for prefill | `octave_rotate` | `octave_attn.cu` |
 | Codebooks (`v_perm_b32` tables) and byte layout | — | `octave_format.cuh` |
 
@@ -135,9 +135,9 @@ the same tests, and report a clear error when `flydsl` is not installed.
 
 `ROCM_OCTAVE` selects the native implementation for RDNA3, CDNA2, CDNA3, or
 RDNA4. Runtime testing covers `gfx1100`, `gfx942` (MI300), `gfx1201` (ROCm 10),
-and `gfx1200`; `gfx90a` (CDNA2 / MI210) runs the portable tier (and is covered
-by the same tests with `ARCH == "cdna2"`). CMake builds the RDNA3/CDNA3/
-portable sources and registers their ops when the target list includes
+and `gfx1200`; `gfx90a` (CDNA2 / MI210) runs the MFMA tier (covered by the same tests with
+`ARCH == "cdna2"`; the portable kernels stay as the reference tier).
+CMake builds the RDNA3/CDNA3/CDNA2/portable sources and registers their ops when the target list includes
 `gfx1100`, `gfx942` or `gfx90a`. For other targets in the same build, those
 architecture-specific kernels compile as empty stubs. Kernel dispatch
 identifies other RDNA3 targets as unvalidated.
@@ -145,14 +145,17 @@ identifies other RDNA3 targets as unvalidated.
 | Piece | gfx1100 (RDNA3) | gfx942 (CDNA3 / MI300) | gfx90a (CDNA2 / MI210) | gfx1201/gfx1200 (RDNA4) |
 | --- | --- | --- | --- | --- |
 | int8 dot4 | `v_dot4_i32_iu8` | `v_dot4_i32_i8` | `v_dot4c_i32_i8_e32` (`__builtin_amdgcn_sdot4`) | Signed `sudot4` |
-| Cache store, reduce, rotate | portable | portable (decode reduce: gfx942 kernel) | portable | Native HIP |
-| Decode | WMMA | MFMA (`v_mfma_i32_16x16x32_i8`) | portable dot4; GQA groups 1, 2, 4, 6, 8 | WMMA and scalar kernels |
-| Sparse decode (QSA) | WMMA + exact window | portable fallback + exact window | portable dense/loop + exact window | Packed HIP |
-| Prefill | WMMA | MFMA | portable warp-level fp32 (`octave_attn.cu`) | Streamed WMMA, FP16-expanded WMMA, and packed HIP |
+| Cache store, reduce, rotate | portable | portable (decode reduce: gfx942 kernel) | portable (decode reduce: gfx942 kernel) | Native HIP |
+| Decode | WMMA | MFMA (`v_mfma_i32_16x16x32_i8`) | MFMA (`v_mfma_i32_16x16x16i8`); GQA groups 1, 2, 4, 6, 8 | WMMA and scalar kernels |
+| Sparse decode (QSA) | WMMA + exact window | portable fallback + exact window | portable fallback + exact window | Packed HIP |
+| Prefill | WMMA | MFMA (`16x16x32` int8, `16x16x16` fp16) | MFMA (`16x16x16` int8 and fp16) | Streamed WMMA, FP16-expanded WMMA, and packed HIP |
 
-On gfx90a the CDNA2 backend uses no matrix instructions: `v_mfma_i32_16x16x32_i8`
-(CDNA3) does not exist on CDNA2 and fails LLVM instruction selection, and the
-WMMA/CDNA3 sources compile as empty stubs guarded by `__gfx1100__` / `__gfx942__`.
+CDNA2 has its own MFMA set: `v_mfma_i32_16x16x16i8` for int8 and
+`v_mfma_f32_16x16x16f16` for fp16 (`__builtin_amdgcn_mfma_i32_16x16x16i8`,
+`__builtin_amdgcn_mfma_f32_16x16x16f16`), with one dword per lane for int8 A/B
+fragments and the same 16x16 output layout as CDNA3. `v_mfma_i32_16x16x32_i8`
+is CDNA3-only and fails LLVM instruction selection on gfx90a, so the two CDNA
+kernels pick the width at compile time (`__gfx90a__` vs `__gfx942__`).
 The portable tier uses `__builtin_amdgcn_sdot4` (assembles to
 `v_dot4c_i32_i8_e32` on gfx90a) for the dot4 query-key step, byte shuffles
 `__builtin_amdgcn_perm` for the codebook LUTs, and 32-lane logical-wave

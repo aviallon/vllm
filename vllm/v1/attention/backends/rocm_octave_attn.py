@@ -60,10 +60,8 @@ def _kernel_tier() -> str:
 
     if get_rdna_version() == 3:
         return "wmma"
-    if get_cdna_version() == 3:
+    if get_cdna_version() in (2, 3):
         return "mfma"
-    if get_cdna_version() == 2:
-        return "portable"
     raise NotImplementedError(
         "ROCM_OCTAVE supports RDNA3, CDNA2 and CDNA3 only; "
         "see the architecture contract in docs/design/rocm_octave.md"
@@ -160,7 +158,7 @@ class RocmOctaveAttentionBackend(AttentionBackend):
         if current_platform.is_rocm():
             from vllm.platforms.rocm import get_cdna_version
 
-            if get_cdna_version() == 3:
+            if get_cdna_version() in (2, 3):
                 return (KVCacheLayout.LBHNC,)
         return (KVCacheLayout.LBHNC, KVCacheLayout.LBNHC)
 
