@@ -1437,7 +1437,16 @@ int octave_decode_wmma(torch::Tensor query, torch::Tensor cache,
                        int64_t num_kv_splits, int64_t fmt,
                        const std::optional<torch::Tensor>& indices,
                        const int* qpos, const int* wtags, int wmask,
-                       const int* stags, int smask, int64_t query_group);
+                       const int* stags, int smask, int64_t query_group,
+                       bool sparse_single_q);
+
+bool octave_window_mfma(torch::Tensor query, torch::Tensor positions,
+                        torch::Tensor q_to_req, torch::Tensor block_table,
+                        torch::Tensor indices, torch::Tensor mid_o,
+                        torch::Tensor wtab, torch::Tensor wtags, int wmask,
+                        torch::Tensor stab, torch::Tensor stags, int smask,
+                        torch::Tensor v_signs, double sm_scale, int64_t split,
+                        int64_t block_size, int64_t num_phys_blocks);
 
 bool octave_reduce_mfma(torch::Tensor out, torch::Tensor mid_o,
                         torch::Tensor v_signs, int num_splits,
@@ -1518,7 +1527,7 @@ void octave_decode(torch::Tensor out, torch::Tensor query, torch::Tensor cache,
       use_wmma ? octave_decode_wmma(query, cache, block_table, q_to_req,
                                     q_to_klen, mid_o, k_signs, sm_scale,
                                     num_kv_splits, fmt, std::nullopt, nullptr,
-                                    nullptr, 0, nullptr, 0, qg)
+                                    nullptr, 0, nullptr, 0, qg, false)
                : 0;
   if (wmma_splits > 0) {
     ns = wmma_splits;
@@ -1605,7 +1614,8 @@ void octave_decode_sparse(torch::Tensor out, torch::Tensor query,
                           const std::optional<torch::Tensor>& wtab,
                           const std::optional<torch::Tensor>& wtags,
                           const std::optional<torch::Tensor>& stab,
-                          const std::optional<torch::Tensor>& stags) {
+                          const std::optional<torch::Tensor>& stags,
+                          bool single_q) {
   const int num_q = query.size(0);
   if (num_q == 0) return;
   check_cache(cache, fmt);
@@ -1631,7 +1641,7 @@ void octave_decode_sparse(torch::Tensor out, torch::Tensor query,
       win ? num_kv_splits - 1 : num_kv_splits, fmt, indices,
       win ? positions->data_ptr<int>() : nullptr,
       win ? wtags->data_ptr<int>() : nullptr, wmask,
-      win ? stags->data_ptr<int>() : nullptr, smask, 4);
+      win ? stags->data_ptr<int>() : nullptr, smask, 4, single_q);
   if (ns <= 0) {
     ns = octave_decode_sparse_portable(
         query, cache, block_table, q_to_req, indices, mid_o, k_signs, sm_scale,
@@ -1648,7 +1658,12 @@ void octave_decode_sparse(torch::Tensor out, torch::Tensor query,
   }
   const int hq = query.size(1), hkv = cache.size(1);
   TORCH_CHECK(hq / hkv <= 8 && wtab->size(1) == hkv && wtab->size(2) == 2 * D);
-  dim3 grid(num_q, hkv);
+  const bool win_mfma =
+      octave_window_mfma(query, *positions, q_to_req, block_table, indices,
+                         mid_o, *wtab, *wtags, wmask, *stab, *stags, smask,
+                         v_signs, sm_scale, ns, cache.size(2), cache.size(0));
+  if (!win_mfma) {
+    dim3 grid(num_q, hkv);
   #define SQ_WIN(T)                                                         \
     window_attn_kernel<T><<<grid, 256, 0, stream>>>(                        \
         (const T*)query.data_ptr(), positions->data_ptr<int>(),             \
@@ -1660,11 +1675,12 @@ void octave_decode_sparse(torch::Tensor out, torch::Tensor query,
         indices.stride(0), cache.size(2), block_table.size(1),              \
         block_table.size(0), cache.size(0), hq, hkv, query.stride(0),       \
         query.stride(1), mid_o.stride(0), mid_o.stride(1), mid_o.stride(2))
-  if (query.dtype() == at::kBFloat16)
-    SQ_WIN(__hip_bfloat16);
-  else
-    SQ_WIN(half);
+    if (query.dtype() == at::kBFloat16)
+      SQ_WIN(__hip_bfloat16);
+    else
+      SQ_WIN(half);
   #undef SQ_WIN
+  }
   launch_reduce(out, mid_o, v_signs, ns + 1, stream);
 }
 
@@ -1780,7 +1796,7 @@ void octave_decode_sparse(torch::Tensor, torch::Tensor, torch::Tensor,
                           const std::optional<torch::Tensor>&,
                           const std::optional<torch::Tensor>&,
                           const std::optional<torch::Tensor>&,
-                          const std::optional<torch::Tensor>&) {
+                          const std::optional<torch::Tensor>&, bool) {
   TORCH_CHECK(false, "octave requires ROCm");
 }
 void octave_window_store(torch::Tensor, torch::Tensor, torch::Tensor,
