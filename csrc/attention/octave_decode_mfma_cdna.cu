@@ -1825,7 +1825,7 @@ int octave_decode_mfma_sparse(torch::Tensor query, torch::Tensor cache,
     fprintf(stderr,
             "[octave] sparse QSA: MFMA CDNA tier decode_mfma_sparse "
             "(arch=%s, ns=%d, tps=%d, topk=%d, %s, win_fused=%d)\n",
-            at::cuda::getCurrentDeviceProperties()->gcnArchName.c_str(), ns,
+            at::cuda::getCurrentDeviceProperties()->gcnArchName, ns,
             tps, topk, use_single ? "single_int8" : "hi_lo",
             win_blocks > 0 ? 1 : 0);
   }
@@ -1935,7 +1935,7 @@ bool octave_window_mfma(torch::Tensor query, torch::Tensor positions,
     fprintf(stderr,
             "[octave] sparse QSA: MFMA CDNA tier window_mfma (arch=%s, "
             "hq=%d, hkv=%d)\n",
-            at::cuda::getCurrentDeviceProperties()->gcnArchName.c_str(), hq,
+            at::cuda::getCurrentDeviceProperties()->gcnArchName, hq,
             hkv);
   }
   auto stream = at::cuda::getCurrentCUDAStream().stream();
