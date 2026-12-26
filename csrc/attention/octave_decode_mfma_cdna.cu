@@ -1668,11 +1668,14 @@ int octave_decode_mfma(torch::Tensor query, torch::Tensor cache,
   const int slot = fmt == 4   ? octave::Format<4, false>::SLOT
                    : fmt == 3 ? octave::Format<3, false>::SLOT
                               : octave::Format<3, true>::SLOT;
+  // The head stride is only read for kv head > 0; a single KV head tolerates
+  // the BLNHC layout, where the head axis sits next to the slot (stride 248).
   const bool eligible =
       query.size(2) == D && query.stride(2) == 1 && hpk * QG <= 32 &&
       cache.size(2) % 16 == 0 &&
       cache.stride(2) % (fmt & octave::kCompactFlag ? 4 : 8) == 0 &&
-      cache.stride(2) == slot && cache.stride(1) % 16 == 0 &&
+      cache.stride(2) == slot &&
+      (num_kv_heads == 1 || cache.stride(1) % 16 == 0) &&
       cache.stride(0) % 16 == 0 &&
       reinterpret_cast<uintptr_t>(cache.data_ptr()) % 16 == 0 &&
       num_kv_splits >= 1;
@@ -1752,15 +1755,20 @@ int octave_decode_mfma_sparse(torch::Tensor query, torch::Tensor cache,
   const int slot = fmt == 4   ? octave::Format<4, false>::SLOT
                    : fmt == 3 ? octave::Format<3, false>::SLOT
                               : octave::Format<3, true>::SLOT;
+  // This kernel reads the pack with 8-byte loads (uint2/uint32) and only
+  // touches the KV head it serves; the BLNHC layout keeps the slot stride at
+  // C and puts the (unused for one KV head) head stride at 248, so requiring
+  // a 16-byte head stride would reject every serving cache there.
+  const int vec_align = (fmt & octave::kCompactFlag) ? 4 : 8;
   const bool eligible =
       query.size(2) == D && query.stride(2) == 1 && hpk <= 16 &&
       num_kv_heads >= 1 && num_kv_splits >= 1 && indices.dim() == 2 &&
       indices.size(1) >= 1 &&
       cache.size(2) % 16 == 0 &&
-      cache.stride(2) % (fmt & octave::kCompactFlag ? 4 : 8) == 0 &&
-      cache.stride(2) == slot && cache.stride(1) % 16 == 0 &&
-      cache.stride(0) % 16 == 0 &&
-      reinterpret_cast<uintptr_t>(cache.data_ptr()) % 16 == 0;
+      cache.stride(2) % vec_align == 0 &&
+      cache.stride(2) == slot && cache.stride(1) % vec_align == 0 &&
+      cache.stride(0) % vec_align == 0 &&
+      reinterpret_cast<uintptr_t>(cache.data_ptr()) % vec_align == 0;
   if (!eligible || num_q == 0) return 0;
   const int topk = (int)indices.size(1);
   // One wave per (query row, KV head, split). Each additional split costs
