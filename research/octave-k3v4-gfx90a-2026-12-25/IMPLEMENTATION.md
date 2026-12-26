@@ -532,3 +532,75 @@ L=32k 1325→1389 ; dense decode b=1 KV=32k 1 785→14 407 ; dense prefill L=32k
 Preuves : `gfx90a-sessions/oct13..oct26-results/` (dont `oct26-results/bench/`
 prod_bench.jsonl, oct_*.txt, diag2.txt), `compile-sparse-mfma-*/` (15/15
 arch+flags), `session26-payload/` ; sessions 13-26 toutes archivées `done`.
+
+## Correction 2026-12-26 — fenêtre exacte MFMA, tuiles compactées et préfill single-int8
+
+### Implémentation (branche `feat/kv/octave-k3v4-gfx90a`)
+
+- `octave_decode_mfma_cdna.cu` :
+  - **Sélection des splits** (`octave_decode_mfma_sparse`) par modèle de coût
+    continu (tuiles/vague + staging + trafic `mid_o` par split + remplissage
+    jusqu'à deux vagues/SIMD) : `ns=13` à b=128, `ns=26` pour b≤32, `ns=1`
+    pour les prefills L≥2048, `ns=2` pour L=1024. Évite les splits
+    pathologiques (ns=10..26) qui saturaient le reduce.
+  - **Liste compacte de tuiles** dans la pré-scan (déjà 4 tuiles/64 lanes en
+    parallèle) : les tuiles entièrement `-1` et celles dont les 16 entrées sont
+    toutes masquées par la fenêtre exacte (tags `wtags`/`stags` vérifiés) ne
+    sont plus parcourues ; le chemin « tuile vide » avec `continue` (qui
+    dupliquait les 64 VGPR de `O` en copies PHI et plafonnait l'occupation à 2)
+    est supprimé, et le scaling `O *= alpha` est rendu inconditionnel.
+  - **Prefetch des métadonnées** de la tuile suivante (`lookup_tile` en tête de
+    boucle) et `bshift` (décalage quand `block_size` est une puissance de 2) à
+    la place de la division entière dans `lookup`.
+  - **Mode requête single-int8** (`LOQ=false`, échelle de requête par bloc 64) :
+    template `decode_mfma_sparse<VB,KC,LOQ,T>` ; QK en 16 MFMA au lieu de 32,
+    VGPR 167 → **3 vagues/SIMD** (au lieu de 240 → 2) sur le chemin prefill.
+    Le flag est passé par `qsa.py` (`max_query_len > 128`) et n'active le mode
+    que sur CDNA2 (`use_single = cdna2 && single_q`), gfx942/gfx1100 restent en
+    hi+lo (comportement inchangé).
+  - **`window_mfma_kernel`** (gfx90a seul ; ancien `window_attn_kernel` conservé
+    pour gfx942/gfx1100 et en repli) : une vague par (requête, tête KV), QK/PV
+    MFMA 16×16×16 sur les entrées exactes (`wtab`/`stab`), 32 canaux pour les 8
+    têtes GQA, **MFMA BF16 natif `v_mfma_f32_16x16x16bf16_1k`** (plus de 200
+    conversions fp16), scan compacté par ballot (un atomic par tranche, plus 64
+    atomics sérialisés), chargement des indices 4 par 4, préchargement des 16
+    fragments K, préchargement V en uint4, rotation FWHT en espace V et écriture
+    d'un split `mid_o` ; `octave_attn.cu` le sélectionne sur CDNA2.
+  - `bshift` et `single_q` propagés dans les signatures C++ (`octave_attn.cu`,
+    `octave_decode_wmma_rdna3.cu`, `octave_torch_bindings.cpp`, schéma
+    `octave_decode_sparse(..., bool single_q=False)`).
+- Validation MI210 (3 formats, flags livraison) : `ALL CHECKS PASSED` pour
+  k3v4, k3v3 et compact — dense decode rel ≤1.71e-3, sparse on 8.3-8.4e-4,
+  sparse-on-single 9.8-10.2e-3, sparse prefill 4.3-5.1e-3, prefill MFMA
+  8.35-8.44e-3, portable 3.9-4.0e-4 ; logs de dispatch confirmés
+  (`decode_mfma_sparse ... hi_lo/single_int8`, `window_mfma arch=gfx90a`).
+
+### Benchmark final (session 45, MI210, horloges verrouillées, image prod identique)
+
+Tableau complet et valeurs en ms : `results/RESULTS-2026-12-26-final.txt`,
+preuves brutes `gfx90a-sessions/oct45-results/`.
+
+Ratios k3v4/prod (kernel seul, 1 couche) :
+- **Sparse decode** : KV=1k `0.90-1.36` (b=2..128 `0.58-0.91` ; b=1 médiane
+  jitter 1.36, min 0.133 ms vs prod 0.131) ; KV=8k `0.89-1.14` (b=2..64
+  `0.37-0.94`, b=128 1.078) ; KV=32k `0.87-1.12` (b=2..64 `0.37-0.94`,
+  b=128 1.089).
+- **Sparse prefill** : L=1k **0.676**, 2k **0.840**, 4k **0.979**, 8k **0.816**,
+  16k **0.752**, 32k **0.898** — toutes ≤ 1.0.
+- **Dense** : decode 0.23-0.62 (KV1k), 0.08-0.53 (KV8k), 0.05-0.52 (KV32k) ;
+  prefill 0.305 / 0.247 / 0.189 / 0.160 / 0.153 / 0.122.
+
+Régressions résiduelles nommées : (1) sparse decode b=128 à KV≥8k : ratio
+1.078-1.089 ; le noyau sparse seul gagne (0.263 ms), mais le chemin fenêtre
+(exact window shadow + split de reduce supplémentaire) ajoute ~60 µs au-dessus
+de prod 0.305-0.310 ms ; les tentatives de split de fenêtre (×4) et de staging
+LDS (occupation 1) ont été mesurées et rejetées (régressions 1.2-1.4×) : la
+piste restante est de replier la fenêtre exacte dans le noyau sparse ou de
+partager les lignes wtab entre requêtes voisines. (2) sparse decode b=1 :
+la médiane sur 21 répétitions reste bimodale (0.146-0.178 ms vs prod
+0.129-0.131) tandis que `min_ms` est 0.122-0.133 ms (≤ médiane prod), le coût
+fixe fenêtre/split (sinks = 5 tuiles à KV=1k) et le jitter hôte/GPU restent
+la cause.
+
+Sessions 27-45 archivées `done` (nettoyage cluster vérifié) ; aucun push, aucune
+image Harbor, aucune mutation prod.

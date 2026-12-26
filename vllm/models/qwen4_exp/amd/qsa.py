@@ -479,6 +479,7 @@ class Qwen4ExpQSAImpl(AttentionImplBase[Qwen4ExpQSAMetadata]):
                 self._wtags,
                 self._stab,
                 self._stags,
+                attn_metadata.max_query_len > 128,
             )
             return output
         key_cache, value_cache = kv_cache.transpose(1, 2).split(self.head_size, dim=-1)
