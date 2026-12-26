@@ -17,7 +17,11 @@ from tests.v1.attention.utils import dense_kv_cache_views
 from vllm.platforms import current_platform
 from vllm.v1.attention.backends.rocm_octave_attn import RocmOctaveAttentionBackend
 from vllm.v1.attention.ops import rocm_octave as sq
-from vllm.v1.kv_cache_interface import AttentionSpec, get_kv_quant_mode
+from vllm.v1.kv_cache_interface import (
+    AttentionSpec,
+    KVCacheLayout,
+    get_kv_quant_mode,
+)
 
 
 def _arch() -> str | None:
@@ -1505,6 +1509,116 @@ def test_kernels_follow_declared_cache_layouts(layout, kernel):
         for c in (cache, dense)
     )
     assert torch.equal(out, ref)
+
+
+@pytest.mark.skipif(
+    ARCH not in ("cdna2", "cdna3"), reason="MFMA cache layout eligibility"
+)
+@pytest.mark.parametrize("cache_dtype", CACHE_DTYPES)
+@pytest.mark.parametrize("hkv,group", [(1, 8), (2, 4)])
+def test_mfma_kernels_on_blnhc_cache_views(cache_dtype, hkv, group):
+    """vLLM serves this model's cache under BLNHC (Mooncake's TP-safe layout):
+    the head stride equals the slot stride and is not 16-byte aligned. With one
+    KV head the head stride is never read, so dense and sparse MFMA must still
+    be selected; their output is then bit-identical to the same data in a
+    contiguous LBHNC cache, while the portable fallback differs (float dot)."""
+    torch.manual_seed(9)
+    dev, fmt = "cuda", _format(cache_dtype)
+    signs = sq.sign_bits(HEAD).to(dev)
+    sq.register_rope_dim(HEAD, ROPE)
+    nblk = 160
+    spec = RocmOctaveAttentionBackend.customize_spec(
+        AttentionSpec(
+            block_size=BLOCK,
+            num_kv_heads=hkv,
+            head_size=HEAD,
+            dtype=torch.uint8,
+            kv_quant_mode=get_kv_quant_mode(cache_dtype),
+        )
+    )
+    raw = torch.zeros(nblk * spec.page_size_bytes, dtype=torch.int8, device=dev)
+    blnhc = dense_kv_cache_views(raw, spec, nblk, 1, KVCacheLayout.BLNHC)[0]
+    dense = torch.zeros(nblk, hkv, BLOCK, fmt.slot_bytes, dtype=torch.uint8, device=dev)
+    assert blnhc.shape == dense.shape and blnhc.dtype == dense.dtype
+    if hkv == 1:
+        # BLNHC puts the (single) head axis next to the slot: stride(1) = slot,
+        # which is 8-byte (k3v4/k3v3) or 4-byte (compact) aligned, not 16.
+        assert blnhc.stride(1) == blnhc.stride(2) == fmt.slot_bytes
+        assert blnhc.stride(1) % 16 != 0
+
+    lens = [17, 60, 2048]
+    max_blocks = max(math.ceil(n / BLOCK) for n in lens)
+    block_table = torch.zeros(len(lens), max_blocks, dtype=torch.int32, device=dev)
+    free, used = torch.randperm(nblk, device=dev), 0
+    for i, n in enumerate(lens):
+        nb = math.ceil(n / BLOCK)
+        block_table[i, :nb] = free[used : used + nb].int()
+        used += nb
+        k = torch.randn(n, hkv, HEAD, device=dev).half()
+        v = torch.randn_like(k)
+        for cache in (blnhc, dense):
+            _fill(cache, block_table[i, :nb], k, v, signs, signs, fmt)
+    assert torch.equal(blnhc, dense)
+
+    q_to_req = torch.arange(len(lens), dtype=torch.int32, device=dev)
+    q_to_klen = torch.tensor(lens, dtype=torch.int32, device=dev)
+    q = torch.randn(len(lens), hkv * group, HEAD, device=dev).half()
+    outs = [
+        _decode(cache, q, block_table, q_to_req, q_to_klen, signs, fmt, True)
+        for cache in (dense, blnhc)
+    ]
+    ref = sq.reference_attention(
+        q.float(), dense, block_table, q_to_req, q_to_klen, fmt, 1 / 16
+    )
+    for out in outs:
+        assert _rel(out, ref) < 2e-2
+    if hkv == 1:
+        # Both layouts take the MFMA kernel (and not the portable fallback).
+        assert torch.equal(outs[0], outs[1])
+
+    num_q, topk = 6, 256
+    qpos = torch.tensor(
+        [lens[r] - 1 - 13 * j for j, r in enumerate([0, 1, 1, 2, 2, 2])],
+        dtype=torch.int32,
+        device=dev,
+    )
+    q_to_req = torch.tensor([0, 1, 1, 2, 2, 2], dtype=torch.int32, device=dev)
+    indices = torch.full((num_q, topk), -1, dtype=torch.int32, device=dev)
+    for i in range(num_q):
+        n = int(qpos[i]) + 1
+        cand = torch.cat(
+            [
+                torch.arange(max(0, n - 80), n, device=dev),
+                torch.arange(4, device=dev),
+                torch.randperm(n, device=dev)[:120],
+            ]
+        ).unique()
+        indices[i, : cand.numel()] = cand.int()
+    q = torch.randn(num_q, hkv * group, HEAD, device=dev).half()
+    mid = torch.empty(
+        num_q, hkv * group, 8, HEAD + 2, dtype=torch.float32, device=dev
+    )
+    out_dense = torch.empty_like(q)
+    out_blnhc = torch.empty_like(q)
+    for cache, o in ((dense, out_dense), (blnhc, out_blnhc)):
+        torch.ops._C.octave_decode_sparse(
+            o,
+            q,
+            cache,
+            block_table,
+            q_to_req,
+            indices,
+            mid,
+            signs,
+            signs,
+            HEAD**-0.5,
+            8,
+            fmt.kernel_code,
+        )
+    if hkv == 1:
+        assert torch.equal(out_dense, out_blnhc)
+    else:
+        assert _rel(out_dense, out_blnhc) < 2e-2
 
 
 def _window_tables(entries, hkv, dev, dtype=torch.float16):
