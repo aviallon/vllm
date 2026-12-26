@@ -135,6 +135,8 @@ def _make_attn(*, use_fused: bool) -> SimpleNamespace:
         use_fused_qsa_prepare=use_fused,
         kv_cache=torch.zeros(1, 2, 16, 8),
         kv_cache_dtype="auto",
+        num_kv_heads=2,
+        head_dim=4,
         q_norm=GemmaRMSNorm(4, eps=1e-6),
         k_norm=GemmaRMSNorm(4, eps=1e-6),
         _k_scale_float=1.0,
@@ -262,6 +264,59 @@ def test_qsa_fused_prepare_replaces_the_unfused_chain(
     assert passed["main_gate_out"].data_ptr() == gate_out.data_ptr()
     assert passed["main_q_norm_weight"] is attn.q_norm.weight
     assert passed["main_k_norm_weight"] is attn.k_norm.weight
+
+
+@pytest.mark.usefixtures("default_vllm_config")
+def test_qsa_fused_prepare_octave_returns_kv_buffers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    indexer = _make_indexer(monkeypatch, use_fused=True)
+    attn = _make_attn(use_fused=True)
+    attn.kv_cache_dtype = "octave_k3v4"
+    attn.kv_cache = torch.zeros(4, 2, 16, 8, dtype=torch.uint8)
+    attn.num_kv_heads = 1
+    calls = []
+    main_outputs = (torch.empty(2, 1, 4), torch.empty(2, 1, 4))
+
+    def fake_prepare(*args, **kwargs):
+        calls.append((args, kwargs))
+        return main_outputs
+
+    monkeypatch.setattr(qsa_indexer, "qsa_prepare", fake_prepare)
+    monkeypatch.setattr(
+        QSAIndexer,
+        "_update_and_compress",
+        lambda *args, **kwargs: pytest.fail("fused path ran the unfused chain"),
+    )
+    rows = torch.tensor([[3, 1, -1], [5, 2, 0]], dtype=torch.int32)
+    qkv = torch.zeros(4, 16)
+    slot_mapping = torch.arange(4)
+    gate_out = torch.empty(4, 1, 4)
+
+    actual, actual_main = QSAIndexer.forward(
+        indexer,
+        torch.zeros(2, 8),
+        torch.tensor([7, 8]),
+        rows,
+        attn=attn,
+        qkv=qkv,
+        slot_mapping=slot_mapping,
+        gate_out=gate_out,
+    )
+
+    assert actual is rows
+    assert len(calls) == 1
+    args, kwargs = calls[0]
+    passed = inspect.signature(qsa_prepare).bind(*args, **kwargs).arguments
+    assert passed["main_kv_cache"] is None
+    key_out = passed["main_kv_out_key"]
+    value_out = passed["main_kv_out_value"]
+    assert key_out.shape == (2, 1, 4)
+    assert value_out.shape == key_out.shape
+    assert actual_main is not None
+    assert actual_main[0] is main_outputs[0]
+    assert actual_main[2] is key_out
+    assert actual_main[3] is value_out
 
 
 @pytest.mark.usefixtures("default_vllm_config")
