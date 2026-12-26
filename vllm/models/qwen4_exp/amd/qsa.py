@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import os
 from typing import TYPE_CHECKING, ClassVar, cast
 
 import torch
@@ -112,6 +113,7 @@ def _octave_mid_o_capacity(vllm_config: VllmConfig, *, wmma: bool = False) -> in
 # kernels keep the last 64 and the first 4 selected positions exact.
 _OCTAVE_WINDOW_ENTRIES = 16384
 _OCTAVE_SINK_ENTRIES = 2048
+_QSA_DEBUG_DIR = os.environ.get("VLLM_QSA_DEBUG_DIR") or ""
 
 
 class Qwen4ExpROCmQSAMetadataBuilder(Qwen4ExpQSAMetadataBuilder):
@@ -461,6 +463,32 @@ class Qwen4ExpQSAImpl(AttentionImplBase[Qwen4ExpQSAMetadata]):
                 output[:num_tokens].copy_(fp32_output)
                 return output
             assert mid_o is not None
+            single_q = attn_metadata.max_query_len > 128
+            dbg = None
+            if _QSA_DEBUG_DIR:
+                from . import qsa_debug as _qsa_dbg
+
+                dbg = _qsa_dbg.before(
+                    layer_name=str(getattr(layer, "layer_name", "?")),
+                    query=query[:num_tokens],
+                    cache=kv_cache,
+                    block_table=attn_metadata.block_table,
+                    token_to_req=token_to_req,
+                    indices=logical_indices,
+                    mid_o=mid_o,
+                    positions=self._octave_positions[:num_tokens],
+                    wtab=self._wtab,
+                    wtags=self._wtags,
+                    stab=self._stab,
+                    stags=self._stags,
+                    signs=signs,
+                    out=output[:num_tokens],
+                    splits=splits,
+                    fmt=self.octave_fmt.kernel_code,
+                    scale=self.scale,
+                    single_q=single_q,
+                    max_query_len=attn_metadata.max_query_len,
+                )
             torch.ops._C.octave_decode_sparse(
                 output[:num_tokens],
                 query[:num_tokens],
@@ -479,8 +507,10 @@ class Qwen4ExpQSAImpl(AttentionImplBase[Qwen4ExpQSAMetadata]):
                 self._wtags,
                 self._stab,
                 self._stags,
-                attn_metadata.max_query_len > 128,
+                single_q,
             )
+            if dbg is not None:
+                _qsa_dbg.after(dbg)
             return output
         key_cache, value_cache = kv_cache.transpose(1, 2).split(self.head_size, dim=-1)
         key_cache = canonicalize_singleton_dim_strides(key_cache)
