@@ -580,6 +580,321 @@ __global__ __launch_bounds__(64 * NW) void decode_mfma(
 constexpr int kWindow = 64;
 constexpr int kSinks = 4;
 
+constexpr int kWinMaxHits = 128;
+typedef unsigned short bf4v __attribute__((ext_vector_type(4)));
+template <typename T>
+struct WinTraits;
+template <>
+struct WinTraits<__hip_bfloat16> {
+  using H4 = bf4v;
+  static __device__ __forceinline__ H4 load4(const __hip_bfloat16* p) {
+    return *(const H4*)p;
+  }
+  static __device__ __forceinline__ H4 make4(uint16_t a, uint16_t b,
+                                             uint16_t c, uint16_t d) {
+    H4 r;
+    r[0] = a;
+    r[1] = b;
+    r[2] = c;
+    r[3] = d;
+    return r;
+  }
+  static __device__ __forceinline__ f4v mma(H4 a, H4 b, f4v c) {
+    return __builtin_amdgcn_mfma_f32_16x16x16bf16_1k(a, b, c, 0, 0, 0);
+  }
+};
+template <>
+struct WinTraits<half> {
+  using H4 = h4v;
+  static __device__ __forceinline__ H4 load4(const half* p) {
+    return load_h4<half>(p);
+  }
+  static __device__ __forceinline__ H4 make4(uint16_t a, uint16_t b,
+                                             uint16_t c, uint16_t d) {
+    H4 r;
+    r[0] = bits_to_h<half>(a);
+    r[1] = bits_to_h<half>(b);
+    r[2] = bits_to_h<half>(c);
+    r[3] = bits_to_h<half>(d);
+    return r;
+  }
+  static __device__ __forceinline__ f4v mma(H4 a, H4 b, f4v c) {
+    return __builtin_amdgcn_mfma_f32_16x16x16f16(a, b, c, 0, 0, 0);
+  }
+};
+
+template <typename T>
+__device__ __forceinline__ void window_mfma_block(
+    const T* __restrict__ query, const int* __restrict__ positions,
+    const int* __restrict__ q_to_req, const int* __restrict__ block_table,
+    const int* __restrict__ indices, const T* __restrict__ wtab,
+    const int* __restrict__ wtags, int wmask, const T* __restrict__ stab,
+    const int* __restrict__ stags, int smask, float* __restrict__ mid_o,
+    const int* __restrict__ v_signs, float sm_scale, int split, int topk,
+    int64_t sidx, int block_size, int bshift, int max_blocks, int num_reqs,
+    int num_phys_blocks, int hq, int hkv, int64_t sq0, int64_t sq1,
+    int64_t smo, int64_t smh, int64_t sms, int qi, int kvh) {
+  #ifndef OCTAVE_MFMA_STUB
+  constexpr int kOStride = D + 4;
+  __shared__ int s_entry[kWinMaxHits];
+  __shared__ int s_count;
+  __shared__ __attribute__((aligned(16))) float sO[4 * kOStride];
+  const int lane = threadIdx.x;
+  const int col = lane & 15, gq = lane >> 4;
+  const int hpk = hq / hkv;
+  if (lane == 0) s_count = 0;
+  __syncthreads();
+  const int req = q_to_req[qi];
+  const int p = positions[qi];
+  if (req >= 0 && req < num_reqs) {
+    const int* irow = indices + (int64_t)qi * sidx;
+    const int* btrow = block_table + (int64_t)req * max_blocks;
+    // Every lane walks its own strided slice of the selected indices; the
+    // cheap in-window test runs branch-free over eight loads in flight, and
+    // only the few candidates pay the block-table and tag lookups, appending
+    // with one shared atomic (no per-chunk ballot/shuffle round trip).
+    for (int basej = 0; basej < topk; basej += 512) {
+      const int j = basej + lane;
+      int ts[8];
+      #pragma unroll
+      for (int k = 0; k < 8; ++k)
+        ts[k] = (j + 64 * k < topk) ? irow[j + 64 * k] : -1;
+      unsigned cmask = 0;
+      #pragma unroll
+      for (int k = 0; k < 8; ++k) {
+        const int t = ts[k];
+        const int d = p - t;
+        if (t >= 0 && ((d >= 0 && d < kWindow) || t < kSinks))
+          cmask |= 1u << k;
+      }
+      if (cmask == 0) continue;
+      #pragma unroll
+      for (int k = 0; k < 8; ++k) {
+        if (!(cmask & (1u << k))) continue;
+        const int t = ts[k];
+        const int d = p - t;
+        const int lb = (bshift >= 2) ? (t >> bshift) : (t / block_size);
+        if (lb >= max_blocks) continue;
+        const int pb = btrow[lb];
+        if (pb < 0 || pb >= num_phys_blocks) continue;
+        const int slot = pb * block_size + (t - lb * block_size);
+        int e = -1;
+        if (d < kWindow && wtags[slot & wmask] == slot)
+          e = slot & wmask;
+        else if (t < kSinks && stags[slot & smask] == slot)
+          e = (slot & smask) | (1 << 30);
+        if (e >= 0) {
+          const int pos = atomicAdd(&s_count, 1);
+          if (pos < kWinMaxHits) s_entry[pos] = e;
+        }
+      }
+    }
+  }
+  __syncthreads();
+  const int n = min(s_count, kWinMaxHits);
+
+  using WT = WinTraits<T>;
+  using H4 = typename WT::H4;
+  // Query fragments: 16 k-steps of 4 values for each lane's head column.
+  H4 Qh[16];
+  const bool qlive = col < hpk;
+  {
+    const int head = kvh * hpk + (qlive ? col : 0);
+    const T* qrow = query + (int64_t)qi * sq0 + (int64_t)head * sq1;
+    #pragma unroll
+    for (int s = 0; s < 16; ++s) {
+      if (qlive) {
+        Qh[s] = WT::load4(qrow + 16 * s + 4 * gq);
+      } else {
+        H4 z = {};
+        Qh[s] = z;
+      }
+    }
+  }
+  const float c2 = sm_scale * 1.4426950408889634f;
+  float m = -INFINITY, l = 0.0f;
+  f4v O[16];
+  #pragma unroll
+  for (int c = 0; c < 16; ++c) O[c] = (f4v){0, 0, 0, 0};
+  auto row_ptr = [&](int e) -> const T* {
+    const T* tab = (e >> 30) ? stab : wtab;
+    return tab + ((int64_t)(e & ((1 << 30) - 1)) * hkv + kvh) * (2 * D);
+  };
+
+  for (int t0 = 0; t0 < n; t0 += 16) {
+    // A of QK: lane l supplies row m = col (token t0 + col).
+    const int kt = t0 + col;
+    const T* kp = row_ptr(s_entry[kt < n ? kt : 0]);
+    H4 Kt[16];
+    #pragma unroll
+    for (int s = 0; s < 16; ++s)
+      Kt[s] = WT::load4(kp + 16 * s + 4 * gq);
+    f4v sacc = {0.f, 0.f, 0.f, 0.f};
+    #pragma unroll
+    for (int s = 0; s < 16; ++s) sacc = WT::mma(Kt[s], Qh[s], sacc);
+    float sc[4];
+    float mloc = -INFINITY;
+    #pragma unroll
+    for (int e = 0; e < 4; ++e) {
+      const int tok = t0 + 4 * gq + e;
+      sc[e] = (qlive && tok < n) ? (float)sacc[e] * c2 : -INFINITY;
+      mloc = fmaxf(mloc, sc[e]);
+    }
+    const float mn = fmaxf(m, qmax4(mloc));
+    float alpha = 1.0f;
+    if (mn > m) alpha = (m == -INFINITY) ? 0.0f : __builtin_amdgcn_exp2f(m - mn);
+    m = mn;
+    H4 pb = {};
+    float pbits[4];
+    float lsum = 0.0f;
+    #pragma unroll
+    for (int e = 0; e < 4; ++e) {
+      const float p =
+          sc[e] == -INFINITY ? 0.0f : __builtin_amdgcn_exp2f(sc[e] - mn);
+      lsum += p;
+      pbits[e] = p;
+    }
+    if constexpr (sizeof(T) == 2) {
+      // Matrix input keeps BF16's exponent: store p as fp16 bit pattern only
+      // for the half path; BF16 path rounds through __float2bfloat16.
+    }
+    if constexpr (std::is_same_v<T, __hip_bfloat16>) {
+      #pragma unroll
+      for (int e = 0; e < 4; ++e) {
+        const __hip_bfloat16 hb = __float2bfloat16(pbits[e]);
+        pb[e] = __builtin_bit_cast(uint16_t, hb);
+      }
+    } else {
+      #pragma unroll
+      for (int e = 0; e < 4; ++e) pb[e] = (_Float16)pbits[e];
+    }
+    l = l * alpha + lsum;
+    #pragma unroll
+    for (int c = 0; c < 16; ++c) O[c] *= alpha;
+    // A of PV: lane l needs V of tokens 4gq..+3 at dims 16*col + c.
+    const T* vp[4];
+    #pragma unroll
+    for (int e = 0; e < 4; ++e) {
+      const int tok = t0 + 4 * gq + e;
+      vp[e] = row_ptr(s_entry[tok < n ? tok : 0]) + D + 16 * col;
+    }
+    uint32_t vw[4][8];
+    #pragma unroll
+    for (int e = 0; e < 4; ++e) {
+      #pragma unroll
+      for (int k = 0; k < 2; ++k) {
+        const uint4 u = *(const uint4*)(vp[e] + 8 * k);
+        vw[e][4 * k + 0] = u.x;
+        vw[e][4 * k + 1] = u.y;
+        vw[e][4 * k + 2] = u.z;
+        vw[e][4 * k + 3] = u.w;
+      }
+    }
+    #pragma unroll
+    for (int c = 0; c < 16; ++c) {
+      uint16_t bb[4];
+      #pragma unroll
+      for (int e = 0; e < 4; ++e) {
+        const uint32_t w = vw[e][c >> 1];
+        bb[e] = (uint16_t)((c & 1) ? (w >> 16) : (w & 0xFFFF));
+      }
+      const H4 A = WT::make4(bb[0], bb[1], bb[2], bb[3]);
+      O[c] = WT::mma(A, pb, O[c]);
+    }
+  }
+  l = qsum4(l);
+
+  // Write and rotate 4 heads at a time through shared memory (4 KB). The read
+  // side takes dim l32 + 32 d per lane (conflict-free shared loads, coalesced
+  // global stores); signs for those dims are one word per d, bit l32.
+  float vsg[8];
+  #pragma unroll
+  for (int d = 0; d < 8; ++d)
+    vsg[d] = ((v_signs[d] >> (lane & 31)) & 1) ? -1.0f : 1.0f;
+  #pragma unroll
+  for (int phase = 0; phase < 2; ++phase) {
+    const int hbase = phase * 4;
+    if (col >= hbase && col < hbase + 4 && col < hpk) {
+      float* dst = sO + (col - hbase) * kOStride + 64 * gq;
+      #pragma unroll
+      for (int e = 0; e < 4; ++e) {
+        #pragma unroll
+        for (int c = 0; c < 16; c += 4) {
+          float4 v;
+          v.x = O[c][e];
+          v.y = O[c + 1][e];
+          v.z = O[c + 2][e];
+          v.w = O[c + 3][e];
+          *(float4*)(dst + 16 * e + c) = v;
+        }
+      }
+    }
+    __syncthreads();
+    const int w = lane >> 5, l32 = lane & 31;
+    for (int hh = w; hh < 4; hh += 2) {
+      const int head = hbase + hh;
+      if (head >= hpk) continue;
+      float o[8];
+      #pragma unroll
+      for (int d = 0; d < 8; ++d) o[d] = sO[hh * kOStride + l32 + 32 * d];
+      #pragma unroll
+      for (int d = 0; d < 8; ++d) o[d] *= vsg[d];
+      #pragma unroll
+      for (int h = 1; h < 8; h <<= 1) {
+        #pragma unroll
+        for (int d = 0; d < 8; ++d)
+          if ((d & h) == 0) {
+            const float a = o[d], b = o[d + h];
+            o[d] = a + b;
+            o[d + h] = a - b;
+          }
+      }
+      #pragma unroll
+      for (int mm = 1; mm <= 16; mm <<= 1) {
+        const bool hi = (l32 & mm) != 0;
+        #pragma unroll
+        for (int d = 0; d < 8; ++d) {
+          const float p = __shfl_xor(o[d], mm);
+          o[d] = hi ? p - o[d] : o[d] + p;
+        }
+      }
+      #pragma unroll
+      for (int d = 0; d < 8; ++d) o[d] *= 0.0625f;
+      float* op = mid_o + qi * smo + (kvh * hpk + head) * smh +
+                  (int64_t)split * sms;
+      #pragma unroll
+      for (int d = 0; d < 8; ++d) op[l32 + 32 * d] = o[d];
+    }
+    __syncthreads();
+  }
+  if (col < hpk && gq == 0) {
+    float* op = mid_o + qi * smo + (kvh * hpk + col) * smh +
+                (int64_t)split * sms;
+    op[D] = m;
+    op[D + 1] = l;
+  }
+  #endif  // OCTAVE_MFMA_STUB
+}
+
+
+template <typename T>
+__global__ __launch_bounds__(64) void window_mfma_kernel(
+    const T* __restrict__ query, const int* __restrict__ positions,
+    const int* __restrict__ q_to_req, const int* __restrict__ block_table,
+    const int* __restrict__ indices, const T* __restrict__ wtab,
+    const int* __restrict__ wtags, int wmask, const T* __restrict__ stab,
+    const int* __restrict__ stags, int smask, float* __restrict__ mid_o,
+    const int* __restrict__ v_signs, float sm_scale, int split, int topk,
+    int64_t sidx, int block_size, int bshift, int max_blocks, int num_reqs,
+    int num_phys_blocks, int hq, int hkv, int64_t sq0, int64_t sq1,
+    int64_t smo, int64_t smh, int64_t sms) {
+  window_mfma_block<T>(
+      query, positions, q_to_req, block_table, indices, wtab, wtags, wmask,
+      stab, stags, smask, mid_o, v_signs, sm_scale, split, topk, sidx,
+      block_size, bshift, max_blocks, num_reqs, num_phys_blocks, hq, hkv, sq0,
+      sq1, smo, smh, sms, (int)blockIdx.x, (int)blockIdx.y);
+}
+
 template <int VB, bool KC, bool LOQ, typename QT>
 __global__ __launch_bounds__(64) void decode_mfma_sparse(
     const QT* __restrict__ Q, const uint8_t* __restrict__ cache,
@@ -591,8 +906,25 @@ __global__ __launch_bounds__(64) void decode_mfma_sparse(
     int block_size, int bshift, int max_blocks, int num_reqs,
     int num_phys_blocks, int ns,
     int tps, int64_t sidx, int topk, int64_t sq0, int64_t sq1, int64_t scb,
-    int64_t sch, int64_t sct, int64_t smo, int64_t smh, int64_t sms) {
+    int64_t sch, int64_t sct, int64_t smo, int64_t smh, int64_t sms,
+    const QT* __restrict__ wtab, const QT* __restrict__ stab,
+    const int* __restrict__ v_signs, int win_blocks) {
   #ifndef OCTAVE_MFMA_STUB
+  // Exact-window blocks ride along only in the hi+lo 4/3-bit-K decode
+  // instantiations; the single-int8 prefill and compact-K kernels keep their
+  // own register budget and launch window_mfma_kernel separately.
+  if constexpr (LOQ && !KC) {
+    if (win_blocks > 0 && (int)blockIdx.x < win_blocks) {
+      const int wq = (int)blockIdx.x % num_q;
+      const int wkv = (int)blockIdx.x / num_q;
+      window_mfma_block<QT>(
+          Q, qpos, q_to_req, block_table, indices, wtab, wtags, wmask, stab,
+          stags, smask, mid_o, v_signs, sm_scale, ns, topk, sidx, block_size,
+          bshift, max_blocks, num_reqs, num_phys_blocks, num_q_heads,
+          num_kv_heads, sq0, sq1, smo, smh, sms, wq, wkv);
+      return;
+    }
+  }
   using F = Format<VB, KC>;
   constexpr int NG = KC ? 1 : 4;
   constexpr int kMaxTlist = 512;
@@ -600,7 +932,7 @@ __global__ __launch_bounds__(64) void decode_mfma_sparse(
   __shared__ int s_tlist[kMaxTlist];
   const int lane = threadIdx.x & 63;
   const int col = lane & 15, gq = lane >> 4;
-  const int unit = blockIdx.x;
+  const int unit = (int)blockIdx.x - win_blocks;
   const int si = unit % ns;
   const int tmp = unit / ns;
   const int kvh = tmp % num_kv_heads;
@@ -718,14 +1050,40 @@ __global__ __launch_bounds__(64) void decode_mfma_sparse(
     const int qhead = kvh * hpk + (qlive ? col : 0);
     const QT* qrow =
         Q + (int64_t)qi * sq0 + (int64_t)qhead * sq1;
+    // dim = 64 b + 16 gq + e (e < 16): the two sign words a lane needs for a
+    // block are 2 b + (gq >> 1), and the 16 dims load as two uint4.
+    int ksw[4];
+    #pragma unroll
+    for (int b = 0; b < 4; ++b) ksw[b] = k_signs[2 * b + (gq >> 1)];
+    const int sbit = 16 * (gq & 1);
     #pragma unroll
     for (int b = 0; b < 4; ++b) {
-      #pragma unroll
-      for (int e = 0; e < 16; ++e) {
-        const int dim = 64 * b + 16 * gq + e;
-        float v = qlive ? to_f<QT>(qrow[dim]) : 0.0f;
-        v *= sign_of(k_signs, dim);
-        x[16 * b + e] = v;
+      if (qlive) {
+        const QT* qb = qrow + 64 * b + 16 * gq;
+        const uint4 u0 = *(const uint4*)qb;
+        const uint4 u1 = *(const uint4*)(qb + 8);
+        const uint32_t ws[8] = {u0.x, u0.y, u0.z, u0.w,
+                                u1.x, u1.y, u1.z, u1.w};
+        const int word = ksw[b];
+        #pragma unroll
+        for (int k = 0; k < 8; ++k) {
+          float f0, f1;
+          if constexpr (std::is_same_v<QT, __hip_bfloat16>) {
+            f0 = __uint_as_float(ws[k] << 16);
+            f1 = __uint_as_float(ws[k] & 0xFFFF0000u);
+          } else {
+            f0 = __half2float(
+                __ushort_as_half((unsigned short)(ws[k] & 0xFFFFu)));
+            f1 = __half2float(
+                __ushort_as_half((unsigned short)(ws[k] >> 16)));
+          }
+          const int bit = sbit + 2 * k;
+          x[16 * b + 2 * k] = ((word >> bit) & 1) ? -f0 : f0;
+          x[16 * b + 2 * k + 1] = ((word >> (bit + 1)) & 1) ? -f1 : f1;
+        }
+      } else {
+        #pragma unroll
+        for (int e = 0; e < 16; ++e) x[16 * b + e] = 0.0f;
       }
     }
     if constexpr (!KC) {
@@ -1167,301 +1525,6 @@ __global__ __launch_bounds__(64) void decode_mfma_sparse(
 // and processed 16 tokens per tile. Output is written in the rotated V space
 // like the portable window kernel, so the shared reduce undoes the rotation.
 // ===========================================================================
-constexpr int kWinMaxHits = 128;
-typedef unsigned short bf4v __attribute__((ext_vector_type(4)));
-template <typename T>
-struct WinTraits;
-template <>
-struct WinTraits<__hip_bfloat16> {
-  using H4 = bf4v;
-  static __device__ __forceinline__ H4 load4(const __hip_bfloat16* p) {
-    return *(const H4*)p;
-  }
-  static __device__ __forceinline__ H4 make4(uint16_t a, uint16_t b,
-                                             uint16_t c, uint16_t d) {
-    H4 r;
-    r[0] = a;
-    r[1] = b;
-    r[2] = c;
-    r[3] = d;
-    return r;
-  }
-  static __device__ __forceinline__ f4v mma(H4 a, H4 b, f4v c) {
-    return __builtin_amdgcn_mfma_f32_16x16x16bf16_1k(a, b, c, 0, 0, 0);
-  }
-};
-template <>
-struct WinTraits<half> {
-  using H4 = h4v;
-  static __device__ __forceinline__ H4 load4(const half* p) {
-    return load_h4<half>(p);
-  }
-  static __device__ __forceinline__ H4 make4(uint16_t a, uint16_t b,
-                                             uint16_t c, uint16_t d) {
-    H4 r;
-    r[0] = bits_to_h<half>(a);
-    r[1] = bits_to_h<half>(b);
-    r[2] = bits_to_h<half>(c);
-    r[3] = bits_to_h<half>(d);
-    return r;
-  }
-  static __device__ __forceinline__ f4v mma(H4 a, H4 b, f4v c) {
-    return __builtin_amdgcn_mfma_f32_16x16x16f16(a, b, c, 0, 0, 0);
-  }
-};
-
-template <typename T>
-__global__ __launch_bounds__(64) void window_mfma_kernel(
-    const T* __restrict__ query, const int* __restrict__ positions,
-    const int* __restrict__ q_to_req, const int* __restrict__ block_table,
-    const int* __restrict__ indices, const T* __restrict__ wtab,
-    const int* __restrict__ wtags, int wmask, const T* __restrict__ stab,
-    const int* __restrict__ stags, int smask, float* __restrict__ mid_o,
-    const int* __restrict__ v_signs, float sm_scale, int split, int topk,
-    int64_t sidx, int block_size, int bshift, int max_blocks, int num_reqs,
-    int num_phys_blocks, int hq, int hkv, int64_t sq0, int64_t sq1,
-    int64_t smo, int64_t smh, int64_t sms) {
-  #ifndef OCTAVE_MFMA_STUB
-  __shared__ int s_entry[kWinMaxHits];
-  __shared__ int s_count;
-  __shared__ float sO[4 * D];
-  const int lane = threadIdx.x;
-  const int col = lane & 15, gq = lane >> 4;
-  const int qi = blockIdx.x, kvh = blockIdx.y;
-  const int hpk = hq / hkv;
-  if (lane == 0) s_count = 0;
-  __syncthreads();
-  const int req = q_to_req[qi];
-  const int p = positions[qi];
-  if (req >= 0 && req < num_reqs) {
-    const int* irow = indices + (int64_t)qi * sidx;
-    const int* btrow = block_table + (int64_t)req * max_blocks;
-    auto hit_one = [&](int t) {
-      int e = -1;
-      if (t >= 0) {
-        const int d = p - t;
-        if (d >= 0 && (d < kWindow || t < kSinks)) {
-          const int lb = (bshift >= 2) ? (t >> bshift) : (t / block_size);
-          if (lb < max_blocks) {
-            const int pb = btrow[lb];
-            if (pb >= 0 && pb < num_phys_blocks) {
-              const int slot = pb * block_size + (t - lb * block_size);
-              if (d < kWindow && wtags[slot & wmask] == slot)
-                e = slot & wmask;
-              else if (t < kSinks && stags[slot & smask] == slot)
-                e = (slot & smask) | (1 << 30);
-            }
-          }
-        }
-      }
-      const unsigned long long m = __ballot(e >= 0);
-      if (m) {
-        const int cnt = __popcll(m);
-        int base = 0;
-        if (lane == 0) base = atomicAdd(&s_count, cnt);
-        base = __shfl(base, 0, 64);
-        if (e >= 0) {
-          const unsigned long long low = m & ((1ull << lane) - 1ull);
-          const int pos = base + __popcll(low);
-          if (pos < kWinMaxHits) s_entry[pos] = e;
-        }
-      }
-    };
-    // Four index chunks per iteration so the loads overlap instead of paying
-    // their latency one round after another.
-    for (int basej = 0; basej < topk; basej += 256) {
-      const int j = basej + lane;
-      const int t0 = j < topk ? irow[j] : -1;
-      const int t1 = j + 64 < topk ? irow[j + 64] : -1;
-      const int t2 = j + 128 < topk ? irow[j + 128] : -1;
-      const int t3 = j + 192 < topk ? irow[j + 192] : -1;
-      hit_one(t0);
-      hit_one(t1);
-      hit_one(t2);
-      hit_one(t3);
-    }
-  }
-  __syncthreads();
-  const int n = min(s_count, kWinMaxHits);
-
-  using WT = WinTraits<T>;
-  using H4 = typename WT::H4;
-  // Query fragments: 16 k-steps of 4 values for each lane's head column.
-  H4 Qh[16];
-  const bool qlive = col < hpk;
-  {
-    const int head = kvh * hpk + (qlive ? col : 0);
-    const T* qrow = query + (int64_t)qi * sq0 + (int64_t)head * sq1;
-    #pragma unroll
-    for (int s = 0; s < 16; ++s) {
-      if (qlive) {
-        Qh[s] = WT::load4(qrow + 16 * s + 4 * gq);
-      } else {
-        H4 z = {};
-        Qh[s] = z;
-      }
-    }
-  }
-  const float c2 = sm_scale * 1.4426950408889634f;
-  float m = -INFINITY, l = 0.0f;
-  f4v O[16];
-  #pragma unroll
-  for (int c = 0; c < 16; ++c) O[c] = (f4v){0, 0, 0, 0};
-  auto row_ptr = [&](int e) -> const T* {
-    const T* tab = (e >> 30) ? stab : wtab;
-    return tab + ((int64_t)(e & ((1 << 30) - 1)) * hkv + kvh) * (2 * D);
-  };
-
-  for (int t0 = 0; t0 < n; t0 += 16) {
-    // A of QK: lane l supplies row m = col (token t0 + col).
-    const int kt = t0 + col;
-    const T* kp = row_ptr(s_entry[kt < n ? kt : 0]);
-    H4 Kt[16];
-    #pragma unroll
-    for (int s = 0; s < 16; ++s)
-      Kt[s] = WT::load4(kp + 16 * s + 4 * gq);
-    f4v sacc = {0.f, 0.f, 0.f, 0.f};
-    #pragma unroll
-    for (int s = 0; s < 16; ++s) sacc = WT::mma(Kt[s], Qh[s], sacc);
-    float sc[4];
-    float mloc = -INFINITY;
-    #pragma unroll
-    for (int e = 0; e < 4; ++e) {
-      const int tok = t0 + 4 * gq + e;
-      sc[e] = (qlive && tok < n) ? (float)sacc[e] * c2 : -INFINITY;
-      mloc = fmaxf(mloc, sc[e]);
-    }
-    const float mn = fmaxf(m, qmax4(mloc));
-    float alpha = 1.0f;
-    if (mn > m) alpha = (m == -INFINITY) ? 0.0f : __builtin_amdgcn_exp2f(m - mn);
-    m = mn;
-    H4 pb = {};
-    float pbits[4];
-    float lsum = 0.0f;
-    #pragma unroll
-    for (int e = 0; e < 4; ++e) {
-      const float p =
-          sc[e] == -INFINITY ? 0.0f : __builtin_amdgcn_exp2f(sc[e] - mn);
-      lsum += p;
-      pbits[e] = p;
-    }
-    if constexpr (sizeof(T) == 2) {
-      // Matrix input keeps BF16's exponent: store p as fp16 bit pattern only
-      // for the half path; BF16 path rounds through __float2bfloat16.
-    }
-    if constexpr (std::is_same_v<T, __hip_bfloat16>) {
-      #pragma unroll
-      for (int e = 0; e < 4; ++e) {
-        const __hip_bfloat16 hb = __float2bfloat16(pbits[e]);
-        pb[e] = __builtin_bit_cast(uint16_t, hb);
-      }
-    } else {
-      #pragma unroll
-      for (int e = 0; e < 4; ++e) pb[e] = (_Float16)pbits[e];
-    }
-    l = l * alpha + lsum;
-    #pragma unroll
-    for (int c = 0; c < 16; ++c) O[c] *= alpha;
-    // A of PV: lane l needs V of tokens 4gq..+3 at dims 16*col + c.
-    const T* vp[4];
-    #pragma unroll
-    for (int e = 0; e < 4; ++e) {
-      const int tok = t0 + 4 * gq + e;
-      vp[e] = row_ptr(s_entry[tok < n ? tok : 0]) + D + 16 * col;
-    }
-    uint32_t vw[4][8];
-    #pragma unroll
-    for (int e = 0; e < 4; ++e) {
-      #pragma unroll
-      for (int k = 0; k < 2; ++k) {
-        const uint4 u = *(const uint4*)(vp[e] + 8 * k);
-        vw[e][4 * k + 0] = u.x;
-        vw[e][4 * k + 1] = u.y;
-        vw[e][4 * k + 2] = u.z;
-        vw[e][4 * k + 3] = u.w;
-      }
-    }
-    #pragma unroll
-    for (int c = 0; c < 16; ++c) {
-      uint16_t bb[4];
-      #pragma unroll
-      for (int e = 0; e < 4; ++e) {
-        const uint32_t w = vw[e][c >> 1];
-        bb[e] = (uint16_t)((c & 1) ? (w >> 16) : (w & 0xFFFF));
-      }
-      const H4 A = WT::make4(bb[0], bb[1], bb[2], bb[3]);
-      O[c] = WT::mma(A, pb, O[c]);
-    }
-  }
-  l = qsum4(l);
-
-  // Write and rotate 4 heads at a time through shared memory (4 KB).
-  #pragma unroll
-  for (int phase = 0; phase < 2; ++phase) {
-    const int hbase = phase * 4;
-    if (col >= hbase && col < hbase + 4 && col < hpk) {
-      float* dst = sO + (col - hbase) * D + 64 * gq;
-      #pragma unroll
-      for (int e = 0; e < 4; ++e) {
-        #pragma unroll
-        for (int c = 0; c < 16; c += 4) {
-          float4 v;
-          v.x = O[c][e];
-          v.y = O[c + 1][e];
-          v.z = O[c + 2][e];
-          v.w = O[c + 3][e];
-          *(float4*)(dst + 16 * e + c) = v;
-        }
-      }
-    }
-    __syncthreads();
-    const int w = lane >> 5, l32 = lane & 31;
-    for (int hh = w; hh < 4; hh += 2) {
-      const int head = hbase + hh;
-      if (head >= hpk) continue;
-      float o[8];
-      #pragma unroll
-      for (int d = 0; d < 8; ++d) o[d] = sO[hh * D + l32 * 8 + d];
-      #pragma unroll
-      for (int d = 0; d < 8; ++d)
-        o[d] *= sign_of(v_signs, l32 * 8 + d);
-      #pragma unroll
-      for (int h = 1; h < 8; h <<= 1) {
-        #pragma unroll
-        for (int d = 0; d < 8; ++d)
-          if ((d & h) == 0) {
-            const float a = o[d], b = o[d + h];
-            o[d] = a + b;
-            o[d + h] = a - b;
-          }
-      }
-      #pragma unroll
-      for (int mm = 1; mm <= 16; mm <<= 1) {
-        const bool hi = (l32 & mm) != 0;
-        #pragma unroll
-        for (int d = 0; d < 8; ++d) {
-          const float p = __shfl_xor(o[d], mm);
-          o[d] = hi ? p - o[d] : o[d] + p;
-        }
-      }
-      #pragma unroll
-      for (int d = 0; d < 8; ++d) o[d] *= 0.0625f;
-      float* op = mid_o + qi * smo + (kvh * hpk + head) * smh +
-                  (int64_t)split * sms + l32 * 8;
-      #pragma unroll
-      for (int d = 0; d < 8; ++d) op[d] = o[d];
-    }
-    __syncthreads();
-  }
-  if (col < hpk && gq == 0) {
-    float* op = mid_o + qi * smo + (kvh * hpk + col) * smh +
-                (int64_t)split * sms;
-    op[D] = m;
-    op[D + 1] = l;
-  }
-  #endif  // OCTAVE_MFMA_STUB
-}
-
 // Split combine for gfx942: grid (num_q, num_q_heads), 16 waves. Thread t
 // weighs split t; wave w sums splits w, w + 16, ... four at a time over
 // dims 4 lane .. + 3; wave 0 adds the 16 partials and undoes the 256-dim V
@@ -1677,8 +1740,11 @@ int octave_decode_mfma_sparse(torch::Tensor query, torch::Tensor cache,
                               double sm_scale, int64_t num_kv_splits,
                               int64_t fmt, const int* qpos, const int* wtags,
                               int wmask, const int* stags, int smask,
-                              bool single_q) {
+                              bool single_q, const void* wtab,
+                              const void* stab, const int* v_signs,
+                              bool fuse_window, bool* fused_out) {
   using namespace octave_mfma;
+  if (fused_out) *fused_out = false;
   const int num_q = query.size(0);
   const int num_q_heads = query.size(1);
   const int num_kv_heads = cache.size(1);
@@ -1745,17 +1811,25 @@ int octave_decode_mfma_sparse(torch::Tensor query, torch::Tensor cache,
     return n.rfind("gfx90a", 0) == 0;
   }();
   bool use_single = cdna2 && single_q;
+  const bool compact_k = (fmt & octave::kCompactFlag) != 0;
+  const int win_blocks =
+      (fuse_window && cdna2 && !use_single && !compact_k && wtab && stab &&
+       v_signs)
+          ? num_q * num_kv_heads
+          : 0;
+  if (fused_out) *fused_out = (win_blocks > 0);
   static bool logged[2] = {false, false};
   const int lg = use_single ? 1 : 0;
   if (!logged[lg]) {
     logged[lg] = true;
     fprintf(stderr,
             "[octave] sparse QSA: MFMA CDNA tier decode_mfma_sparse "
-            "(arch=%s, ns=%d, tps=%d, topk=%d, %s)\n",
+            "(arch=%s, ns=%d, tps=%d, topk=%d, %s, win_fused=%d)\n",
             at::cuda::getCurrentDeviceProperties()->gcnArchName.c_str(), ns,
-            tps, topk, use_single ? "single_int8" : "hi_lo");
+            tps, topk, use_single ? "single_int8" : "hi_lo",
+            win_blocks > 0 ? 1 : 0);
   }
-  const dim3 grid((unsigned)(num_q * num_kv_heads * ns));
+  const dim3 grid((unsigned)(num_q * num_kv_heads * ns + win_blocks));
   #define SQS(B, KC, LQ, T)                                                 \
     decode_mfma_sparse<B, KC, LQ, T><<<grid, 64, 0, stream>>>(             \
         (const T*)query.data_ptr(), (const uint8_t*)cache.data_ptr(),       \
@@ -1767,7 +1841,8 @@ int octave_decode_mfma_sparse(torch::Tensor query, torch::Tensor cache,
         ns, tps,                                                             \
         indices.stride(0), topk, query.stride(0), query.stride(1),          \
         cache.stride(0), cache.stride(1), cache.stride(2), mid_o.stride(0), \
-        mid_o.stride(1), mid_o.stride(2))
+        mid_o.stride(1), mid_o.stride(2), (const T*)wtab, (const T*)stab,   \
+        v_signs, win_blocks)
   #define SQS_D(B, KC, T)                \
     do {                                 \
       if (use_single)                    \
@@ -1799,14 +1874,17 @@ int octave_decode_mfma_sparse(torch::Tensor query, torch::Tensor cache,
 
 // Exact-window attention on MFMA fp16, gfx90a only (the portable window
 // kernel stays the path on gfx942/gfx1100). Returns false when not covered.
-bool octave_window_mfma(torch::Tensor query, torch::Tensor positions,
-                        torch::Tensor q_to_req, torch::Tensor block_table,
-                        torch::Tensor indices, torch::Tensor mid_o,
-                        torch::Tensor wtab, torch::Tensor wtags, int wmask,
-                        torch::Tensor stab, torch::Tensor stags, int smask,
-                        torch::Tensor v_signs, double sm_scale, int64_t split,
-                        int64_t block_size, int64_t num_phys_blocks) {
-  using namespace octave_mfma;
+// True when the exact-window attention can run on the CDNA2 MFMA path. The
+// same kernel is either launched on its own (window_mfma_kernel) or fused as
+// extra blocks of the sparse decode kernel.
+bool octave_window_mfma_eligible(torch::Tensor query, torch::Tensor positions,
+                                 torch::Tensor q_to_req,
+                                 torch::Tensor block_table,
+                                 torch::Tensor indices, torch::Tensor mid_o,
+                                 torch::Tensor wtab, torch::Tensor wtags,
+                                 torch::Tensor stab, torch::Tensor stags,
+                                 torch::Tensor v_signs) {
+  using octave::D;
   static const bool cdna2 = [] {
     const std::string name =
         at::cuda::getCurrentDeviceProperties()->gcnArchName;
@@ -1817,23 +1895,40 @@ bool octave_window_mfma(torch::Tensor query, torch::Tensor positions,
   const int hq = query.size(1);
   const int hkv = wtab.size(1);
   if (num_q == 0 || hkv < 1 || hq % hkv != 0 || hq / hkv > 8) return false;
-  const bool ok =
-      query.dim() == 3 && query.size(2) == D && query.stride(2) == 1 &&
-      positions.dtype() == at::kInt && q_to_req.dtype() == at::kInt &&
-      indices.dim() == 2 && indices.dtype() == at::kInt &&
-      indices.stride(1) == 1 && block_table.dtype() == at::kInt &&
-      positions.size(0) >= num_q && q_to_req.size(0) >= num_q &&
-      mid_o.dtype() == at::kFloat && mid_o.stride(3) == 1 &&
-      mid_o.size(3) >= D + 2 && mid_o.size(2) > split &&
-      (query.dtype() == at::kBFloat16 || query.dtype() == at::kHalf) &&
-      wtab.dtype() == query.dtype() && stab.dtype() == query.dtype() &&
-      wtags.dtype() == at::kInt && stags.dtype() == at::kInt &&
-      wtab.size(1) == hkv && wtab.size(2) == 2 * D && wtab.stride(2) == 1 &&
-      wtab.stride(1) == 2 * D && wtab.stride(0) == (int64_t)hkv * 2 * D &&
-      stab.size(1) == hkv && stab.size(2) == 2 * D && stab.stride(2) == 1 &&
-      stab.stride(1) == 2 * D && stab.stride(0) == (int64_t)hkv * 2 * D &&
-      v_signs.dtype() == at::kInt;
-  if (!ok) return false;
+  return query.dim() == 3 && query.size(2) == D && query.stride(2) == 1 &&
+         positions.dtype() == at::kInt && q_to_req.dtype() == at::kInt &&
+         indices.dim() == 2 && indices.dtype() == at::kInt &&
+         indices.stride(1) == 1 && block_table.dtype() == at::kInt &&
+         positions.size(0) >= num_q && q_to_req.size(0) >= num_q &&
+         mid_o.dtype() == at::kFloat && mid_o.stride(3) == 1 &&
+         mid_o.size(3) >= D + 2 &&
+         (query.dtype() == at::kBFloat16 || query.dtype() == at::kHalf) &&
+         wtab.dtype() == query.dtype() && stab.dtype() == query.dtype() &&
+         wtags.dtype() == at::kInt && stags.dtype() == at::kInt &&
+         wtab.size(1) == hkv && wtab.size(2) == 2 * D &&
+         wtab.stride(2) == 1 && wtab.stride(1) == 2 * D &&
+         wtab.stride(0) == (int64_t)hkv * 2 * D && stab.size(1) == hkv &&
+         stab.size(2) == 2 * D && stab.stride(2) == 1 &&
+         stab.stride(1) == 2 * D && stab.stride(0) == (int64_t)hkv * 2 * D &&
+         v_signs.dtype() == at::kInt;
+}
+
+bool octave_window_mfma(torch::Tensor query, torch::Tensor positions,
+                        torch::Tensor q_to_req, torch::Tensor block_table,
+                        torch::Tensor indices, torch::Tensor mid_o,
+                        torch::Tensor wtab, torch::Tensor wtags, int wmask,
+                        torch::Tensor stab, torch::Tensor stags, int smask,
+                        torch::Tensor v_signs, double sm_scale, int64_t split,
+                        int64_t block_size, int64_t num_phys_blocks) {
+  using namespace octave_mfma;
+  if (!octave_window_mfma_eligible(query, positions, q_to_req, block_table,
+                                   indices, mid_o, wtab, wtags, stab, stags,
+                                   v_signs))
+    return false;
+  if (mid_o.size(2) <= split) return false;
+  const int num_q = query.size(0);
+  const int hq = query.size(1);
+  const int hkv = wtab.size(1);
   static bool logged = false;
   if (!logged) {
     logged = true;
