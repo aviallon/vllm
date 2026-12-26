@@ -199,6 +199,8 @@ def _qsa_prepare_kernel(
     main_q_out_ptr,
     main_gate_out_ptr,
     main_cache_ptr,
+    main_kv_out_key_ptr,
+    main_kv_out_val_ptr,
     main_cache_stride_block,
     main_cache_stride_token,
     main_cache_stride_head,
@@ -209,6 +211,7 @@ def _qsa_prepare_kernel(
     MAIN_HK: tl.constexpr,
     MAIN_D: tl.constexpr,
     MAIN_PAGE_SIZE: tl.constexpr,
+    MAIN_KV_OUT: tl.constexpr,
 ):
     pid = tl.program_id(0)
     num_index_work = num_k_work + tl.cdiv(num_tokens, TILE_T_Q) * tl.cdiv(HQ, TILE_H_Q)
@@ -255,17 +258,27 @@ def _qsa_prepare_kernel(
         o1 = x1 * cos - x2 * sin
         o2 = x2 * cos + x1 * sin
         if is_k:
-            slot = tl.load(main_slots_ptr + token).to(tl.int64)
-            if slot >= 0:
-                dst = (
-                    main_cache_ptr
-                    + (slot // MAIN_PAGE_SIZE) * main_cache_stride_block
-                    + (slot % MAIN_PAGE_SIZE) * main_cache_stride_token
-                    + kv_head * main_cache_stride_head
-                )
-                _store_rotated(dst, y, o1, o2, main_k_scale)
+            if MAIN_KV_OUT:
+                out_off = (token * MAIN_HK + kv_head) * MAIN_D
+                key_dst = main_kv_out_key_ptr + out_off
+                _store_rotated(key_dst, y, o1, o2, None)
                 v = tl.load(src + MAIN_HK * MAIN_D + dims)
-                tl.store(dst + MAIN_D + dims, _to_dst_dtype(v, dst, main_v_scale))
+                tl.store(
+                    main_kv_out_val_ptr + out_off + dims,
+                    _to_dst_dtype(v, main_kv_out_val_ptr + out_off + dims, None),
+                )
+            else:
+                slot = tl.load(main_slots_ptr + token).to(tl.int64)
+                if slot >= 0:
+                    dst = (
+                        main_cache_ptr
+                        + (slot // MAIN_PAGE_SIZE) * main_cache_stride_block
+                        + (slot % MAIN_PAGE_SIZE) * main_cache_stride_token
+                        + kv_head * main_cache_stride_head
+                    )
+                    _store_rotated(dst, y, o1, o2, main_k_scale)
+                    v = tl.load(src + MAIN_HK * MAIN_D + dims)
+                    tl.store(dst + MAIN_D + dims, _to_dst_dtype(v, dst, main_v_scale))
         else:
             out = (token * MAIN_HQ + head) * MAIN_D
             _store_rotated(main_q_out_ptr + out, y, o1, o2, None)
@@ -572,21 +585,52 @@ def qsa_prepare(
     main_q_norm_weight: torch.Tensor,
     main_k_norm_weight: torch.Tensor,
     main_eps: float,
-    main_kv_cache: torch.Tensor,
+    main_kv_cache: torch.Tensor | None,
     main_slot_mapping: torch.Tensor,
     main_k_scale: float,
     main_v_scale: float,
     main_gate_out: torch.Tensor | None = None,
+    main_kv_out_key: torch.Tensor | None = None,
+    main_kv_out_value: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Normalize Q, compress K, then update the circular raw state.
 
     Also prepares the main attention (QK-norm/RoPE, gate copy, K/V cache write)
     and returns its Q and gate. `main_gate_out` lets the gate land in a
-    caller-owned buffer, e.g. one that outlives an opaque custom op.
+    caller-owned buffer, e.g. one that outlives an opaque custom op. When
+    `main_kv_out_key`/`main_kv_out_value` are given, the normalized K and V
+    are written into those contiguous bf16 buffers instead of `main_kv_cache`.
     """
     num_tokens = q.shape[0]
-    main_head_dim = main_kv_cache.shape[-1] // 2
-    num_main_kv_heads = main_kv_cache.shape[2]
+    main_kv_out = main_kv_out_key is not None
+    if main_kv_out:
+        assert main_kv_out_key is not None
+        assert main_kv_out_value is not None
+        main_head_dim = main_kv_out_key.shape[-1]
+        num_main_kv_heads = main_kv_out_key.shape[1]
+        assert main_kv_out_key.shape == (
+            num_tokens,
+            num_main_kv_heads,
+            main_head_dim,
+        )
+        assert main_kv_out_key.is_contiguous() and main_kv_out_key.stride(-1) == 1
+        assert main_kv_out_value.shape == main_kv_out_key.shape
+        assert main_kv_out_value.is_contiguous()
+        assert main_kv_out_value.stride(-1) == 1
+        main_cache = main_kv_out_key
+        main_cache_stride_block = 0
+        main_cache_stride_token = 0
+        main_cache_stride_head = 0
+        main_page_size = 1
+    else:
+        assert main_kv_cache is not None
+        main_head_dim = main_kv_cache.shape[-1] // 2
+        num_main_kv_heads = main_kv_cache.shape[2]
+        main_cache = main_kv_cache
+        main_cache_stride_block = main_kv_cache.stride(0)
+        main_cache_stride_token = main_kv_cache.stride(1)
+        main_cache_stride_head = main_kv_cache.stride(2)
+        main_page_size = main_kv_cache.shape[1]
     num_main_q_heads = main_qkv.shape[1] // (2 * main_head_dim) - num_main_kv_heads
     main_q_out = main_qkv.new_empty(num_tokens, num_main_q_heads, main_head_dim)
     if main_gate_out is None:
@@ -684,17 +728,24 @@ def qsa_prepare(
         main_eps=main_eps,
         main_q_out_ptr=main_q_out,
         main_gate_out_ptr=main_gate_out,
-        main_cache_ptr=main_kv_cache,
-        main_cache_stride_block=main_kv_cache.stride(0),
-        main_cache_stride_token=main_kv_cache.stride(1),
-        main_cache_stride_head=main_kv_cache.stride(2),
+        main_cache_ptr=main_cache,
+        main_kv_out_key_ptr=(
+            main_cache if main_kv_out_key is None else main_kv_out_key
+        ),
+        main_kv_out_val_ptr=(
+            main_cache if main_kv_out_value is None else main_kv_out_value
+        ),
+        main_cache_stride_block=main_cache_stride_block,
+        main_cache_stride_token=main_cache_stride_token,
+        main_cache_stride_head=main_cache_stride_head,
         main_slots_ptr=main_slot_mapping,
         main_k_scale=main_k_scale,
         main_v_scale=main_v_scale,
         MAIN_HQ=num_main_q_heads,
         MAIN_HK=num_main_kv_heads,
         MAIN_D=main_head_dim,
-        MAIN_PAGE_SIZE=main_kv_cache.shape[1],
+        MAIN_PAGE_SIZE=main_page_size,
+        MAIN_KV_OUT=main_kv_out,
         num_warps=1,
     )
     return main_q_out, main_gate_out

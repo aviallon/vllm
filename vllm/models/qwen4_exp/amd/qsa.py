@@ -54,7 +54,11 @@ if TYPE_CHECKING:
     from vllm.v1.attention.ops.rocm_octave_rdna4.hip import HipOctave
 
 from ..common.qsa import Qwen4ExpQSAMetadata, Qwen4ExpQSAMetadataBuilder
-from ..common.qsa_indexer import QSAIndexerMetadata, qsa_kv_cache_dtype
+from ..common.qsa_indexer import (
+    OCTAVE_CACHE_DTYPES,
+    QSAIndexerMetadata,
+    qsa_kv_cache_dtype,
+)
 from . import model
 from .qsa_indexer import QSAIndexer
 
@@ -149,11 +153,7 @@ class Qwen4ExpROCmQSAMetadataBuilder(Qwen4ExpQSAMetadataBuilder):
                 current_workspace_manager().get_simultaneous(((numel,), torch.float32))
 
 
-_OCTAVE_CACHE_DTYPES: tuple[CacheDType, ...] = (
-    "octave_k3v4",
-    "octave_k3v3",
-    "octave_k3v3_compact",
-)
+_OCTAVE_CACHE_DTYPES: tuple[CacheDType, ...] = OCTAVE_CACHE_DTYPES
 _QSA_DTYPES = (torch.bfloat16, torch.float16)
 _QSA_CACHE_DTYPES: tuple[CacheDType, ...] = (
     "auto",
@@ -649,13 +649,12 @@ class Qwen4ExpQSAAttention(Qwen3NextAttention, AttentionLayerBase):
             quant_config=quant_config,
             prefix=f"{prefix}.indexer",
         )
-        # The fused prepare writes bf16 or platform-fp8 K/V; an Octave cache
-        # is packed by do_kv_cache_update instead.
+        # The fused prepare writes bf16 or platform-fp8 K/V into the main
+        # cache; an Octave cache is packed from the returned bf16 K/V buffers.
         self.use_fused_qsa_prepare = (
             self.attn_output_gate
             and self.indexer.use_fused_pre_indexer
             and self.head_dim & (self.head_dim - 1) == 0
-            and self.kv_cache_dtype not in _OCTAVE_CACHE_DTYPES
         )
         max_tokens = vllm_config.scheduler_config.max_num_batched_tokens
         self.register_buffer(
@@ -750,7 +749,16 @@ class Qwen4ExpQSAAttention(Qwen3NextAttention, AttentionLayerBase):
                 positions=indexer_metadata.logical_positions,
             )
         else:
-            query, _ = main_outputs
+            query = main_outputs[0]
+            if len(main_outputs) == 4:
+                impl.do_kv_cache_update(
+                    self,
+                    main_outputs[2],
+                    main_outputs[3],
+                    self.kv_cache,
+                    main_metadata.slot_mapping,
+                    positions=indexer_metadata.logical_positions,
+                )
             # The gate is applied to every row outside this op; padded rows
             # must stay finite so they keep the zero output forward gives.
             assert gate is not None

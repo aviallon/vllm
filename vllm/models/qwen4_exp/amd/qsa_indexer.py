@@ -19,6 +19,7 @@ from vllm.model_executor.layers.rotary_embedding.mrope import triton_mrope
 from vllm.platforms import current_platform
 
 from ..common.qsa_indexer import (
+    OCTAVE_CACHE_DTYPES,
     QSACompressedKeyCache,
     QSAIndexerMetadata,
     QSARawKeyCache,
@@ -290,13 +291,14 @@ class QSAIndexer(nn.Module):
         qkv: torch.Tensor,
         slot_mapping: torch.Tensor,
         gate_out: torch.Tensor | None,
-    ) -> tuple[torch.Tensor, tuple[torch.Tensor, torch.Tensor]]:
+    ) -> tuple[torch.Tensor, tuple[torch.Tensor, ...]]:
         """Prepare the indexer and `attn`'s main attention in one launch.
 
         Normalizes and rotates the index Q, compresses K and writes both side
         caches, which replaces `project_qk`'s norm/RoPE half and the whole of
         `_update_and_compress`. The same launch applies `attn`'s QK-norm and
-        RoPE, copies its gate and writes its K/V into `attn.kv_cache`,
+        RoPE, copies its gate and writes its K/V into `attn.kv_cache` (or, for
+        an Octave cache, into bf16 buffers `do_kv_cache_update` packs),
         replacing `_project_qkv_gate` and `do_kv_cache_update`. Both halves
         must stay numerically interchangeable with what they replace.
         """
@@ -308,13 +310,25 @@ class QSAIndexer(nn.Module):
             self.index_head_dim,
             dtype=self.indexer_dtype,
         )
-        main_kv_cache = attn.kv_cache.transpose(1, 2)
-        if attn.kv_cache_dtype in ("fp8", "fp8_e4m3"):
-            # Reinterpret the uint8 cache in the platform's native fp8 flavor,
-            # matching the C++ cache-update op and the attention backend's
-            # read-side views.
-            fp8_dtype = current_platform.fp8_dtype()
-            main_kv_cache = main_kv_cache.view(fp8_dtype)
+        main_kv_out: tuple[torch.Tensor, torch.Tensor] | None = None
+        if attn.kv_cache_dtype in OCTAVE_CACHE_DTYPES:
+            main_kv_out = (
+                projected_q.new_empty(
+                    num_tokens, attn.num_kv_heads, attn.head_dim
+                ),
+                projected_q.new_empty(
+                    num_tokens, attn.num_kv_heads, attn.head_dim
+                ),
+            )
+            main_kv_cache = None
+        else:
+            main_kv_cache = attn.kv_cache.transpose(1, 2)
+            if attn.kv_cache_dtype in ("fp8", "fp8_e4m3"):
+                # Reinterpret the uint8 cache in the platform's native fp8
+                # flavor, matching the C++ cache-update op and the attention
+                # backend's read-side views.
+                fp8_dtype = current_platform.fp8_dtype()
+                main_kv_cache = main_kv_cache.view(fp8_dtype)
         main_outputs = qsa_prepare(
             projected_q,
             raw_keys,
@@ -348,7 +362,11 @@ class QSAIndexer(nn.Module):
             main_k_scale=attn._k_scale_float,
             main_v_scale=attn._v_scale_float,
             main_gate_out=None if gate_out is None else gate_out[:num_tokens],
+            main_kv_out_key=None if main_kv_out is None else main_kv_out[0],
+            main_kv_out_value=None if main_kv_out is None else main_kv_out[1],
         )
+        if main_kv_out is not None:
+            main_outputs = (*main_outputs, *main_kv_out)
         return q, main_outputs
 
     def _select(
@@ -386,7 +404,7 @@ class QSAIndexer(nn.Module):
         qkv: torch.Tensor | None = None,
         slot_mapping: torch.Tensor | None = None,
         gate_out: torch.Tensor | None = None,
-    ) -> tuple[torch.Tensor, tuple[torch.Tensor, torch.Tensor] | None]:
+    ) -> tuple[torch.Tensor, tuple[torch.Tensor, ...] | None]:
         """Return fixed-width request-relative token indices padded with `-1`.
 
         With `attn.use_fused_qsa_prepare`, the same launch also writes
@@ -414,7 +432,7 @@ class QSAIndexer(nn.Module):
         num_tokens = raw_metadata.num_actual_tokens
         hidden_states = hidden_states[:num_tokens]
         positions = positions[..., :num_tokens]
-        main_outputs: tuple[torch.Tensor, torch.Tensor] | None = None
+        main_outputs: tuple[torch.Tensor, ...] | None = None
         if attn.use_fused_qsa_prepare:
             if qkv is None or slot_mapping is None:
                 raise ValueError("fused QSA prepare requires qkv and slot_mapping")
