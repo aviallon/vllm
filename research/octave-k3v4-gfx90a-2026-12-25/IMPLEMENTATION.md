@@ -604,3 +604,127 @@ la cause.
 
 Sessions 27-45 archivées `done` (nettoyage cluster vérifié) ; aucun push, aucune
 image Harbor, aucune mutation prod.
+
+## 2026-12-26 (nuit 3) — fenêtre exacte fusionnée dans le noyau sparse, staging allégé, mesure interleavée
+
+### Décomposition mesurée avant optimisation (sessions 47-48, 50-52)
+
+Les mesures par noyau (batch de 32-64 lancements dans une paire d'events) et la
+trace `rocprofv3` séparent les coûts (b=128, KV=8192, ms) :
+
+| étage | seul (batch) | dans la chaîne |
+| --- | ---: | ---: |
+| `decode_mfma_sparse` (13 splits, 10 tuiles) | 0.1836 | 0.202-0.207 |
+| `window_mfma_kernel` (128 blocs) | 0.0244 | 0.043-0.046 |
+| `reduce_kernel` (14 splits) | 0.0213 | ~0.021 |
+
+- **Interaction L2** : sparse et fenêtre se ralentissent mutuellement de ~20 µs
+  chacun (+41 µs sur `sp+win`, `win+sp` identique ; `sp+sp` et `win+win` sans
+  surcoût ; trace rocprof : sparse 182→203 µs, fenêtre 23.6→44 µs, gaps GPU
+  nuls). Cause : le flux de 13.7 Mo de `mid_o` écrit par le sparse évince les
+  jeux de lecture (indices 1 Mo, cache 0.5 Mo, wtab 64 Ko) de l'autre noyau.
+  Les stores `__builtin_nontemporal_store` (glc slc) suppriment l'interaction
+  mais ralentissent le sparse de +36 µs (écriture write-through) : **rejeté**
+  (session 53).
+- **Fenêtre (b=1, une vague)** : 0.0217 ms dont scan 7.4 µs, QK+softmax ~5.7 µs,
+  PV ~4.6 µs, rotation/écriture ~2.6 µs (modes DIAG du probe).
+- **Staging requête sparse** (recalculé par chacune des ns vagues) : 20.2 µs
+  de latence pour b=1 (une vague/SIMD), S=36.2 µs par vague à 2 vagues/SIMD
+  (soit ~72 µs du noyau b=128, 35 % de son temps) ; coût par tuile T=6.8 µs
+  (ns=13/tps=160) — le noyau est borné par l'issue (vague64 = 4 cycles par
+  instruction) et les latences de chargement.
+- **Reduce** : `reduce_kernel` (256 threads, 15 Mo lus pour 14 splits) 21.3 µs
+  à b=128, 5.6 µs à b=1 ; `reduce_warp_kernel` est plus lent dans les deux cas
+  (23.1 / 17 µs) — seuil `num_q >= 256` conservé.
+- **Hôte** : enqueue 10.1 µs (sans fenêtre) / 15.1 µs (avec appel fenêtre
+  séparé) ; les médianes single-call intègrent en plus ~13 µs par noyau lancé.
+
+### Implémentation
+
+1. `window_mfma_block<T>` extrait de `window_mfma_kernel` (même corps, `qi`/`kvh`
+   passés en paramètres) ; `window_mfma_kernel` reste le wrapper autonome
+   (prefill, compact, gfx942 portable).
+2. **Scan de fenêtre** : chaque lane parcourt sa tranche d'indices par 8
+   chargements groupés, calcule un bitmask de candidats sans branche, et
+   n'ajoute un hit qu'avec un `atomicAdd` shared (plus de `__ballot` +
+   atomic + `__shfl` par chunk) ; 10.9 → 7.4 µs.
+3. **Rotation/écriture fenêtre** : lecture LDS transposée (dim `l32 + 32 d`,
+   sans conflit de bancs), signes hissés (un mot par `d`, bit `l32`), stride
+   LDS `D + 4` ; 24.7 → 21.7 µs en mode 0 (b=1).
+4. **Staging requête sparse** : chargements `uint4` (8 au lieu de 64
+   `ushort`), mots de signes hissés (4 chargements au lieu de 64) ; S 20.2 →
+   13.7 µs (b=1), 36.2 → 25.8 µs par vague (b=128).
+5. **Fusion fenêtre + sparse (CDNA2, décodage hi_lo, K 4/3 bits non compact)** :
+   `decode_mfma_sparse` reçoit `win_blocks = num_q * num_kv_heads` blocs
+   supplémentaires en tête de grille qui exécutent `window_mfma_block` ; plus
+   de noyau fenêtre séparé, plus d'interaction L2, et à b=1 la vague fenêtre
+   (1 bloc) tourne en parallèle des 26 vagues sparse : `max(34.5, 22)` au lieu
+   de la somme. `octave_window_mfma_eligible` (mfma TU) porte la condition ;
+   `octave_decode_wmma`/`octave_decode_mfma_sparse` propagent `wtab`, `stab`,
+   `v_signs`, `fuse_window`, `fused_out`. Les instantiations `LOQ=false`
+   (prefill single-int8 : 167 VGPR, occ 3) et K compact (166 VGPR, occ 3) ne
+   compilent pas le chemin fenêtre (`if constexpr (LOQ && !KC)`) et gardent
+   leur budget registres ; `octave_window_mfma` reste le repli (prefill,
+   compact, gfx942→portable). Log : `decode_mfma_sparse (..., hi_lo,
+   win_fused=1)`.
+6. Chaîne (batch, ms) : b=1 KV=8k 0.0669 → **0.0423** ; b=128 0.290 → **0.244** ;
+   enqueue hôte 16.6 → 10.8 µs. 3 architectures compilées aux flags livraison
+   (15/15) ; ressources gfx90a : hi_lo 207 VGPR / 0 spill / occ 2 / LDS 6728,
+   single-int8 167 VGPR / occ 3 / LDS 2052, `window_mfma_kernel` 156 VGPR.
+
+### Validation MI210 (session 55, flags livraison, 3 formats k3v4/k3v3/compact)
+
+`ALL CHECKS PASSED` ×3 : dense decode ≤1.71e-3 ; sparse on 8.07e-4..8.50e-4 ;
+sparse-on-single 9.8e-3..10.1e-3 ; sparse prefill 4.3e-3..5.1e-3 ; prefill
+MFMA 8.35e-3..8.44e-3 ; portable 3.9e-4..4.0e-4 ; padding nul. Logs de dispatch
+confirmés (`decode_mfma_sparse ... hi_lo, win_fused=1` et
+`single_int8, win_fused=1` pour le prefill — fusion inactive côté prefill par
+construction).
+
+### Benchmark final (session 55, MI210 1 GPU, horloges verrouillées 1700/1600)
+
+Ratios single-call médiane k3v4/prod (même protocole, image prod identique) :
+- **Sparse decode** : KV=1k 0.703 (b=1) puis 0.482/0.435/0.317/0.215/0.557/
+  0.609/0.607 (b=2..128) ; KV=8k 0.645 puis 0.506/0.399/0.300/0.216/0.722/
+  0.754/0.861 ; KV=32k 0.640 puis 0.527/0.398/0.305/0.217/0.731/0.768/0.862.
+  **Tous ≤ 0.862**.
+- **Sparse prefill** : L=1k 0.637, 2k 0.815, 4k 0.957, 8k 0.799, 16k 0.738,
+  32k 0.881 — tous ≤ 0.957 (régression prefill de la fusion sans garde `LOQ`
+  mesurée puis corrigée : occ 3 restaurée).
+- **Dense** : decode 0.044-0.607 ; prefill 0.321/0.246/0.189/0.161/0.153/0.121.
+
+**Interleavé A/B b=1 et b=128** (4 rounds alternés prod/octave, même GPU
+verrouillé, 61/41 appels par round après 8 warmups ; en-tête 0000:e3:00.0
+NUMA1, prod Qwen4 sur le claim NUMA0, aucun autre process dans le pod) :
+
+| b | KV | prod p50/min (µs) | k3v4 p50/min (µs) | ratio p50 | ratio min | batch GPU k3v4/prod | host µs k3v4/prod |
+| ---: | ---: | --- | --- | ---: | ---: | ---: | --- |
+| 1 | 1k | 128.3 / 122.9 | 83.0 / 74.2 | **0.647** | 0.604 | 0.439 | 10.4 / 98.6 |
+| 1 | 8k | 129.4 / 125.9 | 82.2 / 73.9 | **0.635** | 0.587 | 0.442 | 10.3 / 95.9 |
+| 1 | 32k | 128.8 / 125.6 | 81.9 / 74.4 | **0.636** | 0.592 | 0.455 | 11.2 / 93.6 |
+| 128 | 1k | 303.0 / 291.5 | 183.4 / 179.0 | **0.605** | 0.614 | 0.733 | 10.3 / 99.8 |
+| 128 | 8k | 304.2 / 294.9 | 260.6 / 256.3 | **0.857** | 0.869 | 1.067 | 10.8 / 94.5 |
+| 128 | 32k | 305.4 / 294.7 | 260.6 / 257.1 | **0.853** | 0.872 | 1.068 | 10.9 / 93.3 |
+
+Médianes par round stables (ex. b=128 8k prod 303.0-305.6 µs, k3v4
+260.0-261.0 µs) : la bimodalité b=1 observée en session 45 était un artefact
+de premier point (chauffe) ; `min_ms` k3v4 74 µs ≤ prod 123-126 µs.
+
+Census `rocprofv3` (session 56) : candidat b=1 `decode_mfma_sparse<4,false,
+true,bf16>` grille 27 blocs (26 splits + 1 fenêtre fusionnée) 36.3 µs +
+`reduce_kernel` 5.8 µs ; b=128 grille 1792 blocs (1664 splits + 128 fenêtre)
+216.0 µs + reduce 26.6 µs. Prod : b=1 splitk 43.2 + merge 4.5 = 47.7 µs ;
+b=128 splitk 216.6 + merge 9.0 = 225.6 µs.
+
+**Résiduel nommé (b=128 KV≥8k, temps GPU pur)** : le noyau fusionné égale le
+splitk prod (216.0 vs 216.6 µs) mais notre `reduce_kernel` fp32 sur 14 splits
+coûte 26.6 µs contre 9.0 µs pour le merge prod (8 splits) → 242.6 vs 225.6 µs
+= **1.075× en temps GPU batch** (le protocole single-call reste à 0.857× car
+le chemin Python prod paie ~75 µs de lancement). Piste restante : alléger le
+reduce (lecture 14.3 Mo / 8 warps + FWHT à 16 barrières) — non traité ici.
+
+Preuves : `gfx90a-sessions/oct47..oct56-results/` (probe, bench, comm, census
+rocprof), `final-pass/` (payloads, scripts, `diag_patch.py`), résultats
+synthétiques `results/RESULTS-2026-12-26-final2.txt`. Sessions 46-56 toutes
+archivées `done`, aucun job/claim restant ; aucun push, aucune image Harbor,
+aucune mutation prod.

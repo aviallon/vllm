@@ -598,7 +598,9 @@ int octave_decode_mfma_sparse(torch::Tensor query, torch::Tensor cache,
                               double sm_scale, int64_t num_kv_splits,
                               int64_t fmt, const int* qpos, const int* wtags,
                               int wmask, const int* stags, int smask,
-                              bool single_q);
+                              bool single_q, const void* wtab,
+                              const void* stab, const int* v_signs,
+                              bool fuse_window, bool* fused_out);
 
 // Launches the WMMA decode when the shape is covered; returns the number of
 // splits it wrote (for the reduce), or 0 when the caller must use its own
@@ -613,7 +615,9 @@ int octave_decode_wmma(torch::Tensor query, torch::Tensor cache,
                        const std::optional<torch::Tensor>& indices,
                        const int* qpos, const int* wtags, int wmask,
                        const int* stags, int smask, int64_t query_group,
-                       bool sparse_single_q) {
+                       bool sparse_single_q, const void* wtab,
+                       const void* stab, const int* v_signs, bool fuse_window,
+                       bool* fused_out) {
   using namespace octave_wmma;
   // 0: gfx1100 (this file), 1: gfx942/gfx90a (octave_decode_mfma_cdna.cu,
   // dense only; 16x16x32 int8 on CDNA3, 16x16x16 on CDNA2).
@@ -630,7 +634,7 @@ int octave_decode_wmma(torch::Tensor query, torch::Tensor cache,
       return octave_decode_mfma_sparse(
           query, cache, block_table, q_to_req, *indices, mid_o, k_signs,
           sm_scale, num_kv_splits, fmt, qpos, wtags, wmask, stags, smask,
-          sparse_single_q);
+          sparse_single_q, wtab, stab, v_signs, fuse_window, fused_out);
     return octave_decode_mfma(query, cache, block_table, q_to_req, q_to_klen,
                               mid_o, k_signs, sm_scale, num_kv_splits, fmt,
                               query_group);

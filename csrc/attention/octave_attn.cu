@@ -1430,7 +1430,17 @@ int octave_decode_wmma(torch::Tensor query, torch::Tensor cache,
                        const std::optional<torch::Tensor>& indices,
                        const int* qpos, const int* wtags, int wmask,
                        const int* stags, int smask, int64_t query_group,
-                       bool sparse_single_q);
+                       bool sparse_single_q, const void* wtab,
+                       const void* stab, const int* v_signs, bool fuse_window,
+                       bool* fused_out);
+
+bool octave_window_mfma_eligible(torch::Tensor query, torch::Tensor positions,
+                                 torch::Tensor q_to_req,
+                                 torch::Tensor block_table,
+                                 torch::Tensor indices, torch::Tensor mid_o,
+                                 torch::Tensor wtab, torch::Tensor wtags,
+                                 torch::Tensor stab, torch::Tensor stags,
+                                 torch::Tensor v_signs);
 
 bool octave_window_mfma(torch::Tensor query, torch::Tensor positions,
                         torch::Tensor q_to_req, torch::Tensor block_table,
@@ -1519,7 +1529,8 @@ void octave_decode(torch::Tensor out, torch::Tensor query, torch::Tensor cache,
       use_wmma ? octave_decode_wmma(query, cache, block_table, q_to_req,
                                     q_to_klen, mid_o, k_signs, sm_scale,
                                     num_kv_splits, fmt, std::nullopt, nullptr,
-                                    nullptr, 0, nullptr, 0, qg, false)
+                                    nullptr, 0, nullptr, 0, qg, false, nullptr,
+                                    nullptr, nullptr, false, nullptr)
                : 0;
   if (wmma_splits > 0) {
     ns = wmma_splits;
@@ -1628,13 +1639,22 @@ void octave_decode_sparse(torch::Tensor out, torch::Tensor query,
   TORCH_CHECK(
       !win || (((wmask + 1) & wmask) == 0 && ((smask + 1) & smask) == 0),
       "octave_decode_sparse: shadow tables must be powers of two");
+  const bool fuse_win =
+      win && !single_q &&
+      octave_window_mfma_eligible(query, *positions, q_to_req, block_table,
+                                  indices, mid_o, *wtab, *wtags, *stab,
+                                  *stags, v_signs);
+  bool fused = false;
   int ns = octave_decode_wmma(
       query, cache, block_table, q_to_req, q_to_req, mid_o, k_signs, sm_scale,
       win ? num_kv_splits - 1 : num_kv_splits, fmt, indices,
       win ? positions->data_ptr<int>() : nullptr,
       win ? wtags->data_ptr<int>() : nullptr, wmask,
-      win ? stags->data_ptr<int>() : nullptr, smask, 4, single_q);
+      win ? stags->data_ptr<int>() : nullptr, smask, 4, single_q,
+      win ? wtab->data_ptr() : nullptr, win ? stab->data_ptr() : nullptr,
+      win ? v_signs.data_ptr<int>() : nullptr, fuse_win, &fused);
   if (ns <= 0) {
+    fused = false;
     ns = octave_decode_sparse_portable(
         query, cache, block_table, q_to_req, indices, mid_o, k_signs, sm_scale,
         win ? num_kv_splits - 1 : num_kv_splits, fmt,
@@ -1651,6 +1671,7 @@ void octave_decode_sparse(torch::Tensor out, torch::Tensor query,
   const int hq = query.size(1), hkv = cache.size(1);
   TORCH_CHECK(hq / hkv <= 8 && wtab->size(1) == hkv && wtab->size(2) == 2 * D);
   const bool win_mfma =
+      fused ||
       octave_window_mfma(query, *positions, q_to_req, block_table, indices,
                          mid_o, *wtab, *wtags, wmask, *stab, *stags, smask,
                          v_signs, sm_scale, ns, cache.size(2), cache.size(0));
