@@ -111,6 +111,20 @@ _OCTAVE_WINDOW_ENTRIES = 16384
 _OCTAVE_SINK_ENTRIES = 2048
 
 
+class _OctavePositionsCache:
+    """int32 positions shared by every QSA layer of a step."""
+
+    __slots__ = ("src", "n", "i32")
+
+    def __init__(self) -> None:
+        self.src: torch.Tensor | None = None
+        self.n = -1
+        self.i32: torch.Tensor | None = None
+
+
+_octave_positions_cache = _OctavePositionsCache()
+
+
 class Qwen4ExpROCmQSAMetadataBuilder(Qwen4ExpQSAMetadataBuilder):
     """Reserve the Octave workspace for ROCm QSA."""
 
@@ -315,12 +329,13 @@ class Qwen4ExpQSAImpl(AttentionImplBase[Qwen4ExpQSAMetadata]):
         else:
             # A small decode batch is parallelism-starved at the configured
             # split count; the kernel's own cost model picks the split count
-            # from the candidate list it is handed, so give it room up to the
-            # workspace capacity (large batches stay where they were).
+            # from the candidate list it is handed (129 splits at topk 2051
+            # gives one 16-token tile per wave for n=1), so give it room up to
+            # the workspace capacity (large batches stay where they were).
             splits = max(
                 2,
                 min(
-                    max(self._octave_splits, 96),
+                    max(self._octave_splits, 160),
                     capacity // max(num_q, 1),
                 ),
             )
@@ -391,34 +406,42 @@ class Qwen4ExpQSAImpl(AttentionImplBase[Qwen4ExpQSAMetadata]):
         if n == 0:
             return
         if positions is not None:
-            # Every QSA layer of a step shares the metadata's positions view;
-            # converting once per step saves the per-layer copy.
-            if getattr(self, "_octave_positions_src", None) is not positions:
-                self._octave_positions = positions[:n].to(torch.int32)
-                self._octave_positions_src = positions
+            # Every QSA layer of a step shares the metadata's positions view
+            # but each owns its own impl, so the cache lives at module scope.
+            cache = _octave_positions_cache
+            if cache.src is not positions or cache.n != n:
+                cache.i32 = positions[:n].to(torch.int32)
+                cache.src = positions
+                cache.n = n
+            self._octave_positions = cache.i32
+        assert self._octave_positions is not None
         signs = self._octave_sign_bits(key.device)
         if self._octave_rdna4 is not None:
             self._octave_rdna4.store(
                 key[:n], value[:n], kv_cache, slot_mapping, signs, self.kv_cache_dtype
             )
-            window_store = self._octave_rdna4.window_store
-        else:
-            torch.ops._C.octave_cache_store(
+            self._octave_rdna4.window_store(
                 key[:n],
                 value[:n],
-                kv_cache,
                 slot_mapping,
-                signs,
-                signs,
-                self.octave_fmt.kernel_code,
+                self._octave_positions[:n],
+                self._wtab,
+                self._wtags,
+                self._wlocks,
+                self._stab,
+                self._stags,
+                self._slocks,
             )
-            window_store = torch.ops._C.octave_window_store
-        assert self._octave_positions is not None
-        window_store(
+            return
+        torch.ops._C.octave_cache_store_window(
             key[:n],
             value[:n],
+            kv_cache,
             slot_mapping,
             self._octave_positions[:n],
+            signs,
+            signs,
+            self.octave_fmt.kernel_code,
             self._wtab,
             self._wtags,
             self._wlocks,

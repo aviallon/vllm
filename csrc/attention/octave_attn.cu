@@ -130,12 +130,82 @@ __device__ __forceinline__ void rotate_full(float (&x)[DPL], int lane,
   for (int i = 0; i < DPL; ++i) x[i] *= 0.0625f;
 }
 
-// Midpoints of the int8 codebooks (rocm_octave.LUT), in codebook units.
-__device__ constexpr float kThr3[7] = {-103.f, -62.f, -29.5f, 0.f,
-                                       29.5f,  62.f,  103.f};
-__device__ constexpr float kThr4[15] = {-110.5f, -84.5f, -66.f, -50.5f, -36.5f,
-                                        -24.f,   -12.f,  0.f,   12.f,   24.f,
-                                        36.5f,   50.5f,  66.f,  84.5f,  110.5f};
+// Codebook index as the number of midpoints strictly below y. The midpoint
+// tables are {-103,-62,-29.5,0,29.5,62,103} (3-bit) and
+// {-110.5,-84.5,-66,-50.5,-36.5,-24,-12,0,12,24,36.5,50.5,66,84.5,110.5}
+// (4-bit); comparing against them as a binary tree keeps the store kernel's
+// code small, which dominates its latency once the code is evicted from cache.
+__device__ __forceinline__ int code3(float y) {
+  if (y > 0.f) {
+    if (y > 62.f) return (y > 103.f) ? 7 : 6;
+    return (y > 29.5f) ? 5 : 4;
+  }
+  if (y > -62.f) return (y > -29.5f) ? 3 : 2;
+  return (y > -103.f) ? 1 : 0;
+}
+__device__ __forceinline__ int code4(float y) {
+  if (y > 0.f) {
+    if (y > 50.5f)
+      return (y > 110.5f) ? 15 : (y > 84.5f) ? 14 : (y > 66.f) ? 13 : 12;
+    return (y > 24.f) ? ((y > 36.5f) ? 11 : 10) : ((y > 12.f) ? 9 : 8);
+  }
+  if (y > -50.5f)
+    return (y > -24.f) ? ((y > -12.f) ? 7 : 6)
+                       : ((y > -36.5f) ? 5 : 4);
+  return (y > -84.5f) ? ((y > -66.f) ? 3 : 2)
+                      : ((y > -110.5f) ? 1 : 0);
+}
+
+// Compact FWHT for the store kernel: the cross-lane stages stay a runtime
+// loop instead of unrolling into ~11 KB of SASS.
+template <int LANE_MASK>
+__device__ __forceinline__ void fwht_wave_compact(float (&x)[DPL], int lane) {
+  #pragma unroll
+  for (int h = 1; h < DPL; h <<= 1) {
+  #pragma unroll
+    for (int i = 0; i < DPL; ++i) {
+      if ((i & h) == 0) {
+        const float a = x[i], b = x[i + h];
+        x[i] = a + b;
+        x[i + h] = a - b;
+      }
+    }
+  }
+  #pragma clang loop unroll(disable)
+  for (int m = 1; m <= LANE_MASK; m <<= 1) {
+    const bool hi = (lane & m) != 0;
+  #pragma unroll
+    for (int i = 0; i < DPL; ++i) {
+      const float o = __shfl_xor(x[i], m);
+      x[i] = hi ? o - x[i] : x[i] + o;
+    }
+  }
+}
+
+// One lane's 8 dims always sit inside one 32-bit sign word.
+__device__ __forceinline__ void apply_signs8(float (&x)[DPL], int lane,
+                                             const int* bits) {
+  const int base = lane * DPL;
+  const uint32_t w = (uint32_t)bits[base >> 5] >> (base & 31);
+  #pragma unroll
+  for (int i = 0; i < DPL; ++i) x[i] *= ((w >> i) & 1u) ? -1.0f : 1.0f;
+}
+
+__device__ __forceinline__ void rotate_k_compact(float (&x)[DPL], int lane,
+                                                 const int* signs) {
+  apply_signs8(x, lane, signs);
+  fwht_wave_compact<4>(x, lane);
+  #pragma unroll
+  for (int i = 0; i < DPL; ++i) x[i] *= 0.125f;
+}
+
+__device__ __forceinline__ void rotate_full_compact(float (&x)[DPL], int lane,
+                                                    const int* signs) {
+  apply_signs8(x, lane, signs);
+  fwht_wave_compact<16>(x, lane);
+  #pragma unroll
+  for (int i = 0; i < DPL; ++i) x[i] *= 0.0625f;
+}
 
 // Nearest codebook entry on the group RMS (4- or 3-bit per lane), codes in
 // [0, 2^bits). Returns the stored scale, times LUT_ONE: the one that makes
@@ -154,12 +224,11 @@ __device__ __forceinline__ float quantize_group(const float (&x)[DPL],
   #pragma unroll
   for (int i = 0; i < DPL; ++i) {
     const float y = x[i] * to_lut;
-    int c = 0;
-  #pragma unroll
-    for (int k = 0; k < 15; ++k)
-      c += (four ? y > kThr4[k] : (k < 7 && y > kThr3[k])) ? 1 : 0;
+    const int c = four ? code4(y) : code3(y);
     codes[i] = c;
-    num += x[i] * (float)(int8_t)(four ? lut4((uint32_t)c) : lut3((uint32_t)c));
+    const uint32_t val =
+        four ? lut4((uint32_t)c) : lut3((uint32_t)c);
+    num += x[i] * (float)(int8_t)(val & 0xFFu);
   }
   num = xor_sum<MASK>(num);
   return num > 0.f ? ss / num * LUT_ONE : 0.f;
@@ -291,9 +360,10 @@ __device__ __forceinline__ void load_v8_dequant(const uint8_t* p, int lane,
 }
 
 // ---------------------------------------------------------------------------
-// Store: grid (num_tokens, num_kv_heads), block 32.
+// Store: grid (num_tokens, num_kv_heads), block 32. WIN=true also writes the
+// exact-window shadow rows for the token (block y == 0 of a token).
 // ---------------------------------------------------------------------------
-template <int VB, bool KC, typename KT>
+template <int VB, bool KC, typename KT, bool WIN = false>
 __global__ void __launch_bounds__(32)
     store_kernel(const KT* __restrict__ key, const KT* __restrict__ value,
                  uint8_t* __restrict__ cache,
@@ -301,13 +371,48 @@ __global__ void __launch_bounds__(32)
                  const int* __restrict__ k_signs,
                  const int* __restrict__ v_signs, int block_size, int64_t sk0,
                  int64_t sk1, int64_t sv0, int64_t sv1, int64_t scb,
-                 int64_t sch, int64_t sct) {
+                 int64_t sch, int64_t sct, const int* __restrict__ positions,
+                 KT* __restrict__ wtab, int* __restrict__ wtags,
+                 int* __restrict__ wlocks, int wmask, KT* __restrict__ stab,
+                 int* __restrict__ stags, int* __restrict__ slocks, int smask,
+                 int hkv) {
   using F = Format<VB, KC>;
   const int t = blockIdx.x;
   const int h = blockIdx.y;
   const int lane = threadIdx.x;
   const int64_t slot = slot_mapping[t];
   if (slot < 0) return;
+  if constexpr (WIN) {
+    if (h == 0) {
+      const int pos = positions[t];
+      auto put = [&](KT* tab, int* tags, int* locks, int e) {
+        if (lane == 0) {
+          while (atomicCAS(&locks[e], 0, 1) != 0) {
+          }
+          atomicExch(&tags[e], -1);
+        }
+        __threadfence();
+        for (int hh = 0; hh < hkv; ++hh) {
+          KT* row = tab + ((int64_t)e * hkv + hh) * (2 * D);
+  #pragma unroll
+          for (int d = 0; d < DPL; ++d) {
+            const int dim = lane * DPL + d;
+            row[dim] = key[t * sk0 + hh * sk1 + dim];
+            row[D + dim] = value[t * sv0 + hh * sv1 + dim];
+          }
+        }
+        __threadfence();
+        if (lane == 0) {
+          atomicExch(&tags[e], (int)slot);
+          __threadfence();
+          atomicExch(&locks[e], 0);
+        }
+      };
+      put(wtab, wtags, wlocks, (int)(slot & wmask));
+      if (pos >= 0 && pos < 4)
+        put(stab, stags, slocks, (int)(slot & smask));
+    }
+  }
   uint8_t* dst =
       cache + (slot / block_size) * scb + h * sch + (slot % block_size) * sct;
 
@@ -325,10 +430,10 @@ __global__ void __launch_bounds__(32)
   int kc[DPL];
   float k_scale;
   if constexpr (KC) {
-    rotate_full(k, lane, k_signs);
+    rotate_full_compact(k, lane, k_signs);
     k_scale = quantize_group<16>(k, kc, (float)D, false);
   } else {
-    rotate_k(k, lane, k_signs);
+    rotate_k_compact(k, lane, k_signs);
     k_scale = quantize_group<4>(k, kc, 64.f, rope_lane);
   }
   const int nl = lane - F::KR / DPL;  // 3-bit lane index (valid when >= 0)
@@ -349,7 +454,7 @@ __global__ void __launch_bounds__(32)
   }
 
   // V: rotate all 256 dims, one scale.
-  rotate_full(v, lane, v_signs);
+  rotate_full_compact(v, lane, v_signs);
   int vc[DPL];
   const float v_scale = quantize_group<16>(v, vc, (float)D, VB == 4);
   if constexpr (VB == 4) {
@@ -1364,7 +1469,8 @@ void octave_cache_store(torch::Tensor key, torch::Tensor value,
         (uint8_t*)cache.data_ptr(), slot_mapping.data_ptr<int64_t>(),    \
         k_signs.data_ptr<int>(), v_signs.data_ptr<int>(), cache.size(2), \
         key.stride(0), key.stride(1), value.stride(0), value.stride(1),  \
-        cache.stride(0), cache.stride(1), cache.stride(2))
+        cache.stride(0), cache.stride(1), cache.stride(2), nullptr,      \
+        nullptr, nullptr, nullptr, 0, nullptr, nullptr, nullptr, 0, 0)
   const bool bf = key.dtype() == at::kBFloat16;
   if (fmt == 4) {
     if (bf)
@@ -1703,6 +1809,67 @@ void octave_decode_sparse(torch::Tensor out, torch::Tensor query,
   #undef SQ_WIN
   }
   launch_reduce(out, mid_o, v_signs, ns + 1, stream);
+}
+
+void octave_cache_store_window(
+    torch::Tensor key, torch::Tensor value, torch::Tensor cache,
+    torch::Tensor slot_mapping, torch::Tensor positions, torch::Tensor k_signs,
+    torch::Tensor v_signs, int64_t fmt, torch::Tensor wtab,
+    torch::Tensor wtags, torch::Tensor wlocks, torch::Tensor stab,
+    torch::Tensor stags, torch::Tensor slocks) {
+  const int n = slot_mapping.size(0);
+  if (n == 0) return;
+  check_cache(cache, fmt);
+  TORCH_CHECK(key.size(-1) == D && key.stride(-1) == 1 && value.stride(-1) == 1,
+              "octave: head_size must be 256 with contiguous last dim");
+  TORCH_CHECK(slot_mapping.dtype() == at::kLong &&
+                  positions.dtype() == at::kInt,
+              "octave: slot_mapping must be int64 and positions int32");
+  TORCH_CHECK(wtab.dtype() == key.dtype() && stab.dtype() == key.dtype(),
+              "octave: shadow tables must match the key dtype");
+  const int hkv = cache.size(1);
+  TORCH_CHECK(wtab.dim() == 3 && stab.dim() == 3 &&
+                  wtab.size(1) == hkv && stab.size(1) == hkv &&
+                  wtab.size(2) == 2 * D && stab.size(2) == 2 * D,
+              "octave: shadow tables must be [entries, hkv, 2*D]");
+  TORCH_CHECK(wtags.dtype() == at::kInt && stags.dtype() == at::kInt &&
+                  wlocks.dtype() == at::kInt && slocks.dtype() == at::kInt,
+              "octave: shadow tags/locks must be int32");
+  const int wmask = (int)wtags.size(0) - 1, smask = (int)stags.size(0) - 1;
+  TORCH_CHECK(((wmask + 1) & wmask) == 0 && ((smask + 1) & smask) == 0,
+              "octave: shadow tables must be powers of two");
+  const at::cuda::OptionalCUDAGuard guard(device_of(key));
+  auto stream = at::cuda::getCurrentCUDAStream().stream();
+  dim3 grid(n, hkv);
+  #define SQ_STOREW(B, KC, T)                                              \
+    store_kernel<B, KC, T, true><<<grid, 32, 0, stream>>>(                 \
+        (const T*)key.data_ptr(), (const T*)value.data_ptr(),              \
+        (uint8_t*)cache.data_ptr(), slot_mapping.data_ptr<int64_t>(),      \
+        k_signs.data_ptr<int>(), v_signs.data_ptr<int>(), cache.size(2),   \
+        key.stride(0), key.stride(1), value.stride(0), value.stride(1),    \
+        cache.stride(0), cache.stride(1), cache.stride(2),                 \
+        positions.data_ptr<int>(), (T*)wtab.data_ptr(),                    \
+        wtags.data_ptr<int>(), wlocks.data_ptr<int>(), wmask,              \
+        (T*)stab.data_ptr(), stags.data_ptr<int>(), slocks.data_ptr<int>(),\
+        smask, hkv)
+  const bool bf = key.dtype() == at::kBFloat16;
+  if (fmt == 4) {
+    if (bf)
+      SQ_STOREW(4, false, __hip_bfloat16);
+    else
+      SQ_STOREW(4, false, half);
+  } else if (fmt == 3) {
+    if (bf)
+      SQ_STOREW(3, false, __hip_bfloat16);
+    else
+      SQ_STOREW(3, false, half);
+  } else {
+    if (bf)
+      SQ_STOREW(3, true, __hip_bfloat16);
+    else
+      SQ_STOREW(3, true, half);
+  }
+  #undef SQ_STOREW
 }
 
 void octave_window_store(torch::Tensor key, torch::Tensor value,
