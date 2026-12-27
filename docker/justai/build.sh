@@ -114,6 +114,8 @@ MANIFEST_FILES=(
   vllm/kernels/triton/fused_sigmoid_gate_mul.py
   vllm/tool_parsers/qwen4_engine_tool_parser.py
   vllm/distributed/device_communicators/quick_all_reduce.py
+  vllm/distributed/device_communicators/custom_all_reduce.py
+  vllm/distributed/device_communicators/cuda_communicator.py
   vllm/platforms/rocm.py
   vllm/v1/engine/__init__.py
 )
