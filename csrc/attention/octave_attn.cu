@@ -359,8 +359,12 @@ __device__ __forceinline__ void load_v8_dequant(const uint8_t* p, int lane,
 }
 
 // ---------------------------------------------------------------------------
-// Store: grid (num_tokens, num_kv_heads), block 32. WIN=true also writes the
-// exact-window shadow rows for the token (block y == 0 of a token).
+// Store: grid (num_tokens, num_kv_heads, 3), block 32. The three z slices
+// write disjoint bytes (K pack, V pack, exact-window shadow rows) so each
+// block runs on a small instruction footprint: a one-token launch is bound by
+// fetching a kernel whose code was evicted by the layer's weights, and three
+// blocks fetch their slices in parallel instead of one warp walking the whole
+// kernel. WIN=true adds the shadow rows in slice 2 (h == 0 of a token).
 // ---------------------------------------------------------------------------
 template <int VB, bool KC, typename KT, bool WIN = false>
 __global__ void __launch_bounds__(32)
@@ -378,53 +382,84 @@ __global__ void __launch_bounds__(32)
   using F = Format<VB, KC>;
   const int t = blockIdx.x;
   const int h = blockIdx.y;
+  const int part = blockIdx.z;
   const int lane = threadIdx.x;
   const int64_t slot = slot_mapping[t];
   if (slot < 0) return;
-  if constexpr (WIN) {
-    if (h == 0) {
-      const int pos = positions[t];
-      auto put = [&](KT* tab, int* tags, int* locks, int e) {
-        if (lane == 0) {
-          while (atomicCAS(&locks[e], 0, 1) != 0) {
-          }
-          atomicExch(&tags[e], -1);
+  if (part == 2) {
+    if constexpr (!WIN) return;
+    if (h != 0) return;
+    const int pos = positions[t];
+    // Window row first, sink row when the token is one of the first four:
+    // one body walked twice keeps the slice small.
+    #pragma clang loop unroll(disable)
+    for (int ti = 0; ti < 2; ++ti) {
+      const bool sink = ti != 0;
+      if (sink && !(pos >= 0 && pos < 4)) continue;
+      KT* tab = sink ? stab : wtab;
+      int* tags = sink ? stags : wtags;
+      int* locks = sink ? slocks : wlocks;
+      const int e = (int)(slot & (sink ? smask : wmask));
+      if (lane == 0) {
+        while (atomicCAS(&locks[e], 0, 1) != 0) {
         }
+        atomicExch(&tags[e], -1);
+      }
+      __threadfence();
+      for (int hh = 0; hh < hkv; ++hh) {
+        KT* row = tab + ((int64_t)e * hkv + hh) * (2 * D);
+        #pragma clang loop unroll(disable)
+        for (int d = 0; d < DPL; ++d) {
+          const int dim = lane * DPL + d;
+          row[dim] = key[t * sk0 + hh * sk1 + dim];
+          row[D + dim] = value[t * sv0 + hh * sv1 + dim];
+        }
+      }
+      __threadfence();
+      if (lane == 0) {
+        atomicExch(&tags[e], (int)slot);
         __threadfence();
-        for (int hh = 0; hh < hkv; ++hh) {
-          KT* row = tab + ((int64_t)e * hkv + hh) * (2 * D);
-  #pragma unroll
-          for (int d = 0; d < DPL; ++d) {
-            const int dim = lane * DPL + d;
-            row[dim] = key[t * sk0 + hh * sk1 + dim];
-            row[D + dim] = value[t * sv0 + hh * sv1 + dim];
-          }
-        }
-        __threadfence();
-        if (lane == 0) {
-          atomicExch(&tags[e], (int)slot);
-          __threadfence();
-          atomicExch(&locks[e], 0);
-        }
-      };
-      put(wtab, wtags, wlocks, (int)(slot & wmask));
-      if (pos >= 0 && pos < 4)
-        put(stab, stags, slocks, (int)(slot & smask));
+        atomicExch(&locks[e], 0);
+      }
     }
+    return;
   }
   uint8_t* dst =
       cache + (slot / block_size) * scb + h * sch + (slot % block_size) * sct;
-
-  float k[DPL], v[DPL];
-  #pragma unroll
-  for (int i = 0; i < DPL; ++i) {
-    k[i] = to_f<KT>(key[t * sk0 + h * sk1 + lane * DPL + i]);
-    v[i] = to_f<KT>(value[t * sv0 + h * sv1 + lane * DPL + i]);
+  uint16_t* sc = reinterpret_cast<uint16_t*>(dst + F::OFF_SC);
+  if (part == 1) {
+    // V: rotate all 256 dims, one scale.
+    float v[DPL];
+    #pragma unroll
+    for (int i = 0; i < DPL; ++i)
+      v[i] = to_f<KT>(value[t * sv0 + h * sv1 + lane * DPL + i]);
+    rotate_full_compact(v, lane, v_signs);
+    int vc[DPL];
+    const float v_scale = quantize_group<16>(v, vc, (float)D, VB == 4);
+    if constexpr (VB == 4) {
+      *reinterpret_cast<uint32_t*>(dst + F::OFF_V + 4 * lane) = pack4(vc);
+    } else {
+      uint32_t lo, hi;
+      pack3(vc, lane, lo, hi);
+      lo = xor_or<1>(lo);
+      hi = xor_or<2>(hi);
+      if ((lane & 1) == 0)
+        *reinterpret_cast<uint32_t*>(dst + F::OFF_V + 4 * (lane >> 1)) = lo;
+      if ((lane & 3) == 0)
+        *reinterpret_cast<uint32_t*>(dst + F::OFF_V + D / 4 +
+                                     4 * (lane >> 2)) = hi;
+    }
+    if (lane == 0) sc[F::NUM_KSC] = f_to_half_bits(v_scale);
+    return;
   }
 
   // K, block layout: rotate, then quantize per 64-dim block (8 lanes): the
   // RoPE block at 4 bits, the NoPE blocks at 3. Compact layout: rotate over
   // all dims like V, 3 bits, one scale.
+  float k[DPL];
+  #pragma unroll
+  for (int i = 0; i < DPL; ++i)
+    k[i] = to_f<KT>(key[t * sk0 + h * sk1 + lane * DPL + i]);
   const bool rope_lane = !KC && lane < R / DPL;
   int kc[DPL];
   float k_scale;
@@ -451,28 +486,7 @@ __global__ void __launch_bounds__(32)
                                      4 * (nl >> 2)) = hi;
     }
   }
-
-  // V: rotate all 256 dims, one scale.
-  rotate_full_compact(v, lane, v_signs);
-  int vc[DPL];
-  const float v_scale = quantize_group<16>(v, vc, (float)D, VB == 4);
-  if constexpr (VB == 4) {
-    *reinterpret_cast<uint32_t*>(dst + F::OFF_V + 4 * lane) = pack4(vc);
-  } else {
-    uint32_t lo, hi;
-    pack3(vc, lane, lo, hi);
-    lo = xor_or<1>(lo);
-    hi = xor_or<2>(hi);
-    if ((lane & 1) == 0)
-      *reinterpret_cast<uint32_t*>(dst + F::OFF_V + 4 * (lane >> 1)) = lo;
-    if ((lane & 3) == 0)
-      *reinterpret_cast<uint32_t*>(dst + F::OFF_V + D / 4 + 4 * (lane >> 2)) =
-          hi;
-  }
-
-  uint16_t* sc = reinterpret_cast<uint16_t*>(dst + F::OFF_SC);
   if (KC ? lane == 0 : (lane & 7) == 0) sc[lane >> 3] = f_to_half_bits(k_scale);
-  if (lane == 0) sc[F::NUM_KSC] = f_to_half_bits(v_scale);
 }
 
 // ---------------------------------------------------------------------------
@@ -903,7 +917,7 @@ __global__ void __launch_bounds__(256)
   if (lane == 0) swm[w] = m;
   __syncthreads();
   float mg = swm[0];
-  #pragma unroll
+  #pragma clang loop unroll(disable)
   for (int i = 1; i < 8; ++i) mg = fmaxf(mg, swm[i]);
   float l = 0.0f;
   #pragma unroll
@@ -935,10 +949,10 @@ __global__ void __launch_bounds__(256)
   for (int d = 0; d < 8; ++d) so[w][lane * 8 + d] = o[d];
   __syncthreads();
   float lg = 0.0f;
-  #pragma unroll
+  #pragma clang loop unroll(disable)
   for (int i = 0; i < 8; ++i) lg += swl[i];
   float acc = 0.0f;
-  #pragma unroll
+  #pragma clang loop unroll(disable)
   for (int i = 0; i < 8; ++i) acc += so[i][tid];
   __syncthreads();
   // Inverse rotation of V over the 256 dims (so[0] reused as scratch).
@@ -1453,7 +1467,7 @@ void octave_cache_store(torch::Tensor key, torch::Tensor value,
   const int hkv = cache.size(1);
   const at::cuda::OptionalCUDAGuard guard(device_of(key));
   auto stream = at::cuda::getCurrentCUDAStream().stream();
-  dim3 grid(n, hkv);
+  dim3 grid(n, hkv, 3);
   #define SQ_STORE(B, KC, T)                                             \
     store_kernel<B, KC, T><<<grid, 32, 0, stream>>>(                     \
         (const T*)key.data_ptr(), (const T*)value.data_ptr(),            \
@@ -1831,7 +1845,7 @@ void octave_cache_store_window(
               "octave: shadow tables must be powers of two");
   const at::cuda::OptionalCUDAGuard guard(device_of(key));
   auto stream = at::cuda::getCurrentCUDAStream().stream();
-  dim3 grid(n, hkv);
+  dim3 grid(n, hkv, 3);
   #define SQ_STOREW(B, KC, T)                                              \
     store_kernel<B, KC, T, true><<<grid, 32, 0, stream>>>(                 \
         (const T*)key.data_ptr(), (const T*)value.data_ptr(),              \
