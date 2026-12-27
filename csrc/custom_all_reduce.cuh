@@ -328,7 +328,8 @@ class CustomAllreduce {
   }
 
   void allgather(cudaStream_t stream, void* input, void* output, int size_bytes,
-                 int threads = 512, int block_limit = defaultBlockLimit);
+                 int threads = 512,
+                 int block_limit = defaultAllGatherBlockLimit);
   template <typename T>
   void mnnvl_lamport_allgather(cudaStream_t stream, T* input, T* output,
                                void* local_buffer, void* multicast_buffer,

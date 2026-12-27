@@ -110,6 +110,7 @@ MANIFEST_FILES=(
   vllm/models/qwen4_exp/amd/model.py
   vllm/models/qwen4_exp/amd/hyperconnection.py
   vllm/models/qwen4_exp/amd/ops/hc_ar.py
+  vllm/models/qwen4_exp/amd/qsa.py
   vllm/kernels/triton/ar_norm_quant.py
   vllm/kernels/triton/fused_sigmoid_gate_mul.py
   vllm/tool_parsers/qwen4_engine_tool_parser.py

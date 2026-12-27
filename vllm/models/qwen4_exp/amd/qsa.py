@@ -309,11 +309,20 @@ class Qwen4ExpQSAImpl(AttentionImplBase[Qwen4ExpQSAMetadata]):
     ) -> tuple[torch.Tensor | None, int, torch.Tensor | None]:
         """Use stable shared workspace for split partials and FP32 output."""
         capacity = self._octave_capacity
-        splits = (
-            _rdna4_sparse_splits(num_q, self._octave_splits)
-            if self._octave_wmma
-            else max(2, min(self._octave_splits, capacity // max(num_q, 1)))
-        )
+        if self._octave_wmma:
+            splits = _rdna4_sparse_splits(num_q, self._octave_splits)
+        else:
+            # A small decode batch is parallelism-starved at the configured
+            # split count; the kernel's own cost model picks the split count
+            # from the candidate list it is handed, so give it room up to the
+            # workspace capacity (large batches stay where they were).
+            splits = max(
+                2,
+                min(
+                    max(self._octave_splits, 96),
+                    capacity // max(num_q, 1),
+                ),
+            )
         row = self.head_size + 2
         numel = capacity * self.num_heads * row
         output = None
@@ -381,7 +390,11 @@ class Qwen4ExpQSAImpl(AttentionImplBase[Qwen4ExpQSAMetadata]):
         if n == 0:
             return
         if positions is not None:
-            self._octave_positions = positions[:n].to(torch.int32)
+            # Every QSA layer of a step shares the metadata's positions view;
+            # converting once per step saves the per-layer copy.
+            if getattr(self, "_octave_positions_src", None) is not positions:
+                self._octave_positions = positions[:n].to(torch.int32)
+                self._octave_positions_src = positions
         signs = self._octave_sign_bits(key.device)
         if self._octave_rdna4 is not None:
             self._octave_rdna4.store(

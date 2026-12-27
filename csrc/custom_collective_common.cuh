@@ -32,7 +32,12 @@ constexpr int kMaxCustomCollectiveRanks = 16;
   } while (0)
 
 // Maximal number of blocks in allreduce kernel.
+#if defined(USE_ROCM)
+// CDNA2 has 104 CUs; the all-gather takes its own (larger) block limit.
+constexpr int kMaxBlocks = 128;
+#else
 constexpr int kMaxBlocks = 36;
+#endif
 
 // Default number of blocks in allreduce kernel.
 #ifndef USE_ROCM
@@ -43,6 +48,16 @@ inline CUpointer_attribute rangeStartAddrAttr =
 inline constexpr int defaultBlockLimit = 16;
 inline hipPointer_attribute rangeStartAddrAttr =
     HIP_POINTER_ATTRIBUTE_RANGE_START_ADDR;
+#endif
+
+// Block limit of the custom all-gather. The ROCm gather was capped at the
+// 16-block all-reduce default and went bandwidth-bound on large payloads
+// (15.9 MB per rank: ~980 us). 64 blocks on the 104-CU CDNA2 part keeps the
+// resident-grid barrier safe while giving the copy four times the threads.
+#if defined(USE_ROCM)
+inline constexpr int defaultAllGatherBlockLimit = 64;
+#else
+inline constexpr int defaultAllGatherBlockLimit = defaultBlockLimit;
 #endif
 
 // Counter may overflow, but it's fine since unsigned int overflow is
