@@ -136,24 +136,23 @@ __device__ __forceinline__ void rotate_full(float (&x)[DPL], int lane,
 // (4-bit); comparing against them as a binary tree keeps the store kernel's
 // code small, which dominates its latency once the code is evicted from cache.
 __device__ __forceinline__ int code3(float y) {
-  if (y > 0.f) {
-    if (y > 62.f) return (y > 103.f) ? 7 : 6;
-    return (y > 29.5f) ? 5 : 4;
-  }
-  if (y > -62.f) return (y > -29.5f) ? 3 : 2;
-  return (y > -103.f) ? 1 : 0;
+  const int gt0 = y > 0.f;
+  const float t1 = gt0 ? 62.f : -62.f;
+  const int gt1 = y > t1;
+  const float t2 = gt0 ? (gt1 ? 103.f : 29.5f) : (gt1 ? -29.5f : -103.f);
+  const int gt2 = y > t2;
+  return (gt0 << 2) + (gt1 << 1) + gt2;
 }
 __device__ __forceinline__ int code4(float y) {
-  if (y > 0.f) {
-    if (y > 50.5f)
-      return (y > 110.5f) ? 15 : (y > 84.5f) ? 14 : (y > 66.f) ? 13 : 12;
-    return (y > 24.f) ? ((y > 36.5f) ? 11 : 10) : ((y > 12.f) ? 9 : 8);
-  }
-  if (y > -50.5f)
-    return (y > -24.f) ? ((y > -12.f) ? 7 : 6)
-                       : ((y > -36.5f) ? 5 : 4);
-  return (y > -84.5f) ? ((y > -66.f) ? 3 : 2)
-                      : ((y > -110.5f) ? 1 : 0);
+  const int gt0 = y > 0.f;
+  const float t1 = gt0 ? 50.5f : -50.5f;
+  const int gt1 = y > t1;
+  const float t2 = gt0 ? (gt1 ? 84.5f : 24.f) : (gt1 ? -24.f : -84.5f);
+  const int gt2 = y > t2;
+  const float t3 = gt0 ? (gt1 ? (gt2 ? 110.5f : 66.f) : (gt2 ? 36.5f : 12.f))
+                       : (gt1 ? (gt2 ? -12.f : -36.5f) : (gt2 ? -66.f : -110.5f));
+  const int gt3 = y > t3;
+  return (gt0 << 3) + (gt1 << 2) + (gt2 << 1) + gt3;
 }
 
 // Compact FWHT for the store kernel: the cross-lane stages stay a runtime
@@ -215,13 +214,13 @@ __device__ __forceinline__ float quantize_group(const float (&x)[DPL],
                                                 int (&codes)[DPL],
                                                 float group_dims, bool four) {
   float ss = 0.f;
-  #pragma unroll
+  #pragma unroll 1
   for (int i = 0; i < DPL; ++i) ss += x[i] * x[i];
   ss = xor_sum<MASK>(ss);
   const float to_lut =
       (four ? 46.0f : 59.0f) / fmaxf(sqrtf(ss / group_dims), 1e-12f);
   float num = 0.f;
-  #pragma unroll
+  #pragma unroll 1
   for (int i = 0; i < DPL; ++i) {
     const float y = x[i] * to_lut;
     const int c = four ? code4(y) : code3(y);
