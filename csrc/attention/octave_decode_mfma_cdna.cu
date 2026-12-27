@@ -877,6 +877,170 @@ __device__ __forceinline__ void window_mfma_block(
 }
 
 
+// Compact exact-window block for the fused sparse decode. Same math as
+// window_attn_kernel (two 32-lane halves walk two query heads per pass
+// through a shared staging buffer) but sized for the 64-thread decode block.
+// The MFMA window block is ~16 KB of unrolled fragments and its instruction
+// fetch alone set the whole kernel's duration at c1.
+template <typename T>
+__device__ __forceinline__ void window_compact_block(
+    const T* __restrict__ query, const int* __restrict__ positions,
+    const int* __restrict__ q_to_req, const int* __restrict__ block_table,
+    const int* __restrict__ indices, const T* __restrict__ wtab,
+    const int* __restrict__ wtags, int wmask, const T* __restrict__ stab,
+    const int* __restrict__ stags, int smask, float* __restrict__ mid_o,
+    const int* __restrict__ v_signs, float sm_scale, int split, int topk,
+    int64_t sidx, int block_size, int bshift, int max_blocks, int num_reqs,
+    int num_phys_blocks, int hq, int hkv, int64_t sq0, int64_t sq1,
+    int64_t smo, int64_t smh, int64_t sms, int qi, int kvh) {
+  #ifndef OCTAVE_MFMA_STUB
+  constexpr int CH = 16;
+  constexpr int DPL = 8;
+  __shared__ int s_entry[kWinMaxHits];
+  __shared__ int s_count;
+  __shared__ __attribute__((aligned(16))) T srow[CH * 2 * D];
+  const int tid = threadIdx.x;
+  const int w = tid >> 5;
+  const int lane = tid & 31;
+  const int hpk = hq / hkv;
+  if (tid == 0) s_count = 0;
+  __syncthreads();
+  const int req = q_to_req[qi];
+  const int p = positions[qi];
+  if (req >= 0 && req < num_reqs) {
+    const int* irow = indices + (int64_t)qi * sidx;
+    const int* btrow = block_table + (int64_t)req * max_blocks;
+    for (int basej = 0; basej < topk; basej += 512) {
+      const int j = basej + tid;
+      int ts[8];
+      #pragma unroll
+      for (int k = 0; k < 8; ++k)
+        ts[k] = (j + 64 * k < topk) ? irow[j + 64 * k] : -1;
+      unsigned cmask = 0;
+      #pragma unroll
+      for (int k = 0; k < 8; ++k) {
+        const int t = ts[k];
+        const int d = p - t;
+        if (t >= 0 && ((d >= 0 && d < kWindow) || t < kSinks))
+          cmask |= 1u << k;
+      }
+      if (cmask == 0) continue;
+      #pragma unroll
+      for (int k = 0; k < 8; ++k) {
+        if (!(cmask & (1u << k))) continue;
+        const int t = ts[k];
+        const int d = p - t;
+        const int lb = (bshift >= 2) ? (t >> bshift) : (t / block_size);
+        if (lb >= max_blocks) continue;
+        const int pb = btrow[lb];
+        if (pb < 0 || pb >= num_phys_blocks) continue;
+        const int slot = pb * block_size + (t - lb * block_size);
+        int e = -1;
+        if (d < kWindow && wtags[slot & wmask] == slot)
+          e = slot & wmask;
+        else if (t < kSinks && stags[slot & smask] == slot)
+          e = (slot & smask) | (1 << 30);
+        if (e >= 0) {
+          const int pos = atomicAdd(&s_count, 1);
+          if (pos < kWinMaxHits) s_entry[pos] = e;
+        }
+      }
+    }
+  }
+  __syncthreads();
+  const int n = min(s_count, kWinMaxHits);
+  const float sl2 = sm_scale * 1.4426950408889634f;
+  auto row_of = [&](int e) -> const T* {
+    const T* tab = (e >> 30) ? stab : wtab;
+    return tab + ((int64_t)(e & ((1 << 30) - 1)) * hkv + kvh) * (2 * D);
+  };
+  for (int g0 = 0; g0 < hpk; g0 += 2) {
+    const int g = g0 + w;
+    const bool active = g < hpk;
+    const int head = kvh * hpk + (active ? g : 0);
+    float q[DPL];
+    #pragma unroll
+    for (int d = 0; d < DPL; ++d)
+      q[d] = active ? to_f<T>(query[(int64_t)qi * sq0 +
+                                   (int64_t)head * sq1 + lane * DPL + d])
+                    : 0.0f;
+    float m = -INFINITY, l = 0.0f;
+    float o[DPL] = {0, 0, 0, 0, 0, 0, 0, 0};
+    #pragma unroll 1
+    for (int c0 = 0; c0 < n; c0 += CH) {
+      const int cnt = min(CH, n - c0);
+      const int nvec = cnt * (2 * D / 8);
+      for (int c = tid; c < nvec; c += 64) {
+        const int t = c / (2 * D / 8);
+        const int oo = (c % (2 * D / 8)) * 8;
+        const T* r = row_of(s_entry[c0 + t]);
+        *(uint4*)&srow[t * (2 * D) + oo] = *(const uint4*)(r + oo);
+      }
+      __syncthreads();
+      if (active) {
+        #pragma unroll 1
+        for (int t = 0; t < cnt; ++t) {
+          const T* r = &srow[t * (2 * D)];
+          float acc = 0.f;
+          #pragma unroll
+          for (int d = 0; d < DPL; ++d)
+            acc += q[d] * to_f<T>(r[lane * DPL + d]);
+          #pragma unroll
+          for (int mm = 1; mm <= 16; mm <<= 1) acc += __shfl_xor(acc, mm);
+          acc *= sl2;
+          const float mn = fmaxf(m, acc);
+          const float alpha =
+              m == -INFINITY ? 0.0f : __builtin_amdgcn_exp2f(m - mn);
+          const float pr = __builtin_amdgcn_exp2f(acc - mn);
+          m = mn;
+          l = l * alpha + pr;
+          #pragma unroll
+          for (int d = 0; d < DPL; ++d)
+            o[d] = o[d] * alpha + pr * to_f<T>(r[D + lane * DPL + d]);
+        }
+      }
+      __syncthreads();
+    }
+    if (active) {
+      #pragma unroll
+      for (int d = 0; d < DPL; ++d)
+        o[d] *= sign_of(v_signs, lane * DPL + d);
+      #pragma unroll
+      for (int h = 1; h < DPL; h <<= 1) {
+        #pragma unroll
+        for (int d = 0; d < DPL; ++d) {
+          if ((d & h) == 0) {
+            const float a = o[d], b = o[d + h];
+            o[d] = a + b;
+            o[d + h] = a - b;
+          }
+        }
+      }
+      #pragma clang loop unroll(disable)
+      for (int mm = 1; mm <= 16; mm <<= 1) {
+        const bool hi = (lane & mm) != 0;
+        #pragma unroll
+        for (int d = 0; d < DPL; ++d) {
+          const float pp = __shfl_xor(o[d], mm);
+          o[d] = hi ? pp - o[d] : o[d] + pp;
+        }
+      }
+      #pragma unroll
+      for (int d = 0; d < DPL; ++d) o[d] *= 0.0625f;
+      float* op = mid_o + (int64_t)qi * smo + (int64_t)head * smh +
+                  (int64_t)split * sms;
+      #pragma unroll
+      for (int d = 0; d < DPL; ++d) op[lane * DPL + d] = o[d];
+      if (lane == 0) {
+        op[D] = n > 0 ? m : -INFINITY;
+        op[D + 1] = l;
+      }
+    }
+    __syncthreads();
+  }
+  #endif
+}
+
 template <typename T>
 __global__ __launch_bounds__(64) void window_mfma_kernel(
     const T* __restrict__ query, const int* __restrict__ positions,
@@ -917,7 +1081,7 @@ __global__ __launch_bounds__(64) void decode_mfma_sparse(
     if (win_blocks > 0 && (int)blockIdx.x < win_blocks) {
       const int wq = (int)blockIdx.x % num_q;
       const int wkv = (int)blockIdx.x / num_q;
-      window_mfma_block<QT>(
+      window_compact_block<QT>(
           Q, qpos, q_to_req, block_table, indices, wtab, wtags, wmask, stab,
           stags, smask, mid_o, v_signs, sm_scale, ns, topk, sidx, block_size,
           bshift, max_blocks, num_reqs, num_phys_blocks, num_q_heads,

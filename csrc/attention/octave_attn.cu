@@ -917,7 +917,7 @@ __global__ void __launch_bounds__(256)
   if (lane == 0) swm[w] = m;
   __syncthreads();
   float mg = swm[0];
-  #pragma clang loop unroll(disable)
+  #pragma unroll
   for (int i = 1; i < 8; ++i) mg = fmaxf(mg, swm[i]);
   float l = 0.0f;
   #pragma unroll
@@ -949,10 +949,10 @@ __global__ void __launch_bounds__(256)
   for (int d = 0; d < 8; ++d) so[w][lane * 8 + d] = o[d];
   __syncthreads();
   float lg = 0.0f;
-  #pragma clang loop unroll(disable)
+  #pragma unroll
   for (int i = 0; i < 8; ++i) lg += swl[i];
   float acc = 0.0f;
-  #pragma clang loop unroll(disable)
+  #pragma unroll
   for (int i = 0; i < 8; ++i) acc += so[i][tid];
   __syncthreads();
   // Inverse rotation of V over the 256 dims (so[0] reused as scratch).
