@@ -1777,7 +1777,9 @@ int octave_decode_mfma_sparse(torch::Tensor query, torch::Tensor cache,
   // machine; cost is in tile-time units on the worst SIMD.
   const int simd = 4 * at::cuda::getCurrentDeviceProperties()->multiProcessorCount;
   const int groups = std::max(1, num_q * num_kv_heads);
-  const int max_cand = (int)std::min<int64_t>(num_kv_splits, 128);
+  // 129 splits give one 16-token tile per wave at topk 2051; the previous
+  // 128 cap kept the cost model at 65 splits and two tiles for n=1.
+  const int max_cand = (int)std::min<int64_t>(num_kv_splits, 256);
   constexpr float kStage = 0.5f;
   const float kSplit = single_q ? 0.007f : 0.005f;
   int ns = 1, tps = (topk + 15) & ~15;

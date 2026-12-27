@@ -126,6 +126,49 @@ def test_store_matches_reference(cache_dtype, dtype, kernel):
     assert _rel(v_got, v) < (0.12 if fmt.v_bits == 4 else 0.22)
 
 
+@pytest.mark.skipif(ARCH == "rdna4", reason="CDNA fused store+window op")
+@pytest.mark.parametrize("cache_dtype", CACHE_DTYPES)
+@pytest.mark.parametrize("hkv", [1, 2])
+def test_cache_store_window_matches_separate(cache_dtype, hkv):
+    """The fused store op packs the cache and fills the exact-window tables
+    bit-for-bit like octave_cache_store + octave_window_store."""
+    torch.manual_seed(7)
+    dev, fmt = "cuda", _format(cache_dtype)
+    ksg = vsg = sq.sign_bits(HEAD).to(dev)
+    t = 12
+    k = torch.randn(t, hkv, HEAD, device=dev).bfloat16()
+    v = torch.randn(t, hkv, HEAD, device=dev).bfloat16()
+    slots = torch.arange(t, dtype=torch.long, device=dev)
+    slots[0] = -1
+    pos = (torch.arange(t, dtype=torch.int32, device=dev) % 9) + 1
+    pos[1] = 0
+    pos[2] = 3
+    cache_a = torch.zeros(
+        4, hkv, BLOCK, fmt.slot_bytes, dtype=torch.uint8, device=dev
+    )
+    cache_b = torch.zeros_like(cache_a)
+
+    def tables():
+        wtab = torch.zeros(64, hkv, 2 * HEAD, dtype=torch.bfloat16, device=dev)
+        wtags = torch.full((64,), -1, dtype=torch.int32, device=dev)
+        wlocks = torch.zeros(64, dtype=torch.int32, device=dev)
+        stab = torch.zeros(16, hkv, 2 * HEAD, dtype=torch.bfloat16, device=dev)
+        stags = torch.full((16,), -1, dtype=torch.int32, device=dev)
+        slocks = torch.zeros(16, dtype=torch.int32, device=dev)
+        return wtab, wtags, wlocks, stab, stags, slocks
+
+    ta = tables()
+    tb = tables()
+    torch.ops._C.octave_cache_store(k, v, cache_a, slots, ksg, vsg, fmt.kernel_code)
+    torch.ops._C.octave_window_store(k, v, slots, pos, *ta)
+    torch.ops._C.octave_cache_store_window(
+        k, v, cache_b, slots, pos, ksg, vsg, fmt.kernel_code, *tb
+    )
+    assert torch.equal(cache_a, cache_b)
+    for x, y in zip(ta, tb):
+        assert torch.equal(x, y)
+
+
 @pytest.mark.parametrize(
     "cache_dtype,slot_bytes",
     [("octave_k3v4", 248), ("octave_k3v3", 216), ("octave_k3v3_compact", 196)],
