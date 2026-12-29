@@ -112,6 +112,9 @@
 
 #include <hip/hip_runtime.h>
 #include <hip/hip_bf16.h>
+// The prefill fast path's partials are fp16; the type must exist for every
+// build that compiles the kernel's EPI 5 branch (an `if constexpr` parses it).
+#include <hip/hip_fp16.h>
 
 #include <algorithm>
 #include <cmath>
@@ -384,6 +387,44 @@ __device__ static inline float moe_partial_to_f32(float v) { return v; }
 __device__ static inline float moe_partial_to_f32(__hip_bfloat16 v) {
   return __bfloat162float(v);
 }
+// The SEPARATE pipeline's gemm2 partials in fp16 (EPI 5): the per-slot value
+// exceeds fp16's 65504, so the epilogue stores accf / SCALE and every reader
+// multiplies it back. SCALE is a power of two, i.e. the scaling itself is
+// exact; 1024 leaves 6.7e7 of headroom and ~0.1 % relative precision above
+// 0.06, against bf16's 7 mantissa bits at the same 2 bytes.
+constexpr int MOE_FP16_PART_SCALE = 1024;
+__device__ static inline float moe_half_partial_to_f32(__half v) {
+  return __half2float(v) * (float)MOE_FP16_PART_SCALE;
+}
+// MODE bit 23 is FP16_OVFL: with it set an overflowing fp16 result is clamped
+// to +/- 65504 instead of becoming Inf. It buys nothing at the scale above —
+// measured, the output is identical — and costs ~0.15 % of the layer, so it is
+// here as the net under a shape that would overflow, not as a lever.
+// The IMMEDIATE form is required: `s_setreg_b32 hwreg(...), %0` with a register
+// operand is refused at link time. MODE is per-WAVE state, so the bit is read,
+// set and restored inside the waves that convert, and cannot leak to another
+// kernel. HW_REG_MODE is resolved from its symbolic name by the assembler.
+__device__ static inline unsigned moe_fp16ovfl_get() {
+  unsigned v;
+  __asm__ volatile("s_getreg_b32 %0, hwreg(HW_REG_MODE, 23, 1)" : "=s"(v));
+  return v;
+}
+__device__ static inline void moe_fp16ovfl_on() {
+  __asm__ volatile("s_setreg_imm32_b32 hwreg(HW_REG_MODE, 23, 1), 1");
+}
+__device__ static inline void moe_fp16ovfl_off() {
+  __asm__ volatile("s_setreg_imm32_b32 hwreg(HW_REG_MODE, 23, 1), 0");
+}
+__device__ static inline void moe_fp16ovfl_restore(unsigned old) {
+  if (old & 1u)
+    moe_fp16ovfl_on();
+  else
+    moe_fp16ovfl_off();
+}
+// A half reader that forgets the scale is a silent wrong answer, not a type
+// clash: the plain overload is DELETED so `moe_partial_to_f32(__half)` cannot
+// be reached by accident, and half partials have exactly one reader above.
+__device__ float moe_partial_to_f32(__half) = delete;
 
 // HBM_MUTATION: compile-time switch used ONLY by the gate-discrimination
 // proof (WAVE 2 mutation discipline): -DHBM_MUTATION=<1|2|3|4> builds a
@@ -2085,7 +2126,7 @@ __global__ void __launch_bounds__(WAVES * 64, MINW > 0 ? MINW : 1)
     // per-row A scale staging — only the per-row-flush instantiations
     // (EPI 0/1) use sAs; the fused gemm2 (EPI 2/3) stages its per-32 scales
     // in sSc through the pipelined phases instead.
-    if constexpr (EPI == 0 || EPI == 1 || EPI == 4) {
+    if constexpr (EPI == 0 || EPI == 1 || EPI == 4 || EPI == 5) {
       float as = 0.0f;
       if (tid < nrows) {
         if (a_is_slot) {
@@ -3082,6 +3123,25 @@ __global__ void __launch_bounds__(WAVES * 64, MINW > 0 ? MINW : 1)
       }
     }
 #endif
+  } else if constexpr (EPI == 5) {
+    // The SEPARATE pipeline's gemm2 partials in fp16, scaled: EPI 0's indexing,
+    // flush and per-row scale, one `__float2half` at the very end.
+    // These — and only these — are the float->half conversions of the band, so
+    // the saturating bit is set around the whole block and the caller's MODE is
+    // put back afterwards. The reduce's half->float reads cannot overflow.
+    const unsigned ovfl_old = moe_fp16ovfl_get();
+    moe_fp16ovfl_on();
+    __half* Ch = reinterpret_cast<__half*>(C);
+#pragma unroll
+    for (int f = 0; f < NF; f++)
+#pragma unroll
+      for (int i = 0; i < 4; i++) {
+        int r = wr * 16 + (q << 2) + i;
+        if (r < nrows)
+          Ch[(size_t)(row0 + r) * N + n0 + (wc * NF + f) * 16 + ncol] =
+              __float2half(accf[f][i] * (1.0f / (float)MOE_FP16_PART_SCALE));
+      }
+    moe_fp16ovfl_restore(ovfl_old);
   } else {
     // EPI 0: legacy plain fp32 write
     float* Cf = reinterpret_cast<float*>(C);
@@ -3627,6 +3687,47 @@ __global__ void moe_silu_mul_quant_kernel(const float* __restrict__ inter,
 //     One block per slot, one warp per 32-group: no inter-thread staging, no
 //     barrier beyond the write-order ones (there are none).
 // -----------------------------------------------------------------------------
+// One WARP per SLOT, eight warps per block, grid (slots+7)/8. The shipped
+// kernel is one 256-thread block per slot with an LDS staging buffer and two
+// barriers; the math is per-j independent and the only cross-lane value is the
+// row maximum, which a 5-step __shfl_xor gives EXACTLY — same bytes, no shared
+// memory, no barrier, and 8 slots per block instead of one. It keeps the
+// per-ROW scale the shipped kernel writes (this is not the per-32-group
+// coarsening the note above rejected: same format, fewer launches).
+// Requires I/32 <= 32; the caller falls back to the block kernel outside it.
+__global__ void moe_silu_mul_quant_warp_kernel(const float* __restrict__ inter,
+                                              int8_t* __restrict__ y_q,
+                                              float* __restrict__ y_scale,
+                                              int I, int slots) {
+  const int s = blockIdx.x * 8 + (threadIdx.x >> 5);
+  const int lane = threadIdx.x & 31;
+  if (s >= slots)
+    return;
+  const int qn = I >> 5; // 32-j groups == values per lane
+  const float* irow = inter + (size_t)s * 2 * I;
+  float vals[32];
+  float m = 0.0f;
+  for (int q = 0; q < qn; q++) {
+    const int j = lane + (q << 5);
+    const float g = irow[j << 1];
+    const float u = irow[(j << 1) | 1];
+    const float y = moe_silu(g) * u;
+    vals[q] = y;
+    m = fmaxf(m, fabsf(y));
+  }
+#pragma unroll
+  for (int st = 16; st > 0; st >>= 1)
+    m = fmaxf(m, __shfl_xor(m, st));
+  float sc = m / 127.0f;
+  if (sc == 0.0f)
+    sc = 1.0f;
+  int8_t* orow = y_q + (size_t)s * I;
+  for (int q = 0; q < qn; q++)
+    orow[lane + (q << 5)] = (int8_t)moe_q8(vals[q], sc);
+  if (lane == 0)
+    y_scale[s] = sc;
+}
+
 __global__ void moe_silu_quant32_kernel(const float* __restrict__ inter,
                                         int8_t* __restrict__ y_q,
                                         float* __restrict__ y_scale, int I) {
@@ -3682,6 +3783,49 @@ __global__ void moe_reduce_kernel(const T* __restrict__ expert_out,
     acc += topk_weights[(size_t)t * topk + k] * moe_partial_to_f32(expert_out[(size_t)slot * K + h]);
   }
   out[(size_t)t * K + h] = acc;
+}
+
+// The separate pipeline's reduce over fp16 partials, 8 contiguous columns per
+// thread, one block per (token, 2048-column slice): grid (M, (K+2047)/2048),
+// so K=2048 is one block per token. Each thread reads the topk routing ONCE
+// then 16 B per (slot, k) — one uint4 carries the 8 halves — and writes its
+// eight outputs with two float4. k ascending, like moe_reduce_kernel above, so
+// the arm differs in traffic and launch count, not in arithmetic order.
+__global__ void moe_reduce_half_vec_kernel(const __half* __restrict__ expert_out,
+                                          const float* __restrict__ topk_weights,
+                                          const int32_t* __restrict__ inv_slot,
+                                          float* __restrict__ out, int K,
+                                          int topk) {
+  const int t = blockIdx.x;
+  const int h0 = blockIdx.y * 2048 + threadIdx.x * 8;
+  if (h0 >= K)
+    return;
+  const bool full = (h0 + 8 <= K);
+  float acc[8] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+  for (int k = 0; k < topk; k++) {
+    const int slot = inv_slot[(size_t)t * topk + k];
+    const float w = topk_weights[(size_t)t * topk + k];
+    const __half* row = expert_out + (size_t)slot * (size_t)K + h0;
+    if (full) {
+      const uint4 raw = *reinterpret_cast<const uint4*>(row);
+      const __half* v = reinterpret_cast<const __half*>(&raw);
+#pragma unroll
+      for (int i = 0; i < 8; i++)
+        acc[i] += w * moe_half_partial_to_f32(v[i]);
+    } else {
+      for (int i = 0; i < 8 && h0 + i < K; i++)
+        acc[i] += w * moe_half_partial_to_f32(row[i]);
+    }
+  }
+  if (full) {
+    *reinterpret_cast<float4*>(out + (size_t)t * K + h0) =
+        make_float4(acc[0], acc[1], acc[2], acc[3]);
+    *reinterpret_cast<float4*>(out + (size_t)t * K + h0 + 4) =
+        make_float4(acc[4], acc[5], acc[6], acc[7]);
+  } else {
+    for (int i = 0; i < 8 && h0 + i < K; i++)
+      out[(size_t)t * K + h0 + i] = acc[i];
+  }
 }
 
 // =============================================================================
@@ -4674,9 +4818,14 @@ static bool gemm_combo_valid(int BM, int WAVES, int BK, int MODE, int EPI,
   // pipeline launches (gemm1 = EPI 0, gemm2 = EPI 2) are instantiated, and only
   // the two MODEs the large-M band resolves to (0 = the wave-3 pipeline, the
   // A/B arm; 2 = decode-once double-buffered, the measured best at this M).
-  if (BM == 128)
+  if (BM == 128) {
+    // EPI 5 = the separate pipeline's scaled fp16 gemm2 partials (the prefill
+    // fast path); MODE 2 only, the geometry the wrapper selects.
+    if (EPI == 5)
+      return WAVES == 8 && BK == 64 && MODE == 2;
     return WAVES == 8 && BK == 64 && (EPI == 0 || EPI == 2) &&
            (MODE == 0 || MODE == 2);
+  }
   if ((BM == 32 || BM == 64) && WAVES == 8) {
     if (MODE == 0)
       return BK == 64 || (BK == 128 && (EPI == 0 || EPI == 2));
@@ -4803,6 +4952,14 @@ static void dispatch_gemm(L&& l, int BM, int WAVES, int BK, int MODE,
   // when nothing matches keeps an uninstantiated combination a FATAL, never a
   // launch that silently writes nothing.
   if (BM == 128) {
+    if constexpr (EPI == 5) {
+      // The fp16-partial epilogue, at the geometry the wrapper drives.
+      if (WAVES == 8 && BK == 64 && MODE == 2) {
+        l(moe_gemm_w4a8_kernel<128, EPI, 8, 64, 2, MOE_PF, BLOCK_N, MINW>,
+          dim3(8 * 64));
+        return;
+      }
+    }
     if constexpr (EPI == 0 || EPI == 2) {
       if (WAVES == 8 && BK == 64 && MODE == 0) {
         l(moe_gemm_w4a8_kernel<128, EPI, 8, 64, 0, MOE_PF, BLOCK_N, MINW>, dim3(8 * 64));
