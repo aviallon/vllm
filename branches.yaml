@@ -1650,7 +1650,7 @@ branches:
     release_impact: feature
     commit: "[Feature][KV][ROCm] Serve the Octave k3v4 KV cache on gfx90a (JUSTAI)"
     order: 374
-    depends_on: [feat/perf/prefill-moe-fp16-vec]
+    depends_on: [feat/perf/prefill-moe-fp16-stack]
     tests: []
     notes: >-
       Adds the gfx90a CDNA2 MFMA tier of the Octave k3v4 KV cache, the fused
