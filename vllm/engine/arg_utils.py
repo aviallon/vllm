@@ -2987,6 +2987,9 @@ class EngineArgs:
             shutdown_timeout=self.shutdown_timeout,
         )
 
+        from vllm.capture.config import validate_capture_startup
+
+        validate_capture_startup(config)
         return config
 
     def _check_feature_supported(self):

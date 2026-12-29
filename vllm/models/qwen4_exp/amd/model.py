@@ -10,6 +10,7 @@ from torch import nn
 from transformers import Qwen4ExpConfig, Qwen4ExpTextConfig
 
 from vllm import envs
+from vllm.capture.runtime import capture_emit, capture_logits
 from vllm.compilation.decorators import support_torch_compile
 from vllm.config import VllmConfig
 from vllm.distributed import get_pp_group
@@ -322,9 +323,18 @@ class Qwen4ExpDecoderLayer(nn.Module):
         else:
             hidden_states, block_input, injection = attn_hc.mix(hidden_states)
 
+        layer_idx = self.layer_idx
+        capture_emit(
+            f"layers.{layer_idx}.multi_hidden",
+            hidden_states,
+            layer=layer_idx,
+            partial=self.use_hc_sequence_parallel or self.use_sequence_parallel,
+        )
+
         if self.use_hc_sequence_parallel:
             # Positions retain the full token axis for both text and MRoPE inputs.
             block_input = sp_all_gather(block_input)[: positions.shape[-1]]
+        capture_emit(f"layers.{layer_idx}.attn_in", block_input, layer=layer_idx)
         if self.layer_type == "linear_attention":
             attn_out = self.linear_attn(hidden_states=block_input)
         elif self.layer_type in _QSA_LAYER_TYPES:
@@ -338,6 +348,16 @@ class Qwen4ExpDecoderLayer(nn.Module):
         mlp_hc = self.mlp_hyper_connection
         if self.use_hc_sequence_parallel:
             attn_out = sp_reduce_scatter(attn_out)
+        capture_emit(
+            f"layers.{layer_idx}.attn_out",
+            attn_out,
+            layer=layer_idx,
+            partial=(
+                self.hc_ar_fusion
+                or self.use_hc_sequence_parallel
+                or self.use_sequence_parallel
+            ),
+        )
         hidden_states, block_input, injection = mlp_hc.combine_and_mix(
             hidden_states,
             attn_out,
@@ -346,10 +366,19 @@ class Qwen4ExpDecoderLayer(nn.Module):
         )
         if self.use_sequence_parallel:
             # MoE consumes local tokens and returns complete local outputs.
+            capture_emit(
+                f"layers.{layer_idx}.mlp_in",
+                block_input,
+                layer=layer_idx,
+                partial=True,
+            )
             mlp_out = self.mlp(block_input, already_sequence_parallel=True)
         else:
             if self.use_hc_sequence_parallel:
                 block_input = sp_all_gather(block_input)[: positions.shape[-1]]
+            capture_emit(
+                f"layers.{layer_idx}.mlp_in", block_input, layer=layer_idx
+            )
             mlp_out = self.mlp(block_input)
             if self.use_hc_sequence_parallel:
                 assert isinstance(self.mlp, Qwen4ExpSparseMoeBlock)
@@ -358,6 +387,21 @@ class Qwen4ExpDecoderLayer(nn.Module):
                 mlp_out = (
                     sp_reduce_scatter(mlp_out) if reduce_output else sp_shard(mlp_out)
                 )
+        moe_config = getattr(
+            getattr(getattr(self.mlp, "experts", None), "moe_config", None),
+            "skip_final_all_reduce",
+            False,
+        )
+        capture_emit(
+            f"layers.{layer_idx}.mlp_out",
+            mlp_out,
+            layer=layer_idx,
+            partial=(
+                self.use_hc_sequence_parallel
+                or self.use_sequence_parallel
+                or bool(moe_config)
+            ),
+        )
         return hidden_states, mlp_out, injection
 
 
@@ -535,6 +579,7 @@ class Qwen4ExpModel(nn.Module):
                 if input_ids is None:
                     raise ValueError("input_ids or inputs_embeds is required")
                 hidden_states = self.embed_input_ids(input_ids)
+            capture_emit("embed_out", hidden_states)
             if self.use_hc_sequence_parallel:
                 # The MoE padding mask stays unsharded: under torch.compile its
                 # update would land only after the graph has run.
@@ -623,6 +668,12 @@ class Qwen4ExpModel(nn.Module):
                 sample_hidden_states = sp_all_gather(sample_hidden_states)[
                     :full_num_tokens
                 ]
+        capture_emit(
+            "multi_hidden",
+            multi_hidden,
+            partial=self.use_hc_sequence_parallel and self._mtp_hidden_buffer is None,
+        )
+        capture_emit("sample_hidden_states", sample_hidden_states)
         if self._mtp_hidden_buffer is not None:
             # Capture the pre-final-mixer multi-stream hidden state
             # [T, hc_count*H] for the MTP drafter (zero extra compute:
@@ -882,7 +933,9 @@ class Qwen4ExpForCausalLM(
         )
 
     def compute_logits(self, hidden_states: torch.Tensor) -> torch.Tensor | None:
-        return self.logits_processor(self.lm_head, hidden_states)
+        logits = self.logits_processor(self.lm_head, hidden_states)
+        capture_logits(logits)
+        return logits
 
     def get_mtp_target_hidden_states(self) -> torch.Tensor | None:
         return self.model._mtp_hidden_buffer

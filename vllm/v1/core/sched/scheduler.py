@@ -273,6 +273,7 @@ class Scheduler(SchedulerInterface):
         # requests so that they can free the cached states for those requests.
         # This is flushed at the end of each scheduling step.
         self.finished_req_ids: set[str] = set()
+        self.finished_req_reasons: dict[str, str] = {}
 
         # IDs of requests preempted since the last call to schedule().
         self.reset_preempted_req_ids: set[str] = set()
@@ -1806,6 +1807,7 @@ class Scheduler(SchedulerInterface):
             # It contains the request IDs that are finished in between
             # the previous and the current steps.
             finished_req_ids=self.finished_req_ids,
+            finished_req_reasons=self.finished_req_reasons,
             free_encoder_mm_hashes=self.encoder_cache_manager.get_freed_mm_hashes(),
             encoder_cache_events=self.encoder_cache_manager.take_events() or None,
             encoder_cache_epoch=self._encoder_cache_epoch,
@@ -1959,6 +1961,7 @@ class Scheduler(SchedulerInterface):
         # NOTE: We shouldn't just clear() here because it will also affect
         # the scheduler output.
         self.finished_req_ids = set()
+        self.finished_req_reasons = {}
         self.reset_preempted_req_ids = set()
 
     def _update_request_as_session(
@@ -3354,6 +3357,12 @@ class Scheduler(SchedulerInterface):
         self._pending_encoder_input_ids.pop(request.request_id, None)
         request_id = request.request_id
         self.finished_req_ids.add(request_id)
+        finish_reason = request.get_finished_reason()
+        self.finished_req_reasons[request_id] = (
+            str(finish_reason)
+            if finish_reason is not None
+            else str(request.status.name).lower()
+        )
         if self.finished_req_ids_dict is not None:
             self.finished_req_ids_dict[request.client_index].add(request_id)
 

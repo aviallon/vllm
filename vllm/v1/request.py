@@ -91,6 +91,9 @@ class Request:
         self.sampling_params = sampling_params
         self.pooling_params = pooling_params
         self.lora_request = lora_request
+        self.chat_template_kwargs = (reasoning_parser_kwargs or {}).get(
+            "chat_template_kwargs"
+        )
         self.structured_output_request = StructuredOutputRequest.from_sampling_params(
             sampling_params
         )

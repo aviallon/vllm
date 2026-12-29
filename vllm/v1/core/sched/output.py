@@ -4,7 +4,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import cached_property
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from vllm.multimodal.utils import strip_covered_mm_data
 from vllm.utils.gc_utils import untrack_long_lists
@@ -55,6 +55,8 @@ class NewRequestData:
     prompt_is_token_ids: list[bool] | None = None
     # DeepSeek-V4.1 only: SWA bounded replay; see Request.replay_start.
     replay_start: int = 0
+    chat_template_kwargs: dict[str, Any] | None = None
+    arrival_time: float | None = None
 
     @classmethod
     def from_request(
@@ -81,6 +83,8 @@ class NewRequestData:
             prompt_is_token_ids=request.prompt_is_token_ids,
             prefill_token_ids=prefill_token_ids,
             replay_start=request.replay_start,
+            chat_template_kwargs=getattr(request, "chat_template_kwargs", None),
+            arrival_time=request.arrival_time,
         )
 
     def __setstate__(self, state: dict) -> None:
@@ -274,6 +278,8 @@ class SchedulerOutput:
     # list of mm_hash strings associated with the encoder outputs to be
     # freed from the encoder cache.
     free_encoder_mm_hashes: list[str]
+    # req_id -> finish reason for finished_req_ids (used by opt-in capture).
+    finished_req_reasons: dict[str, str] = field(default_factory=dict)
 
     # Request-local CPU payload updates: None releases a consumed input; a
     # payload restores it for re-encoding after KV-load rollback. GPU embeddings

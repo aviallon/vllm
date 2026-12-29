@@ -40,6 +40,14 @@ from vllm.compilation.wrapper import (
     compile_model_with_stock_torch,
     remove_bytecode_hooks,
 )
+from vllm.capture.config import assert_capture_eager, validate_capture_startup
+from vllm.capture.runtime import (
+    capture_begin_step,
+    capture_end_step,
+    capture_finish_requests,
+    capture_record_sampled,
+    init_capture,
+)
 from vllm.config import VllmConfig, set_current_vllm_config
 from vllm.config.compilation import CompilationMode, CUDAGraphMode
 from vllm.distributed.aux_output_connector.worker import (
@@ -411,6 +419,7 @@ class GPUModelRunner(LoRAModelRunnerMixin):
         model: nn.Module | None = None,
         **kwargs,
     ) -> None:
+        validate_capture_startup(self.vllm_config)
         time_before_load = time.perf_counter()
         if model is None and load_dummy_weights:
             self.load_config.load_format = "dummy"
@@ -605,6 +614,14 @@ class GPUModelRunner(LoRAModelRunnerMixin):
             )
 
         get_offloader().post_init()
+
+        if not load_dummy_weights:
+            init_capture(
+                self.vllm_config,
+                self.model,
+                tp_size=self.parallel_config.tensor_parallel_size,
+                model_name=self.model_config.model,
+            )
 
         if self.compilation_config.mode == CompilationMode.STOCK_TORCH_COMPILE:
             compile_model_with_stock_torch(self.model, self.vllm_config)
@@ -823,6 +840,7 @@ class GPUModelRunner(LoRAModelRunnerMixin):
             is_profiling=is_profiling,
             piecewise_capture_available=piecewise_capture_available,
         )
+        assert_capture_eager(cudagraph_mode)
         self.cudagraph_manager = ModelCudaGraphManager(
             self.vllm_config,
             self.device,
@@ -1874,6 +1892,10 @@ class GPUModelRunner(LoRAModelRunnerMixin):
         randomize_inputs: bool = False,
     ) -> ModelRunnerOutput | IntermediateTensors | None:
         if not dummy_run:
+            capture_finish_requests(
+                scheduler_output.finished_req_ids,
+                getattr(scheduler_output, "finished_req_reasons", None),
+            )
             self.draft_tokens_handler.begin_step(scheduler_output)
             # Update the request states.
             self.update_pp_decode_requests()
@@ -2167,6 +2189,8 @@ class GPUModelRunner(LoRAModelRunnerMixin):
             input_batch, batch_desc.cg_mode == CUDAGraphMode.FULL
         )
         self.step_timing.forward_start()
+        if not dummy_run and not is_profile:
+            capture_begin_step(input_batch, scheduler_output)
 
         # Run model.
         if batch_desc.cg_mode == CUDAGraphMode.FULL:
@@ -2269,6 +2293,7 @@ class GPUModelRunner(LoRAModelRunnerMixin):
             output_intermediate_tensors = self.pp_handler.relay_aux_hidden_states(
                 model_inputs["intermediate_tensors"], output_intermediate_tensors
             )
+            capture_end_step()
             return self.pp_handler.send_positions(
                 output_intermediate_tensors, model_inputs["positions"]
             )[: input_batch.num_tokens]
@@ -2281,6 +2306,7 @@ class GPUModelRunner(LoRAModelRunnerMixin):
     ) -> AsyncOutput | ModelRunnerOutput | None:
         if self.execute_model_state is None:
             # The prior execute_model call must have failed.
+            capture_end_step()
             return None
 
         input_batch = self.execute_model_state.input_batch
@@ -2330,6 +2356,8 @@ class GPUModelRunner(LoRAModelRunnerMixin):
         sampler_output, num_sampled, num_rejected = self.sample(
             hidden_states, input_batch, grammar_output
         )
+        capture_record_sampled(sampler_output, num_sampled)
+        capture_end_step()
 
         if self.pp_handler is not None:
             # Broadcast to non-last PP ranks (handles spec decode multi-token).
@@ -2504,6 +2532,7 @@ class GPUModelRunner(LoRAModelRunnerMixin):
     def pool(self) -> AsyncPoolingOutput | ModelRunnerOutput | None:
         if self.execute_model_state is None:
             # The prior execute_model call must have failed.
+            capture_end_step()
             return None
 
         input_batch = self.execute_model_state.input_batch

@@ -253,10 +253,12 @@ class OpenAIServingChat(GenerateBaseServing):
     ) -> dict[str, Any]:
         """`reasoning_ended` and `reasoning_parser_kwargs` for `generate()`."""
         reasoning_parser_kwargs = None
-        if parser is not None and parser.reasoning_parser is not None:
+        if (parser is not None and parser.reasoning_parser is not None) or (
+            chat_template_kwargs
+        ):
             reasoning_parser_kwargs = {
                 "chat_template_kwargs": self._engine_chat_template_kwargs(
-                    chat_template_kwargs
+                    chat_template_kwargs or {}
                 ),
             }
         return {

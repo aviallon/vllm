@@ -90,6 +90,9 @@ if TYPE_CHECKING:
     VLLM_VIDEO_LOADER_BACKEND: str = "opencv"
     VLLM_MEDIA_CONNECTOR: str = "http"
     VLLM_TARGET_DEVICE: str = "cuda"
+    VLLM_CAPTURE_DIR: str = ""
+    VLLM_CAPTURE_SPEC: str = ""
+    VLLM_CAPTURE_ROLE: str = ""
     VLLM_MAIN_CUDA_VERSION: str = "13.2"
     VLLM_FLOAT32_MATMUL_PRECISION: Literal["highest", "high", "medium"] = "highest"
     VLLM_BATCH_INVARIANT: bool = False
@@ -645,6 +648,11 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # Target device of vLLM, supporting [cuda (by default),
     # rocm, cpu]
     "VLLM_TARGET_DEVICE": lambda: os.getenv("VLLM_TARGET_DEVICE", "cuda").lower(),
+    # Hidden-state capture is a worker-side debug facility; it never changes
+    # compiled artifacts and is excluded from compile cache factors below.
+    "VLLM_CAPTURE_DIR": lambda: os.getenv("VLLM_CAPTURE_DIR", ""),
+    "VLLM_CAPTURE_SPEC": lambda: os.getenv("VLLM_CAPTURE_SPEC", ""),
+    "VLLM_CAPTURE_ROLE": lambda: os.getenv("VLLM_CAPTURE_ROLE", ""),
     # Main CUDA version of vLLM. This follows PyTorch but can be overridden.
     "VLLM_MAIN_CUDA_VERSION": lambda: (
         os.getenv("VLLM_MAIN_CUDA_VERSION", "").lower() or "13.2"
@@ -2658,6 +2666,9 @@ def compile_factors() -> dict[str, object]:
         "VLLM_CACHE_ROOT",
         # Runtime memory-plan persistence; does not affect compiled graphs.
         "VLLM_ENABLE_STARTUP_PLAN",
+        "VLLM_CAPTURE_DIR",
+        "VLLM_CAPTURE_SPEC",
+        "VLLM_CAPTURE_ROLE",
         # Location-only derived paths: where a cache/config directory lives
         # cannot affect compiled artifacts, and hashing them means relocating
         # HOME or the XDG roots silently invalidates every compile cache

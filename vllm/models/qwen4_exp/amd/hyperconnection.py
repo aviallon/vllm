@@ -27,6 +27,7 @@ from torch import nn
 
 import vllm.envs as envs
 from vllm._aiter_ops import rocm_aiter_ops
+from vllm.capture.runtime import capture_emit, capture_exclude
 from vllm.config import get_current_vllm_config
 from vllm.logger import init_logger
 from vllm.model_executor.layers.linear import (
@@ -155,6 +156,7 @@ class GatedResidual(nn.Module):
     ) -> None:
         super().__init__()
         self.config = config
+        self._capture_tag_prefix: str | None = None
         self.hc_lowrank = config.hc_lowrank
         self.hc_count = config.hc_count
         self.hidden_size = config.hidden_size
@@ -274,6 +276,11 @@ class GatedResidual(nn.Module):
                 )
             )
 
+    def _capture(self, suffix: str, tensor: torch.Tensor | None) -> None:
+        prefix = self._capture_tag_prefix
+        if prefix is not None and tensor is not None:
+            capture_emit(f"{prefix}.{suffix}", tensor)
+
     def mix(
         self, hidden_states: torch.Tensor
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
@@ -293,7 +300,9 @@ class GatedResidual(nn.Module):
             lowrank = self.input_mix_weight_down(xn)
             injection = None
 
+        self._capture("injection", injection)
         lowrank = hc_silu(lowrank, self.hc_count)
+        self._capture("lowrank", lowrank)
         block_input = self._up_gate_mix(lowrank, xn)
 
         return hidden_states, block_input, injection
@@ -338,7 +347,7 @@ class GatedResidual(nn.Module):
                 self.input_mix_weight_down_block_inject, MergedColumnParallelLinear
             )
         ):
-            return torch.ops.vllm.qwen4_exp_hc_two_stage_combine_and_mix(
+            result = torch.ops.vllm.qwen4_exp_hc_two_stage_combine_and_mix(
                 hidden_states,
                 prev_block_output,
                 prev_injection,
@@ -351,6 +360,14 @@ class GatedResidual(nn.Module):
                 self.hc_lowrank,
                 self.hc_two_stage_max_tokens,
             )
+            self._capture("injection", result[2])
+            prefix = self._capture_tag_prefix
+            if prefix is not None:
+                capture_exclude(
+                    f"{prefix}.lowrank",
+                    "unavailable:fused_hc_two_stage_op",
+                )
+            return result
 
         combine = (
             hc_combine_norm_ar if block_output_is_rank_partial else hc_combine_norm
@@ -373,7 +390,9 @@ class GatedResidual(nn.Module):
             lowrank = self.input_mix_weight_down(xn)
             injection = None
 
+        self._capture("injection", injection)
         lowrank = hc_silu(lowrank, self.hc_count)
+        self._capture("lowrank", lowrank)
         block_input = self._up_gate_mix(lowrank, xn)
 
         return hidden_states, block_input, injection

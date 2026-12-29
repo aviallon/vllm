@@ -1925,6 +1925,10 @@ class Worker(WorkerBase):
         if self.profiler is not None:
             self.profiler.shutdown()
 
+        from vllm.capture.runtime import shutdown_capture
+
+        shutdown_capture()
+
         if weight_transfer_engine := getattr(self, "weight_transfer_engine", None):
             weight_transfer_engine.shutdown()
 
