@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, ClassVar, cast
 
 import torch
@@ -449,6 +450,16 @@ class Qwen4ExpQSAImpl(AttentionImplBase[Qwen4ExpQSAMetadata]):
             self._slocks,
         )
 
+    def invalidate_octave_shadow_blocks(
+        self, block_ids: Sequence[int], block_size: int
+    ) -> None:
+        """Forget shadow rows for blocks whose bytes changed outside the store."""
+        if self.octave_fmt is None:
+            return
+        rocm_octave.invalidate_shadow_blocks(
+            self._wtags, self._stags, block_ids, block_size
+        )
+
     def forward(
         self,
         layer: torch.nn.Module,
@@ -710,6 +721,16 @@ class Qwen4ExpQSAAttention(Qwen3NextAttention, AttentionLayerBase):
     def process_weights_after_loading(self) -> None:
         self._k_scale_float = self._k_scale.item()
         self._v_scale_float = self._v_scale.item()
+
+    def invalidate_kv_cache_shadow(self, block_ids: list[int]) -> None:
+        """Invalidate exact-window entries for externally overwritten blocks."""
+        impl = self.impl
+        if impl.octave_fmt is None or not block_ids:
+            return
+        kv_cache = self.kv_cache
+        if not isinstance(kv_cache, torch.Tensor) or kv_cache.numel() == 0:
+            return
+        impl.invalidate_octave_shadow_blocks(block_ids, int(kv_cache.size(2)))
 
     def get_attn_backend(self) -> type[AttentionBackend]:
         return self.attn_backend
