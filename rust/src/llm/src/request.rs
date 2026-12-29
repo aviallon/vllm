@@ -128,6 +128,7 @@ impl GenerateRequest {
                 external_req_id: Some(external_request_id),
                 reasoning_ended,
                 reasoning_parser_kwargs,
+                capture_chat_template_kwargs: None,
                 abort_immediately: false,
                 // Computed by the engine-core client, which knows the engine's
                 // prefix hash config.

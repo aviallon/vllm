@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::convert::TryFrom;
 use std::io::Cursor;
 use std::os::fd::IntoRawFd;
@@ -176,6 +176,10 @@ fn sample_request_with_id(request_id: &str) -> EngineCoreRequest {
             ..EngineCoreSamplingParams::for_test()
         }),
         arrival_time: 42.5,
+        capture_chat_template_kwargs: Some(HashMap::from([(
+            "enable_thinking".to_string(),
+            serde_json::json!(false),
+        )])),
         session_id: Some("session-1".to_string()),
         kv_hints: Some(KvHintsEnvelope {
             protocol_version: "0.1".to_string(),

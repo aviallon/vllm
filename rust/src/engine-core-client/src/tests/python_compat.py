@@ -102,6 +102,7 @@ class EngineCoreRequest(
     external_req_id: str | None = None
     reasoning_ended: bool | None = None
     reasoning_parser_kwargs: dict[str, object] | None = None
+    capture_chat_template_kwargs: dict[str, object] | None = None
     abort_immediately: bool = False
     session_id: str | None = None
     kv_hints: KvHintsEnvelope | None = None
@@ -199,6 +200,7 @@ request = EngineCoreRequest(
     pooling_params=None,
     arrival_time=42.5,
     client_index=0,
+    capture_chat_template_kwargs={"enable_thinking": False},
     session_id="session-1",
     kv_hints=KvHintsEnvelope(
         protocol_version="0.1",

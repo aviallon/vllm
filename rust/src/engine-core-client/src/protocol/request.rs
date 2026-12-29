@@ -125,6 +125,9 @@ pub struct EngineCoreRequest {
     /// structured-output backend.
     #[serde(default)]
     pub reasoning_parser_kwargs: Option<ReasoningParserKwargs>,
+    /// Non-behavioural chat-template metadata for opt-in hidden-state capture.
+    #[serde(default)]
+    pub capture_chat_template_kwargs: Option<HashMap<String, serde_json::Value>>,
     /// If `true`, the request should be added to the scheduler's waiting queue
     /// and immediately aborted, so connector-side cleanup runs via the
     /// standard `request_finished` hook.
@@ -246,6 +249,10 @@ mod tests {
             }),
             arrival_time: 1234.5,
             client_index: 7,
+            capture_chat_template_kwargs: Some(HashMap::from([(
+                "enable_thinking".to_string(),
+                serde_json::json!(false),
+            )])),
             session_id: Some("session-1".to_string()),
             kv_hints: Some(KvHintsEnvelope {
                 protocol_version: "0.1".to_string(),
@@ -267,16 +274,20 @@ mod tests {
             other => panic!("expected array, got {other:?}"),
         };
 
-        assert_eq!(array.len(), 23);
+        assert_eq!(array.len(), 24);
         assert_eq!(array[0], Value::from("req-1"));
         assert_eq!(array[2], Value::Nil);
         assert_eq!(array[4], Value::Nil);
         assert_eq!(array[10], Value::Nil);
         assert_eq!(array[11], Value::from(7));
-        assert_eq!(array[20], Value::from("session-1"));
-        assert!(matches!(&array[21], Value::Map(_)));
+        // `capture_chat_template_kwargs` sits between reasoning_parser_kwargs
+        // (18) and abort_immediately (20), matching Python __struct_fields__.
+        assert!(matches!(&array[19], Value::Map(_)));
+        assert_eq!(array[20], Value::from(false));
+        assert_eq!(array[21], Value::from("session-1"));
+        assert!(matches!(&array[22], Value::Map(_)));
         // `block_hashes`, filled in by the client.
-        assert_eq!(array[22], Value::Nil);
+        assert_eq!(array[23], Value::Nil);
     }
 
     #[test]
