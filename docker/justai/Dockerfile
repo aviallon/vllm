@@ -547,6 +547,7 @@ RUN set -eux; \
 COPY --from=rustbuilder /opt/vllm-rs /opt/vllm-rs
 COPY verify_image.py /opt/verify_image.py
 COPY manifest.sha256 /opt/manifest.sha256
+COPY source-manifest.sha256 /opt/source-manifest.sha256
 
 RUN set -eux; \
     PKG=$(python3 -c 'import importlib.util, os; print(os.path.dirname(importlib.util.find_spec("vllm").origin))'); \
