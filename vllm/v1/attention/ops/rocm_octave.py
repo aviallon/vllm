@@ -42,6 +42,7 @@ Scales (fp16): one per 64-dim K block (one in total for compact K), then V.
 
 import functools
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import torch
@@ -388,3 +389,29 @@ def reference_attention(
         p = torch.softmax(s, dim=-1)
         out[i] = torch.einsum("ht,thd->hd", p, v)
     return out
+
+
+def invalidate_shadow_blocks(
+    wtags: torch.Tensor,
+    stags: torch.Tensor,
+    block_ids: Sequence[int],
+    block_size: int,
+) -> None:
+    """Drop exact-window and sink shadow tags of externally overwritten blocks.
+
+    The Octave exact-window tables are keyed by cache slot and hold only a
+    matching slot in ``tags[slot & mask]`` while the row is valid. A KV
+    connector writes cache blocks without going through the store kernel, so
+    every shadow entry of those blocks must be forgotten before the decode
+    kernel can read them.
+    """
+    if not block_ids or block_size <= 0:
+        return
+    blocks = torch.as_tensor(list(block_ids), dtype=torch.int64, device=wtags.device)
+    blocks = blocks[blocks >= 0]
+    if blocks.numel() == 0:
+        return
+    offsets = torch.arange(block_size, dtype=torch.int64, device=wtags.device)
+    slots = (blocks[:, None] * block_size + offsets).reshape(-1)
+    wtags[slots & (wtags.numel() - 1)] = -1
+    stags[slots & (stags.numel() - 1)] = -1

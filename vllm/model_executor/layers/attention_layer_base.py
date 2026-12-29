@@ -34,6 +34,10 @@ class AttentionLayerBase(ABC):
         """
         self.kv_cache = kv_cache
 
+    def invalidate_kv_cache_shadow(self, block_ids: list[int]) -> None:
+        """Drop derived metadata for KV blocks overwritten by a KV connector."""
+        return
+
     @abstractmethod
     def get_attn_backend(self) -> type[AttentionBackend]:
         """Get the attention backend class for this layer."""

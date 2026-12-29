@@ -142,6 +142,31 @@ def get_kv_connector_cache_layout(vllm_config: VllmConfig | None = None):
     return None
 
 
+def invalidate_kv_cache_shadow_blocks(
+    forward_context: Any,
+    kv_cache_config: KVCacheConfig,
+    block_ids_by_transfer_group: Sequence[Sequence[int]],
+) -> None:
+    """Notify layers of KV blocks whose bytes were replaced by an external load.
+
+    Layers that keep metadata derived from KV bytes (e.g. the Octave QSA
+    exact-window tables keyed by cache slot) must drop entries for blocks the
+    regular cache writer did not write.
+    """
+    layers = getattr(forward_context, "no_compile_layers", None) or {}
+    group_by_layer = kv_cache_config.transfer_group_index_by_layer
+    for layer_name, layer in layers.items():
+        group_index = group_by_layer.get(layer_name)
+        if group_index is None or group_index >= len(block_ids_by_transfer_group):
+            continue
+        block_ids = block_ids_by_transfer_group[group_index]
+        if not block_ids:
+            continue
+        invalidate = getattr(layer, "invalidate_kv_cache_shadow", None)
+        if invalidate is not None:
+            invalidate(list(block_ids))
+
+
 def kv_connector_may_load_foreign_kv(vllm_config: VllmConfig) -> bool:
     """Whether the configured KV connector may load bytes that vLLM's own
     cache writer did not produce for this KV cache layout.
