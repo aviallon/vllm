@@ -6,7 +6,7 @@ from collections import deque
 from collections.abc import Callable
 from copy import copy
 from functools import partial
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import torch
 
@@ -16,7 +16,10 @@ from vllm.distributed.kv_transfer import (
     has_kv_transfer_group,
     kv_transfer_state,
 )
-from vllm.distributed.kv_transfer.kv_connector.utils import copy_kv_blocks
+from vllm.distributed.kv_transfer.kv_connector.utils import (
+    copy_kv_blocks,
+    invalidate_kv_cache_shadow_blocks_for_layers,
+)
 from vllm.forward_context import (
     get_forward_context,
     is_forward_context_available,
@@ -112,7 +115,7 @@ class ActiveKVConnector(KVConnector):
         self.kv_connector = get_kv_transfer_group()
         # Register kv caches with KV Connector if applicable.
         self.kv_connector.register_kv_caches(kv_caches_dict)
-        self.kv_connector.set_host_xfer_buffer_ops(copy_kv_blocks)
+        self.kv_connector.set_host_xfer_buffer_ops(self._host_xfer_copy_blocks)
 
         self._pending_load_kwargs: dict[str, Any] | None = None
         self._disabled = False
@@ -149,6 +152,29 @@ class ActiveKVConnector(KVConnector):
         self._model_thread = threading.get_ident()
         self._last_step_time = 0.0
         self._next_poll_time = 0.0
+
+    def _host_xfer_copy_blocks(
+        self,
+        src_kv_caches: dict[str, torch.Tensor],
+        dst_kv_caches: dict[str, torch.Tensor],
+        src_block_ids: list[int],
+        dst_block_ids: list[int],
+        direction: Literal["h2d", "d2h"],
+    ) -> None:
+        copy_kv_blocks(
+            src_kv_caches,
+            dst_kv_caches,
+            src_block_ids,
+            dst_block_ids,
+            direction,
+            invalidate_dst=self._invalidate_host_xfer_shadow_blocks,
+        )
+
+    def _invalidate_host_xfer_shadow_blocks(self, dst_block_ids: list[int]) -> None:
+        layers = self.vllm_config.compilation_config.static_forward_context.values()
+        invalidate_kv_cache_shadow_blocks_for_layers(
+            layers, dst_block_ids, kernel_blocks_per_logical=1
+        )
 
     def pre_forward(
         self,

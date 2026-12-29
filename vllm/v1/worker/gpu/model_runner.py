@@ -74,6 +74,9 @@ from vllm.multimodal import MULTIMODAL_REGISTRY
 from vllm.multimodal.encoder_budget import (
     MultiModalBudget,
 )
+from vllm.distributed.kv_transfer.kv_connector.utils import (
+    invalidate_kv_cache_shadow_blocks_for_layers,
+)
 from vllm.platforms import current_platform
 from vllm.sampling_params import SamplingParams
 from vllm.sequence import IntermediateTensors
@@ -1407,7 +1410,15 @@ class GPUModelRunner(LoRAModelRunnerMixin):
                 [*self.kv_caches, *self.replayssm_block_copy_tensors],
                 self.kv_cache_config.num_blocks,
                 scheduler_output.kv_cache_block_copies,
+                invalidate_shadow_blocks=self._invalidate_cow_shadow_blocks,
             )
+
+    def _invalidate_cow_shadow_blocks(self, dst_block_ids: list[int]) -> None:
+        invalidate_kv_cache_shadow_blocks_for_layers(
+            self.compilation_config.static_forward_context.values(),
+            dst_block_ids,
+            num_logical_blocks=self.kv_cache_config.num_blocks,
+        )
 
     def gather_batch_req_state(
         self, scheduler_output: SchedulerOutput, dummy_run: bool

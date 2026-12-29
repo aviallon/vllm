@@ -1024,6 +1024,7 @@ def copy_kv_cache_blocks_inplace(
     kv_caches: Iterable[torch.Tensor],
     num_blocks: int,
     kv_cache_block_copies: Sequence[KVCacheBlockCopy],
+    invalidate_shadow_blocks: Callable[[list[int]], None] | None = None,
 ) -> None:
     if not kv_cache_block_copies:
         return
@@ -1075,6 +1076,11 @@ def copy_kv_cache_blocks_inplace(
 
     if not block_views:
         return
+    if invalidate_shadow_blocks is not None:
+        # The destination blocks receive KV bytes written by this copy, not by
+        # the layer's cache writer; drop any shadow rows keyed to those slots
+        # before the next forward reads them.
+        invalidate_shadow_blocks([copy.dst_block_id for copy in kv_cache_block_copies])
     device = block_views[0].device
     block_ids = indices_np.T
     # Copy GPU blocks directly in one kernel: gathering the sources into a

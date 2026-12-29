@@ -38,10 +38,14 @@ from vllm.distributed.kv_transfer.kv_connector.v1.offloading.metrics import (
 from vllm.distributed.kv_transfer.kv_connector.v1.offloading.scheduler import (
     OffloadingConnectorScheduler,
 )
+from vllm.distributed.kv_transfer.kv_connector.utils import (
+    invalidate_kv_cache_shadow_blocks,
+)
 from vllm.distributed.kv_transfer.kv_connector.v1.offloading.worker import (
     OffloadingConnectorWorker,
 )
 from vllm.forward_context import ForwardContext
+from vllm.v1.kv_offload.base import GPULoadStoreSpec
 from vllm.v1.attention.backend import AttentionMetadata
 from vllm.v1.core.kv_cache_coordinator import HybridKVCacheCoordinator
 from vllm.v1.core.kv_cache_manager import KVCacheBlocks
@@ -51,6 +55,61 @@ from vllm.v1.kv_offload.factory import OffloadingSpecFactory
 from vllm.v1.metrics.cache_hit_source import CacheHitSource
 from vllm.v1.outputs import KVConnectorOutput
 from vllm.v1.request import Request
+
+
+def _invalidate_offloading_load_shadows(
+    forward_context: "ForwardContext",
+    kv_cache_config: KVCacheConfig,
+    load_jobs: dict[int, object],
+) -> None:
+    """Drop shadow entries for blocks an offloading load is about to overwrite."""
+    if not load_jobs:
+        return
+    offload_group_ids = get_offloading_group_ids(kv_cache_config)
+    transfer_ids = kv_cache_config.transfer_group_ids
+    transfer_index = {group_id: idx for idx, group_id in enumerate(transfer_ids)}
+    blocks_by_transfer: list[list[int]] = [[] for _ in range(len(transfer_ids))]
+    seen: list[set[int]] = [set() for _ in blocks_by_transfer]
+    for job in load_jobs.values():
+        dst_spec = getattr(job, "dst_spec", None)
+        if not isinstance(dst_spec, GPULoadStoreSpec):
+            raise TypeError(
+                "Offloading load dst_spec must be GPULoadStoreSpec, got "
+                f"{type(dst_spec).__name__}."
+            )
+        if len(dst_spec.group_sizes) != len(offload_group_ids):
+            raise ValueError(
+                f"Offloading load has {len(dst_spec.group_sizes)} group sizes, "
+                f"expected {len(offload_group_ids)} offload groups."
+            )
+        block_offset = 0
+        for group_id, group_size in zip(
+            offload_group_ids, dst_spec.group_sizes, strict=True
+        ):
+            if group_id not in transfer_index:
+                raise ValueError(
+                    f"Offloading group {group_id} is not a transfer group "
+                    f"(transfer groups: {transfer_ids})."
+                )
+            transfer_idx = transfer_index[group_id]
+            group_block_ids = dst_spec.block_ids[
+                block_offset : block_offset + group_size
+            ]
+            block_offset += int(group_size)
+            for raw_block_id in group_block_ids:
+                block_id = int(raw_block_id)
+                if block_id not in seen[transfer_idx]:
+                    seen[transfer_idx].add(block_id)
+                    blocks_by_transfer[transfer_idx].append(block_id)
+        if block_offset != len(dst_spec.block_ids):
+            raise ValueError(
+                f"Offloading load group sizes cover {block_offset} blocks, "
+                f"but dst_spec has {len(dst_spec.block_ids)} block IDs."
+            )
+    if any(blocks_by_transfer):
+        invalidate_kv_cache_shadow_blocks(
+            forward_context, kv_cache_config, blocks_by_transfer
+        )
 
 
 class OffloadingConnector(KVConnectorBase_V1, SupportsHMA):
@@ -124,6 +183,9 @@ class OffloadingConnector(KVConnectorBase_V1, SupportsHMA):
     def start_load_kv(self, forward_context: "ForwardContext", **kwargs) -> None:
         assert self.connector_worker is not None
         assert isinstance(self._connector_metadata, OffloadingConnectorMetadata)
+        _invalidate_offloading_load_shadows(
+            forward_context, self._kv_cache_config, self._connector_metadata.load_jobs
+        )
         self.connector_worker.start_kv_transfers(self._connector_metadata)
 
     def wait_for_layer_load(self, layer_name: str) -> None:
