@@ -280,6 +280,8 @@ class SchedulerOutput:
     free_encoder_mm_hashes: list[str]
     # req_id -> finish reason for finished_req_ids (used by opt-in capture).
     finished_req_reasons: dict[str, str] = field(default_factory=dict)
+    # Finished request metadata for opt-in capture (also never-scheduled ones).
+    finished_req_capture: list[dict[str, Any]] = field(default_factory=list)
 
     # Request-local CPU payload updates: None releases a consumed input; a
     # payload restores it for re-encoding after KV-load rollback. GPU embeddings

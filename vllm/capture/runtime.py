@@ -90,13 +90,45 @@ def capture_record_sampled(sampler_output: Any, num_sampled: Any) -> None:
         rt.record_sampled(sampler_output, num_sampled)
 
 
-def capture_finish_requests(finished_req_ids: Any, reasons: Any) -> None:
+def capture_finish_requests(
+    finished_req_ids: Any,
+    reasons: Any,
+    finished_meta: Any = None,
+) -> None:
     rt = _RUNTIME
     if rt is None or not finished_req_ids:
         return
+    meta_by_id: dict[str, dict[str, Any]] = {}
+    for entry in finished_meta or []:
+        if isinstance(entry, dict) and entry.get("request_id") is not None:
+            meta_by_id[str(entry["request_id"])] = entry
     for req_id in finished_req_ids:
         reason = (reasons or {}).get(req_id)
-        rt.finish_request(req_id, None if reason is None else str(reason))
+        reason_s = None if reason is None else str(reason)
+        if req_id in rt._requests:
+            rt.finish_request(req_id, reason_s)
+            continue
+        entry = meta_by_id.get(req_id)
+        if entry is None:
+            continue
+        prompt_ids = entry.get("prompt_token_ids")
+        prompt_len = entry.get("prompt_len")
+        if prompt_len is None and prompt_ids is not None:
+            prompt_len = len(prompt_ids)
+        rt.register_request(
+            req_id,
+            prompt_ids,
+            entry.get("sampling_params"),
+            entry.get("lora_request"),
+            entry.get("chat_template_kwargs"),
+            entry.get("arrival_time"),
+            prompt_len=prompt_len,
+        )
+        rt.finish_request(
+            req_id,
+            reason_s or entry.get("finish_reason"),
+            unscheduled=True,
+        )
 
 
 SYNTHETIC_REQUEST_PREFIXES = (
@@ -180,7 +212,7 @@ class CaptureRuntime:
         self._requests: dict[str, _RuntimeRequest] = {}
         self._matched_count = 0
         self._request_failures: dict[str, str] = {}
-        self._excluded_seen: set[tuple[str, str, str]] = set()
+        self._excluded_seen: dict[str, set[tuple[str, str]]] = {}
         self._step: _StepContext | None = None
         self._streams: dict[int, Any] = {}
 
@@ -268,22 +300,32 @@ class CaptureRuntime:
         if not ok:
             self._mark_request_failed(meta.req_id, "BACKPRESSURE")
 
-    def finish_request(self, req_id: str, finish_reason: str | None) -> None:
-        meta = self._requests.get(req_id)
+    def finish_request(
+        self,
+        req_id: str,
+        finish_reason: str | None,
+        *,
+        unscheduled: bool = False,
+    ) -> None:
+        meta = self._requests.pop(req_id, None)
         if meta is None or not meta.matched or meta.finalized:
+            self._excluded_seen.pop(req_id, None)
+            self._request_failures.pop(req_id, None)
             return
         meta.finalized = True
-        failure = self._request_failures.get(req_id)
+        failure = self._request_failures.pop(req_id, None)
         ok = self.writer.put_nowait(
             FinalizeRequest(
                 req_id=req_id,
                 finish_reason=finish_reason,
                 failure_reason=failure,
+                unscheduled=unscheduled,
             )
         )
+        self._excluded_seen.pop(req_id, None)
         if not ok:
-            # Queue is full; a later flush/close will still see the failure via
-            # request_failures and finalize incomplete manifests.
+            # Queue is full; the writer's request_failures table and
+            # close() finalize still leave an incomplete manifest/marker.
             pass
 
     def _mark_request_failed(self, req_id: str, status: str) -> None:
@@ -487,6 +529,24 @@ class CaptureRuntime:
             self._streams[index] = stream
         return stream
 
+    @staticmethod
+    def _alloc_cpu(shape: Any, dtype: torch.dtype) -> torch.Tensor:
+        """Allocate a pinned host buffer when an accelerator is present.
+
+        Unpinned CPU memory turns ``copy_(..., non_blocking=True)`` into a
+        host-synchronous blocking copy inside the worker thread and would
+        negate the dedicated copy stream.  The bounded writer queue caps the
+        number of in-flight pinned buffers.
+        """
+        if torch.cuda.is_available():
+            try:
+                return torch.empty(
+                    shape, dtype=dtype, device="cpu", pin_memory=True
+                )
+            except RuntimeError:
+                pass
+        return torch.empty(shape, dtype=dtype, device="cpu")
+
     def _copy_single(
         self, tensor: torch.Tensor
     ) -> tuple[torch.Tensor, Any]:
@@ -497,7 +557,7 @@ class CaptureRuntime:
         stream = self._stream_for(device)
         tensor = tensor.contiguous()
         tensor.record_stream(stream)
-        cpu = torch.empty(tensor.shape, dtype=tensor.dtype, device="cpu")
+        cpu = self._alloc_cpu(tensor.shape, tensor.dtype)
         with torch.cuda.stream(stream):
             stream.wait_stream(main)
             cpu.copy_(tensor, non_blocking=True)
@@ -521,8 +581,8 @@ class CaptureRuntime:
         second = second.contiguous()
         first.record_stream(stream)
         second.record_stream(stream)
-        cpu_first = torch.empty(first.shape, dtype=first.dtype, device="cpu")
-        cpu_second = torch.empty(second.shape, dtype=second.dtype, device="cpu")
+        cpu_first = self._alloc_cpu(first.shape, first.dtype)
+        cpu_second = self._alloc_cpu(second.shape, second.dtype)
         with torch.cuda.stream(stream):
             stream.wait_stream(main)
             cpu_first.copy_(first, non_blocking=True)
@@ -541,12 +601,9 @@ class CaptureRuntime:
         assert step is not None
         row_count = int(tensor.shape[0])
         if row_count != step.num_tokens:
-            if row_count > step.num_tokens:
-                pass
-            else:
-                for req_id, _ in step.role_reqs:
-                    self._mark_request_failed(req_id, "ROW_MISMATCH")
-                return None, []
+            for req_id, _ in step.role_reqs:
+                self._mark_request_failed(req_id, "ROW_MISMATCH")
+            return None, []
         idx_list = [row.flat_row for row in selections if row.flat_row < row_count]
         if not idx_list:
             return None, []
@@ -607,10 +664,11 @@ class CaptureRuntime:
         segments_role = step.role_reqs
         if partial and not self.config.capture_partials:
             for req_id, role in segments_role:
-                key = (req_id, role, full_tag)
-                if key in self._excluded_seen:
+                seen = self._excluded_seen.setdefault(req_id, set())
+                key = (role, full_tag)
+                if key in seen:
                     continue
-                self._excluded_seen.add(key)
+                seen.add(key)
                 ok = self.writer.put_nowait(
                     ExcludedTagEvent(
                         req_id=req_id,
@@ -652,10 +710,11 @@ class CaptureRuntime:
         if step is None or not self.config.tag_selected(full_tag):
             return
         for req_id, role in step.role_reqs:
-            key = (req_id, role, full_tag)
-            if key in self._excluded_seen:
+            seen = self._excluded_seen.setdefault(req_id, set())
+            key = (role, full_tag)
+            if key in seen:
                 continue
-            self._excluded_seen.add(key)
+            seen.add(key)
             ok = self.writer.put_nowait(
                 ExcludedTagEvent(
                     req_id=req_id,
@@ -688,9 +747,15 @@ class CaptureRuntime:
         if step is None or step.logits_captured:
             return
         if int(logits.shape[0]) != step.logits_total_rows:
+            step.logits_captured = True
+            for req_id, _ in step.role_reqs:
+                self._mark_request_failed(req_id, "LOGITS_MISMATCH")
             return
         if not step.logits_segments:
             step.logits_captured = True
+            if step.role_reqs:
+                for req_id, _ in step.role_reqs:
+                    self._mark_request_failed(req_id, "LOGITS_MISSING")
             return
         step.logits_captured = True
         row_indices: list[int] = []

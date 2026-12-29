@@ -9,6 +9,7 @@ from math import lcm
 from typing import Any
 
 from vllm.compilation.cuda_graph import CUDAGraphStat
+from vllm.capture.config import capture_env_enabled
 from vllm.config import KVEventsConfig, VllmConfig
 from vllm.distributed.aux_output_connector.connector import (
     AuxOutputSchedulerConnector,
@@ -274,6 +275,7 @@ class Scheduler(SchedulerInterface):
         # This is flushed at the end of each scheduling step.
         self.finished_req_ids: set[str] = set()
         self.finished_req_reasons: dict[str, str] = {}
+        self.finished_req_capture: list[dict[str, Any]] = []
 
         # IDs of requests preempted since the last call to schedule().
         self.reset_preempted_req_ids: set[str] = set()
@@ -1808,6 +1810,7 @@ class Scheduler(SchedulerInterface):
             # the previous and the current steps.
             finished_req_ids=self.finished_req_ids,
             finished_req_reasons=self.finished_req_reasons,
+            finished_req_capture=self.finished_req_capture,
             free_encoder_mm_hashes=self.encoder_cache_manager.get_freed_mm_hashes(),
             encoder_cache_events=self.encoder_cache_manager.take_events() or None,
             encoder_cache_epoch=self._encoder_cache_epoch,
@@ -1962,6 +1965,7 @@ class Scheduler(SchedulerInterface):
         # the scheduler output.
         self.finished_req_ids = set()
         self.finished_req_reasons = {}
+        self.finished_req_capture = []
         self.reset_preempted_req_ids = set()
 
     def _update_request_as_session(
@@ -3358,11 +3362,30 @@ class Scheduler(SchedulerInterface):
         request_id = request.request_id
         self.finished_req_ids.add(request_id)
         finish_reason = request.get_finished_reason()
-        self.finished_req_reasons[request_id] = (
+        reason_str = (
             str(finish_reason)
             if finish_reason is not None
             else str(request.status.name).lower()
         )
+        self.finished_req_reasons[request_id] = reason_str
+        if capture_env_enabled():
+            prompt_ids = request.prompt_token_ids
+            self.finished_req_capture.append(
+                {
+                    "request_id": request_id,
+                    "prompt_token_ids": (
+                        list(prompt_ids) if prompt_ids is not None else None
+                    ),
+                    "prompt_len": request.num_prompt_tokens,
+                    "sampling_params": request.sampling_params,
+                    "lora_request": request.lora_request,
+                    "chat_template_kwargs": getattr(
+                        request, "chat_template_kwargs", None
+                    ),
+                    "arrival_time": request.arrival_time,
+                    "finish_reason": reason_str,
+                }
+            )
         if self.finished_req_ids_dict is not None:
             self.finished_req_ids_dict[request.client_index].add(request_id)
 

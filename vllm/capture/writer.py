@@ -267,6 +267,7 @@ class FinalizeRequest:
     finish_reason: str | None
     finished_at: float = field(default_factory=time.time)
     failure_reason: str | None = None
+    unscheduled: bool = False
 
 
 @dataclass
@@ -334,6 +335,7 @@ class RequestRecord:
     roles: dict[str, RoleState] = field(default_factory=dict)
     finish_reason: str | None = None
     final: bool = False
+    unscheduled: bool = False
     failure_reason: str | None = None
 
 
@@ -386,11 +388,32 @@ class AsyncCaptureWriter:
         return self.put_nowait(item)
 
     def flush(self, timeout: float | None = None) -> None:
+        """Wait until queued events are handled, bounded by ``timeout``."""
         if self._thread is None or not self._thread.is_alive():
+            if self._queue.unfinished_tasks:
+                raise RuntimeError(
+                    "capture writer thread is not running with pending events"
+                )
             return
-        self._queue.join()
-        if timeout is not None:
-            time.sleep(0)
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while True:
+            with self._queue.all_tasks_done:
+                if not self._queue.unfinished_tasks:
+                    return
+                if not self._thread.is_alive():
+                    raise RuntimeError(
+                        "capture writer thread stopped with pending events"
+                    )
+                remaining = (
+                    None if deadline is None else deadline - time.monotonic()
+                )
+                if remaining is not None and remaining <= 0:
+                    raise TimeoutError(
+                        "capture writer flush timed out with pending events"
+                    )
+                self._queue.all_tasks_done.wait(
+                    0.1 if remaining is None else min(0.1, remaining)
+                )
 
     def close(self, timeout: float = 30.0) -> None:
         if self._closed:
@@ -796,32 +819,41 @@ class AsyncCaptureWriter:
                     (seg, encode_tensor(chunk, item.dtype))
                 )
         for seg, data in encoded_segments:
-            rs = self._get_role_state(self._get_record(seg.req_id), seg.role)
-            rank0_ok = True
+            record = self._get_record(seg.req_id)
+            if record is None:
+                continue
+            rs = self._get_role_state(record, seg.role)
+            tail_shape = self._segment_tail(item, seg)
             if self.rank != 0:
-                # Rank > 0 only contributes a proof digest.
-                shape = (seg.row_end - seg.row_start, *self._segment_tail(item, seg))
-                sha = hashlib.sha256(data).hexdigest()
-                if not item.tag.startswith("partial."):
-                    self._append_proof(
-                        seg.role,
-                        seg.req_id,
+                if item.tag.startswith(f"partial.rank{self.rank}."):
+                    self._append_file_chunk(
+                        rs,
                         item.tag,
                         item.dtype,
-                        shape,
-                        sha,
+                        tail_shape,
                         list(seg.token_indices),
+                        data,
                     )
+                    continue
+                # Rank > 0 contributes a proof digest for replicated tensors.
+                shape = (seg.row_end - seg.row_start, *tail_shape)
+                sha = hashlib.sha256(data).hexdigest()
+                self._append_proof(
+                    seg.role,
+                    seg.req_id,
+                    item.tag,
+                    item.dtype,
+                    shape,
+                    sha,
+                    list(seg.token_indices),
+                )
                 continue
             if item.partial_note is not None:
                 # Partial rank tensors are stored under a separate tag and
                 # never presented as a complete tensor.
                 rs.partial_tags[item.tag] = item.partial_note
-            if item.tag in rs.excluded_tags or any(
-                e.tag == item.tag for e in rs.excluded_tags
-            ):
+            if any(e.tag == item.tag for e in rs.excluded_tags):
                 continue
-            tail_shape = self._segment_tail(item, seg)
             self._append_file_chunk(
                 rs,
                 item.tag,
@@ -830,7 +862,6 @@ class AsyncCaptureWriter:
                 list(seg.token_indices),
                 data,
             )
-            _ = rank0_ok
 
     @staticmethod
     def _segment_tail(item: TensorBatch, seg: Segment) -> tuple[int, ...]:
@@ -956,8 +987,18 @@ class AsyncCaptureWriter:
         rs.sampled_order.append(token_index)
 
     def _on_finalize(self, item: FinalizeRequest) -> None:
-        record = self._get_record(item.req_id)
+        record = self._requests.get(item.req_id)
+        if record is None:
+            failure = item.failure_reason or self.request_failures.get(item.req_id)
+            if failure is not None:
+                self._marker(
+                    "prefill",
+                    failure,
+                    {"request_id": item.req_id, "rank": self.rank},
+                )
+            return
         record.finish_reason = item.finish_reason
+        record.unscheduled = item.unscheduled
         item.failure_reason = (
             item.failure_reason or self.request_failures.get(item.req_id)
         )
@@ -976,6 +1017,9 @@ class AsyncCaptureWriter:
                     item.failure_reason,
                     {"request_id": item.req_id, "rank": self.rank},
                 )
+        if record.unscheduled and not record.roles and item.failure_reason is None:
+            rs = self._get_role_state(record, "prefill")
+            rs.role_source = "unscheduled"
         self._finalize_record(record, finish_reason=item.finish_reason)
 
     def _finalize_record(
@@ -985,34 +1029,64 @@ class AsyncCaptureWriter:
             return
         record.final = True
         for role, rs in record.roles.items():
-            if self.rank == 0:
-                self._write_manifest(record, rs, finish_reason)
-            else:
-                # Rank > 0 has no manifest; write a completion marker proof.
-                try:
-                    role_dir = self._role_dir(role)
-                    os.makedirs(role_dir, exist_ok=True)
-                except OSError:
-                    pass
             for fs in rs.files.values():
                 if fs.fh is not None:
                     try:
+                        fs.fh.flush()
                         fs.fh.close()
                     except Exception:
                         pass
                     fs.fh = None
-            if rs.proof_written:
-                ps = self._proof_file(role, self.rank)
-                try:
-                    ps.flush()
-                except Exception:
-                    pass
             if self.rank == 0:
+                self._write_manifest(record, rs, finish_reason)
                 try:
                     if os.path.exists(rs.pending_path):
                         os.unlink(rs.pending_path)
                 except OSError:
                     pass
+            else:
+                self._write_partial_sidecar(record, rs)
+        self._requests.pop(record.req_id, None)
+        self.request_failures.pop(record.req_id, None)
+
+    def _write_partial_sidecar(self, record: RequestRecord, rs: RoleState) -> None:
+        partial_files: dict[str, Any] = {}
+        for tag, fs in sorted(rs.files.items()):
+            if not tag.startswith(f"partial.rank{self.rank}.") or fs.rows == 0:
+                continue
+            partial_files[tag] = {
+                "path": fs.filename,
+                "shape": [fs.rows, *(fs.tail_shape or ())],
+                "dtype": fs.dtype,
+                "sha256": fs.hasher.hexdigest(),
+                "token_ranges": compress_ranges(fs.token_indices),
+            }
+        if not partial_files:
+            return
+        failure = (
+            record.failure_reason
+            or rs.failure_reason
+            or self.request_failures.get(record.req_id)
+        )
+        payload = {
+            "schema_version": 1,
+            "request_id": record.req_id,
+            "role": rs.role,
+            "rank": self.rank,
+            "tp_size": self.tp_size,
+            "complete": failure is None,
+            "status": "complete" if failure is None else _status_label(failure),
+            "files": partial_files,
+        }
+        try:
+            os.makedirs(rs.dir_path, exist_ok=True)
+            path = os.path.join(rs.dir_path, f"partial_rank{self.rank}.json")
+            tmp = path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(payload, fh, sort_keys=True, indent=2)
+            os.replace(tmp, path)
+        except OSError as exc:
+            self._fail_global("DISK_FULL", f"sidecar write failed: {exc}", rs.role)
 
     def _write_manifest(
         self, record: RequestRecord, rs: RoleState, finish_reason: str | None
@@ -1028,6 +1102,12 @@ class AsyncCaptureWriter:
                 if self._global_failure == "BUDGET"
                 else self._global_failure
             )
+        if (
+            failure is None
+            and rs.processed_set
+            and rs.top_k_rows == 0
+        ):
+            failure = "LOGITS_MISSING"
         normal_finish = finish_reason in ("stop", "length", "repetition")
         complete = failure is None and normal_finish
         status = (
@@ -1072,6 +1152,16 @@ class AsyncCaptureWriter:
                     "ids_file": "logits.topk_ids",
                 }
 
+        partial_tags: dict[str, Any] = {}
+        for full_tag, note in rs.partial_tags.items():
+            prefix = f"partial.rank{self.rank}."
+            if full_tag.startswith(prefix):
+                base = full_tag[len(prefix):]
+                partial_tags[base] = {
+                    "ranks": list(range(self.tp_size)),
+                    "reconcile": "sum_ranks",
+                    "note": note,
+                }
         proof_rel = f"../proof/rank{self.rank}.jsonl"
         manifest: dict[str, Any] = {
             "schema_version": 1,
@@ -1133,7 +1223,8 @@ class AsyncCaptureWriter:
             "excluded_tags": [
                 {"tag": e.tag, "reason": e.reason} for e in rs.excluded_tags
             ],
-            "partial_tags": rs.partial_tags,
+            "partial_tags": partial_tags,
+            "unscheduled": record.unscheduled,
             "rank_proof": {
                 "tp_size": self.tp_size,
                 "rank": self.rank,

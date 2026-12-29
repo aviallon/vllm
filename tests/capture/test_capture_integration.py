@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 import torch
 
 from tests.capture.helpers import (
@@ -14,12 +16,17 @@ from tests.capture.helpers import (
     emit_model_tags,
     make_batch,
     make_config,
+    make_logits,
     make_new_request,
     make_runtime,
     make_sched_output,
     run_full_capture,
 )
-from vllm.capture.runtime import capture_emit
+from vllm.capture.runtime import (
+    CaptureRuntime,
+    capture_emit,
+    capture_finish_requests,
+)
 from vllm.capture.validate import validate_capture_dir
 from vllm.capture.writer import AsyncCaptureWriter, RegisterRequest
 
@@ -345,3 +352,159 @@ def test_adapter_is_recorded_in_manifest(tmp_path) -> None:
     assert pre["adapter"]["name"] == "qwen4-35b-a3b-uncensored"
     assert pre["adapter"]["id"] == 1
     assert validate_capture_dir(capture_dir).ok
+
+
+def test_logits_shape_mismatch_marks_failed(tmp_path) -> None:
+    cfg = make_config(tmp_path, layers=[0], tags=["mlp_in"])
+    rt, writer = make_runtime(cfg, num_layers=1)
+    with activate_runtime(rt):
+        new = make_new_request("req-logits", [1, 2], max_tokens=1)
+        batch = make_batch(["req-logits"], [0], [2])
+        rt.begin_step(batch, make_sched_output([new]))
+        emit_model_tags(rt, 2)
+        capture_emit(
+            "layers.0.mlp_in", torch.ones(2, 8, dtype=torch.bfloat16), layer=0
+        )
+        # Expected logits rows = 1 (one request); provide a padded/mismatched 3.
+        rt.capture_logits(torch.randn(3, 16))
+        rt.end_step()
+        rt.finish_request("req-logits", "stop")
+    writer.close()
+    manifest = _read_manifest(cfg.capture_dir, "prefill", "req-logits")
+    assert manifest["complete"] is False
+    assert manifest["status"] == "FAILED_LOGITS_MISMATCH"
+    assert (Path(cfg.capture_dir) / "FAILED_LOGITS_MISMATCH.rank0.json").is_file()
+    assert not validate_capture_dir(cfg.capture_dir).ok
+
+
+def test_missing_logits_marks_failed(tmp_path) -> None:
+    cfg = make_config(tmp_path)
+    capture_dir = run_full_capture(tmp_path, config=cfg, include_logits=False)
+    manifest = _read_manifest(capture_dir, "prefill", "req-1")
+    assert manifest["complete"] is False
+    assert manifest["status"] == "FAILED_LOGITS_MISSING"
+    assert (Path(capture_dir) / "FAILED_LOGITS_MISSING.rank0.json").is_file()
+    assert not validate_capture_dir(capture_dir).ok
+
+
+def test_row_count_mismatch_marks_failed(tmp_path) -> None:
+    cfg = make_config(tmp_path, layers=[0], tags=["mlp_in"])
+    rt, writer = make_runtime(cfg, num_layers=1)
+    with activate_runtime(rt):
+        new = make_new_request("req-row", [1, 2], max_tokens=1)
+        batch = make_batch(["req-row"], [0], [2])
+        rt.begin_step(batch, make_sched_output([new]))
+        # Padded/wrong row count (3) is refused, never silently sliced.
+        capture_emit(
+            "layers.0.mlp_in", torch.ones(3, 8, dtype=torch.bfloat16), layer=0
+        )
+        rt.capture_logits(make_logits(1))
+        rt.end_step()
+        rt.finish_request("req-row", "stop")
+    writer.close()
+    manifest = _read_manifest(cfg.capture_dir, "prefill", "req-row")
+    assert manifest["complete"] is False
+    assert manifest["status"] == "FAILED_ROW_MISMATCH"
+    assert not validate_capture_dir(cfg.capture_dir).ok
+
+
+def test_t0_unscheduled_finished_request_recorded(tmp_path) -> None:
+    cfg = make_config(tmp_path, policy="T0", tags=[], layers=[])
+    rt, writer = make_runtime(cfg, num_layers=0)
+    meta = {
+        "request_id": "ignored-1",
+        "prompt_token_ids": [1, 2, 3],
+        "prompt_len": 3,
+        "sampling_params": SimpleNamespace(temperature=0.0, max_tokens=4),
+        "lora_request": None,
+        "chat_template_kwargs": {"enable_thinking": False},
+        "arrival_time": 42.0,
+        "finish_reason": "length",
+    }
+    with activate_runtime(rt):
+        capture_finish_requests(
+            {"ignored-1"}, {"ignored-1": "length"}, [meta]
+        )
+    writer.close()
+    manifest = _read_manifest(cfg.capture_dir, "prefill", "ignored-1")
+    assert manifest["unscheduled"] is True
+    assert manifest["complete"] is True
+    assert manifest["prompt_token_ids"] == [1, 2, 3]
+    assert manifest["sampling_params"]["max_tokens"] == 4
+    assert manifest["files"] == {}
+    report = validate_capture_dir(cfg.capture_dir)
+    assert report.ok, report.errors
+
+
+def test_pinned_cpu_alloc_requests_pin_memory(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[dict] = []
+    real_empty = torch.empty
+
+    def fake_empty(*args, **kwargs):
+        calls.append(dict(kwargs))
+        kwargs = dict(kwargs)
+        kwargs.pop("pin_memory", None)
+        return real_empty(*args, **kwargs)
+
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch, "empty", fake_empty)
+    out = CaptureRuntime._alloc_cpu((2, 3), torch.bfloat16)
+    assert out.shape == (2, 3)
+    assert calls and calls[0].get("pin_memory") is True
+
+
+def test_writer_flush_is_bounded(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cfg = make_config(tmp_path, tags=["mlp_in"], layers=[0])
+    writer = AsyncCaptureWriter(
+        cfg, rank=0, tp_size=1, model_name="mock", num_layers=1, start_thread=False
+    )
+    assert writer.put_nowait(
+        RegisterRequest("req-flush", [1], None, None, None, 0.0)
+    )
+    with pytest.raises(RuntimeError, match="not running"):
+        writer.flush(0.01)
+
+    writer2 = AsyncCaptureWriter(
+        cfg, rank=0, tp_size=1, model_name="mock", num_layers=1, start_thread=False
+    )
+
+    def slow_handle(item):
+        time.sleep(0.2)
+
+    writer2._handle = slow_handle
+    import threading
+
+    writer2._thread = threading.Thread(target=writer2._run, daemon=True)
+    writer2._thread.start()
+    assert writer2.put_nowait(
+        RegisterRequest("req-flush2", [1], None, None, None, 0.0)
+    )
+    with pytest.raises(TimeoutError, match="timed out"):
+        writer2.flush(0.02)
+    writer2.flush(1.0)
+    writer2.close()
+
+
+def test_requests_purged_after_finalize(tmp_path) -> None:
+    cfg = make_config(tmp_path, layers=[0], tags=["mlp_in"])
+    rt, writer = make_runtime(cfg, num_layers=1)
+    with activate_runtime(rt):
+        new = make_new_request("req-purge", [1, 2], max_tokens=1)
+        batch = make_batch(["req-purge"], [0], [2])
+        rt.begin_step(batch, make_sched_output([new]))
+        emit_model_tags(rt, 2)
+        capture_emit(
+            "layers.0.mlp_in", torch.ones(2, 8, dtype=torch.bfloat16), layer=0
+        )
+        rt.capture_logits(make_logits(1))
+        rt.record_sampled(
+            SimpleNamespace(sampled_token_ids=torch.tensor([[5]])),
+            torch.tensor([1]),
+        )
+        rt.end_step()
+        rt.finish_request("req-purge", "stop")
+    assert "req-purge" not in rt._requests
+    writer.flush(2.0)
+    assert "req-purge" not in writer._requests
+    assert "req-purge" not in writer.request_failures
+    writer.close()

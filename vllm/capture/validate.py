@@ -290,6 +290,10 @@ def _validate_manifest_files(
             report.error(
                 f"{label}: {tag} token ranges fall outside manifest captured_ranges"
             )
+        if tag.startswith("partial.") and not _ranges_equal(ranges, captured):
+            report.error(
+                f"{label}: partial file {tag} does not cover exactly captured_ranges"
+            )
         digest = _sha256_file(abs_path)
         if digest != meta["sha256"]:
             report.error(
@@ -313,6 +317,11 @@ def _validate_manifest_files(
         if len(values) > 1:
             report.error(f"{label}: inconsistent {group} dimensions {sorted(values)}")
 
+    if manifest.get("unscheduled"):
+        if files:
+            report.error(f"{label}: unscheduled request must not have tensor files")
+        return {"files": info, "size": total_bytes}
+
     # Tag completeness vs the capture spec, allowing explicit partial exclusion.
     excluded = {}
     for entry in manifest.get("excluded_tags") or []:
@@ -321,8 +330,19 @@ def _validate_manifest_files(
     partial_capture = bool(
         (manifest.get("capture_spec") or {}).get("capture_partials", False)
     )
-    if manifest.get("partial_tags") and not partial_capture:
+    partial_tags = manifest.get("partial_tags") or {}
+    if partial_tags and not partial_capture:
         report.error(f"{label}: partial_tags present without capture_partials")
+    for tag in files:
+        if tag.startswith("partial."):
+            if not partial_capture:
+                report.error(f"{label}: partial file {tag} without capture_partials")
+            parts = tag.split(".", 2)
+            base = parts[2] if len(parts) == 3 else tag
+            if base not in partial_tags:
+                report.error(
+                    f"{label}: partial file {tag} missing from manifest partial_tags"
+                )
     for tag in sorted(expected_tags):
         if tag in info:
             if not _ranges_equal(info[tag]["ranges"], captured):
@@ -337,6 +357,8 @@ def _validate_manifest_files(
                     f"{label}: expected tag {tag} missing with non-partial exclusion "
                     f"{reason!r}"
                 )
+            continue
+        if partial_capture and tag in partial_tags:
             continue
         if tag in files:
             report.error(f"{label}: expected tag {tag} has invalid/missing file")
@@ -431,6 +453,24 @@ def _validate_request_join(
     manifests: list[dict[str, Any]], report: ValidationReport
 ) -> None:
     req_id = manifests[0]["request_id"]
+    unscheduled = [bool(m.get("unscheduled")) for m in manifests]
+    if any(unscheduled):
+        if not all(unscheduled):
+            report.error(f"{req_id}: mixed scheduled and unscheduled manifests")
+            return
+        prompts = [
+            m.get("prompt_token_ids")
+            for m in manifests
+            if m.get("prompt_token_ids") is not None
+        ]
+        if not prompts:
+            report.error(f"{req_id}: unscheduled manifest without prompt_token_ids")
+        for m in manifests:
+            if m.get("captured_ranges") or m.get("processed_ranges"):
+                report.error(
+                    f"{req_id}: unscheduled manifest has processed/captured ranges"
+                )
+        return
     roles = [m["role"] for m in manifests]
     if len(set(roles)) != len(roles):
         report.error(f"{req_id}: duplicate role manifests {roles}")
@@ -596,6 +636,186 @@ def _validate_rank_proofs(
             report.error(f"{label}: rank0 proof ranges differ from {tag} file ranges")
 
 
+def _read_proof_map(
+    role_dir: str, rank: int, req_id: str, role: str
+) -> dict[str, list[dict[str, Any]]] | None:
+    path = os.path.join(role_dir, "proof", f"rank{rank}.jsonl")
+    if not os.path.isfile(path):
+        return None
+    out: dict[str, list[dict[str, Any]]] = {}
+    with open(path, encoding="utf-8") as fh:
+        for line in fh:
+            line = line.strip()
+            if not line:
+                continue
+            entry = json.loads(line)
+            if entry.get("request_id") != req_id or entry.get("role") != role:
+                continue
+            out.setdefault(str(entry.get("tag")), []).append(entry)
+    return out
+
+
+def _validate_partial_sidecars(
+    manifest: dict[str, Any],
+    req_dir: str,
+    files_info: dict[str, Any],
+    report: ValidationReport,
+) -> None:
+    partial_tags = manifest.get("partial_tags") or {}
+    if not partial_tags:
+        return
+    label = f"{manifest.get('role')}/{manifest.get('request_id')}"
+    spec = manifest.get("capture_spec") or {}
+    if not spec.get("capture_partials"):
+        return
+    try:
+        captured = _norm_ranges(manifest.get("captured_ranges", []))
+    except ValueError:
+        return
+    proof = manifest.get("rank_proof") or {}
+    tp_size = int(proof.get("tp_size", 1))
+    rank0_proof = _read_proof_map(
+        os.path.dirname(req_dir), 0, manifest["request_id"], manifest["role"]
+    )
+    for base, info in partial_tags.items():
+        if not isinstance(info, dict):
+            report.error(f"{label}: invalid partial_tags entry for {base}")
+            continue
+        if info.get("ranks") != list(range(tp_size)):
+            report.error(
+                f"{label}: partial {base} ranks {info.get('ranks')} != "
+                f"{list(range(tp_size))}"
+            )
+        tag0 = f"partial.rank0.{base}"
+        if tag0 not in files_info:
+            report.error(f"{label}: missing rank0 partial file for {base}")
+            continue
+        shape0 = files_info[tag0]["shape"]
+        if rank0_proof is not None and tag0 not in rank0_proof:
+            report.error(f"{label}: missing rank0 proof for {tag0}")
+        for rank in range(1, tp_size):
+            tag = f"partial.rank{rank}.{base}"
+            sidecar_path = os.path.join(req_dir, f"partial_rank{rank}.json")
+            if not os.path.isfile(sidecar_path):
+                report.error(
+                    f"{label}: missing partial sidecar for rank{rank} ({sidecar_path})"
+                )
+                continue
+            try:
+                with open(sidecar_path, encoding="utf-8") as fh:
+                    sidecar = json.load(fh)
+            except Exception as exc:
+                report.error(f"{label}: cannot read {sidecar_path}: {exc}")
+                continue
+            if (
+                sidecar.get("request_id") != manifest["request_id"]
+                or sidecar.get("role") != manifest["role"]
+                or int(sidecar.get("rank", -1)) != rank
+                or int(sidecar.get("tp_size", -1)) != tp_size
+            ):
+                report.error(f"{label}: sidecar rank{rank} identity mismatch")
+            if sidecar.get("complete") is not True:
+                report.error(f"{label}: sidecar rank{rank} not complete")
+            sidecar_files = sidecar.get("files") or {}
+            if tag not in sidecar_files:
+                report.error(f"{label}: sidecar rank{rank} missing {tag}")
+                continue
+            meta = sidecar_files[tag]
+            rel = str(meta.get("path", ""))
+            if os.path.isabs(rel) or ".." in rel.split(os.sep):
+                report.error(f"{label}: sidecar rank{rank} {tag} path escapes")
+                continue
+            abs_path = os.path.join(req_dir, rel)
+            if not os.path.isfile(abs_path):
+                report.error(f"{label}: sidecar rank{rank} file missing {rel}")
+                continue
+            dtype = meta.get("dtype")
+            if dtype not in DTYPE_ITEMSIZE:
+                report.error(f"{label}: sidecar rank{rank} {tag} dtype {dtype}")
+                continue
+            shape = meta.get("shape")
+            if (
+                not isinstance(shape, list)
+                or not shape
+                or any(not isinstance(d, int) or d < 0 for d in shape)
+            ):
+                report.error(f"{label}: sidecar rank{rank} {tag} bad shape")
+                continue
+            expected_size = 1
+            for dim in shape:
+                expected_size *= dim
+            expected_size *= DTYPE_ITEMSIZE[dtype]
+            actual_size = os.path.getsize(abs_path)
+            if actual_size != expected_size:
+                report.error(
+                    f"{label}: sidecar rank{rank} {tag} size {actual_size} != "
+                    f"{expected_size}"
+                )
+            if _sha256_file(abs_path) != meta.get("sha256"):
+                report.error(f"{label}: sidecar rank{rank} {tag} sha256 mismatch")
+            try:
+                ranges = _norm_ranges(meta.get("token_ranges"))
+            except ValueError as exc:
+                report.error(f"{label}: sidecar rank{rank} {tag} ranges: {exc}")
+                continue
+            if sum(e - s for s, e in ranges) != shape[0]:
+                report.error(f"{label}: sidecar rank{rank} {tag} rows mismatch")
+            if not _ranges_equal(ranges, captured):
+                report.error(
+                    f"{label}: sidecar rank{rank} {tag} ranges != captured_ranges"
+                )
+            if len(shape) >= 2 and len(shape0) >= 2 and shape[1:] != shape0[1:]:
+                report.error(
+                    f"{label}: sidecar rank{rank} {tag} dims {shape[1:]} != "
+                    f"rank0 {shape0[1:]}"
+                )
+            # Verify rank proof chunks partition the sidecar file bytes.
+            proof_map = _read_proof_map(
+                os.path.dirname(req_dir), rank, manifest["request_id"], manifest["role"]
+            )
+            if proof_map is None or tag not in proof_map:
+                report.error(f"{label}: missing rank{rank} proof for {tag}")
+                continue
+            entries = proof_map[tag]
+            data = open(abs_path, "rb").read()
+            offset = 0
+            chunk_ranges: list[tuple[int, int]] = []
+            for entry in entries:
+                if entry.get("dtype") != dtype:
+                    report.error(f"{label}: rank{rank} proof {tag} dtype mismatch")
+                es = entry.get("shape") or []
+                if not es or es[1:] != shape[1:]:
+                    report.error(f"{label}: rank{rank} proof {tag} shape mismatch")
+                    continue
+                try:
+                    tr = _norm_ranges(entry.get("token_ranges"))
+                except ValueError as exc:
+                    report.error(f"{label}: rank{rank} proof {tag} ranges: {exc}")
+                    continue
+                chunk_ranges.extend(tr)
+                chunk_rows = int(es[0])
+                row_bytes = 1
+                for dim in shape[1:]:
+                    row_bytes *= dim
+                row_bytes *= DTYPE_ITEMSIZE[dtype]
+                chunk_bytes = chunk_rows * row_bytes
+                chunk = data[offset : offset + chunk_bytes]
+                offset += chunk_bytes
+                if hashlib.sha256(chunk).hexdigest() != entry.get("sha256"):
+                    report.error(
+                        f"{label}: rank{rank} proof {tag} chunk sha256 mismatch"
+                    )
+            if offset != len(data):
+                report.error(
+                    f"{label}: rank{rank} proof {tag} chunks cover {offset} bytes "
+                    f"!= file {len(data)}"
+                )
+            if not _ranges_equal(chunk_ranges, ranges):
+                report.error(
+                    f"{label}: rank{rank} proof {tag} chunks ranges != file ranges"
+                )
+
+
 def validate_capture_dir(
     capture_dir: str, *, require_complete: bool = True
 ) -> ValidationReport:
@@ -712,6 +932,9 @@ def validate_capture_dir(
         )
         report.bytes += file_result.get("size", 0)
         _validate_rank_proofs(
+            manifest, req_dir, file_result.get("files", {}), report
+        )
+        _validate_partial_sidecars(
             manifest, req_dir, file_result.get("files", {}), report
         )
         manifests_by_request.setdefault(manifest["request_id"], []).append(

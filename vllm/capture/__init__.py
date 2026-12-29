@@ -5,6 +5,13 @@
 Activated only when ``VLLM_CAPTURE_DIR`` is set.  When it is absent every
 hook is a single ``None`` check and no tensor is cloned, copied or written.
 
+Preconditions enforced fail-loud at startup: ``enforce_eager`` (or compilation
+mode NONE and cudagraph_mode NONE), prefix caching disabled, no speculative
+decoding/MTP, and no batch-sharded sampling.  Capture is a debug facility; the
+weight-0 slot's performance is not measured with capture enabled.  On slot B,
+indexing against the real ``GPUInputBatch`` (query_start_loc/num_computed_tokens/
+padding) is a mandatory smoke test before trusting a manifest.
+
 Environment variables
 ---------------------
 ``VLLM_CAPTURE_DIR``

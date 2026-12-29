@@ -1895,6 +1895,7 @@ class GPUModelRunner(LoRAModelRunnerMixin):
             capture_finish_requests(
                 scheduler_output.finished_req_ids,
                 getattr(scheduler_output, "finished_req_reasons", None),
+                getattr(scheduler_output, "finished_req_capture", None),
             )
             self.draft_tokens_handler.begin_step(scheduler_output)
             # Update the request states.

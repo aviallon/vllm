@@ -97,49 +97,67 @@ def test_invalid_specs_rejected() -> None:
         parse_capture_spec({"policy": "T2", "keep_ranges": [[5, 2]]}, "/tmp/c")
 
 
+def _cfg(
+    *,
+    enforce_eager: bool = False,
+    cudagraph: str = "NONE",
+    compile_mode: str = "NONE",
+    prefix_caching: bool = False,
+    speculative: object = None,
+) -> SimpleNamespace:
+    return SimpleNamespace(
+        model_config=SimpleNamespace(enforce_eager=enforce_eager),
+        compilation_config=SimpleNamespace(
+            cudagraph_mode=SimpleNamespace(name=cudagraph),
+            mode=SimpleNamespace(name=compile_mode),
+        ),
+        cache_config=SimpleNamespace(enable_prefix_caching=prefix_caching),
+        speculative_config=speculative,
+        parallel_config=SimpleNamespace(enable_batch_sharded_sampling=False),
+    )
+
+
 def test_cudagraph_guard_rejects_active_graphs(
     monkeypatch: pytest.MonkeyPatch, tmp_path
 ) -> None:
     monkeypatch.setenv("VLLM_CAPTURE_DIR", str(tmp_path / "cap"))
     monkeypatch.delenv("VLLM_CAPTURE_SPEC", raising=False)
-    active = SimpleNamespace(
-        model_config=SimpleNamespace(enforce_eager=False),
-        compilation_config=SimpleNamespace(
-            cudagraph_mode=SimpleNamespace(name="FULL_DECODE_ONLY")
-        ),
-    )
-    with pytest.raises(RuntimeError, match="graphs are active"):
-        validate_capture_startup(active)
+    with pytest.raises(RuntimeError, match="graphs or torch.compile are active"):
+        validate_capture_startup(_cfg(cudagraph="FULL_DECODE_ONLY"))
     with pytest.raises(RuntimeError, match="resolved cudagraph_mode"):
         assert_capture_eager(SimpleNamespace(name="FULL_DECODE_ONLY"))
-
-    eager = SimpleNamespace(
-        model_config=SimpleNamespace(enforce_eager=True),
-        compilation_config=SimpleNamespace(
-            cudagraph_mode=SimpleNamespace(name="FULL_DECODE_ONLY")
-        ),
-    )
-    assert validate_capture_startup(eager) is not None
-
-    none_mode = SimpleNamespace(
-        model_config=SimpleNamespace(enforce_eager=False),
-        compilation_config=SimpleNamespace(cudagraph_mode=SimpleNamespace(name="NONE")),
-    )
-    assert validate_capture_startup(none_mode) is not None
+    # Mutation: cudagraph_mode NONE with torch.compile still active is refused.
+    with pytest.raises(RuntimeError, match="torch.compile are active"):
+        validate_capture_startup(_cfg(compile_mode="VLLM_COMPILE"))
+    assert validate_capture_startup(_cfg(enforce_eager=True)) is not None
+    assert validate_capture_startup(_cfg()) is not None
     assert_capture_eager(SimpleNamespace(name="NONE"))
+
+
+def test_prefix_caching_guard_rejects_capture(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    monkeypatch.setenv("VLLM_CAPTURE_DIR", str(tmp_path / "cap"))
+    with pytest.raises(RuntimeError, match="prefix caching is enabled"):
+        validate_capture_startup(_cfg(enforce_eager=True, prefix_caching=True))
+    assert validate_capture_startup(_cfg(enforce_eager=True)) is not None
+
+
+def test_speculative_guard_rejects_capture(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    monkeypatch.setenv("VLLM_CAPTURE_DIR", str(tmp_path / "cap"))
+    with pytest.raises(RuntimeError, match="speculative decoding/MTP"):
+        validate_capture_startup(
+            _cfg(enforce_eager=True, speculative=SimpleNamespace(method="mtp"))
+        )
 
 
 def test_capture_off_has_no_cudagraph_requirement(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("VLLM_CAPTURE_DIR", raising=False)
-    active = SimpleNamespace(
-        model_config=SimpleNamespace(enforce_eager=False),
-        compilation_config=SimpleNamespace(
-            cudagraph_mode=SimpleNamespace(name="FULL_DECODE_ONLY")
-        ),
-    )
-    assert validate_capture_startup(active) is None
+    assert validate_capture_startup(_cfg(cudagraph="FULL_DECODE_ONLY")) is None
     assert_capture_eager(SimpleNamespace(name="FULL_DECODE_ONLY"))
 
 

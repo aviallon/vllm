@@ -224,3 +224,63 @@ def test_missing_tp_rank_proof_fails(tmp_path) -> None:
     report = validate_capture_dir(capture_dir)
     assert not report.ok
     assert any("missing TP proof" in err for err in report.errors)
+
+
+def test_tp2_capture_partials_writes_all_ranks_and_sidecar(tmp_path) -> None:
+    cfg = make_config(tmp_path, capture_partials=True)
+    capture_dir = run_rank_capture(tmp_path, rank=0, config=cfg)
+    run_rank_capture(tmp_path, rank=1, config=cfg)
+    report = validate_capture_dir(capture_dir)
+    assert report.ok, report.errors
+    manifest_path = (
+        tmp_path / "capture" / "prefill" / "req-tp" / "manifest.json"
+    )
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert "layers.0.attn_out" in manifest["partial_tags"]
+    assert "partial.rank0.layers.0.attn_out" in manifest["files"]
+    assert "partial.rank0.layers.0.mlp_out" in manifest["files"]
+    sidecar = json.loads(
+        (manifest_path.parent / "partial_rank1.json").read_text(encoding="utf-8")
+    )
+    assert sidecar["complete"] is True
+    assert sidecar["rank"] == 1
+    assert "partial.rank1.layers.0.attn_out" in sidecar["files"]
+    assert "partial.rank1.layers.0.mlp_out" in sidecar["files"]
+
+
+def test_gate_fails_when_partial_rank_sidecar_or_file_missing(tmp_path) -> None:
+    cfg = make_config(tmp_path, capture_partials=True)
+    capture_dir = run_rank_capture(tmp_path, rank=0, config=cfg)
+    run_rank_capture(tmp_path, rank=1, config=cfg)
+    assert validate_capture_dir(capture_dir).ok
+    req_dir = tmp_path / "capture" / "prefill" / "req-tp"
+    sidecar_path = req_dir / "partial_rank1.json"
+    sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
+    rank1_file = req_dir / sidecar["files"]["partial.rank1.layers.0.attn_out"]["path"]
+    raw = bytearray(rank1_file.read_bytes())
+    raw[0] ^= 0xFF
+    rank1_file.write_bytes(raw)
+    report = validate_capture_dir(capture_dir)
+    assert not report.ok
+    assert any("sha256 mismatch" in err for err in report.errors)
+    sidecar_path.unlink()
+    report2 = validate_capture_dir(capture_dir)
+    assert not report2.ok
+    assert any("partial sidecar" in err for err in report2.errors)
+
+
+def test_capture_partials_false_still_excludes_with_marker(tmp_path) -> None:
+    cfg = make_config(tmp_path, capture_partials=False)
+    capture_dir = run_rank_capture(tmp_path, rank=0, config=cfg)
+    run_rank_capture(tmp_path, rank=1, config=cfg)
+    manifest = json.loads(
+        (tmp_path / "capture" / "prefill" / "req-tp" / "manifest.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert manifest["partial_tags"] == {}
+    exclusions = {e["tag"]: e["reason"] for e in manifest["excluded_tags"]}
+    assert "partial" in exclusions["layers.0.attn_out"]
+    assert not list(
+        (tmp_path / "capture" / "prefill" / "req-tp").glob("partial_rank*.json")
+    )

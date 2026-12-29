@@ -160,12 +160,7 @@ class CaptureConfig:
 def _layer_suffix_to_tag(suffix: str) -> str:
     if suffix in ("attn_hc.lowrank", "mlp_hc.lowrank", "final_hc.lowrank"):
         return "lowrank"
-    if suffix in (
-        "attn_hc.injection",
-        "mlp_hc.injection",
-        "attn_injection",
-        "mlp_injection",
-    ):
+    if suffix in ("attn_hc.injection", "mlp_hc.injection"):
         return "injection"
     if suffix in ("router.topk_ids", "router.topk_weights"):
         return "router"
@@ -309,6 +304,10 @@ def _load_spec(raw_value: str | None) -> dict[str, Any]:
     return loaded
 
 
+def capture_env_enabled() -> bool:
+    return bool(os.environ.get("VLLM_CAPTURE_DIR", "").strip())
+
+
 def capture_config_from_env() -> CaptureConfig | None:
     capture_dir = os.environ.get("VLLM_CAPTURE_DIR", "").strip()
     if not capture_dir:
@@ -336,7 +335,24 @@ def validate_capture_startup(vllm_config: Any) -> CaptureConfig | None:
     enforce_eager = bool(getattr(model_config, "enforce_eager", False))
     cudagraph_mode = getattr(compilation_config, "cudagraph_mode", None)
     mode_name = getattr(cudagraph_mode, "name", str(cudagraph_mode))
+    compile_mode = getattr(compilation_config, "mode", None)
+    compile_mode_name = getattr(compile_mode, "name", str(compile_mode))
 
+    cache_config = getattr(vllm_config, "cache_config", None)
+    if getattr(cache_config, "enable_prefix_caching", False):
+        raise RuntimeError(
+            "VLLM_CAPTURE_DIR is set but prefix caching is enabled; cached "
+            "tokens are never processed by the model and would create gaps in "
+            "captured token ranges. Start the engine with "
+            "--no-enable-prefix-caching."
+        )
+    speculative_config = getattr(vllm_config, "speculative_config", None)
+    if speculative_config is not None:
+        raise RuntimeError(
+            "VLLM_CAPTURE_DIR is set but speculative decoding/MTP is enabled; "
+            "multi-token logits/sampled-token mapping is not supported by "
+            "capture. Disable speculative_config for capture runs."
+        )
     parallel_config = getattr(vllm_config, "parallel_config", None)
     if getattr(parallel_config, "enable_batch_sharded_sampling", False):
         raise RuntimeError(
@@ -344,12 +360,16 @@ def validate_capture_startup(vllm_config: Any) -> CaptureConfig | None:
             "it bypasses compute_logits and top-k capture. Disable "
             "enable_batch_sharded_sampling for capture runs."
         )
-    if not enforce_eager and mode_name != "NONE":
+    if not enforce_eager and (
+        mode_name != "NONE" or compile_mode_name != "NONE"
+    ):
         raise RuntimeError(
-            "VLLM_CAPTURE_DIR is set but CUDA/HIP graphs are active "
-            f"(enforce_eager={enforce_eager}, cudagraph_mode={mode_name}). "
-            "Capture hooks cannot observe graph replay; start the engine with "
-            "--enforce-eager or --compilation-config '{\"cudagraph_mode\":\"NONE\"}'."
+            "VLLM_CAPTURE_DIR is set but CUDA/HIP graphs or torch.compile are "
+            f"active (enforce_eager={enforce_eager}, "
+            f"cudagraph_mode={mode_name}, compilation_mode={compile_mode_name}). "
+            "Capture hooks cannot observe graph replay and must not fall into "
+            "Dynamo; start the engine with --enforce-eager (or explicitly set "
+            "compilation mode NONE and cudagraph_mode NONE)."
         )
     return cfg
 
