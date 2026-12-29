@@ -41,6 +41,7 @@ jobs:
         with:
           ref: ${{ inputs.commit }}
           fetch-depth: 0
+          fetch-tags: true
           persist-credentials: false
 
       - name: Fetch the CI overlay
