@@ -3361,12 +3361,7 @@ class Scheduler(SchedulerInterface):
         self._pending_encoder_input_ids.pop(request.request_id, None)
         request_id = request.request_id
         self.finished_req_ids.add(request_id)
-        finish_reason = request.get_finished_reason()
-        reason_str = (
-            str(finish_reason)
-            if finish_reason is not None
-            else str(request.status.name).lower()
-        )
+        reason_str = request.get_finished_reason_string()
         self.finished_req_reasons[request_id] = reason_str
         if capture_env_enabled():
             prompt_ids = request.prompt_token_ids

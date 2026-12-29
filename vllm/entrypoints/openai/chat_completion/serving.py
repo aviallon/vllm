@@ -11,6 +11,7 @@ from typing import Any, Final, cast
 
 from fastapi import Request
 
+from vllm.capture.config import capture_env_enabled
 from vllm.engine.protocol import EngineClient
 from vllm.entrypoints.generate.base.protocol import (
     DeltaMessage,
@@ -253,12 +254,10 @@ class OpenAIServingChat(GenerateBaseServing):
     ) -> dict[str, Any]:
         """`reasoning_ended` and `reasoning_parser_kwargs` for `generate()`."""
         reasoning_parser_kwargs = None
-        if (parser is not None and parser.reasoning_parser is not None) or (
-            chat_template_kwargs
-        ):
+        if parser is not None and parser.reasoning_parser is not None:
             reasoning_parser_kwargs = {
                 "chat_template_kwargs": self._engine_chat_template_kwargs(
-                    chat_template_kwargs or {}
+                    chat_template_kwargs
                 ),
             }
         return {
@@ -267,6 +266,14 @@ class OpenAIServingChat(GenerateBaseServing):
             ),
             "reasoning_parser_kwargs": reasoning_parser_kwargs,
         }
+
+    def _engine_capture_kwargs(
+        self, chat_template_kwargs: dict[str, Any] | None
+    ) -> dict[str, Any]:
+        """Non-behavioural capture metadata, forwarded only when capture is on."""
+        if not capture_env_enabled() or chat_template_kwargs is None:
+            return {}
+        return {"capture_chat_template_kwargs": dict(chat_template_kwargs)}
 
     async def render_chat_request(
         self, request: ChatCompletionRequest, tok_params: TokenizeParams | None = None
@@ -423,6 +430,7 @@ class OpenAIServingChat(GenerateBaseServing):
                     **self._engine_reasoning_kwargs(
                         request, parser, chat_template_kwargs, prompt_token_ids
                     ),
+                    **self._engine_capture_kwargs(chat_template_kwargs),
                 )
 
             generators.append(generator)

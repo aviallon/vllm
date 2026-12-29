@@ -376,6 +376,26 @@ class CaptureRuntime:
         num_computed_np = getattr(input_batch, "num_computed_tokens_np", None)
         cu_num_logits_np = getattr(input_batch, "cu_num_logits_np", None)
         num_tokens = int(getattr(input_batch, "num_tokens", 0) or 0)
+        matched_ids = [
+            req_id
+            for req_id in req_ids
+            if (meta := self._requests.get(req_id)) is not None and meta.matched
+        ]
+        if matched_ids and (
+            query_start_loc_np is None
+            or num_computed_np is None
+            or cu_num_logits_np is None
+            or num_tokens <= 0
+        ):
+            status = (
+                "LOGITS_METADATA_MISSING"
+                if cu_num_logits_np is None
+                else "INPUT_METADATA_MISSING"
+            )
+            for req_id in matched_ids:
+                self._mark_request_failed(req_id, status)
+            self._step = None
+            return
         if (
             num_reqs == 0
             or query_start_loc_np is None

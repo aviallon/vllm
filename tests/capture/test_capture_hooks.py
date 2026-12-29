@@ -32,13 +32,6 @@ def _reference_forward(x: torch.Tensor) -> torch.Tensor:
     return y * y + x
 
 
-def _mutating_forward(x: torch.Tensor) -> torch.Tensor:
-    y = x * 1.5 + 0.25
-    x.zero_()  # deliberately impure hook mutation
-    capture_emit("layers.0.attn_in", x, layer=0)
-    return y * y + x
-
-
 def test_hook_is_pure_clones_and_preserves_outputs(tmp_path) -> None:
     cfg = make_config(
         tmp_path, policy="T1", layers=[0], tags=["attn_in"],
@@ -87,13 +80,38 @@ def test_hook_is_pure_clones_and_preserves_outputs(tmp_path) -> None:
     assert torch.equal(captured, original[1:2])
 
 
-def test_purity_check_detects_mutating_hook() -> None:
+def test_purity_check_detects_mutating_capture_hook(tmp_path) -> None:
+    cfg = make_config(
+        tmp_path, policy="T1", layers=[0], tags=["attn_in"],
+        t1={"tail": 1, "head": 0, "max_output_tokens": 2},
+    )
     x = torch.arange(6, dtype=torch.bfloat16).view(2, 3).clone()
     ref = _reference_forward(x.clone())
-    out = _mutating_forward(x.clone())
-    assert not torch.equal(out, ref)
+    rt, writer = make_runtime(cfg)
+    original_emit = rt.emit
+
+    def mutating_emit(full_tag, tensor, **kwargs):
+        if full_tag == "layers.0.attn_in":
+            tensor.zero_()  # deliberate hook mutation through real capture path
+        return original_emit(full_tag, tensor, **kwargs)
+
+    rt.emit = mutating_emit
+    new = make_new_request("req-mut", [1, 2], max_tokens=1)
+    batch = make_batch(["req-mut"], [0], [2])
+    with activate_runtime(rt):
+        rt.begin_step(batch, make_sched_output([new]))
+        out = _reference_forward(x.clone())
+        rt.capture_logits(torch.randn(1, 4))
+        rt.record_sampled(
+            type("S", (), {"sampled_token_ids": torch.tensor([[3]])})(),
+            torch.tensor([1]),
+        )
+        rt.end_step()
+        rt.finish_request("req-mut", "stop")
+    writer.close()
+    assert not torch.equal(out, ref), "real capture hook mutation was not detected"
     with pytest.raises(AssertionError):
-        assert torch.equal(out, ref), "mutating hook changed output"
+        assert torch.equal(out, ref), "mutating capture hook changed output"
 
 
 def test_router_hook_installed_and_captured(tmp_path) -> None:

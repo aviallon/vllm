@@ -5,6 +5,9 @@
 ``AsyncCaptureWriter`` runs one daemon thread.  The forward pass only enqueues
 already-copied CPU tensors (and a synchronization event when the copy ran on a
 side stream); all hashing, file I/O and manifest construction happen here.
+The bounded queue is capped in both item count and bytes (``max_queue_bytes``),
+so pinned host buffers cannot grow without bound; enqueue refusal is surfaced
+as a backpressure failure, never silent loss.
 
 A write failure never truncates silently: the request gets a manifest with
 ``complete: false`` and a ``FAILED_*`` marker file is written next to the role
@@ -357,6 +360,8 @@ class AsyncCaptureWriter:
         self.num_layers = num_layers
         self.capture_dir = config.capture_dir
         self._queue: queue.Queue[Any] = queue.Queue(maxsize=config.max_queue_items)
+        self._queue_lock = threading.Lock()
+        self._queued_bytes = 0
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
         self._requests: dict[str, RequestRecord] = {}
@@ -375,14 +380,44 @@ class AsyncCaptureWriter:
     # ------------------------------------------------------------------
     # Enqueue API (called from the worker thread; never blocks on I/O)
     # ------------------------------------------------------------------
+    @staticmethod
+    def _item_bytes(item: Any) -> int:
+        if isinstance(item, TensorBatch):
+            if item.raw_segments is not None:
+                return sum(len(data) for _, data in item.raw_segments)
+            if item.cpu_tensor is not None:
+                return int(item.cpu_tensor.numel() * item.cpu_tensor.element_size())
+            return 0
+        if isinstance(item, TopKBatch):
+            if item.raw_segments is not None:
+                return sum(len(v) + len(i) for _, v, i in item.raw_segments)
+            total = 0
+            for tensor in (item.values, item.ids):
+                if tensor is not None:
+                    total += int(tensor.numel() * tensor.element_size())
+            return total
+        if isinstance(item, SampledBatch) and item.raw_values is None:
+            total = 0
+            for tensor in (item.sampled_token_ids, item.num_sampled):
+                if tensor is not None:
+                    total += int(tensor.numel() * tensor.element_size())
+            return total
+        return 0
+
     def put_nowait(self, item: Any) -> bool:
-        if self._closed:
-            return False
-        try:
-            self._queue.put_nowait(item)
+        """Enqueue without blocking, bounded by item count and queued bytes."""
+        nbytes = self._item_bytes(item)
+        with self._queue_lock:
+            if self._closed:
+                return False
+            if self._queued_bytes + nbytes > self.config.max_queue_bytes:
+                return False
+            try:
+                self._queue.put_nowait((item, nbytes))
+            except queue.Full:
+                return False
+            self._queued_bytes += nbytes
             return True
-        except queue.Full:
-            return False
 
     def enqueue(self, item: Any) -> bool:
         return self.put_nowait(item)
@@ -416,14 +451,21 @@ class AsyncCaptureWriter:
                 )
 
     def close(self, timeout: float = 30.0) -> None:
+        """Stop the writer and drain queued events without blocking on put.
+
+        The writer thread polls the queue with a short timeout and exits once
+        the queue is empty after ``_stop`` is set, so closing a full queue is
+        bounded by ``timeout`` and never blocks on ``queue.put``.
+        """
         if self._closed:
             return
-        self._closed = True
+        with self._queue_lock:
+            self._closed = True
         self._stop.set()
         if self._thread is not None and self._thread.is_alive():
-            self._queue.put(None)
             self._thread.join(timeout)
-        self._close_proof_handles()
+        if self._thread is None or not self._thread.is_alive():
+            self._close_proof_handles()
 
     def _close_proof_handles(self) -> None:
         for fh in self._proof_handles.values():
@@ -491,12 +533,23 @@ class AsyncCaptureWriter:
     def _run(self) -> None:
         try:
             while True:
-                item = self._queue.get()
                 try:
-                    if item is None:
+                    entry = self._queue.get(timeout=0.05)
+                except queue.Empty:
+                    if self._stop.is_set():
                         self._finalize_all_incomplete("incomplete_shutdown")
                         break
-                    self._handle(item)
+                    continue
+                try:
+                    if entry is None:
+                        self._finalize_all_incomplete("incomplete_shutdown")
+                        break
+                    item, nbytes = entry
+                    try:
+                        self._handle(item)
+                    finally:
+                        with self._queue_lock:
+                            self._queued_bytes = max(0, self._queued_bytes - nbytes)
                 finally:
                     self._queue.task_done()
         except BaseException as exc:  # pragma: no cover - defensive
@@ -1005,11 +1058,9 @@ class AsyncCaptureWriter:
         if item.failure_reason is not None:
             record.failure_reason = item.failure_reason
             if not record.roles:
-                self._marker(
-                    "prefill",
-                    item.failure_reason,
-                    {"request_id": item.req_id, "rank": self.rank},
-                )
+                rs = self._get_role_state(record, "prefill")
+                rs.role_source = "failed"
+                rs.failure_reason = item.failure_reason
             for rs in record.roles.values():
                 rs.failure_reason = rs.failure_reason or item.failure_reason
                 self._marker(

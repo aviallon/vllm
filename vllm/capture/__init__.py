@@ -20,7 +20,8 @@ Environment variables
     JSON object (inline or path to a JSON file) configuring the capture:
     ``policy`` (``T0``/``T1``/``T2``), ``layers`` (``"all"`` or list),
     ``tags`` (``"all"`` or list), ``top_k``, ``disk_budget_bytes``,
-    ``max_queue_items``, ``max_tokens_per_request``, ``t1`` settings
+    ``max_queue_items``/``max_queue_bytes`` (bounded host queue, fail-loud
+    backpressure), ``max_tokens_per_request``, ``t1`` settings
     (``tail``/``head``/``max_output_tokens``/``keep_ranges``), ``filter``
     (``request_ids``/``request_regex``/``adapter``/``max_requests``),
     ``role`` (``auto``/``prefill``/``decode``) and ``capture_partials``.

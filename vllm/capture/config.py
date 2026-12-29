@@ -40,6 +40,7 @@ class CaptureConfig:
     top_k: int = 20
     disk_budget_bytes: int = 50 * GIB
     max_queue_items: int = 2048
+    max_queue_bytes: int = 256 * (1 << 20)
     max_tokens_per_request: int = 8192
     t1_tail: int = 96
     t1_head: int = 0
@@ -67,6 +68,8 @@ class CaptureConfig:
             raise ValueError("disk_budget_bytes must be >= 1")
         if self.max_queue_items < 1:
             raise ValueError("max_queue_items must be >= 1")
+        if self.max_queue_bytes < 1:
+            raise ValueError("max_queue_bytes must be >= 1")
         if self.max_tokens_per_request < 1:
             raise ValueError("max_tokens_per_request must be >= 1")
         if self.role not in ROLES:
@@ -261,6 +264,9 @@ def parse_capture_spec(raw: dict[str, Any], capture_dir: str) -> CaptureConfig:
         top_k=int(top_k),
         disk_budget_bytes=int(raw.get("disk_budget_bytes", 50 * GIB)),
         max_queue_items=int(raw.get("max_queue_items", 2048)),
+        max_queue_bytes=int(
+            raw.get("max_queue_bytes", 256 * (1 << 20))
+        ),
         max_tokens_per_request=int(
             raw.get(
                 "max_tokens_per_request",

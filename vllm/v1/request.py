@@ -81,6 +81,7 @@ class Request:
         session_id: str | None = None,
         reasoning_ended: bool | None = None,
         reasoning_parser_kwargs: dict[str, Any] | None = None,
+        capture_chat_template_kwargs: dict[str, Any] | None = None,
         abort_immediately: bool = False,
         kv_hints: KvHintsEnvelope | None = None,
         block_hashes: list["BlockHash"] | None = None,
@@ -91,9 +92,7 @@ class Request:
         self.sampling_params = sampling_params
         self.pooling_params = pooling_params
         self.lora_request = lora_request
-        self.chat_template_kwargs = (reasoning_parser_kwargs or {}).get(
-            "chat_template_kwargs"
-        )
+        self.chat_template_kwargs = capture_chat_template_kwargs
         self.structured_output_request = StructuredOutputRequest.from_sampling_params(
             sampling_params
         )
@@ -288,6 +287,7 @@ class Request:
             kv_hints=request.kv_hints,
             reasoning_ended=request.reasoning_ended,
             reasoning_parser_kwargs=request.reasoning_parser_kwargs,
+            capture_chat_template_kwargs=request.capture_chat_template_kwargs,
             abort_immediately=request.abort_immediately,
             block_hashes=block_hashes,
         )
@@ -389,6 +389,14 @@ class Request:
 
     def get_finished_reason(self) -> FinishReason | None:
         return RequestStatus.get_finished_reason(self.status)
+
+    def get_finished_reason_string(self) -> str:
+        reason = self.get_finished_reason()
+        if reason is not None:
+            return str(reason)
+        if self.status == RequestStatus.FINISHED_IGNORED:
+            return "length"
+        return "abort"
 
     def get_num_encoder_embeds(self, input_id: int) -> int:
         assert input_id < len(self.mm_features)

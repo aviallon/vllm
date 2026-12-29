@@ -508,3 +508,163 @@ def test_requests_purged_after_finalize(tmp_path) -> None:
     assert "req-purge" not in writer._requests
     assert "req-purge" not in writer.request_failures
     writer.close()
+
+
+def test_missing_cu_num_logits_metadata_fails_loud(tmp_path) -> None:
+    cfg = make_config(tmp_path, layers=[0], tags=["mlp_in"])
+    rt, writer = make_runtime(cfg, num_layers=1)
+    with activate_runtime(rt):
+        new = make_new_request("req-meta", [1, 2], max_tokens=1)
+        batch = make_batch(["req-meta"], [0], [2])
+        batch.cu_num_logits_np = None
+        rt.begin_step(batch, make_sched_output([new]))
+        rt.end_step()
+        rt.finish_request("req-meta", "stop")
+    writer.close()
+    manifest = _read_manifest(cfg.capture_dir, "prefill", "req-meta")
+    assert manifest["complete"] is False
+    assert manifest["status"] == "FAILED_LOGITS_METADATA_MISSING"
+    assert (
+        Path(cfg.capture_dir) / "FAILED_LOGITS_METADATA_MISSING.rank0.json"
+    ).is_file()
+    assert not validate_capture_dir(cfg.capture_dir).ok
+
+
+def test_overlap_duplicate_token_fails(tmp_path) -> None:
+    cfg = make_config(tmp_path, layers=[0], tags=["mlp_in"])
+    rt, writer = make_runtime(cfg, num_layers=1)
+    with activate_runtime(rt):
+        new = make_new_request("req-overlap", [1, 2], max_tokens=2)
+        batch1 = make_batch(["req-overlap"], [0], [2])
+        rt.begin_step(batch1, make_sched_output([new]))
+        capture_emit(
+            "layers.0.mlp_in", torch.ones(2, 8, dtype=torch.bfloat16), layer=0
+        )
+        rt.capture_logits(make_logits(1))
+        rt.end_step()
+        # Preemption re-schedules token 0 -> duplicate processed index.
+        batch2 = make_batch(["req-overlap"], [0], [1])
+        rt.begin_step(batch2, make_sched_output([]))
+        rt.capture_logits(make_logits(1))
+        rt.end_step()
+        rt.finish_request("req-overlap", "stop")
+    writer.close()
+    manifest = _read_manifest(cfg.capture_dir, "prefill", "req-overlap")
+    assert manifest["complete"] is False
+    assert manifest["status"] == "FAILED_OVERLAP"
+    assert (Path(cfg.capture_dir) / "prefill" / "FAILED_OVERLAP.json").is_file()
+    assert not validate_capture_dir(cfg.capture_dir).ok
+
+
+def test_spec_decode_multiple_sampled_tokens_unsupported(tmp_path) -> None:
+    cfg = make_config(tmp_path, layers=[0], tags=["mlp_in"])
+    rt, writer = make_runtime(cfg, num_layers=1)
+    with activate_runtime(rt):
+        new = make_new_request("req-spec", [1, 2], max_tokens=2)
+        batch = make_batch(["req-spec"], [0], [2])
+        rt.begin_step(batch, make_sched_output([new]))
+        capture_emit(
+            "layers.0.mlp_in", torch.ones(2, 8, dtype=torch.bfloat16), layer=0
+        )
+        rt.capture_logits(make_logits(1))
+        rt.record_sampled(
+            SimpleNamespace(sampled_token_ids=torch.tensor([[5, 6]])),
+            torch.tensor([2]),
+        )
+        rt.end_step()
+        rt.finish_request("req-spec", "stop")
+    writer.close()
+    manifest = _read_manifest(cfg.capture_dir, "prefill", "req-spec")
+    assert manifest["complete"] is False
+    assert manifest["status"] == "FAILED_SPEC_DECODE_UNSUPPORTED"
+    assert (
+        Path(cfg.capture_dir) / "prefill" / "FAILED_SPEC_DECODE_UNSUPPORTED.json"
+    ).is_file()
+    assert not validate_capture_dir(cfg.capture_dir).ok
+
+
+def test_queue_byte_budget_triggers_backpressure(tmp_path) -> None:
+    cfg = make_config(
+        tmp_path,
+        layers=[0],
+        tags=["mlp_in"],
+        max_queue_items=100,
+        max_queue_bytes=64,
+    )
+    writer = AsyncCaptureWriter(
+        cfg, rank=0, tp_size=1, model_name="mock", num_layers=1, start_thread=False
+    )
+    rt, _ = make_runtime(cfg, writer=writer)
+    import threading
+
+    with activate_runtime(rt):
+        new = make_new_request("req-bytes", list(range(8)), max_tokens=1)
+        batch = make_batch(["req-bytes"], [0], [8])
+        rt.begin_step(batch, make_sched_output([new]))
+        # 8 x 8 bf16 = 128 bytes > 64 byte queue budget -> refused.
+        capture_emit(
+            "layers.0.mlp_in", torch.ones(8, 8, dtype=torch.bfloat16), layer=0
+        )
+        writer._thread = threading.Thread(target=writer._run, daemon=True)
+        writer._thread.start()
+        writer.flush(2.0)
+        rt.finish_request("req-bytes", "stop")
+        writer.flush(2.0)
+        rt.end_step()
+    writer.close()
+    manifest = _read_manifest(cfg.capture_dir, "prefill", "req-bytes")
+    assert manifest["complete"] is False
+    assert manifest["status"] == "FAILED_BACKPRESSURE"
+    assert (
+        Path(cfg.capture_dir) / "prefill" / "FAILED_BACKPRESSURE.json"
+    ).is_file()
+
+
+def test_close_does_not_block_on_full_queue(tmp_path) -> None:
+    import threading
+
+    cfg = make_config(tmp_path, tags=["mlp_in"], layers=[0], max_queue_items=1)
+    writer = AsyncCaptureWriter(
+        cfg, rank=0, tp_size=1, model_name="mock", num_layers=1, start_thread=False
+    )
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow_handle(item):
+        started.set()
+        release.wait(2.0)
+
+    writer._handle = slow_handle
+    writer._thread = threading.Thread(target=writer._run, daemon=True)
+    writer._thread.start()
+    assert writer.put_nowait(
+        RegisterRequest("req-close-1", [1], None, None, None, 0.0)
+    )
+    assert started.wait(1.0)
+    assert writer.put_nowait(
+        RegisterRequest("req-close-2", [1], None, None, None, 0.0)
+    )
+    t0 = time.monotonic()
+    writer.close(timeout=0.05)
+    elapsed = time.monotonic() - t0
+    assert elapsed < 0.5
+    release.set()
+    writer._thread.join(2.0)
+
+
+def test_finish_reason_string_mapping() -> None:
+    from vllm.v1.request import Request, RequestStatus
+
+    req = Request.__new__(Request)
+    cases = {
+        RequestStatus.FINISHED_STOPPED: "stop",
+        RequestStatus.FINISHED_LENGTH_CAPPED: "length",
+        RequestStatus.FINISHED_IGNORED: "length",
+        RequestStatus.FINISHED_ABORTED: "abort",
+        RequestStatus.FINISHED_ERROR: "error",
+        RequestStatus.FINISHED_REPETITION: "repetition",
+        RequestStatus.WAITING: "abort",
+    }
+    for status, expected in cases.items():
+        req.status = status
+        assert req.get_finished_reason_string() == expected
