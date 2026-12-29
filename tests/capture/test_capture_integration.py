@@ -668,3 +668,54 @@ def test_finish_reason_string_mapping() -> None:
     for status, expected in cases.items():
         req.status = status
         assert req.get_finished_reason_string() == expected
+
+
+def test_chunked_prefill_without_intermediate_logits_completes(tmp_path) -> None:
+    cfg = make_config(tmp_path, layers=[0], tags=["mlp_in"])
+    rt, writer = make_runtime(cfg, num_layers=1)
+    with activate_runtime(rt):
+        new = make_new_request("req-chunked", [1, 2, 3, 4, 5], max_tokens=2)
+        rt.begin_step(
+            make_batch(["req-chunked"], [0], [2], logits_per_req=[0]),
+            make_sched_output([new]),
+        )
+        capture_emit(
+            "layers.0.mlp_in", torch.ones(2, 8, dtype=torch.bfloat16), layer=0
+        )
+        rt.capture_logits(torch.zeros(0, 16))  # non-final chunk, no logits rows
+        rt.end_step()
+
+        rt.begin_step(
+            make_batch(["req-chunked"], [2], [2], logits_per_req=[0]),
+            make_sched_output([]),
+        )
+        capture_emit(
+            "layers.0.mlp_in", torch.ones(2, 8, dtype=torch.bfloat16), layer=0
+        )
+        rt.capture_logits(torch.zeros(0, 16))  # still non-final
+        rt.end_step()
+
+        rt.begin_step(
+            make_batch(["req-chunked"], [4], [1], logits_per_req=[1]),
+            make_sched_output([]),
+        )
+        capture_emit(
+            "layers.0.mlp_in", torch.ones(1, 8, dtype=torch.bfloat16), layer=0
+        )
+        rt.capture_logits(make_logits(1))
+        rt.record_sampled(
+            SimpleNamespace(sampled_token_ids=torch.tensor([[5]])),
+            torch.tensor([1]),
+        )
+        rt.end_step()
+        rt.finish_request("req-chunked", "stop")
+    writer.close()
+
+    manifest = _read_manifest(cfg.capture_dir, "prefill", "req-chunked")
+    assert manifest["complete"] is True
+    assert manifest["status"] == "complete"
+    assert manifest["processed_ranges"] == [[0, 5]]
+    assert manifest["files"]["layers.0.mlp_in"]["token_ranges"] == [[0, 5]]
+    assert not list(Path(cfg.capture_dir).rglob("FAILED_LOGITS_MISSING*.json"))
+    report = validate_capture_dir(cfg.capture_dir)
+    assert report.ok, report.errors

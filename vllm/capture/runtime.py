@@ -772,10 +772,9 @@ class CaptureRuntime:
                 self._mark_request_failed(req_id, "LOGITS_MISMATCH")
             return
         if not step.logits_segments:
+            # Non-final prefill chunks legitimately have zero logits rows;
+            # missing top-k is checked in aggregate by the writer at finalize.
             step.logits_captured = True
-            if step.role_reqs:
-                for req_id, _ in step.role_reqs:
-                    self._mark_request_failed(req_id, "LOGITS_MISSING")
             return
         step.logits_captured = True
         row_indices: list[int] = []
