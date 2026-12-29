@@ -20,16 +20,17 @@ concurrency:
 
 jobs:
   build-push-attest:
-    runs-on: ${{ vars.FUSION_RUNNER || 'ubuntu-latest' }}
+    runs-on: [self-hosted, luke-builder]
     environment: candidate
     timeout-minutes: 360
     steps:
       - name: Require the candidate runner
         run: |
-          if [ -z "${{ vars.FUSION_RUNNER }}" ]; then
-            echo "::error::Set FUSION_RUNNER to the protected self-hosted image builder; ubuntu-latest cannot build this image."
+          echo "image builder runner: ${RUNNER_NAME} on $(uname -n)"
+          command -v nix >/dev/null || {
+            echo "::error::The image builder must have nix; runs-on targets the luke-builder runner."
             exit 1
-          fi
+          }
 
       - name: Check out the release tip
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
