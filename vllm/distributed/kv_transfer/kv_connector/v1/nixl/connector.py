@@ -20,6 +20,7 @@ from vllm.config import KVTransferConfig, VllmConfig
 from vllm.config.kv_transfer import KVCacheAccess
 from vllm.distributed.kv_transfer.kv_connector.utils import (
     EngineId,
+    invalidate_kv_cache_shadow_blocks,
 )
 from vllm.distributed.kv_transfer.kv_connector.v1.base import (
     CopyBlocksOp,
@@ -271,6 +272,54 @@ class NixlBaseConnector(KVConnectorBase_V1, SupportsHMA):
     ############################################################
     # Worker Side Methods
     ############################################################
+    def _invalidate_received_shadow_blocks(
+        self, forward_context: "ForwardContext", metadata: NixlConnectorMetadata
+    ) -> None:
+        if not metadata.reqs_to_recv:
+            return
+        assert self.connector_worker is not None
+        ratio = getattr(
+            self.connector_worker, "_physical_blocks_per_logical_kv_block", 1
+        )
+        blocks_by_group: list[list[int]] = [
+            [] for _ in range(len(self._kv_cache_config.transfer_groups))
+        ]
+        seen: list[set[int]] = [set() for _ in blocks_by_group]
+        for meta in metadata.reqs_to_recv.values():
+            if not any(meta.local_block_ids):
+                continue
+            if ratio == 1:
+                physical_ids = meta.local_block_ids
+            else:
+                convert = getattr(
+                    self.connector_worker, "_logical_to_kernel_block_ids", None
+                )
+                if convert is None:
+                    raise ValueError(
+                        f"NIXL kernel block ratio is {ratio}, but the worker "
+                        "cannot map logical block IDs to kernel blocks."
+                    )
+                physical_ids = convert(meta.local_block_ids, ratio)
+            for group_index, block_ids in enumerate(physical_ids):
+                if group_index >= len(blocks_by_group):
+                    raise ValueError(
+                        f"NIXL received block group {group_index} for "
+                        f"{len(physical_ids)} groups, but only "
+                        f"{len(blocks_by_group)} transfer groups exist."
+                    )
+                for block_id in block_ids:
+                    block_id = int(block_id)
+                    if block_id not in seen[group_index]:
+                        seen[group_index].add(block_id)
+                        blocks_by_group[group_index].append(block_id)
+        if any(blocks_by_group):
+            invalidate_kv_cache_shadow_blocks(
+                forward_context,
+                self._kv_cache_config,
+                blocks_by_group,
+                physical_blocks=True,
+            )
+
     def register_kv_caches(self, kv_caches: dict[str, torch.Tensor]):
         assert self.connector_worker is not None
         self.connector_worker.register_kv_caches(kv_caches)
@@ -418,6 +467,9 @@ class NixlPullConnector(NixlBaseConnector):
         assert self.connector_worker is not None
         assert isinstance(self.connector_worker, NixlPullConnectorWorker)
         assert isinstance(self._connector_metadata, NixlConnectorMetadata)
+        self._invalidate_received_shadow_blocks(
+            forward_context, self._connector_metadata
+        )
         self.connector_worker.start_load_kv(self._connector_metadata)
 
 
@@ -458,6 +510,9 @@ class NixlPushConnector(NixlBaseConnector):
         """
         assert self.connector_worker is not None
         assert isinstance(self._connector_metadata, NixlConnectorMetadata)
+        self._invalidate_received_shadow_blocks(
+            forward_context, self._connector_metadata
+        )
         self.connector_worker.start_load_kv(self._connector_metadata)
 
 

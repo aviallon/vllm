@@ -978,6 +978,14 @@ class MooncakeConnector(KVConnectorBase_V1, SupportsHMA):
         assert isinstance(self._connector_metadata, MooncakeConnectorMetadata)
         metadata = self._connector_metadata
         if metadata.reqs_to_recv:
+            ratio = getattr(
+                self.connector_worker, "_physical_blocks_per_logical_kv_block", 1
+            )
+            assert ratio == 1, (
+                "Mooncake shadow invalidation expects logical block IDs to map "
+                f"1:1 to kernel blocks, got {ratio}; extend the block mapping "
+                "before enabling this path."
+            )
             blocks_by_group: list[list[int]] = [
                 [] for _ in range(len(self._kv_cache_config.transfer_groups))
             ]
@@ -986,7 +994,11 @@ class MooncakeConnector(KVConnectorBase_V1, SupportsHMA):
                 for pull_meta in reqs.values():
                     for group_index, block_ids in enumerate(pull_meta.local_block_ids):
                         if group_index >= len(blocks_by_group):
-                            continue
+                            raise ValueError(
+                                f"Mooncake received block group {group_index} for "
+                                f"{len(pull_meta.local_block_ids)} groups, but "
+                                f"{len(blocks_by_group)} transfer groups exist."
+                            )
                         for block_id in block_ids:
                             if block_id not in seen[group_index]:
                                 seen[group_index].add(block_id)

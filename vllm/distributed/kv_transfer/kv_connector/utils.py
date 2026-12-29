@@ -3,7 +3,7 @@
 """KV cache helper for store."""
 
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from itertools import chain
 from typing import TYPE_CHECKING, Any, Literal, cast
@@ -112,29 +112,143 @@ def get_kv_connector_cache_layout(vllm_config: VllmConfig | None = None):
     return None
 
 
+def _shadow_invalidator(layer: Any, method_name: str) -> Callable[..., Any] | None:
+    method = getattr(layer, method_name, None)
+    if method is None:
+        return None
+    base_method = getattr(AttentionLayerBase, method_name, None)
+    own_method = getattr(type(layer), method_name, None)
+    if base_method is not None and own_method is base_method:
+        return None
+    return method
+
+
+def _shadow_kernel_blocks_per_logical(
+    layer: Any, kv_cache_config: KVCacheConfig | int
+) -> int:
+    kv_cache = getattr(layer, "kv_cache", None)
+    if (
+        not isinstance(kv_cache, torch.Tensor)
+        or kv_cache.ndim == 0
+        or kv_cache.numel() == 0
+    ):
+        return 1
+    if isinstance(kv_cache_config, int):
+        num_blocks = kv_cache_config
+    else:
+        num_blocks = getattr(kv_cache_config, "num_blocks", None)
+    if not isinstance(num_blocks, int) or num_blocks <= 0:
+        raise ValueError(
+            f"kv_cache_config.num_blocks must be positive, got {num_blocks}."
+        )
+    if kv_cache.shape[0] % num_blocks:
+        raise ValueError(
+            f"Layer KV cache has {kv_cache.shape[0]} kernel blocks, not divisible "
+            f"by {num_blocks} scheduler blocks."
+        )
+    ratio = kv_cache.shape[0] // num_blocks
+    if ratio < 1:
+        raise ValueError(f"Invalid kernel block ratio {ratio}.")
+    return ratio
+
+
+def invalidate_kv_cache_shadow_blocks_for_layers(
+    layers: Iterable[Any],
+    block_ids: Sequence[int],
+    *,
+    kernel_blocks_per_logical: int | None = None,
+    num_logical_blocks: int | None = None,
+) -> None:
+    """Notify layers of block ids whose KV bytes were replaced externally.
+
+    Pass ``kernel_blocks_per_logical`` when the caller already knows the
+    logical-to-kernel block ratio. Otherwise pass ``num_logical_blocks``
+    (scheduler block count) to derive it per layer from ``kv_cache.shape[0]``.
+    """
+    if not block_ids:
+        return
+    ids = list(block_ids)
+    if (
+        kernel_blocks_per_logical is not None
+        and kernel_blocks_per_logical < 1
+    ):
+        raise ValueError(
+            "kernel_blocks_per_logical must be >= 1, got "
+            f"{kernel_blocks_per_logical}."
+        )
+    for layer in layers:
+        invalidate = _shadow_invalidator(layer, "invalidate_kv_cache_shadow")
+        if invalidate is None:
+            continue
+        if kernel_blocks_per_logical is not None:
+            ratio = kernel_blocks_per_logical
+        elif num_logical_blocks is not None:
+            ratio = _shadow_kernel_blocks_per_logical(layer, num_logical_blocks)
+        else:
+            ratio = 1
+        if ratio == 1:
+            invalidate(ids)
+        else:
+            invalidate(ids, kernel_blocks_per_logical=ratio)
+
+
 def invalidate_kv_cache_shadow_blocks(
     forward_context: Any,
     kv_cache_config: KVCacheConfig,
     block_ids_by_transfer_group: Sequence[Sequence[int]],
+    *,
+    physical_blocks: bool = False,
 ) -> None:
     """Notify layers of KV blocks whose bytes were replaced by an external load.
 
     Layers that keep metadata derived from KV bytes (e.g. the Octave QSA
     exact-window tables keyed by cache slot) must drop entries for blocks the
-    regular cache writer did not write.
+    regular cache writer did not write. ``physical_blocks=True`` means the ids
+    are already kernel block ids; otherwise they are scheduler logical blocks
+    and are expanded per layer using `kv_cache.shape[0] / num_blocks`.
     """
     layers = getattr(forward_context, "no_compile_layers", None) or {}
     group_by_layer = kv_cache_config.transfer_group_index_by_layer
     for layer_name, layer in layers.items():
         group_index = group_by_layer.get(layer_name)
-        if group_index is None or group_index >= len(block_ids_by_transfer_group):
+        if group_index is None:
             continue
+        if group_index >= len(block_ids_by_transfer_group):
+            raise ValueError(
+                f"Layer {layer_name!r} maps to KV transfer group {group_index}, "
+                f"but only {len(block_ids_by_transfer_group)} block-id groups "
+                "were provided."
+            )
         block_ids = block_ids_by_transfer_group[group_index]
         if not block_ids:
             continue
-        invalidate = getattr(layer, "invalidate_kv_cache_shadow", None)
+        invalidate = _shadow_invalidator(layer, "invalidate_kv_cache_shadow")
+        if invalidate is None:
+            continue
+        ratio = (
+            1
+            if physical_blocks
+            else _shadow_kernel_blocks_per_logical(layer, kv_cache_config)
+        )
+        ids = list(block_ids)
+        if ratio == 1:
+            invalidate(ids)
+        else:
+            invalidate(ids, kernel_blocks_per_logical=ratio)
+
+
+def invalidate_kv_cache_shadow_slots(
+    forward_context: Any,
+    slot_mapping: torch.Tensor,
+) -> None:
+    """Notify layers of token slots whose KV bytes were replaced externally."""
+    if not isinstance(slot_mapping, torch.Tensor) or slot_mapping.numel() == 0:
+        return
+    layers = getattr(forward_context, "no_compile_layers", None) or {}
+    for layer in layers.values():
+        invalidate = _shadow_invalidator(layer, "invalidate_kv_cache_shadow_slots")
         if invalidate is not None:
-            invalidate(list(block_ids))
+            invalidate(slot_mapping)
 
 
 def kv_connector_may_load_foreign_kv(vllm_config: VllmConfig) -> bool:
@@ -330,6 +444,8 @@ def copy_kv_blocks(
     src_block_ids: list[int],
     dst_block_ids: list[int],
     direction: Literal["h2d", "d2h"],
+    *,
+    invalidate_dst: Callable[[list[int]], None] | None = None,
 ) -> None:
     """Copy kv blocks between different buffers."""
     if (
@@ -359,6 +475,8 @@ def copy_kv_blocks(
         src_tensor = src_kv_caches[layer_name]
         dst_tensor = dst_kv_caches[layer_name]
         copy_fn(src_tensor, dst_tensor, src_indices, dst_indices)
+    if direction == "h2d" and invalidate_dst is not None:
+        invalidate_dst(list(dst_block_ids))
 
 
 def kv_postprocess_blksize_on_receive(cache, indices, block_size_ratio):

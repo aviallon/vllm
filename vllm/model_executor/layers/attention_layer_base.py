@@ -34,8 +34,14 @@ class AttentionLayerBase(ABC):
         """
         self.kv_cache = kv_cache
 
-    def invalidate_kv_cache_shadow(self, block_ids: list[int]) -> None:
+    def invalidate_kv_cache_shadow(
+        self, block_ids: list[int], *, kernel_blocks_per_logical: int = 1
+    ) -> None:
         """Drop derived metadata for KV blocks overwritten by a KV connector."""
+        return
+
+    def invalidate_kv_cache_shadow_slots(self, slot_mapping: torch.Tensor) -> None:
+        """Drop derived metadata for token slots written by a KV connector."""
         return
 
     @abstractmethod

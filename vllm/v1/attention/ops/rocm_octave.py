@@ -391,11 +391,33 @@ def reference_attention(
     return out
 
 
+def _check_shadow_tags(tags: torch.Tensor, name: str) -> None:
+    entries = tags.numel()
+    if entries == 0 or entries & (entries - 1):
+        raise ValueError(
+            f"Octave shadow table {name} must have a power-of-two entry count, "
+            f"got {entries}."
+        )
+
+
+def shadow_block_size(kv_cache: torch.Tensor) -> int:
+    """Return the kernel block size encoded by an Octave `[B, H, N, C]` cache."""
+    if not isinstance(kv_cache, torch.Tensor) or kv_cache.ndim < 3:
+        raise ValueError("Octave KV cache must be a tensor with at least 3 dims.")
+    block_size = int(kv_cache.size(2))
+    if block_size <= 0:
+        raise ValueError(
+            f"Octave KV cache block size must be positive, got {block_size}."
+        )
+    return block_size
+
+
 def invalidate_shadow_blocks(
     wtags: torch.Tensor,
     stags: torch.Tensor,
     block_ids: Sequence[int],
     block_size: int,
+    kernel_blocks_per_logical: int = 1,
 ) -> None:
     """Drop exact-window and sink shadow tags of externally overwritten blocks.
 
@@ -404,14 +426,56 @@ def invalidate_shadow_blocks(
     connector writes cache blocks without going through the store kernel, so
     every shadow entry of those blocks must be forgotten before the decode
     kernel can read them.
+
+    ``block_ids`` are scheduler logical block IDs; each logical block spans
+    ``kernel_blocks_per_logical`` consecutive kernel blocks in the cache.
     """
-    if not block_ids or block_size <= 0:
+    if not block_ids:
         return
+    if block_size <= 0:
+        raise ValueError(f"block_size must be positive, got {block_size}.")
+    if kernel_blocks_per_logical < 1:
+        raise ValueError(
+            "kernel_blocks_per_logical must be at least 1, got "
+            f"{kernel_blocks_per_logical}."
+        )
+    _check_shadow_tags(wtags, "wtags")
+    _check_shadow_tags(stags, "stags")
+    if wtags.device != stags.device:
+        raise ValueError("Octave window and sink shadow tables must share a device.")
     blocks = torch.as_tensor(list(block_ids), dtype=torch.int64, device=wtags.device)
-    blocks = blocks[blocks >= 0]
-    if blocks.numel() == 0:
-        return
+    if bool((blocks < 0).any()):
+        raise ValueError(f"block_ids must be non-negative, got {block_ids!r}.")
+    if kernel_blocks_per_logical > 1:
+        kernel_offsets = torch.arange(
+            kernel_blocks_per_logical, dtype=torch.int64, device=wtags.device
+        )
+        blocks = (
+            blocks[:, None] * kernel_blocks_per_logical + kernel_offsets
+        ).reshape(-1)
     offsets = torch.arange(block_size, dtype=torch.int64, device=wtags.device)
     slots = (blocks[:, None] * block_size + offsets).reshape(-1)
+    wtags[slots & (wtags.numel() - 1)] = -1
+    stags[slots & (stags.numel() - 1)] = -1
+
+
+def invalidate_shadow_slots(
+    wtags: torch.Tensor,
+    stags: torch.Tensor,
+    slot_mapping: torch.Tensor,
+) -> None:
+    """Drop shadow tags for arbitrary token slot indices (token-level loads)."""
+    if not isinstance(slot_mapping, torch.Tensor):
+        raise TypeError("slot_mapping must be a torch.Tensor.")
+    if slot_mapping.numel() == 0:
+        return
+    _check_shadow_tags(wtags, "wtags")
+    _check_shadow_tags(stags, "stags")
+    if wtags.device != stags.device:
+        raise ValueError("Octave window and sink shadow tables must share a device.")
+    slots = slot_mapping.to(device=wtags.device, dtype=torch.int64).reshape(-1)
+    slots = slots[slots >= 0]
+    if slots.numel() == 0:
+        return
     wtags[slots & (wtags.numel() - 1)] = -1
     stags[slots & (stags.numel() - 1)] = -1
