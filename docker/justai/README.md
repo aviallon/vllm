@@ -1,20 +1,33 @@
 # `docker/justai/` — the release image, buildable from the release
 
 Everything the production image contains is here, or in the tree this directory
-is in. A checkout of a `release/v0.35.0+justai1` commit, a machine with podman
-and the network are enough:
+is in. A checkout **at an annotated release tag**, a machine with podman and the
+network are enough. The tag must point at the exact tip of the official
+`origin/release/vX.Y.Z+justaiN`, and `origin/justai/ci:branches.yaml` must
+validate every fold:
 
 ```sh
-git checkout release/v0.35.0+justai1          # or a detached release commit
+git switch --detach v0.35.0+justai1.29        # an annotated tag, not a branch name
 docker/justai/build.sh                        # build + the identity gates
-PUSH=1 docker/justai/build.sh                 # + push to Harbor, prove the digest
-COMPARE_TO=<existing-image> PUSH=1 docker/justai/build.sh   # + diff the two images
+COMPARE_TO=<existing-image> docker/justai/build.sh   # + diff the two images
 ```
+
+`RELEASE_BRANCH`, `RELEASE_SHA` and `BASE_VERSION` no longer exist as inputs;
+there is no feature-branch override. A push is only accepted from the protected
+`release-image.yml` workflow, which also emits the keyless in-toto attestation
+of the pushed digest. That workflow requires four operator-reviewed evidence
+digests (`numeric`, `census`, `degeneracy`, `aiperf`) plus the measured
+candidate's digest and commit (which must equal the release tag commit), and
+binds them into the predicate; `identityGates=pass` only means the image's own
+technical identity gates passed, never that those four release validations were
+skipped. `DRY_RUN=1` assembles and validates the context without building
+anything.
 
 The image is `v$BASE_VERSION-<sha10>-justai$NN`, `NN` free: the script asks the
 registry (or the local store) and moves to the next numero instead of
-overwriting a pushed tag. Evidence — the build log, the provenance block, the
-manifest, the gate output, the censuses, the digest proof — goes to
+overwriting a pushed tag. Evidence — the build log, the complete source
+manifest, the installed-Python manifest, the attestation predicate, the gate
+output, the censuses and the digest proof — goes to
 `$EVIDENCE_ROOT/<sha10>-<tag>` (default `~/.local/share/justai-image-evidence`),
 never to `/tmp`.
 
@@ -117,10 +130,12 @@ own, so it cannot drift, and the gate asserts
 `python3 -` in a fresh container. The second run is the one that counts, because
 it is not the image's own copy.
 
-* `identity` — `vllm.__version__` is the version asked for; the twenty python
-  surfaces of the integrated features match `manifest.sha256`, which `build.sh`
-  writes from `git cat-file blob <release-sha>:<path>` (from the commit, not from
-  the worktree); the compiled ops are registered with their schemas; the path-N
+* `identity` — `vllm.__version__` is the version asked for; **every tracked
+  `vllm/*.py` file** matches `manifest.sha256`, and `/opt/source-manifest.sha256`
+  covers **every git blob**, including C++, Rust, the Dockerfile and tests. Both
+  are generated from the git object store by the CI combinator's guard, never
+  from a hand-maintained list on the branch being built; the compiled ops are
+  registered with their schemas; the path-N
   routing table is the measured one (eleven shapes, three exclusions absent, band
   6..8); the hc-ar fused seam and the row gate exist and the row gate defaults ON;
   the qwen4 model is in the registry and its tool parser imports; and the rebuilt
@@ -143,15 +158,35 @@ in exactly one thing — `vllm_version`, because the release commit moved when t
 directory landed in it — and anything else is a real difference, which is why the
 script has an allowlist instead of an opinion.
 
-## Re-running the gates on an image that already exists
+## Candidate before the release tag
+
+The four release gates precede the tag, so they must not require a release
+image that cannot exist yet. `build.sh candidate` accepts the exact tip of the
+official release branch, with or without a tag already present, and produces
+`brio/vllm-gfx90a-candidate` with `imageClass=candidate`. Its separate
+`candidate-image.yml` workflow attests it. Qwen4 admits candidates only on B@0,
+never on A or a serving slot.
+
+After the four validations, tag that same commit with the candidate manifest
+and config digests plus the four evidence digests. `release-image.yml` then calls
+`promote_release.sh`, which **copies** the candidate rather than rebuilding:
+manifest digests are recorded on both sides, while the image config must be
+byte-identical. Inputs that disagree with the annotated tag are refused. A
+candidate predicate never satisfies the release predicate.
+
+## Research images
 
 ```sh
-GATES_ONLY=1 IMAGE=<image-ref> docker/justai/build.sh
+docker/justai/build.sh research capture-hidden-states
 ```
 
-It regenerates the manifest from the commit and checks that the image carries
-that same manifest before it judges anything else — a gate that passed against a
-manifest the image supplies about itself would prove nothing.
+The trace id is mandatory. Research images use the separate
+`brio/vllm-gfx90a-research` repository, a `research-<id>` tag segment and
+`imageClass=research` in their predicate. Only `research-image.yml` may push and
+attest them. They cannot accidentally acquire release provenance: release and
+research have different repositories, workflows, OIDC identities and admission
+rules. Qwen4 admits research only on slot B at weight zero, never on A or on a
+serving slot.
 
 ## What is NOT in here
 
