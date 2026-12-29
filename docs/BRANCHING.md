@@ -101,6 +101,7 @@ in particular no "already in the release" one:
 | `ready` | folded | fatal | finished, waiting for its squash; `rebase=no` in the layout |
 | `parked` | never | skipped | abandoned; needs an `epitaph`; `rebase=no` in the layout |
 | `blocked` | never | reported | known broken, does not paint the gate red |
+| `infrastructure` | never | visible | CI-only work; no release-tree change to fold |
 
 "Already folded" is not a status because it is not a property of the branch: it
 is a property of *one release*, and the release states it itself. A status would
@@ -716,3 +717,62 @@ Why the split, when one job could do both: building the candidate runs the
 candidate's own tests, ruff and cmake, and a token in that job is a token the
 code under test can spend. Splitting the decision from the push costs one
 artifact and no credential.
+
+## Release provenance: tags, complete manifests and image classes
+
+A release image is built **at an annotated tag** `vX.Y.Z+justaiN.Y`, at the
+exact tip of `origin/release/vX.Y.Z+justaiN`. `scripts/release_guard.py`
+requires that tag and validates:
+
+* `release:` and `upstream_tag:` agree with the branch name;
+* every commit since the upstream tag has exactly one `Justai-Branch` trailer,
+  declared in `branches.yaml`, with no duplicate or undeclared fold;
+* every declared `active`/`ready` branch is pushed to origin;
+* the remote branch and annotated tag resolve to the same commit.
+
+`release_impact: feature | fix` defaults to **feature**. Once a baseline has a
+release tag, a pending feature selects `release/<same-upstream>+justai<N+1>` in
+`ci_release_branch.py`; only an explicit `fix` may advance the tagged baseline.
+This is deliberately fail-closed: forgetting the field cannot turn a major
+change into a minor one. `status: infrastructure` is for CI-only work: the
+overlay is stripped by the fold, so there is no release-tree commit to make and
+no fake `Justai-Branch` trailer to invent.
+
+The `provenance` command emits two deterministic manifests: every git blob in
+`source-manifest.sha256`, and every tracked `vllm/*.py` in `manifest.sha256`.
+The old hand-maintained list of 22 files was not a release proof: a feature
+could change seven other files and retain all 22 hashes. The predicate also
+binds the release branch/tag/commit, upstream tag, source tree, both manifest
+digests and `branches.yaml` itself. The release workflow additionally requires
+four operator-reviewed evidence digests (`numeric`, `census`, `degeneracy`,
+`aiperf`) and signs them into the predicate. They are not inferred from unit
+tests or self-declared by an agent.
+
+Because those gates precede the tag, `build.sh candidate` builds the exact
+origin release tip without requiring one. Candidate images use
+`brio/vllm-gfx90a-candidate`, `candidate-image.yml` and `imageClass=candidate`;
+they are admitted only on B@0. The annotated tag carries the candidate
+manifest/config digests and the four evidence digests. `promote_release.sh`
+then copies the candidate digest instead of rebuilding; both manifest digests
+are recorded and `candidateConfigDigest == imageConfigDigest` is required, so
+evidence cannot be attached to another artifact even if Harbor reserialises
+the manifest.
+
+`docker/justai/build.sh` has no `RELEASE_BRANCH`, `RELEASE_SHA`, `BASE_VERSION`
+or `GATES_ONLY` override. Its `research <id>` mode is deliberately separate:
+`brio/vllm-gfx90a-research`, a research tag segment, a research predicate class,
+and the `research-image.yml` OIDC identity. Release uses
+`brio/vllm-gfx90a` and `release-image.yml`. Both pushes require cosign keyless
+attestation of the digest. The GitHub Environments `release` and `research`,
+`FUSION_RUNNER`, and the OVH robot secrets are operator-owned settings.
+
+### Hooks
+
+Run `hooks/install.sh` once per clone/worktree to set `core.hooksPath`. The
+pre-commit hook evaluates `git checkout-index` (the staged index); pre-push
+evaluates `git archive HEAD` (what will be published). Both run the script
+tests, Ruff and the release guard. Pre-push also calls
+`check_local_state.py`, which refuses local feature branches absent from the
+manifest and local release tags outside their official release branch.
+Server-side CI applies `--strict` unconditionally; a hook bypass never makes an
+undeclared branch releasable.

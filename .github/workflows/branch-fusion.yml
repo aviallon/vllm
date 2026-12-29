@@ -54,10 +54,6 @@ on:
         description: "Upstream tag to test against (default: the latest one)"
         required: false
         default: ""
-      strict:
-        description: "Fail when a pushed feat/* branch is missing from branches.yaml"
-        type: boolean
-        default: false
       run_tests:
         description: "Run the pytest selections declared in the manifest"
         type: boolean
@@ -241,6 +237,11 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      - name: Prove release lineage and complete branch attribution
+        run: |
+          .gate-venv/bin/python scripts/release_guard.py check \
+            --manifest branches.yaml --repo .
+
       - name: Merge and test gate
         env:
           TAG: ${{ needs.release.outputs.tag }}
@@ -250,7 +251,10 @@ jobs:
           args=(--remote "$UPSTREAM_URL" --summary-markdown "$GITHUB_STEP_SUMMARY"
                 --json gate.json)
           if [ -n "$TAG" ]; then args+=(--tag "$TAG"); fi
-          if [ "${{ github.event.inputs.strict }}" = "true" ]; then args+=(--strict); fi
+          # There is no opt-out: every pushed feat/* branch must be declared,
+          # either as release content (active/ready), parked/blocked, or as
+          # infrastructure when the overlay is its only deliverable.
+          args+=(--strict)
           if [ "${{ github.event.inputs.run_tests }}" = "false" ]; then
             echo "tests disabled by the dispatch input"
           else

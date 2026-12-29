@@ -1,0 +1,94 @@
+name: release-image
+
+# The only release-pushing identity accepted by the Qwen4 admission policy.
+# Requires a self-hosted runner with podman, Nix, disk and the OVH robot secret
+# in the protected `release` GitHub Environment. The tag, not a hand-written
+# branch or SHA, selects the source; build.sh proves the rest.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Annotated release tag vX.Y.Z+justaiN.Y"
+        required: true
+        type: string
+      candidate_digest:
+        description: "Candidate image digest sha256:<64 hex>"
+        required: true
+        type: string
+      candidate_config_digest:
+        description: "Candidate image config digest sha256:<64 hex>"
+        required: true
+        type: string
+      candidate_commit:
+        description: "Candidate source commit (must equal the release tag commit)"
+        required: true
+        type: string
+      numeric_evidence_sha256:
+        description: "SHA-256 of the numeric-gate evidence bundle"
+        required: true
+        type: string
+      census_evidence_sha256:
+        description: "SHA-256 of the rocprofv3 census evidence bundle"
+        required: true
+        type: string
+      degeneracy_evidence_sha256:
+        description: "SHA-256 of the n=1..16 degeneracy evidence bundle"
+        required: true
+        type: string
+      aiperf_evidence_sha256:
+        description: "SHA-256 of the c1/c64/prefill aiperf evidence bundle"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: image-builder
+  cancel-in-progress: false
+
+jobs:
+  build-push-attest:
+    runs-on: ${{ vars.FUSION_RUNNER || 'ubuntu-latest' }}
+    environment: release
+    timeout-minutes: 360
+    steps:
+      - name: Require the release runner
+        run: |
+          if [ -z "${{ vars.FUSION_RUNNER }}" ]; then
+            echo "::error::Set FUSION_RUNNER to the protected self-hosted image builder; ubuntu-latest cannot build this image."
+            exit 1
+          fi
+
+      - name: Check out the requested release tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Fetch official lineage
+        run: |
+          git fetch --no-tags origin \
+            '+refs/heads/justai/ci:refs/remotes/origin/justai/ci' \
+            '+refs/heads/release/*:refs/remotes/origin/release/*' \
+            '+refs/heads/feat/*:refs/remotes/origin/feat/*'
+
+      - name: Promote the candidate digest and attest the release
+        env:
+          RELEASE_INPUT: ${{ inputs.tag }}
+          REGISTRY_USER: ${{ secrets.OVH_REGISTRY_USER }}
+          REGISTRY_PASSWORD: ${{ secrets.OVH_REGISTRY_PASSWORD }}
+          CANDIDATE_DIGEST: ${{ inputs.candidate_digest }}
+          CANDIDATE_CONFIG_DIGEST: ${{ inputs.candidate_config_digest }}
+          CANDIDATE_COMMIT: ${{ inputs.candidate_commit }}
+          GATE_NUMERIC_SHA256: ${{ inputs.numeric_evidence_sha256 }}
+          GATE_CENSUS_SHA256: ${{ inputs.census_evidence_sha256 }}
+          GATE_DEGENERACY_SHA256: ${{ inputs.degeneracy_evidence_sha256 }}
+          GATE_AIPERF_SHA256: ${{ inputs.aiperf_evidence_sha256 }}
+        run: |
+          # The release deliberately carries no CI overlay; read its driver
+          # from justai/ci instead of checking a second source tree out.
+          git show origin/justai/ci:scripts/ci_image_build.sh > "$RUNNER_TEMP/ci_image_build.sh"
+          nix shell nixpkgs#cosign nixpkgs#skopeo nixpkgs#uv -c bash "$RUNNER_TEMP/ci_image_build.sh" release

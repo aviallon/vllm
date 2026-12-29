@@ -1,0 +1,55 @@
+name: candidate-image
+
+# Pre-tag validation artifact. It is not deployable as a release: separate
+# repository, OIDC identity and imageClass=candidate, admitted only on B@0.
+on:
+  workflow_dispatch:
+    inputs:
+      release_branch:
+        description: "Official release/vX.Y.Z+justaiN branch"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: image-builder
+  cancel-in-progress: false
+
+jobs:
+  build-push-attest:
+    runs-on: ${{ vars.FUSION_RUNNER || 'ubuntu-latest' }}
+    environment: candidate
+    timeout-minutes: 360
+    steps:
+      - name: Require the candidate runner
+        run: |
+          if [ -z "${{ vars.FUSION_RUNNER }}" ]; then
+            echo "::error::Set FUSION_RUNNER to the protected self-hosted image builder; ubuntu-latest cannot build this image."
+            exit 1
+          fi
+
+      - name: Check out the release tip
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.release_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Fetch official lineage
+        run: |
+          git fetch --no-tags origin \
+            '+refs/heads/justai/ci:refs/remotes/origin/justai/ci' \
+            '+refs/heads/release/*:refs/remotes/origin/release/*' \
+            '+refs/heads/feat/*:refs/remotes/origin/feat/*'
+
+      - name: Build, push and attest the candidate
+        env:
+          RELEASE_INPUT: ${{ inputs.release_branch }}
+          REGISTRY_USER: ${{ secrets.OVH_REGISTRY_USER }}
+          REGISTRY_PASSWORD: ${{ secrets.OVH_REGISTRY_PASSWORD }}
+        run: |
+          git show origin/justai/ci:scripts/ci_image_build.sh > "$RUNNER_TEMP/ci_image_build.sh"
+          nix shell nixpkgs#cosign nixpkgs#uv -c bash "$RUNNER_TEMP/ci_image_build.sh" candidate

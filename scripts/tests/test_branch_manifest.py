@@ -56,17 +56,20 @@ def test_status_merged_is_refused_by_name():
     assert "Justai-Branch" in str(caught.value)
 
 
-def test_the_four_statuses_are_the_whole_schema():
+def test_the_five_statuses_are_the_whole_schema():
     parsed = manifest_of(
         entry("feat/ci/a", "active", 10),
         entry("feat/ci/b", "ready", 20),
         entry("feat/ci/c", "blocked", 30),
+        entry("feat/ci/d", "infrastructure", 40),
     )
     assert [(b.name, b.status) for b in parsed.branches] == [
         ("feat/ci/a", "active"),
         ("feat/ci/b", "ready"),
         ("feat/ci/c", "blocked"),
+        ("feat/ci/d", "infrastructure"),
     ]
+    assert [b.name for b in parsed.checked()] == ["feat/ci/a", "feat/ci/b"]
     with pytest.raises(branch_manifest.ManifestError):
         manifest_of(entry("feat/ci/d", "in-the-release"))
 

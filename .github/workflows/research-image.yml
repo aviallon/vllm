@@ -1,0 +1,59 @@
+name: research-image
+
+# Experiments are first-class and traceable, but are never release images:
+# separate repository, tag namespace, GitHub Environment, OIDC identity and
+# attestation class. Qwen4 admission allows them only on slot B at weight zero.
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: "Full source commit to build"
+        required: true
+        type: string
+      research_id:
+        description: "Trace id (2..40 lowercase alnum/dash), e.g. capture-hidden-states"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: image-builder
+  cancel-in-progress: false
+
+jobs:
+  build-push-attest:
+    runs-on: ${{ vars.FUSION_RUNNER || 'ubuntu-latest' }}
+    environment: research
+    timeout-minutes: 360
+    steps:
+      - name: Require the research runner
+        run: |
+          if [ -z "${{ vars.FUSION_RUNNER }}" ]; then
+            echo "::error::Set FUSION_RUNNER to the protected self-hosted image builder; ubuntu-latest cannot build this image."
+            exit 1
+          fi
+
+      - name: Check out the research commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Fetch the CI overlay
+        run: |
+          git fetch --no-tags origin \
+            '+refs/heads/justai/ci:refs/remotes/origin/justai/ci'
+
+      - name: Build, push and attest the experiment
+        env:
+          RELEASE_INPUT: ${{ inputs.commit }}
+          RESEARCH_ID_INPUT: ${{ inputs.research_id }}
+          REGISTRY_USER: ${{ secrets.OVH_REGISTRY_USER }}
+          REGISTRY_PASSWORD: ${{ secrets.OVH_REGISTRY_PASSWORD }}
+        run: |
+          git show origin/justai/ci:scripts/ci_image_build.sh > "$RUNNER_TEMP/ci_image_build.sh"
+          nix shell nixpkgs#cosign nixpkgs#uv -c bash "$RUNNER_TEMP/ci_image_build.sh" research

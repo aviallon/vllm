@@ -42,6 +42,7 @@ from pathlib import Path
 
 import branch_manifest
 import check_branch_fusion as gate
+import release_guard
 
 #: The suffix a release branch carries when it is cut from a new tag.
 RELEASE_SUFFIX = "+justai1"
@@ -142,10 +143,24 @@ def commit_and_push(
 def decide(
     manifest: branch_manifest.Manifest, tag: str, remote: str
 ) -> tuple[str, bool, list[str]]:
-    """Return (release branch, whether it exists, why the manifest must move)."""
+    """Return (release branch, whether it exists, why the manifest must move).
+
+    A pending feature on an already tagged baseline selects the next justaiN
+    automatically. An explicit `release_impact: fix` stays on the current one;
+    omitting the field means feature, so an agent cannot make a major change
+    look minor by forgetting to classify it.
+    """
     release = release_name(tag, manifest)
-    exists = bool(remote_head(remote, release))
     reasons: list[str] = []
+    if manifest.upstream_tag == tag:
+        pending = release_guard.feature_release_required(manifest, Path.cwd())
+        if pending:
+            release = release_guard.next_release_name(release)
+            reasons.append(
+                f"new feature(s) on a tagged release: {', '.join(pending)}; "
+                f"fold them into {release}, not {manifest.release}"
+            )
+    exists = bool(remote_head(remote, release))
     if not exists:
         reasons.append(f"`{release}` does not exist on {remote}")
     if manifest.upstream_tag != tag:

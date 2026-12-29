@@ -37,6 +37,9 @@ FATAL_STATUSES = frozenset({"active", "ready"})
 PARKED_STATUSES = frozenset({"parked"})
 #: Status the gate reports without failing: a known-broken branch is a fact.
 WARN_STATUSES = frozenset({"blocked"})
+#: CI-only work: the overlay is stripped from a release, so there is no source
+#: change to fold and no Justai-Branch trailer to expect.
+INFRA_STATUSES = frozenset({"infrastructure"})
 #: Statuses a `.git/machete` reader is told not to rebase (`rebase=no`): a
 #: finished branch waiting for its squash, and an abandoned one. Rebasing either
 #: would rewrite the content an integration is about to take.
@@ -46,6 +49,7 @@ FROZEN_STATUSES = frozenset({"ready", "parked"})
 RETIRED_STATUS = "merged"
 
 TEST_REPOS = frozenset({"fork", "plugin"})
+RELEASE_IMPACTS = frozenset({"feature", "fix"})
 
 FEAT_NAME = re.compile(r"^feat/(?P<domain>[^/]+)/(?P<slug>[^/]+)$")
 PARKING_NAME = re.compile(r"^parking/(?:[^/]+/)?(?P<slug>[^/]+)$")
@@ -94,6 +98,7 @@ class Branch:
     epitaph: str = ""
     commit: str = ""
     body: str = ""
+    release_impact: str = "feature"
 
     @property
     def message(self) -> str:
@@ -196,7 +201,7 @@ def _branch_from_raw(raw: object, index: int) -> Branch:
             f"domain field ({domain}) disagree"
         )
     status = raw.get("status", "active")
-    known = FATAL_STATUSES | PARKED_STATUSES | WARN_STATUSES
+    known = FATAL_STATUSES | PARKED_STATUSES | WARN_STATUSES | INFRA_STATUSES
     if status == RETIRED_STATUS:
         raise ManifestError(
             f"{name}: status `{RETIRED_STATUS}` is not part of the schema. Whether a "
@@ -224,6 +229,12 @@ def _branch_from_raw(raw: object, index: int) -> Branch:
         raise ManifestError(f"{name}: a parked branch needs an epitaph")
     commit = _commit_from_raw(raw.get("commit"), name, status)
     body = str(raw.get("body") or "").strip()
+    release_impact = raw.get("release_impact", "feature")
+    if release_impact not in RELEASE_IMPACTS:
+        raise ManifestError(
+            f"{name}: release_impact must be feature or fix; omitting it means feature, "
+            "so a new release branch is required after the current release is tagged"
+        )
     return Branch(
         name=name,
         domain=domain,
@@ -235,6 +246,7 @@ def _branch_from_raw(raw: object, index: int) -> Branch:
         epitaph=str(epitaph),
         commit=commit,
         body=body,
+        release_impact=str(release_impact),
     )
 
 

@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Test the staged index, not unrelated worktree edits.
+set -euo pipefail
+ROOT="$(git rev-parse --show-toplevel)"
+. "$ROOT/hooks/lib.sh"
+WORK="$(scratch_dir)"
+trap 'rm -rf "$WORK"' EXIT
+git checkout-index -a -f --prefix="$WORK/"
+cd "$WORK"
+run_python -m pytest scripts/tests -q
+run_python -m ruff check --no-cache scripts/
+run_python scripts/release_guard.py check --manifest branches.yaml --repo "$ROOT"

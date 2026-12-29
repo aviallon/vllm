@@ -69,6 +69,8 @@
 #                     ready    - finished, waiting for integration, FATAL
 #                     parked   - abandoned, kept with an epitaph, gate SKIPS it
 #                     blocked  - known-broken, gate REPORTS it but does not fail
+#                     infrastructure - CI-only, never folded (overlay paths have
+#                     no release tree to change); pushed and visible, not parked
 #
 #                     There is no "already in the release" status, deliberately.
 #                     That is not a fact about the branch, it is a fact about one
@@ -81,6 +83,11 @@
 #                     folded again, which is exactly what a new tag must do.
 #   order      (int)  integration order in `release`, ascending. Two features
 #                     that must land in a given sequence get increasing orders.
+#   release_impact (str) feature | fix, default feature. Once this release has
+#                     an annotated tag, a pending feature requires a NEW branch
+#                     release/<same-tag>+justai<N+1>; only a fix may still fold
+#                     into the tagged baseline. This is deliberately fail-closed:
+#                     an unlabelled change is a feature, not a silent minor fix.
 #   depends_on (list) names of branches this one is stacked on: the gate tests
 #                     the pair, and .git/machete draws this branch under the
 #                     FIRST entry of the list (machete layouts are forests, so a
@@ -144,6 +151,9 @@ integration_image: vllm-integration:0.35-rocm
 
 overlay:
   - .github/workflows/branch-fusion.yml
+  - .github/workflows/candidate-image.yml
+  - .github/workflows/release-image.yml
+  - .github/workflows/research-image.yml
   - branches.yaml
   - docker/integration/Dockerfile
   - docs/BRANCHING.md
@@ -156,8 +166,13 @@ overlay:
   - scripts/check_compiles.py
   - scripts/check_conditionals.py
   - scripts/check_missing_modules.py
+  - scripts/check_local_state.py
+  - scripts/ci_image_build.sh
   - scripts/integrate_release.py
+  - scripts/promote_release.sh
+  - scripts/release_guard.py
   - scripts/tests
+  - hooks
 
 branches:
   - name: feat/moe/qwen4-moe
@@ -1589,3 +1604,59 @@ branches:
       now end `finish_reason: "repetition"` after ten copies, and the poem,
       litany, prose, long-code, long-reasoning and LoRA arms must stay
       untouched. 1 commit, 4 files, +97/-9.
+
+  - name: feat/build/mooncake-hip-gfx90a
+    domain: build
+    status: ready
+    release_impact: feature
+    commit: "[Build][ROCm] Build the patched Mooncake HIP transport (JUSTAI)"
+    body: >-
+      The PyPI HIP transport registers an IPC handle for a whole allocation,
+      not the caching allocator's sub-buffer, and compares hostnames for
+      locality, so a two-pod P/D pair could transfer to the wrong GPU or fall
+      back to TCP. The image builds Mooncake v0.3.14 with the two patches and
+      gates the installed engine.so on its hash and both markers.
+
+
+      Assisted-by: deepseek/deepseek-v4.1-flash-1017
+    order: 370
+    depends_on: [feat/build/repetition-detection-rust]
+    tests: []
+    notes: >-
+      This entry reconciles the release's own `Justai-Branch` trailer at
+      `3cfe9330fd` with the branch manifest. The branch is pushed at
+      `fc14ecd3ea`; the release commit is its squash. `MOONCAKE-PIN` carries
+      the source pin and the two-pod evidence requirements; the image gate
+      proves the produced engine.so rather than merely the recipe's presence.
+
+  - name: feat/ci/release-image-provenance
+    domain: ci
+    status: ready
+    release_impact: feature
+    commit: "[CI][Build] Require tagged release provenance for images (JUSTAI)"
+    order: 380
+    depends_on: [feat/build/mooncake-hip-gfx90a]
+    tests:
+      - path: docker/justai/tests/test_build_attribution.py
+    notes: >-
+      The release build takes its identity from an annotated release tag at the
+      official remote release tip and from the CI combinator, never from
+      RELEASE_BRANCH/RELEASE_SHA/BASE_VERSION. It hashes every source blob and
+      every installed Python file, requires the protected workflow for push,
+      and emits a keyless in-toto predicate. `candidate` validates the release
+      tip before its tag; `research <id>` uses a distinct repository, tag
+      namespace and imageClass so an experiment cannot become a release by omission.
+
+  - name: feat/ci/release-process-guard
+    domain: ci
+    status: infrastructure
+    commit: "[CI] Enforce release lineage and feature baselines (JUSTAI)"
+    order: 390
+    depends_on: [feat/ci/release-image-provenance]
+    tests: []
+    notes: >-
+      CI-only overlay: release_guard.py validates remote release lineage,
+      annotated tags and Justai-Branch coverage; release_impact defaults to
+      feature, so a tagged baseline plus a new feature selects justaiN+1.
+      Hooks run the same guard before push. No release-tree change is expected:
+      the overlay is stripped, hence `infrastructure`, never a fake empty fold.

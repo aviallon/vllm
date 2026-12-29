@@ -80,3 +80,40 @@ def test_the_manifest_name_wins_when_it_already_points_at_the_tag():
     )
     assert release.release_name("v0.36.0", manifest) == "release/v0.36.0+justai2"
     assert release.release_name("v0.37.0", manifest) == "release/v0.37.0+justai1"
+
+
+def test_a_pending_feature_selects_the_next_release_baseline(monkeypatch):
+    from branch_manifest import Branch, Manifest
+
+    branch = Branch(name="feat/moe/a", domain="moe", status="ready", order=1)
+    manifest = Manifest(
+        release="release/v0.36.0+justai2",
+        upstream_tag="v0.36.0",
+        plugin_repo="",
+        branches=(branch,),
+        by_name={branch.name: branch},
+    )
+    monkeypatch.setattr(release.release_guard, "feature_release_required", lambda *_: [branch.name])
+    monkeypatch.setattr(release, "remote_head", lambda *_: "")
+    selected, exists, reasons = release.decide(manifest, "v0.36.0", "origin")
+    assert selected == "release/v0.36.0+justai3"
+    assert not exists
+    assert any("new feature" in reason for reason in reasons)
+
+
+def test_without_a_pending_feature_the_current_baseline_stays(monkeypatch):
+    from branch_manifest import Branch, Manifest
+
+    branch = Branch(name="feat/moe/a", domain="moe", status="ready", order=1)
+    manifest = Manifest(
+        release="release/v0.36.0+justai2",
+        upstream_tag="v0.36.0",
+        plugin_repo="",
+        branches=(branch,),
+        by_name={branch.name: branch},
+    )
+    monkeypatch.setattr(release.release_guard, "feature_release_required", lambda *_: [])
+    monkeypatch.setattr(release, "remote_head", lambda *_: "abc")
+    selected, exists, _reasons = release.decide(manifest, "v0.36.0", "origin")
+    assert selected == manifest.release
+    assert exists
