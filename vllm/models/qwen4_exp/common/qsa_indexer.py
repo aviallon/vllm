@@ -48,6 +48,12 @@ from vllm.v1.kv_cache_interface import (
     SparseCacheRole,
 )
 
+OCTAVE_CACHE_DTYPES: tuple[CacheDType, ...] = (
+    "octave_k3v4",
+    "octave_k3v3",
+    "octave_k3v3_compact",
+)
+
 
 def canonical_qsa_rope_positions(positions: torch.Tensor) -> torch.Tensor:
     """Return exact per-token positions as `[tokens, 1, 3]` int64 rows."""

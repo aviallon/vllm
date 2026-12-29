@@ -1,5 +1,5 @@
 // Op registration for the Octave KV cache kernels (legacy _C extension, full
-// torch API). Built only for gfx1100 and gfx942; see CMakeLists.txt.
+// torch API). Built for gfx1100, gfx942 and gfx90a; see CMakeLists.txt.
 #include <optional>
 
 #include <torch/all.h>
@@ -30,7 +30,15 @@ void octave_decode_sparse(torch::Tensor out, torch::Tensor query,
                           const std::optional<torch::Tensor>& wtab,
                           const std::optional<torch::Tensor>& wtags,
                           const std::optional<torch::Tensor>& stab,
-                          const std::optional<torch::Tensor>& stags);
+                          const std::optional<torch::Tensor>& stags,
+                          bool single_q);
+
+void octave_cache_store_window(
+    torch::Tensor key, torch::Tensor value, torch::Tensor cache,
+    torch::Tensor slot_mapping, torch::Tensor positions, torch::Tensor k_signs,
+    torch::Tensor v_signs, int64_t fmt, torch::Tensor wtab,
+    torch::Tensor wtags, torch::Tensor wlocks, torch::Tensor stab,
+    torch::Tensor stags, torch::Tensor slocks);
 
 void octave_window_store(torch::Tensor key, torch::Tensor value,
                          torch::Tensor slot_mapping, torch::Tensor positions,
@@ -63,8 +71,16 @@ TORCH_LIBRARY_EXPAND(TORCH_EXTENSION_NAME, ops) {
       "Tensor block_table, Tensor q_to_req, Tensor indices, Tensor! mid_o, "
       "Tensor k_signs, Tensor v_signs, float sm_scale, int num_kv_splits, "
       "int fmt, Tensor? positions=None, Tensor? wtab=None, "
-      "Tensor? wtags=None, Tensor? stab=None, Tensor? stags=None) -> ()");
+      "Tensor? wtags=None, Tensor? stab=None, Tensor? stags=None, "
+      "bool single_q=False) -> ()");
   ops.impl("octave_decode_sparse", torch::kCUDA, &octave_decode_sparse);
+  ops.def(
+      "octave_cache_store_window(Tensor key, Tensor value, Tensor! cache, "
+      "Tensor slot_mapping, Tensor positions, Tensor k_signs, Tensor v_signs, "
+      "int fmt, Tensor! wtab, Tensor! wtags, Tensor! wlocks, Tensor! stab, "
+      "Tensor! stags, Tensor! slocks) -> ()");
+  ops.impl("octave_cache_store_window", torch::kCUDA,
+           &octave_cache_store_window);
   ops.def(
       "octave_window_store(Tensor key, Tensor value, Tensor slot_mapping, "
       "Tensor positions, Tensor! wtab, Tensor! wtags, Tensor! wlocks, "

@@ -62,6 +62,10 @@ REPO="${REPO:-$REGISTRY/brio/vllm-gfx90a}"
 REGISTRY_USER="${REGISTRY_USER:-robot\$aragorn}"
 REGISTRY_PASSWORD_FILE="${REGISTRY_PASSWORD_FILE:-$HOME/Programing/Pro/aragorn/helmfile/secrets/ovh-registry-password.txt}"
 EVIDENCE_ROOT="${EVIDENCE_ROOT:-$HOME/.local/share/justai-image-evidence}"
+# 120 GiB is the cold-build floor (base image, ROCm, torch and the vLLM
+# builder layer all new); a rebuild that reuses those layers only adds the
+# recompiled builder layer, so a busy workstation can pass a smaller floor.
+MIN_FREE_GB="${MIN_FREE_GB:-120}"
 
 die() { echo "FATAL: $*" >&2; exit 1; }
 say() { echo "# $*"; }
@@ -110,10 +114,13 @@ MANIFEST_FILES=(
   vllm/models/qwen4_exp/amd/model.py
   vllm/models/qwen4_exp/amd/hyperconnection.py
   vllm/models/qwen4_exp/amd/ops/hc_ar.py
+  vllm/models/qwen4_exp/amd/qsa.py
   vllm/kernels/triton/ar_norm_quant.py
   vllm/kernels/triton/fused_sigmoid_gate_mul.py
   vllm/tool_parsers/qwen4_engine_tool_parser.py
   vllm/distributed/device_communicators/quick_all_reduce.py
+  vllm/distributed/device_communicators/custom_all_reduce.py
+  vllm/distributed/device_communicators/cuda_communicator.py
   vllm/platforms/rocm.py
   vllm/v1/engine/__init__.py
 )
@@ -253,7 +260,7 @@ cp "$CTX/manifest.sha256" "$EV/manifest.sha256"
 } | tee "$EV/provenance.txt"
 
 FREE_GB="$(df -BG --output=avail "$("$PODMAN" info --format '{{.Store.GraphRoot}}')" | tail -1 | tr -dc '0-9')"
-say "podman store free: ${FREE_GB} GiB"; [ "${FREE_GB:-0}" -ge 120 ] || die "need ~120 GiB free"
+say "podman store free: ${FREE_GB} GiB"; [ "${FREE_GB:-0}" -ge "${MIN_FREE_GB}" ] || die "need ~${MIN_FREE_GB} GiB free"
 if [ "$DRY_RUN" = "1" ]; then say "DRY_RUN: context assembled at $CTX, nothing built"; exit 0; fi
 "$PODMAN" image exists "$NIGHTLY" || timeout -k 5 3600 "$PODMAN" pull "$NIGHTLY" || die "cannot pull the base"
 
