@@ -12,6 +12,9 @@ from vllm.distributed.kv_events import (
     KVConnectorKVEvents,
     KVEventAggregator,
 )
+from vllm.distributed.kv_transfer.kv_connector.utils import (
+    invalidate_kv_cache_shadow_slots,
+)
 from vllm.distributed.kv_transfer.kv_connector.v1.base import (
     KVConnectorBase_V1,
     KVConnectorMetadata,
@@ -164,6 +167,14 @@ class LMCacheConnectorV1(KVConnectorBase_V1):
             the same.
 
         """
+        metadata = getattr(self, "_connector_metadata", None)
+        if metadata is not None:
+            for request in getattr(metadata, "requests", ()):
+                if getattr(request, "load_spec", None) is None:
+                    continue
+                slot_mapping = getattr(request, "slot_mapping", None)
+                if isinstance(slot_mapping, torch.Tensor):
+                    invalidate_kv_cache_shadow_slots(forward_context, slot_mapping)
         self._lmcache_engine.start_load_kv(forward_context, **kwargs)
 
     def wait_for_layer_load(self, layer_name: str) -> None:
