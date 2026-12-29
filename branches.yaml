@@ -144,7 +144,7 @@
 # accepts no other path than <git-common-dir>/machete).
 # ---------------------------------------------------------------------------
 version: 1
-release: release/v0.35.0+justai1
+release: release/v0.35.0+justai2
 upstream_tag: v0.35.0
 plugin_repo: https://git.justai.co/Antoine-VIALLON/vllm-gfx90a-plugin
 integration_image: vllm-integration:0.35-rocm
@@ -1628,6 +1628,37 @@ branches:
       `fc14ecd3ea`; the release commit is its squash. `MOONCAKE-PIN` carries
       the source pin and the two-pod evidence requirements; the image gate
       proves the produced engine.so rather than merely the recipe's presence.
+
+  - name: feat/perf/prefill-moe-fp16-stack
+    domain: perf
+    status: ready
+    release_impact: feature
+    commit: "[Perf][MoE] Saturate the prefill band's fp16 conversions (JUSTAI)"
+    order: 372
+    depends_on: [feat/build/mooncake-hip-gfx90a]
+    tests: []
+    notes: >-
+      Serve the prefill MoE band through fp16 partials and a warp silu, and
+      ignore min_tokens on a disaggregated prefill request. Three stacked
+      commits from 3cfe9330fd to 3e93fb489b (the older single-commit branch is
+      left untouched as feat/perf/prefill-moe-fp16-vec); this entry gives the
+      stack its one release commit and trailer.
+
+  - name: feat/perf/octave-k3v4-lora
+    domain: perf
+    status: ready
+    release_impact: feature
+    commit: "[Feature][KV][ROCm] Serve the Octave k3v4 KV cache on gfx90a (JUSTAI)"
+    order: 374
+    depends_on: [feat/perf/prefill-moe-fp16-vec]
+    tests: []
+    notes: >-
+      Adds the gfx90a CDNA2 MFMA tier of the Octave k3v4 KV cache, the fused
+      QSA prepare and sparse decode, the ROCm TP collective routing and the
+      lm_head LoRA path. The production branch feat/kv/octave-k3v4-lora is
+      renamed here to a valid domain; the tree is byte-identical to its tip
+      3417c75345. Its 19 development commits fold into this single release
+      commit, verified by the production image gates.
 
   - name: feat/ci/release-image-provenance
     domain: ci
