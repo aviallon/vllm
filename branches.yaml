@@ -1691,3 +1691,53 @@ branches:
       feature, so a tagged baseline plus a new feature selects justaiN+1.
       Hooks run the same guard before push. No release-tree change is expected:
       the overlay is stripped, hence `infrastructure`, never a fake empty fold.
+
+  - name: feat/attn/octave-shadow-kv-transfer
+    domain: attn
+    status: ready
+    release_impact: fix
+    commit: "[Bugfix][KV][ROCm] Invalidate shadows on CoW and all KV loads (JUSTAI)"
+    body: |-
+      Octave shadow tables were written only by the local KV store, so a block
+      reused after a KV transfer (Mooncake, NIXL, LMCache, offloading) or a CoW
+      copy could still match a stale tag and read another request's K/V. Invalidate
+      the shadow tags of the destination blocks before every external KV load and
+      copy, on the model thread before the next forward.
+
+      Assisted-by: ~deepseek/deepseek-flash-latest
+    order: 400
+    depends_on: []
+    tests:
+      - path: tests/models/qwen4_exp/test_octave_shadow_invalidation.py
+      - path: tests/v1/kv_connector/unit/test_mooncake_connector_hybrid_mamba.py
+    notes: >-
+      Local branch fix/attn/octave-shadow-kv-transfer (a4dd7ab5ad, two commits
+      1aec178a24 + a4dd7ab5ad on 4a4592d2b9) is not declarable because the manifest
+      only accepts feat/<domain>/<slug>; declared under the alias
+      feat/attn/octave-shadow-kv-transfer at the same commit. CPU: shadow test 13
+      passed, 1 skipped (torchvision absent); hybrid Mooncake 43 passed; mutation
+      runs discriminate tags and connector call.
+
+  - name: feat/attn/qsa-null-ring
+    domain: attn
+    status: ready
+    release_impact: fix
+    commit: "[Bugfix][Qwen4Exp] Do not read the QSA ring on the null block (JUSTAI)"
+    body: |-
+      The QSA prepare and compressor paths treated block 0, the shared null block,
+      as a valid ring block (`>= 0`), so a dummy or recycled row read stale ring
+      positions/keys from it. Require a strictly positive block id and add the
+      null-block regression tests.
+
+      Assisted-by: ~deepseek/deepseek-flash-latest
+    order: 402
+    depends_on: []
+    tests:
+      - path: tests/models/qwen4_exp/test_qsa_prepare.py
+        needs_gpu: true
+    notes: >-
+      Upstream PR #75342 (e4ea001a6e) cherry-picked as c79ad35d79; resolved the
+      xpu path deletion (our fork does not ship it). Tests skipped locally
+      (requires_qsa_kernels, no GPU). Residual `physical_block >= 0` at
+      vllm/models/qwen4_exp/common/qsa_indexer.py:325 is not covered by upstream
+      and remains a follow-up.
