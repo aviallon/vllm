@@ -320,14 +320,23 @@ how a CI ends up executing a feature branch's code with a write token:
 
 | job | permissions | runs | may it execute the candidate? |
 |---|---|---|---|
-| `release` | `contents: write` | `scripts/ci_release_branch.py` | no — overlay only |
+| `release` | `contents: read` + App token (Contents+Workflows write) | `scripts/ci_release_branch.py` | no — overlay only |
 | `gate` | `contents: read` | `check_branch_fusion.py` (merge answers, selections) | yes |
 | `candidate` | `contents: read` | `integrate_release.py --apply --no-push` | yes |
-| `advance` | `contents: write` | `git fetch` from an artifact, `git push` | no |
+| `advance` | `contents: read` + App token (Contents+Workflows write) | `git fetch` from an artifact, `git push` | no |
 | `report` | `issues: write`, `contents: read` | `ci_failure_block.py`, `ci_report_issues.py` | no |
 
 Why it matters, in one sentence each:
 
+* the two jobs that push (`release`, `advance`) mint a short-lived GitHub App
+  installation token from `CI_APP_ID` / `CI_APP_PRIVATE_KEY`, limited to
+  `aviallon/vllm`. That App carries **Contents: write** and **Workflows:
+  write**, because `GITHUB_TOKEN` cannot be granted workflow permission:
+  GitHub refuses its pushes that touch `.github/workflows/` even when the
+  workflow asks for `contents: write`. Their own `GITHUB_TOKEN` stays
+  `contents: read`; they check out with the App token and `persist-credentials:
+  true` so the script's `git push` / `advance`'s `git fetch` and `git push`
+  authenticate. Neither job checks out or executes the candidate;
 * the two jobs that run a tree we do not control (`gate`, `candidate`) hold
   `contents: read`, **no secret**, and `actions/checkout` with
   `persist-credentials: false` — otherwise the token sits in `.git/config` and a
@@ -475,17 +484,48 @@ What this pipeline needs that is not code:
   says so and turns red (exit 3) instead of failing silently. Enabling them is a
   repository setting, i.e. an operator decision, and the reporter never works
   around a refusal.
-* `JUSTAI_INFERENCE_TOKEN` in the repository secrets, and nothing else: the
-  push uses the run's own `GITHUB_TOKEN`, and no branch protection is in the way
-  (a refused push is reported, never forced).
+* repository secrets `JUSTAI_INFERENCE_TOKEN`, `CI_APP_ID` and
+  `CI_APP_PRIVATE_KEY`, plus the GitHub App installed on `aviallon/vllm` (below).
+  No branch protection is in the way (a refused push is reported, never forced).
+
+### The push credential: a GitHub App
+
+The two push jobs use a dedicated GitHub App, never the run's `GITHUB_TOKEN`.
+Creating and configuring it is an operator action; the workflow only reads the
+resulting secrets.
+
+1. GitHub → **Settings → Developer settings → GitHub Apps → New GitHub App**.
+   Give it a name and homepage URL, leave the webhook inactive.
+2. Repository permissions: **Contents: Read and write** and **Workflows: Read
+   and write** (Metadata: Read-only is implied). No organisation or account
+   permission is needed.
+3. Create the App, **Generate a private key** (`.pem`), and note the numeric
+   **App ID** (the workflow passes it as `app-id`, which v3.5.0 still accepts
+   together with a private key).
+4. **Install the App** on the `aviallon/vllm` repository only.
+5. Repository → **Settings → Secrets and variables → Actions → New repository
+   secret**:
+   * `CI_APP_ID`: the App ID;
+   * `CI_APP_PRIVATE_KEY`: the full PEM private key, including the
+     `-----BEGIN …-----` and `-----END …-----` lines.
+
+The workflow mints an installation token per job with
+`actions/create-github-app-token` pinned to `v3.5.0` by commit SHA, limited to
+`owner: aviallon` and `repositories: vllm`. It passes `app-id` and
+`private-key`; `app-id` remains accepted with a private key in v3.5.0. The
+token expires after one hour and is revoked when the job ends. The App's
+private key exists only in the `release` and `advance` jobs; `GITHUB_TOKEN` in
+those jobs stays `contents: read`.
 
 ### Pushing a branch that carries a workflow
 
 GitHub refuses an HTTPS push that creates or updates anything under
-`.github/workflows/` unless the OAuth token carries the `workflow` scope, so
-every fork branch that touches a workflow is rejected with a message naming some
-other workflow file (`refusing to allow an OAuth App to … without workflow
-scope`). Pushing over SSH is not subject to that scope:
+`.github/workflows/` unless the token carries the `workflow` permission or
+`workflow` scope, so every fork branch that touches a workflow is rejected with
+a message naming some other workflow file (`refusing to allow an OAuth App to …
+without workflow scope`). The CI's App token carries Workflows: write, so
+`branch-fusion` can push them; a manual push over SSH is not subject to that
+scope:
 
 ```sh
 git push git@github.com:aviallon/vllm.git HEAD:refs/heads/<branch>

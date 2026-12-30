@@ -8,19 +8,27 @@ name: branch-fusion
 #
 # THE JOB SPLIT IS A SECURITY BOUNDARY, not an organisation:
 #
-#   release   contents: write   the overlay's own script, no candidate code
-#   gate      contents: read    runs the candidate tree's merge answers
-#   candidate contents: read    builds and TESTS the candidate: untrusted code
-#   advance   contents: write   pushes a sha it received, runs nothing
-#   report    issues:   write   writes issues from JSON, runs no candidate code
+#   release   contents: read   the overlay's own script, no candidate code
+#   gate      contents: read   runs the candidate tree's merge answers
+#   candidate contents: read   builds and TESTS the candidate: untrusted code
+#   advance   contents: read   pushes a sha it received, runs nothing
+#   report    issues:   write  writes issues from JSON, runs no candidate code
+#
+# The two jobs that push (`release`, `advance`) mint a short-lived GitHub App
+# installation token from CI_APP_ID / CI_APP_PRIVATE_KEY, limited to
+# aviallon/vllm. That App carries Contents: write and Workflows: write,
+# because `GITHUB_TOKEN` cannot be granted workflow permission: GitHub refuses
+# its pushes that touch `.github/workflows/` even with `contents: write`. Their
+# own `GITHUB_TOKEN` stays `contents: read`; they check out with the App token
+# and persist it so the script's `git push` authenticates. Neither of them ever
+# checks out or executes the candidate.
 #
 # The test jobs run tests, ruff, cmake and `import vllm` from branches and tags we
 # do not control, so they hold no write permission and no secret, and their
 # `actions/checkout` does not persist the token into `.git/config` (a test can
-# read that with `git config`). Only the two jobs that write hold `contents:
-# write`, and neither of them ever checks out or executes the candidate. The
-# inference token exists in exactly one step, the one that asks the model for the
-# issue block.
+# read that with `git config`). Only the two push jobs receive the App private
+# key. The inference token exists in exactly one step, the one that asks the
+# model for the issue block.
 #
 # There is deliberately no `pull_request` or `pull_request_target` trigger: a
 # `pull_request_target` run gets the base repository's token and secrets while
@@ -85,11 +93,12 @@ jobs:
   # -------------------------------------------------------------------------
   release:
     name: upstream release
-    # Writes a branch and one commit. Runs only the overlay's own script, on our
-    # own refs: no candidate tree is checked out here, nothing from a feature
-    # branch executes.
+    # Pushes a branch and one commit with a short-lived GitHub App token that
+    # carries Contents+Workflows write; the job's GITHUB_TOKEN stays read-only.
+    # Runs only the overlay's own script, on our own refs: no candidate tree is
+    # checked out here, nothing from a feature branch executes.
     permissions:
-      contents: write
+      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:
@@ -99,11 +108,24 @@ jobs:
       run_gate: ${{ steps.detect.outputs.run_gate }}
       apply: ${{ steps.detect.outputs.apply }}
     steps:
+      - name: Mint the CI App token
+        id: app-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ secrets.CI_APP_ID }}
+          private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
+          owner: aviallon
+          repositories: vllm
+
       - name: Check out the branch that carries the manifest
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          token: ${{ steps.app-token.outputs.token }}
           ref: ${{ vars.GATE_REF || 'justai/ci' }}
           fetch-depth: 0
+          # ci_release_branch.py pushes through `origin`; persisting the App
+          # token in `.git/config` is what lets that push authenticate.
+          persist-credentials: true
 
       - name: Python env
         run: |
@@ -446,15 +468,28 @@ jobs:
       && needs.candidate.outputs.green == 'true'
       && needs.release.outputs.release != ''
     permissions:
-      contents: write
+      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - name: Mint the CI App token
+        id: app-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ secrets.CI_APP_ID }}
+          private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
+          owner: aviallon
+          repositories: vllm
+
       - name: Check out the branch that carries the overlay
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          token: ${{ steps.app-token.outputs.token }}
           ref: ${{ vars.GATE_REF || 'justai/ci' }}
           fetch-depth: 1
+          # The push step below pushes through `origin`; persist the App token
+          # so its `git fetch`/`git push` authenticate.
+          persist-credentials: true
 
       - name: Take the commit the candidate job tested
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
