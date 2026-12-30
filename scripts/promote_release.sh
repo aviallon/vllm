@@ -51,7 +51,10 @@ done
 CANDIDATE_IMAGE="$CANDIDATE_REPO@$CANDIDATE_DIGEST"
 CANDIDATE_URL="docker://$CANDIDATE_IMAGE"
 COSIGN_EXPERIMENTAL=1 timeout -k 5 300 cosign verify-attestation \
-  --type "$ATTESTATION_TYPE" "$CANDIDATE_IMAGE" > "$EV/candidate-attestation.json" \
+  --type "$ATTESTATION_TYPE" \
+  --certificate-identity "https://github.com/aviallon/vllm/.github/workflows/candidate-image.yml@refs/heads/justai/ci" \
+  --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+  "$CANDIDATE_IMAGE" > "$EV/candidate-attestation.json" \
   || fail "candidate attestation is missing or invalid"
 skopeo inspect --raw "$CANDIDATE_URL" > "$EV/source-manifest.json"
 SOURCE_CONFIG="$(jq -r '.config.digest // empty' "$EV/source-manifest.json")"
