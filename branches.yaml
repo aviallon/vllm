@@ -144,8 +144,8 @@
 # accepts no other path than <git-common-dir>/machete).
 # ---------------------------------------------------------------------------
 version: 1
-release: release/v0.35.0+justai2
-upstream_tag: v0.35.0
+release: release/v0.36.0+justai1
+upstream_tag: v0.36.0
 plugin_repo: https://git.justai.co/Antoine-VIALLON/vllm-gfx90a-plugin
 integration_image: vllm-integration:0.35-rocm
 
