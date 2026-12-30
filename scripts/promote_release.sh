@@ -16,6 +16,11 @@ EV="$EVIDENCE_ROOT/${CANDIDATE_COMMIT:0:10}-$RELEASE_INPUT-promotion"
 mkdir -p "$EV"
 
 fail() { echo "FATAL: $*" >&2; exit 1; }
+# OCI tags forbid '+', which git release tags carry; keep the git tag intact
+# in the predicate and publish under its dash-normalised OCI tag.
+RELEASE_IMAGE_TAG="${RELEASE_INPUT//+/-}"
+[[ "$RELEASE_IMAGE_TAG" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] \
+  || fail "release tag $RELEASE_INPUT cannot be mapped to a valid OCI tag"
 run_ci_python() {
   if python3 -c 'import yaml' >/dev/null 2>&1; then
     python3 "$@"
@@ -68,11 +73,11 @@ timeout -k 5 120 skopeo login "$REGISTRY" --username "$REGISTRY_USER" \
   --password-stdin < "$REGISTRY_PASSWORD_FILE" \
   || fail "registry login failed"
 timeout -k 5 5400 skopeo copy --all --format oci \
-  "$CANDIDATE_URL" "docker://$RELEASE_REPO:$RELEASE_INPUT" \
+  "$CANDIDATE_URL" "docker://$RELEASE_REPO:$RELEASE_IMAGE_TAG" \
   > "$EV/skopeo-copy.txt" 2>&1 \
   || { cat "$EV/skopeo-copy.txt" >&2; fail "candidate digest copy failed"; }
-skopeo inspect --raw "docker://$RELEASE_REPO:$RELEASE_INPUT" > "$EV/target-manifest.json"
-TARGET_DIGEST="$(skopeo inspect --format '{{.Digest}}' "docker://$RELEASE_REPO:$RELEASE_INPUT")"
+skopeo inspect --raw "docker://$RELEASE_REPO:$RELEASE_IMAGE_TAG" > "$EV/target-manifest.json"
+TARGET_DIGEST="$(skopeo inspect --format '{{.Digest}}' "docker://$RELEASE_REPO:$RELEASE_IMAGE_TAG")"
 TARGET_CONFIG="$(jq -r '.config.digest // empty' "$EV/target-manifest.json")"
 [ "$TARGET_CONFIG" = "$CANDIDATE_CONFIG_DIGEST" ] \
   || fail "release config $TARGET_CONFIG differs from candidate config $CANDIDATE_CONFIG_DIGEST"
@@ -84,7 +89,7 @@ jq '. + {
       imageConfigDigest: $targetConfig,
       identityGates: "pass"
     }' \
-  --arg repo "$RELEASE_REPO" --arg tag "$RELEASE_INPUT" \
+  --arg repo "$RELEASE_REPO" --arg tag "$RELEASE_IMAGE_TAG" \
   --arg targetDigest "$TARGET_DIGEST" --arg targetConfig "$TARGET_CONFIG" \
   "$PROVENANCE/release-predicate.json" > "$EV/attestation-predicate.json"
 COSIGN_EXPERIMENTAL=1 timeout -k 5 300 cosign attest --yes \
@@ -95,7 +100,7 @@ COSIGN_EXPERIMENTAL=1 timeout -k 5 300 cosign attest --yes \
 {
   echo "candidate: $CANDIDATE_IMAGE"
   echo "candidate config: $SOURCE_CONFIG"
-  echo "release: $RELEASE_REPO:$RELEASE_INPUT"
+  echo "release: $RELEASE_REPO:$RELEASE_IMAGE_TAG"
   echo "release manifest digest: $TARGET_DIGEST"
   echo "release config digest: $TARGET_CONFIG"
   echo "release commit: $CANDIDATE_COMMIT"
