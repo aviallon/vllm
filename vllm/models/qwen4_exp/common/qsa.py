@@ -7,6 +7,7 @@ from typing import ClassVar
 
 import torch
 
+import vllm.envs as envs
 from vllm.config import VllmConfig
 from vllm.v1.attention.backend import (
     AttentionCGSupport,
@@ -15,6 +16,16 @@ from vllm.v1.attention.backend import (
     CommonAttentionMetadata,
 )
 from vllm.v1.kv_cache_interface import AttentionSpec
+
+
+def octave_single_int8_enabled(max_query_len: int) -> bool:
+    """Whether a batch takes Octave's single-int8 sparse prefill tier.
+
+    The tier is decided for the whole batch by its longest query, raises
+    attention error ~12x and disables the fused exact window. Keep it opt-in
+    (VLLM_QWEN4_OCTAVE_SINGLE_INT8=1) for A/B runs.
+    """
+    return bool(envs.VLLM_QWEN4_OCTAVE_SINGLE_INT8) and max_query_len > 128
 
 
 @dataclass

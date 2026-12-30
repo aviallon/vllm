@@ -110,7 +110,8 @@ def _logical_to_physical_qsa_slots(
     if not all(block_table.shape):
         return torch.full_like(positions, PAD_SLOT_ID)
     physical_blocks = block_table[safe_requests, safe_blocks].long()
-    valid &= physical_blocks >= 0
+    # Block 0 is the shared null block and owns no stored key.
+    valid &= physical_blocks > 0
     slots = physical_blocks * block_size + positions.remainder(block_size)
     return torch.where(valid, slots, PAD_SLOT_ID)
 
@@ -322,7 +323,8 @@ def _build_qsa_metadata_kernel(
             mask=valid,
             other=-1,
         )
-        valid &= physical_block >= 0
+        # Block 0 is the shared null block and owns no compressed key.
+        valid &= physical_block > 0
         valid &= (
             tl.load(common_slot_mapping_ptr + token_idx, mask=mapped, other=-1) >= 0
         )

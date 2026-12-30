@@ -57,7 +57,11 @@ from vllm.v1.worker.workspace import (
 if TYPE_CHECKING:
     from vllm.v1.attention.ops.rocm_octave_rdna4.hip import HipOctave
 
-from ..common.qsa import Qwen4ExpQSAMetadata, Qwen4ExpQSAMetadataBuilder
+from ..common.qsa import (
+    Qwen4ExpQSAMetadata,
+    Qwen4ExpQSAMetadataBuilder,
+    octave_single_int8_enabled,
+)
 from ..common.qsa_indexer import (
     OCTAVE_CACHE_DTYPES,
     QSAIndexerMetadata,
@@ -542,7 +546,7 @@ class Qwen4ExpQSAImpl(AttentionImplBase[Qwen4ExpQSAMetadata]):
                 self._wtags,
                 self._stab,
                 self._stags,
-                attn_metadata.max_query_len > 128,
+                octave_single_int8_enabled(attn_metadata.max_query_len),
             )
             return output
         key_cache, value_cache = kv_cache.transpose(1, 2).split(self.head_size, dim=-1)

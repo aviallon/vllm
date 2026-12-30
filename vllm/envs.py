@@ -163,6 +163,7 @@ if TYPE_CHECKING:
     VLLM_HC_AR_FUSION: bool = True
     VLLM_HC_PREFILL_FUSION: bool = True
     VLLM_HC_FUSED_UP_GATE: bool = False
+    VLLM_QWEN4_OCTAVE_SINGLE_INT8: bool = False
     VLLM_ROCM_USE_AITER_MOE_SITUV2: Literal["auto", "a4w4", "a8w4", "a16w4"] = "auto"
     VLLM_ROCM_USE_AITER_RMSNORM: bool = True
     VLLM_ROCM_USE_AITER_MLA: bool = True
@@ -1489,6 +1490,14 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # (research/qwen4-prefill-opt-2026-12-18/RAPPORT-OOM-FIX25.md)
     "VLLM_HC_FUSED_UP_GATE": lambda: bool(
         int(os.getenv("VLLM_HC_FUSED_UP_GATE", "0") or 0)
+    ),
+    # Qwen4Exp Octave sparse QSA on gfx90a: the single-int8 tier drops the
+    # hi+lo query split for any batch whose longest query exceeds 128 tokens,
+    # raising attention error ~12x and disabling the fused exact window.
+    # Off by default so the hi_lo path and its fused window are the norm;
+    # "1" restores the old prefill switch for an A/B run.
+    "VLLM_QWEN4_OCTAVE_SINGLE_INT8": lambda: bool(
+        int(os.getenv("VLLM_QWEN4_OCTAVE_SINGLE_INT8", "0") or 0)
     ),
     # MoE sorting dispatch policy for AITER fused MoE kernels.
     #   0 = auto (default): single-pass for small batches, multi-pass
