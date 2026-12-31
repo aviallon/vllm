@@ -48,7 +48,9 @@ from vllm.v1.worker.ubatching import (
 from vllm.v1.worker.workspace import current_workspace_manager
 
 if TYPE_CHECKING:
-    pass
+    from vllm.model_executor.layers.fused_moe.weight_contract import (
+        MoEExpertsWeightContract,
+    )
 
 #
 # This file defines a set of base classes used to make MoE kernels more modular.
@@ -628,6 +630,20 @@ class FusedMoEExperts(ABC):
     # w13, w2, w13_scale, w2_scale, w13_bias, w2_bias, activation_key) ->
     # Mxfp4MoEWeights`. `activation_key` is the activation the experts run.
     # Anything else they need comes from `layer.moe_config`.
+
+    # What this class requires of the weights it consumes (see
+    # `MoEExpertsWeightContract`): scale dtype, group size, bias support and
+    # whether the kernel reads the scales on their own. A quantization method
+    # that creates those weights reads it, so the contract travels with the
+    # kernel rather than with the platform that happens to select it, and an
+    # out-of-tree class brings its own. `None`: the method's own defaults.
+    weight_contract: "MoEExpertsWeightContract | None" = None
+
+    # Experts whose kernel needs the 4-bit weights in its own byte layout may
+    # define `pack_w4a8_weights(w13, w2, w13_scale, w2_scale, group_size,
+    # w13_bias=None, w2_bias=None) -> (w13, w2, w13_scale, w2_scale, w13_bias,
+    # w2_bias)` as a static method; the quantization method calls it instead of
+    # its own packing. Optional, as `prepare_fp8_weights` above.
 
     # Tensors this object allocates that its kernels read.
     kept_constants: tuple[str, ...] = ()
@@ -1567,10 +1583,28 @@ class FusedMoEKernelModularImpl:
         # to skip the redundant copy in TopKWeightAndReduceNoOP.apply downstream.
         # This eliminates ~94% of __amd_rocclr_copyBuffer events (Copy 2 of the
         # double-copy MoE write-back path).
+        #
+        # The property that makes that copy redundant is the finalize being a
+        # NO-OP -- such an expert writes the whole weighted, reduced result into
+        # the `output` it is handed -- not which kernel the expert runs. The
+        # ROCm gate below asked the narrower question ("is AITER's fused MoE
+        # on?", the only ROCm expert verified when it was written), so every
+        # other ROCm expert paid an 8 MB-scale write-back per call that its own
+        # finalize says is unnecessary.
+        from vllm.model_executor.layers.fused_moe.topk_weight_and_reduce import (
+            TopKWeightAndReduceNoOP,
+        )
+
+        no_op_finalize = envs.VLLM_MOE_OUTPUT_ALIAS and isinstance(
+            self.fused_experts.finalize_weight_and_reduce_impl(),
+            TopKWeightAndReduceNoOP,
+        )
         if current_platform.is_rocm():
             from vllm._aiter_ops import rocm_aiter_ops
 
-            if use_output_alias and rocm_aiter_ops.is_fused_moe_enabled():
+            if use_output_alias and (
+                no_op_finalize or rocm_aiter_ops.is_fused_moe_enabled()
+            ):
                 fused_out = output_alias
         elif use_output_alias:
             fused_out = output_alias
