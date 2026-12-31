@@ -207,7 +207,7 @@ branches:
       into the kernel's interleaved w13 order, and the two plugin hooks the class
       needs to exist. The kernel's numerics still need gfx90a.
     order: 40
-    depends_on: []
+    depends_on: [feat/perf/dense-path-n]
     tests:
       - path: tests/kernels/moe/test_oot_moe_backend_hook.py
       - path: tests/kernels/moe/test_moe_w4a8_gfx90a_integration.py
@@ -748,7 +748,7 @@ branches:
 
       Assisted-by: deepseek/deepseek-v4.1-flash-1017
     order: 175
-    depends_on: []
+    depends_on: [feat/build/justai-image]
     tests: []
     notes: >-
       Found by running the recipe from the release commit `71157f94ab`: the build
@@ -779,7 +779,7 @@ branches:
 
       Assisted-by: deepseek/deepseek-v4.1-flash-1017
     order: 180
-    depends_on: []
+    depends_on: [feat/build/justai-image-census]
     tests: []
     notes: >-
       Found at the end of the proof build from `acb0fd150e`: the image had been
@@ -870,7 +870,7 @@ branches:
 
       Assisted-by: deepseek/deepseek-v4.1-flash-1017
     order: 200
-    depends_on: []
+    depends_on: [feat/moe/w4a8-hip-gfx90a, feat/build/justai-image]
     tests:
       - path: tests/quantization/test_w4a8_act_rot.py
       - path: tests/kernels/moe/test_moe_w4a8_gfx90a_act_rot.py
@@ -1018,7 +1018,7 @@ branches:
 
       Assisted-by: deepseek/deepseek-v4.1-flash-1017
     order: 215
-    depends_on: []
+    depends_on: [feat/moe/w4a8-hip-gfx90a, feat/quant/act-rot128]
     tests:
       - path: tests/quantization/test_w4a8_int8_weight_contract.py
     notes: >-
@@ -1064,7 +1064,10 @@ branches:
 
       Assisted-by: deepseek/deepseek-v4.1-flash-1017
     order: 220
-    depends_on: []
+    depends_on:
+      - feat/moe/w4a8-hip-gfx90a
+      - feat/quant/act-rot128
+      - feat/quant/w4a8-lora-guard
     tests:
       - path: tests/quantization/test_w4a8_int8_weight_contract.py
       - path: tests/kernels/moe/test_moe_w4a8_gfx90a_lora.py
@@ -1096,7 +1099,7 @@ branches:
 
       Assisted-by: deepseek/deepseek-v4.1-flash-1017
     order: 230
-    depends_on: []
+    depends_on: [feat/docs/agents-justai]
     tests: []
     notes: >-
       One bullet added to section 5 of `AGENTS.justai.md`, and no other file: a
@@ -1134,7 +1137,7 @@ branches:
 
       Assisted-by: deepseek/deepseek-v4.1-flash-1017
     order: 240
-    depends_on: []
+    depends_on: [feat/moe/w4a8-hip-gfx90a]
     tests:
       - path: tests/kernels/moe/test_moe_w4a8_gfx90a_integration.py
         needs_gpu: true
@@ -1152,7 +1155,7 @@ branches:
     body: >-
       Assisted-by: deepseek/deepseek-v4.1-flash-1017
     order: 250
-    depends_on: []
+    depends_on: [feat/build/parser-tolerance]
     tests: []
     notes: >-
       The second shape of the same served tool-call path as
@@ -1198,7 +1201,7 @@ branches:
 
       Assisted-by: deepseek/deepseek-v4.1-flash-1017
     order: 260
-    depends_on: []
+    depends_on: [feat/moe/w4a8-lora, feat/quant/act-rot128]
     tests:
       - path: tests/kernels/moe/test_moe_w4a8_gfx90a_lora.py
         needs_gpu: true
@@ -1232,7 +1235,7 @@ branches:
       behind (`export_h`, the `h` buffer, `_lora_buf`, the Punica w2 path),
       which a reader of the W4A8 expert layer would take for the live path.
     order: 270
-    depends_on: []
+    depends_on: [feat/moe/w4a8-lora-serve, feat/quant/act-rot128]
     tests:
       - path: tests/kernels/moe/test_moe_w4a8_gfx90a_lora.py
         needs_gpu: true
@@ -1304,7 +1307,7 @@ branches:
 
       Assisted-by: deepseek/deepseek-v4.1-flash-1017
     order: 290
-    depends_on: []
+    depends_on: [feat/build/parser-reopened-block]
     tests: []
     notes: >-
       The corpus pins the detector as data (`rust/src/parser/tests/wild_calls/`,
@@ -1384,7 +1387,7 @@ branches:
       grid, which is why a row threshold guards the dispatch rather than the
       platform.
     order: 310
-    depends_on: []
+    depends_on: [feat/perf/hc-ar-fused-seam]
     tests:
       - path: tests/models/qwen4_exp/test_hc_ops_amd.py
         k: row_grid or up_gate_mix
@@ -1420,7 +1423,7 @@ branches:
       they were each reloading. One runtime kernel argument and the launch
       geometry move; no quantized code and no summation order does.
     order: 320
-    depends_on: []
+    depends_on: [feat/moe/w4a8-lora-dense-perf, feat/quant/act-rot128]
     tests: []
     notes: >-
       Same binary, four cells, M = 32768 on the per-rank serving shapes: the
@@ -1459,7 +1462,7 @@ branches:
 
       Assisted-by: deepseek/deepseek-v4.1-flash-1017
     order: 330
-    depends_on: []
+    depends_on: [feat/perf/mhc-elementwise-fusion]
     tests:
       - path: tests/models/qwen4_exp/test_hc_ops_amd.py
         k: row_grid or up_gate_mix
@@ -1503,7 +1506,7 @@ branches:
 
       Assisted-by: deepseek/deepseek-v4.1-flash-1017
     order: 340
-    depends_on: []
+    depends_on: [feat/perf/qsa-prefill-tile]
     tests:
       - path: tests/models/qwen4_exp/test_qsa_amd.py
         k: qsa_sparse_paged_attention_matches_reference
@@ -1620,7 +1623,7 @@ branches:
 
       Assisted-by: deepseek/deepseek-v4.1-flash-1017
     order: 370
-    depends_on: [feat/build/repetition-detection-rust]
+    depends_on: [feat/build/justai-image-digest]
     tests: []
     notes: >-
       This entry reconciles the release's own `Justai-Branch` trailer at
@@ -1635,7 +1638,10 @@ branches:
     release_impact: feature
     commit: "[Perf][MoE] Saturate the prefill band's fp16 conversions (JUSTAI)"
     order: 372
-    depends_on: [feat/build/mooncake-hip-gfx90a]
+    depends_on:
+      - feat/build/mooncake-hip-gfx90a
+      - feat/moe/w4a8-prefill-tile
+      - feat/build/prompt-progress
     tests: []
     notes: >-
       Serve the prefill MoE band through fp16 partials and a warp silu, and
@@ -1650,7 +1656,7 @@ branches:
     release_impact: feature
     commit: "[Feature][KV][ROCm] Serve the Octave k3v4 KV cache on gfx90a (JUSTAI)"
     order: 374
-    depends_on: [feat/perf/prefill-moe-fp16-stack]
+    depends_on: [feat/build/justai-image-census, feat/perf/prefill-moe-fp16-stack]
     tests: []
     notes: >-
       Adds the gfx90a CDNA2 MFMA tier of the Octave k3v4 KV cache, the fused

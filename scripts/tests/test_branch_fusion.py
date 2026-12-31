@@ -1,0 +1,518 @@
+"""Scratch-repository proofs for the branch-fusion gate and the fold.
+
+They pin the two defects that made the gate report false conflicts on the
+v0.36.0 fold: stack edges requested by branch name (absent locally) instead of
+their resolved refs, and a fold that had no derived merge base for a branch
+stacked on declared parents.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import branch_manifest
+import check_branch_fusion as gate
+import integrate_release as integrate
+
+ROOT = Path(__file__).resolve().parents[2]
+IDENT = ("Test", "test@example.invalid")
+
+
+def git(repo: Path, *args: str, check: bool = True) -> str:
+    done = subprocess.run(
+        (
+            "git",
+            "-C",
+            str(repo),
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "tag.gpgsign=false",
+            *args,
+        ),
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    if check and done.returncode != 0:
+        raise AssertionError(f"git {' '.join(args)} failed: {done.stderr}")
+    return done.stdout.strip()
+
+
+def write_files(repo: Path, files: dict[str, str]) -> None:
+    for name, content in files.items():
+        target = repo / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+
+
+def commit(repo: Path, files: dict[str, str], message: str) -> str:
+    write_files(repo, files)
+    git(repo, "add", "--", *files)
+    git(repo, "commit", "-m", message)
+    return git(repo, "rev-parse", "HEAD")
+
+
+def init_repo(path: Path) -> Path:
+    path.mkdir(parents=True, exist_ok=True)
+    git(path, "init", "-b", "main")
+    return path
+
+
+def branch_from(repo: Path, base: str, branch: str, files: dict[str, str], msg: str) -> str:
+    git(repo, "checkout", "-B", branch, base)
+    return commit(repo, files, msg)
+
+
+def manifest_of(
+    path: Path,
+    *entries: dict,
+    release: str = "release/v0.36.0+justai1",
+    tag: str = "v0.36.0",
+) -> Path:
+    import yaml
+
+    path.write_text(
+        yaml.safe_dump(
+            {
+                "version": 1,
+                "release": release,
+                "upstream_tag": tag,
+                "branches": list(entries),
+            },
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+    return path
+
+
+def entry(name: str, order: int, depends_on: list[str] | None = None) -> dict:
+    return {
+        "name": name,
+        "domain": "ci",
+        "status": "ready",
+        "commit": f"[CI] {name} (JUSTAI)",
+        "order": order,
+        "depends_on": depends_on or [],
+    }
+
+
+@pytest.fixture
+def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    root = init_repo(tmp_path / "repo")
+    write_files(root, {"base.txt": "base\n"})
+    git(root, "add", "--", "base.txt")
+    git(root, "commit", "-m", "base")
+    git(root, "tag", "v0.36.0")
+    monkeypatch.chdir(root)
+    return root
+
+
+def test_stack_edges_use_resolved_refs_not_local_branch_names(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tag = git(repo, "rev-parse", "v0.36.0")
+    parent = branch_from(
+        repo, tag, "tmp-parent", {"parent.py": "PARENT = 1\n"}, "parent"
+    )
+    child = branch_from(repo, tag, "tmp-child", {"child.py": "CHILD = 1\n"}, "child")
+    # Only the remote refs exist: the names themselves do not resolve locally,
+    # which is exactly the v0.36.0 CI checkout.  Asking merge-tree by name
+    # produced an empty-file false conflict there.
+    git(repo, "update-ref", "refs/remotes/origin/feat/ci/parent", parent)
+    git(repo, "update-ref", "refs/remotes/origin/feat/ci/child", child)
+    git(repo, "checkout", "--detach", tag)
+    git(repo, "branch", "-D", "tmp-parent", "tmp-child")
+    manifest = manifest_of(
+        tmp_path / "branches.yaml",
+        entry("feat/ci/parent", 10),
+        entry("feat/ci/child", 20, ["feat/ci/parent"]),
+    )
+    report = tmp_path / "gate.json"
+    monkeypatch.chdir(repo)
+    rc = gate.main(
+        [
+            "--manifest",
+            str(manifest),
+            "--tag",
+            "v0.36.0",
+            "--no-fetch",
+            "--json",
+            str(report),
+        ]
+    )
+    data = json.loads(report.read_text())
+    assert rc == 0, data["failures"]
+    assert data["failures"] == []
+    child_report = next(b for b in data["branches"] if b["name"] == "feat/ci/child")
+    assert child_report["failures"] == []
+    assert all(not step["conflicted"] for step in child_report["stack"])
+
+
+def test_merge_batch_accepts_explicit_base_per_line(repo: Path) -> None:
+    tag = git(repo, "rev-parse", "v0.36.0")
+    parent = branch_from(
+        repo, tag, "tmp-parent", {"shared.txt": "parent\n"}, "parent"
+    )
+    child = branch_from(
+        repo, tag, "tmp-child", {"shared.txt": "parent\nchild\n"}, "child"
+    )
+    derived = gate.derive_base(tag, child, [("parent", parent)])
+    natural = gate.merge_one(parent, child)
+    assert natural.conflicted  # both rewrote shared.txt from the tag
+    batched = gate.merge_batch(
+        [(tag, parent), (parent, child, derived.commit), (tag, child)]
+    )
+    assert len(batched) == 3
+    assert not batched[1].conflicted
+    assert batched[1].tree
+
+
+def test_derived_base_multi_parent_keeps_parent_only_paths_and_cleans_merge(
+    repo: Path,
+) -> None:
+    tag = git(repo, "rev-parse", "v0.36.0")
+    write_files(repo, {"shared_a.txt": "tag a\n", "shared_b.txt": "tag b\n"})
+    git(repo, "add", "--", "shared_a.txt", "shared_b.txt")
+    git(repo, "commit", "-m", "add shared files")
+    tag = git(repo, "rev-parse", "HEAD")
+    git(repo, "tag", "-f", "v0.36.0", tag)
+
+    p1 = branch_from(
+        repo,
+        tag,
+        "tmp-p1",
+        {"shared_a.txt": "p1 a\n", "p1_only.txt": "only p1\n"},
+        "p1",
+    )
+    p2 = branch_from(
+        repo,
+        tag,
+        "tmp-p2",
+        {"shared_b.txt": "p2 b\n", "p2_only.txt": "only p2\n"},
+        "p2",
+    )
+    child = branch_from(
+        repo,
+        tag,
+        "tmp-child",
+        {
+            "shared_a.txt": "p1 a\nchild a\n",
+            "shared_b.txt": "p2 b\n",
+            "child_only.txt": "only child\n",
+        },
+        "child",
+    )
+
+    # A tree holding both parents, as the fold has after folding them in order.
+    combined = branch_from(
+        repo,
+        tag,
+        "tmp-combined",
+        {
+            "shared_a.txt": "p1 a\n",
+            "shared_b.txt": "p2 b\n",
+            "p1_only.txt": "only p1\n",
+            "p2_only.txt": "only p2\n",
+        },
+        "combined parents",
+    )
+
+    derived = gate.derive_base(
+        tag, child, [("p1", p1), ("p2", p2)], label="child"
+    )
+    assert derived.paths == ("shared_a.txt", "shared_b.txt")
+    assert derived.parents == ("p1", "p2")
+    assert dict(derived.provenance) == {
+        "shared_a.txt": "p1",
+        "shared_b.txt": "p2",
+    }
+    assert git(repo, "show", f"{derived.tree}:shared_a.txt") == "p1 a"
+    assert git(repo, "show", f"{derived.tree}:shared_b.txt") == "p2 b"
+    # Parent-only paths stay at the tag in the base, never at a parent tip.
+    for path in ("p1_only.txt", "p2_only.txt"):
+        assert (
+            subprocess.run(
+                ("git", "-C", str(repo), "cat-file", "-e", f"{derived.tree}:{path}"),
+                capture_output=True,
+                check=False,
+            ).returncode
+            != 0
+        )
+
+    # Without the derived base, both sides rewrote shared_a.txt from the tag.
+    assert gate.merge_one(combined, child).conflicted
+    merged = gate.merge_one(combined, child, derived.commit)
+    assert not merged.conflicted
+    listing = git(repo, "ls-tree", "-r", "--name-only", merged.tree).splitlines()
+    assert "p1_only.txt" in listing
+    assert "p2_only.txt" in listing
+    assert "child_only.txt" in listing
+    assert git(repo, "show", f"{merged.tree}:shared_a.txt") == "p1 a\nchild a"
+    assert git(repo, "show", f"{merged.tree}:shared_b.txt") == "p2 b"
+
+
+def test_derived_base_multiple_parents_same_path_is_deterministic(repo: Path) -> None:
+    tag = git(repo, "rev-parse", "v0.36.0")
+    p1 = branch_from(repo, tag, "tmp-p1", {"same.txt": "p1\n"}, "p1")
+    p2 = branch_from(repo, tag, "tmp-p2", {"same.txt": "p2\n"}, "p2")
+    matching = branch_from(repo, tag, "tmp-matching", {"same.txt": "p2\n"}, "same p2")
+    distinct = branch_from(repo, tag, "tmp-distinct", {"same.txt": "child\n"}, "own")
+
+    # A parent whose entry matches the child wins over the first parent.
+    picked = gate.derive_base(
+        tag, matching, [("p1", p1), ("p2", p2)], label="matching"
+    )
+    assert dict(picked.provenance) == {"same.txt": "p2"}
+    assert git(repo, "show", f"{picked.tree}:same.txt") == "p2"
+
+    # When no parent matches, the first declared parent is the deterministic
+    # winner, and reversing the declaration order changes it explicitly.
+    first = gate.derive_base(
+        tag, distinct, [("p1", p1), ("p2", p2)], label="distinct"
+    )
+    second = gate.derive_base(
+        tag, distinct, [("p2", p2), ("p1", p1)], label="distinct"
+    )
+    assert dict(first.provenance) == {"same.txt": "p1"}
+    assert dict(second.provenance) == {"same.txt": "p2"}
+    assert first.tree == gate.derive_base(
+        tag, distinct, [("p1", p1), ("p2", p2)], label="distinct"
+    ).tree
+
+
+def test_derived_base_is_the_tag_without_a_parent_changing_a_child_path(
+    repo: Path,
+) -> None:
+    tag = git(repo, "rev-parse", "v0.36.0")
+    parent = branch_from(
+        repo, tag, "tmp-parent", {"parent_only.txt": "parent\n"}, "parent"
+    )
+    child = branch_from(repo, tag, "tmp-child", {"child_only.txt": "child\n"}, "child")
+    no_parent = gate.derive_base(tag, child)
+    disjoint = gate.derive_base(tag, child, [("parent", parent)])
+    tag_tree = git(repo, "rev-parse", f"{tag}^{{tree}}")
+    assert no_parent.commit == tag
+    assert no_parent.tree == tag_tree
+    assert no_parent.paths == ()
+    assert disjoint.commit == tag
+    assert disjoint.tree == tag_tree
+    assert disjoint.paths == ()
+    assert disjoint.parents == ()
+
+
+def test_build_candidate_uses_derived_base_and_stops_at_first_conflict(
+    repo: Path, tmp_path: Path,
+) -> None:
+    tag = git(repo, "rev-parse", "v0.36.0")
+    write_files(repo, {"shared.txt": "tag\n"})
+    git(repo, "add", "--", "shared.txt")
+    git(repo, "commit", "-m", "shared")
+    tag = git(repo, "rev-parse", "HEAD")
+    git(repo, "tag", "-f", "v0.36.0", tag)
+
+    parent = branch_from(
+        repo,
+        tag,
+        "feat/ci/parent",
+        {"shared.txt": "parent\n", "parent_only.txt": "p\n"},
+        "parent",
+    )
+    child = branch_from(
+        repo,
+        tag,
+        "feat/ci/child",
+        {"shared.txt": "parent\nchild\n", "child_only.txt": "c\n"},
+        "child",
+    )
+    blocker = branch_from(
+        repo, tag, "feat/ci/blocker", {"shared.txt": "blocker\n"}, "blocker"
+    )
+    later = branch_from(
+        repo, tag, "feat/ci/later", {"later_only.txt": "l\n"}, "later"
+    )
+    manifest_path = manifest_of(
+        tmp_path / "branches.yaml",
+        entry("feat/ci/parent", 10),
+        entry("feat/ci/child", 20, ["feat/ci/parent"]),
+        entry("feat/ci/blocker", 30),
+        entry("feat/ci/later", 40),
+    )
+    manifest = branch_manifest.load(manifest_path)
+    refs = {
+        "feat/ci/parent": parent,
+        "feat/ci/child": child,
+        "feat/ci/blocker": blocker,
+        "feat/ci/later": later,
+    }
+
+    # Parent + child fold cleanly through the derived base, preserving the
+    # parent-only path.  Then `blocker` conflicts and `later` is not attempted.
+    steps, tip = integrate.build_candidate(
+        list(manifest.checked()),
+        tag,
+        IDENT,
+        False,
+        (),
+        manifest.release,
+        manifest=manifest,
+        branch_refs=refs,
+        tag=tag,
+    )
+    assert [step.name for step in steps] == [
+        "feat/ci/parent",
+        "feat/ci/child",
+        "feat/ci/blocker",
+    ]
+    assert not steps[0].conflicted and steps[0].folded()
+    assert not steps[1].conflicted and steps[1].folded()
+    assert steps[2].conflicted
+    listing = git(repo, "ls-tree", "-r", "--name-only", tip).splitlines()
+    assert "parent_only.txt" in listing
+    assert "child_only.txt" in listing
+    assert git(repo, "show", f"{tip}:shared.txt") == "parent\nchild"
+
+    # The same fold without the derived base conflicts on the child step,
+    # which proves the test above discriminates on the resolver.
+    bad = gate.merge_one(parent, child)
+    assert bad.conflicted
+
+
+def test_base_for_and_simulate_use_the_derived_base(repo: Path, tmp_path: Path) -> None:
+    tag = git(repo, "rev-parse", "v0.36.0")
+    write_files(repo, {"shared.txt": "tag\n"})
+    git(repo, "add", "--", "shared.txt")
+    git(repo, "commit", "-m", "shared")
+    tag = git(repo, "rev-parse", "HEAD")
+    git(repo, "tag", "-f", "v0.36.0", tag)
+    parent = branch_from(
+        repo,
+        tag,
+        "tmp-parent",
+        {"shared.txt": "parent\n", "parent_only.txt": "p\n"},
+        "parent",
+    )
+    child = branch_from(
+        repo,
+        tag,
+        "tmp-child",
+        {"shared.txt": "parent\nchild\n", "child_only.txt": "c\n"},
+        "child",
+    )
+    manifest = branch_manifest.load(
+        manifest_of(
+            tmp_path / "branches.yaml",
+            entry("feat/ci/parent", 10),
+            entry("feat/ci/child", 20, ["feat/ci/parent"]),
+        )
+    )
+    refs = {"feat/ci/parent": parent, "feat/ci/child": child}
+    resolver = gate.DerivedBaseResolver(tag, manifest, refs)
+    derived = resolver.for_branch("feat/ci/child")
+    assert derived is not None and derived.commit != tag
+    assert (
+        gate.base_for(
+            "feat/ci/child",
+            manifest.release,
+            tag,
+            tag=tag,
+            resolver=resolver,
+        )
+        == derived.commit
+    )
+    assert (
+        gate.base_for(
+            "feat/ci/child",
+            manifest.release,
+            tag,
+            tag=tag,
+            manifest=manifest,
+            branch_refs=refs,
+        )
+        == derived.commit
+    )
+    steps = gate.simulate(
+        [("feat/ci/parent", parent), ("feat/ci/child", child)],
+        tag,
+        (),
+        manifest.release,
+        manifest=manifest,
+        branch_refs=refs,
+    )
+    assert len(steps) == 2
+    assert all(not step.conflicted and not step.error for step in steps)
+    listing = git(repo, "ls-tree", "-r", "--name-only", steps[-1].tree).splitlines()
+    assert "parent_only.txt" in listing
+    assert "child_only.txt" in listing
+    assert git(repo, "show", f"{steps[-1].tree}:shared.txt") == "parent\nchild"
+
+
+def test_the_manifest_declares_the_v0360_stack_dependencies() -> None:
+    manifest = branch_manifest.load(ROOT / "branches.yaml")
+    expected = {
+        "feat/moe/w4a8-hip-gfx90a": ("feat/perf/dense-path-n",),
+        "feat/perf/mhc-elementwise-fusion": ("feat/perf/hc-ar-fused-seam",),
+        "feat/build/justai-image-census": ("feat/build/justai-image",),
+        "feat/build/justai-image-digest": ("feat/build/justai-image-census",),
+        "feat/quant/act-rot128": (
+            "feat/moe/w4a8-hip-gfx90a",
+            "feat/build/justai-image",
+        ),
+        "feat/quant/w4a8-lora-guard": (
+            "feat/moe/w4a8-hip-gfx90a",
+            "feat/quant/act-rot128",
+        ),
+        "feat/moe/w4a8-lora": (
+            "feat/moe/w4a8-hip-gfx90a",
+            "feat/quant/act-rot128",
+            "feat/quant/w4a8-lora-guard",
+        ),
+        "feat/docs/agents-release-one-commit": ("feat/docs/agents-justai",),
+        "feat/tests/moe-w4a8-integration-v5": ("feat/moe/w4a8-hip-gfx90a",),
+        "feat/build/parser-reopened-block": ("feat/build/parser-tolerance",),
+        "feat/moe/w4a8-lora-serve": (
+            "feat/moe/w4a8-lora",
+            "feat/quant/act-rot128",
+        ),
+        "feat/moe/w4a8-lora-delta-perf": (
+            "feat/moe/w4a8-lora-serve",
+            "feat/quant/act-rot128",
+        ),
+        "feat/build/parser-wild-calls": ("feat/build/parser-reopened-block",),
+        "feat/moe/w4a8-prefill-tile": (
+            "feat/moe/w4a8-lora-dense-perf",
+            "feat/quant/act-rot128",
+        ),
+        "feat/moe/prefill-warmup-oom": ("feat/perf/mhc-elementwise-fusion",),
+        "feat/perf/qsa-splitk-prefill": ("feat/perf/qsa-prefill-tile",),
+        "feat/build/mooncake-hip-gfx90a": ("feat/build/justai-image-digest",),
+        "feat/perf/prefill-moe-fp16-stack": (
+            "feat/build/mooncake-hip-gfx90a",
+            "feat/moe/w4a8-prefill-tile",
+            "feat/build/prompt-progress",
+        ),
+        "feat/perf/octave-k3v4-lora": (
+            "feat/build/justai-image-census",
+            "feat/perf/prefill-moe-fp16-stack",
+        ),
+    }
+    for name, parents in expected.items():
+        assert manifest.by_name[name].depends_on == parents, name
+    assert manifest.by_name["feat/quant/w4a8-oracle"].depends_on == (
+        "feat/moe/w4a8-hip-gfx90a",
+    )
+    layout = branch_manifest.layout(manifest)
+    assert "merge=feat/quant/act-rot128,feat/quant/w4a8-lora-guard" in layout

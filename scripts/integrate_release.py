@@ -292,6 +292,10 @@ def build_candidate(
     sign: bool,
     overlay: tuple[str, ...] = (),
     reference: str = "",
+    *,
+    manifest: branch_manifest.Manifest | None = None,
+    branch_refs: dict[str, str] | None = None,
+    tag: str = "",
 ) -> tuple[list[Step], str]:
     """Fold the branches onto `start`, returning the steps and the candidate tip.
 
@@ -316,11 +320,24 @@ def build_candidate(
         overlay: paths no branch contributes (`check_branch_fusion.landable`).
         reference: the lineage each branch's base is read from
             (`check_branch_fusion.base_for`); empty lets git compute them.
+        manifest: parsed manifest, to derive each branch's base from its
+            declared parents.
+        branch_refs: branch name to ref map; built from `manifest` if omitted.
+        tag: upstream tag the derived bases are built against; defaults to
+            `start`.
 
     Returns:
         One step per branch attempted, and the candidate tip.
 
     """
+    resolver: gate.DerivedBaseResolver | None = None
+    if manifest is not None:
+        refs = branch_refs
+        if refs is None:
+            refs = gate.resolve_branch_refs(
+                manifest, [branch.name for branch in entries]
+            )
+        resolver = gate.DerivedBaseResolver(tag or start, manifest, refs)
     steps: list[Step] = []
     parent = start
     for branch in entries:
@@ -339,7 +356,18 @@ def build_candidate(
             break
         land, kept_out = gate.landable(ref, overlay)
         step.stripped = kept_out
-        base = gate.base_for(ref, reference, parent) if reference else None
+        if resolver is not None:
+            base = gate.base_for(
+                branch.name,
+                reference,
+                parent,
+                tag=tag or start,
+                resolver=resolver,
+            )
+        elif reference:
+            base = gate.base_for(ref, reference, parent)
+        else:
+            base = None
         result = gate.merge_one(parent, land, base)
         step.files = result.files
         if result.error:
@@ -1262,8 +1290,19 @@ def main(argv: list[str] | None = None) -> int:
         entries, warnings, in_release = fold_set(manifest, proposed, marked)
         ident = ident_from_config()
         reference = args.merge_base_ref or manifest.release
+        branch_refs = gate.resolve_branch_refs(
+            manifest, [branch.name for branch in entries]
+        )
         steps, tip = build_candidate(
-            entries, start, ident, args.sign, manifest.overlay, reference
+            entries,
+            start,
+            ident,
+            args.sign,
+            manifest.overlay,
+            reference,
+            manifest=manifest,
+            branch_refs=branch_refs,
+            tag=base_sha,
         )
     except (IntegrationError, gate.GateError, subprocess.CalledProcessError) as exc:
         print(f"integrate: {exc}", file=sys.stderr)

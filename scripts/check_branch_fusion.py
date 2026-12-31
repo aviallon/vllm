@@ -43,7 +43,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -310,22 +310,41 @@ def parse_batch(blob: bytes, expected: int) -> list[MergeResult]:
     return results
 
 
-def merge_batch(pairs: list[tuple[str, str]]) -> list[MergeResult]:
-    """Ask merge-tree for N merges with natural merge bases, in one process."""
-    if not pairs:
+MergeRequest = tuple[str, str] | tuple[str, str, str | None]
+
+
+def merge_batch(requests: Sequence[MergeRequest]) -> list[MergeResult]:
+    """Ask merge-tree for N merges in one process.
+
+    A request is `(left, right)` for a natural merge base, or
+    `(left, right, base)` to pass an explicit base on its input line (the
+    `--stdin` format accepts `<base> -- <left> <right>`); a `None` base means
+    the natural one.
+    """
+    if not requests:
         return []
-    request = "".join(f"{left} {right}\n" for left, right in pairs)
+    lines: list[str] = []
+    for request in requests:
+        if len(request) == 2:
+            left, right = request
+            base = None
+        else:
+            left, right, base = request
+        if base:
+            lines.append(f"{base} -- {left} {right}\n")
+        else:
+            lines.append(f"{left} {right}\n")
     done = git(
         "merge-tree",
         "--write-tree",
         "--stdin",
         "--name-only",
-        stdin=request,
+        stdin="".join(lines),
         check=False,
     )
     if done.returncode not in (0, 1):
         raise GateError(f"merge-tree failed: {done.stderr.strip()}")
-    return parse_batch(done.stdout.encode(), len(pairs))
+    return parse_batch(done.stdout.encode(), len(requests))
 
 
 def merge_base(left: str, right: str) -> str | None:
@@ -339,30 +358,252 @@ def ancestor_of(older: str, newer: str) -> bool:
     return git("merge-base", "--is-ancestor", older, newer, check=False).returncode == 0
 
 
-def base_for(branch: str, reference: str, left: str) -> str | None:
+@dataclass(frozen=True)
+class DerivedBase:
+    """A merge base rebuilt from a tag and the declared parents' blobs."""
+
+    commit: str
+    tree: str
+    paths: tuple[str, ...] = ()
+    parents: tuple[str, ...] = ()
+    provenance: tuple[tuple[str, str], ...] = ()
+
+
+def changed_paths(tag: str, child: str) -> tuple[str, ...]:
+    """Return the paths `child` changes relative to `tag`."""
+    done = git(
+        "diff",
+        "--name-only",
+        "--no-renames",
+        "-z",
+        f"{tag}^{{tree}}",
+        f"{child}^{{tree}}",
+        check=False,
+    )
+    if done.returncode != 0:
+        raise GateError(f"cannot diff {tag}..{child}: {done.stderr.strip()}")
+    return tuple(path for path in done.stdout.split("\0") if path)
+
+
+def tree_entries(
+    commit: str, paths: Sequence[str]
+) -> dict[str, tuple[str, str, str]]:
+    """Return `{path: (mode, type, oid)}` for `paths` at `commit`."""
+    if not paths:
+        return {}
+    done = git(
+        "ls-tree", "-r", "-z", f"{commit}^{{tree}}", "--", *paths, check=False
+    )
+    if done.returncode != 0:
+        raise GateError(f"cannot list {commit}: {done.stderr.strip()}")
+    entries: dict[str, tuple[str, str, str]] = {}
+    for record in done.stdout.split("\0"):
+        if not record:
+            continue
+        meta, separator, path = record.partition("\t")
+        if not separator:
+            continue
+        mode, kind, oid = meta.split()
+        entries[path] = (mode, kind, oid)
+    return entries
+
+
+def derive_base(
+    tag: str,
+    child: str,
+    parents: Sequence[tuple[str, str]] = (),
+    *,
+    label: str = "",
+) -> DerivedBase:
+    """Build a merge base for `child` from the tag and its declared parents.
+
+    The base starts as the tag tree. For every path `child` changes against the
+    tag, if declared parents change it too, the base takes that parent's entry
+    (blob and mode, or deletion): the child's change is then measured against
+    the content it inherited rather than against the tag. A path only a parent
+    touches stays at the tag in the base, so merging onto a tree holding that
+    parent keeps the parent-only path instead of deleting it.
+
+    Several parents may change the same path; the rule is deterministic: the
+    first parent (in `depends_on` order) whose entry equals the child's wins,
+    otherwise the first parent that changes the path. The base is written
+    through a temporary index, so no worktree or existing ref is touched.
+    """
+    tag_tree = git_out("rev-parse", "--verify", f"{tag}^{{tree}}")
+    paths = changed_paths(tag, child)
+    if not paths or not parents:
+        return DerivedBase(commit=tag, tree=tag_tree)
+    tag_entries = tree_entries(tag_tree, paths)
+    child_entries = tree_entries(child, paths)
+    parent_entries = [
+        (name, tree_entries(ref, paths)) for name, ref in parents
+    ]
+    overrides: dict[str, tuple[str, str, str] | None] = {}
+    provenance: list[tuple[str, str]] = []
+    for path in paths:
+        tag_entry = tag_entries.get(path)
+        candidates = [
+            (name, entries.get(path))
+            for name, entries in parent_entries
+            if entries.get(path) != tag_entry
+        ]
+        if not candidates:
+            continue
+        child_entry = child_entries.get(path)
+        chosen_name, chosen_entry = next(
+            (candidate for candidate in candidates if candidate[1] == child_entry),
+            candidates[0],
+        )
+        overrides[path] = chosen_entry
+        provenance.append((path, chosen_name))
+    if not overrides:
+        return DerivedBase(commit=tag, tree=tag_tree)
+    with tempfile.TemporaryDirectory(prefix="vllm-derived-base-") as scratch:
+        env = {**os.environ, "GIT_INDEX_FILE": str(Path(scratch) / "index")}
+
+        def plumbing(*argv: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                ("git", *argv), env=env, capture_output=True, text=True, check=False
+            )
+
+        done = plumbing("read-tree", tag_tree)
+        if done.returncode != 0:
+            raise GateError(f"cannot read tree {tag_tree}: {done.stderr.strip()}")
+        for path, entry in overrides.items():
+            if entry is None:
+                done = plumbing("update-index", "--force-remove", "--", path)
+            else:
+                mode, _kind, oid = entry
+                done = plumbing(
+                    "update-index",
+                    "--add",
+                    "--replace",
+                    "--cacheinfo",
+                    f"{mode},{oid},{path}",
+                )
+            if done.returncode != 0:
+                raise GateError(
+                    f"cannot set {path} in derived base: {done.stderr.strip()}"
+                )
+        written = plumbing("write-tree")
+        if written.returncode != 0:
+            raise GateError(f"cannot write derived base: {written.stderr.strip()}")
+        tree = written.stdout.strip()
+    commit = commit_tree(tree, [tag], f"derived merge base for {label or child}")
+    return DerivedBase(
+        commit=commit,
+        tree=tree,
+        paths=tuple(sorted(overrides)),
+        parents=tuple(sorted({name for _path, name in provenance})),
+        provenance=tuple(provenance),
+    )
+
+
+class DerivedBaseResolver:
+    """Memoise derived bases for the branches a manifest declares."""
+
+    def __init__(
+        self,
+        tag: str,
+        manifest: Manifest,
+        branch_refs: Mapping[str, str],
+        *,
+        resolve_missing: bool = False,
+    ) -> None:
+        self.tag = tag
+        self.manifest = manifest
+        self.refs = dict(branch_refs)
+        self.resolve_missing = resolve_missing
+        self._cache: dict[str, DerivedBase | None] = {}
+
+    def _ref(self, name: str) -> str | None:
+        ref = self.refs.get(name)
+        if ref is None and self.resolve_missing:
+            ref = resolve_ref(name)
+        return ref
+
+    def for_branch(self, name: str) -> DerivedBase | None:
+        """Return the derived base of `name`, or None when it has no parents."""
+        if name in self._cache:
+            return self._cache[name]
+        entry = self.manifest.by_name.get(name)
+        child_ref = self._ref(name)
+        result: DerivedBase | None = None
+        if entry is not None and child_ref is not None and entry.depends_on:
+            parents = [
+                (parent, parent_ref)
+                for parent in entry.depends_on
+                if (parent_ref := self._ref(parent)) is not None
+            ]
+            if parents:
+                result = derive_base(self.tag, child_ref, parents, label=name)
+        self._cache[name] = result
+        return result
+
+
+def resolve_branch_refs(
+    manifest: Manifest, names: Iterable[str]
+) -> dict[str, str]:
+    """Resolve `names` and their declared parent closure to branch refs."""
+    refs: dict[str, str] = {}
+    pending = list(names)
+    while pending:
+        name = pending.pop()
+        if name in refs:
+            continue
+        ref = resolve_ref(name)
+        if ref is not None:
+            refs[name] = ref
+        entry = manifest.by_name.get(name)
+        if entry is not None:
+            pending.extend(parent for parent in entry.depends_on if parent not in refs)
+    return refs
+
+
+def base_for(
+    branch: str,
+    reference: str,
+    left: str,
+    *,
+    tag: str = "",
+    manifest: Manifest | None = None,
+    branch_refs: Mapping[str, str] | None = None,
+    resolver: DerivedBaseResolver | None = None,
+) -> str | None:
     """Return the merge base a fold step must use, when git cannot find it.
 
-    A fold is "apply this branch's change onto what is already folded", and the
-    change is relative to *the branch's own base* -- the release commit it was
-    cut from or merged. Git finds that base by itself when the fold advances the
-    release the branch knows (`left` descends from it). It cannot when the fold
-    rebuilds a release from the upstream tag: the branch merged a release commit
-    that the freshly folded chain does not contain, so the best common ancestor
-    is the tag, and two branches that both inserted lines at the same anchor
-    conflict even though one of them already carries the other's content.
+    A declared parent chain's base is the derived base built by `derive_base`
+    (tag plus the parents' blobs on the paths the child changes). That never
+    uses a parent tip as the base: a partially cumulative child would lose the
+    parent-only paths. Without a resolver, the old lineage base (`reference`)
+    is tried only when it is not already an ancestor of `left`.
 
     Args:
-        branch: the branch commit being folded.
+        branch: the branch name (or commit) being folded.
         reference: the lineage the branch's base is read from (the release).
         left: what the fold has materialised so far.
+        tag: upstream tag used for a derived base; defaults to `reference`.
+        manifest: parsed manifest, to read `depends_on`.
+        branch_refs: branch name to ref map.
+        resolver: an existing `DerivedBaseResolver`.
 
     Returns:
         The base to pass to `git merge-tree --merge-base`, or None to let git
-        compute it (which is what happens whenever the branch's base is already
-        an ancestor of `left`).
+        compute it.
 
     """
-    base = merge_base(reference, branch)
+    if resolver is None and manifest is not None and branch_refs is not None:
+        resolver = DerivedBaseResolver(tag or reference, manifest, branch_refs)
+    if resolver is not None:
+        derived = resolver.for_branch(branch)
+        if derived is not None:
+            return derived.commit
+    if not reference:
+        return None
+    ref = resolver.refs.get(branch, branch) if resolver is not None else (
+        (branch_refs or {}).get(branch, branch)
+    )
+    base = merge_base(reference, ref)
     if base is None or ancestor_of(base, left):
         return None
     return base
@@ -526,6 +767,10 @@ def simulate(
     tag: str,
     overlay: Iterable[str] = (),
     reference: str = "",
+    *,
+    manifest: Manifest | None = None,
+    branch_refs: Mapping[str, str] | None = None,
+    resolver: DerivedBaseResolver | None = None,
 ) -> list[MergeResult]:
     """Fold the branches onto the tag in order, as the release will.
 
@@ -535,16 +780,27 @@ def simulate(
         overlay: paths no branch contributes (see `landable`).
         reference: the lineage each branch's base is read from, when the fold
             is not advancing the release the branches know (`base_for`).
+        manifest: parsed manifest, to derive each branch's base from its
+            declared parents.
+        branch_refs: branch name to ref map for the parent refs.
+        resolver: an existing `DerivedBaseResolver`.
 
     Returns:
         One result per step, the last one being the first conflict.
 
     """
+    if resolver is None and manifest is not None and branch_refs is not None:
+        resolver = DerivedBaseResolver(tag, manifest, branch_refs)
     steps: list[MergeResult] = []
     previous = tag
     for name, ref in refs:
         land, _kept_out = landable(ref, overlay)
-        base = base_for(ref, reference, previous) if reference else None
+        if resolver is not None:
+            base = base_for(
+                name, reference, previous, tag=tag, resolver=resolver
+            )
+        else:
+            base = base_for(ref, reference, previous) if reference else None
         result = merge_one(previous, land, base)
         result.label = f"fold {name}"
         steps.append(result)
@@ -812,7 +1068,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--no-fetch", action="store_true", help="never go online")
     parser.add_argument("--no-simulation", action="store_true")
-    parser.add_argument("--tests", action="store_true", help="run declared tests")
+    parser.add_argument(
+        "--tests",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="run declared tests",
+    )
     parser.add_argument(
         "--container",
         default="",
@@ -894,23 +1155,43 @@ def main(argv: list[str] | None = None) -> int:
         by_name[branch.name] = report
     present = [r for r in reports if r.ref]
 
-    tag_pairs = [(tag_commit, branch_refs[r.name]) for r in present]
-    edges = [
+    resolver = DerivedBaseResolver(
+        tag_commit, manifest, branch_refs, resolve_missing=True
+    )
+    tag_pairs: list[MergeRequest] = [
+        (tag_commit, branch_refs[r.name]) for r in present
+    ]
+    edge_names = [
         (parent, child)
         for parent, child in branch_manifest.iter_ref_test_pairs(manifest)
         if parent in branch_refs and child in branch_refs
     ]
+    edges: list[MergeRequest] = []
+    for parent, child in edge_names:
+        # Each declared edge is tested against that parent only: the child's
+        # other declared parents land in the fold, not in this stack check, and
+        # including them in the base would make their paths look deleted here.
+        derived = derive_base(
+            tag_commit,
+            branch_refs[child],
+            [(parent, branch_refs[parent])],
+            label=f"{parent} -> {child}",
+        )
+        edges.append((branch_refs[parent], branch_refs[child], derived.commit))
     requests = tag_pairs + edges
     try:
         results = merge_batch(requests)
     except GateError as exc:
         print(f"{exc}; one merge-tree run per pair instead", file=sys.stderr)
-        results = [merge_one(left, right) for left, right in requests]
+        results = []
+        for request in requests:
+            base = request[2] if len(request) == 3 else None
+            results.append(merge_one(request[0], request[1], base))
 
     for report, result in zip(present, results[: len(tag_pairs)]):
         result.label = f"vs {tag_title}"
         report.versus_tag = result
-    for result, (parent, child) in zip(results[len(tag_pairs) :], edges):
+    for result, (parent, child) in zip(results[len(tag_pairs) :], edge_names):
         result.label = f"stack {parent} with {child}"
         by_name[child].stack.append(result)
 
@@ -918,7 +1199,11 @@ def main(argv: list[str] | None = None) -> int:
     if len(branch_refs) > 1 and not args.no_simulation:
         ordered = [(r.name, branch_refs[r.name]) for r in present]
         simulation = simulate(
-            ordered, tag_commit, manifest.overlay, manifest.release
+            ordered,
+            tag_commit,
+            manifest.overlay,
+            manifest.release,
+            resolver=resolver,
         )
         for (name, _ref), step in zip(ordered, simulation):
             by_name[name].stack.append(step)
