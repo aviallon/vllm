@@ -22,7 +22,18 @@ SUBJECT = "[CI] Add the guarded feature (JUSTAI)"
 
 def git(repo: Path, *args: str) -> str:
     done = subprocess.run(
-        ("git", "-C", str(repo), "-c", "tag.gpgsign=false", *args),
+        (
+            "git",
+            "-C",
+            str(repo),
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "-c",
+            "tag.gpgsign=false",
+            *args,
+        ),
         capture_output=True,
         text=True,
         check=True,
@@ -37,16 +48,7 @@ def commit(repo: Path, path: str, content: str, subject: str) -> str:
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(content, encoding="utf-8")
     git(repo, "add", "--", path)
-    git(
-        repo,
-        "-c",
-        "user.name=Test",
-        "-c",
-        "user.email=test@example.invalid",
-        "commit",
-        "-m",
-        subject,
-    )
+    git(repo, "commit", "-m", subject)
     return git(repo, "rev-parse", "HEAD")
 
 
@@ -122,16 +124,7 @@ def released(tmp_path: Path) -> tuple[Path, Path, str]:
     git(ci_repo, "init")
     (ci_repo / "README.md").write_text("CI overlay\n", encoding="utf-8")
     git(ci_repo, "add", "README.md")
-    git(
-        ci_repo,
-        "-c",
-        "user.name=Test",
-        "-c",
-        "user.email=test@example.invalid",
-        "commit",
-        "-m",
-        "ci overlay",
-    )
+    git(ci_repo, "commit", "-m", "ci overlay")
     git(repo, "fetch", str(ci_repo), "HEAD:refs/remotes/origin/justai/ci")
     git(repo, "push", "origin", "refs/remotes/origin/justai/ci:refs/heads/justai/ci")
     path = manifest(repo, [entry("feat/ci/guarded")])
