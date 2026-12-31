@@ -785,6 +785,11 @@ def simulate(
         branch_refs: branch name to ref map for the parent refs.
         resolver: an existing `DerivedBaseResolver`.
 
+    Each clean step is materialised as a one-parent commit, as
+    `integrate_release.build_candidate` does: a merge commit here would give a
+    replayed branch a second merge base with the fold and turn its virtual base
+    into a false conflict.
+
     Returns:
         One result per step, the last one being the first conflict.
 
@@ -806,8 +811,10 @@ def simulate(
         steps.append(result)
         if result.conflicted or result.error:
             break
+        if result.tree == git_out("rev-parse", f"{previous}^{{tree}}"):
+            continue
         previous = commit_tree(
-            result.tree, [previous, land], f"fusion simulation: {name}"
+            result.tree, [previous], f"fusion simulation: {name}"
         )
     return steps
 

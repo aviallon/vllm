@@ -460,6 +460,50 @@ def test_base_for_and_simulate_use_the_derived_base(repo: Path, tmp_path: Path) 
     assert git(repo, "show", f"{steps[-1].tree}:shared.txt") == "parent\nchild"
 
 
+def test_simulation_is_linear_and_does_not_false_conflict_on_two_merge_bases(
+    repo: Path, tmp_path: Path
+) -> None:
+    tag = git(repo, "rev-parse", "v0.36.0")
+    write_files(repo, {"shared.txt": "tag\n"})
+    git(repo, "add", "--", "shared.txt")
+    git(repo, "commit", "-m", "tag shared")
+    tag = git(repo, "rev-parse", "HEAD")
+    git(repo, "tag", "-f", "v0.36.0", tag)
+    # An unrelated lineage that a replayed branch still carries in its parents.
+    git(repo, "checkout", "--orphan", "old")
+    git(repo, "rm", "-rf", ".")
+    old = commit(repo, {"old.txt": "old\n", "shared.txt": "old\n"}, "old root")
+    # Earlier branch: contains the unrelated root as a second parent, while its
+    # tree is the tag plus its own file (as a replayed merge commit is).
+    git(repo, "checkout", "-B", "early", tag)
+    write_files(repo, {"early.txt": "early\n"})
+    git(repo, "add", "--", "early.txt")
+    tree = git(repo, "write-tree")
+    early = git(repo, "commit-tree", tree, "-p", tag, "-p", old, "-m", "early")
+    # Later branch: a merge commit of a descendant of the old lineage with the
+    # tag, changing shared.txt. With the base at the tag it is a clean change.
+    git(repo, "checkout", "old")
+    descendant = commit(repo, {"desc.txt": "desc\n"}, "descendant")
+    git(repo, "checkout", "-B", "late", tag)
+    write_files(repo, {"shared.txt": "late\n"})
+    git(repo, "add", "--", "shared.txt")
+    tree = git(repo, "write-tree")
+    late = git(repo, "commit-tree", tree, "-p", tag, "-p", descendant, "-m", "late")
+    steps = gate.simulate([("feat/ci/early", early), ("feat/ci/late", late)], tag)
+    assert len(steps) == 2
+    assert all(not step.conflicted for step in steps), steps
+    assert git(repo, "show", f"{steps[-1].tree}:shared.txt") == "late"
+    # A real content conflict is still reported.
+    git(repo, "checkout", "-B", "rival", tag)
+    write_files(repo, {"shared.txt": "rival\n"})
+    git(repo, "add", "--", "shared.txt")
+    rival = commit(repo, {"shared.txt": "rival\n"}, "rival")
+    git(repo, "checkout", "-B", "winner", tag)
+    winner = commit(repo, {"shared.txt": "winner\n"}, "winner")
+    bad = gate.simulate([("feat/ci/winner", winner), ("feat/ci/rival", rival)], tag)
+    assert bad[-1].conflicted
+
+
 def test_the_manifest_declares_the_v0360_stack_dependencies() -> None:
     manifest = branch_manifest.load(ROOT / "branches.yaml")
     expected = {
@@ -500,13 +544,18 @@ def test_the_manifest_declares_the_v0360_stack_dependencies() -> None:
         "feat/perf/qsa-splitk-prefill": ("feat/perf/qsa-prefill-tile",),
         "feat/build/mooncake-hip-gfx90a": ("feat/build/justai-image-digest",),
         "feat/perf/prefill-moe-fp16-stack": (
-            "feat/build/mooncake-hip-gfx90a",
             "feat/moe/w4a8-prefill-tile",
+            "feat/build/mooncake-hip-gfx90a",
             "feat/build/prompt-progress",
         ),
         "feat/perf/octave-k3v4-lora": (
             "feat/build/justai-image-census",
             "feat/perf/prefill-moe-fp16-stack",
+        ),
+        "feat/ci/release-image-provenance": (
+            "feat/build/mooncake-hip-gfx90a",
+            "feat/quant/act-rot128",
+            "feat/perf/octave-k3v4-lora",
         ),
     }
     for name, parents in expected.items():

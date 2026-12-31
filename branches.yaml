@@ -1639,8 +1639,8 @@ branches:
     commit: "[Perf][MoE] Saturate the prefill band's fp16 conversions (JUSTAI)"
     order: 372
     depends_on:
-      - feat/build/mooncake-hip-gfx90a
       - feat/moe/w4a8-prefill-tile
+      - feat/build/mooncake-hip-gfx90a
       - feat/build/prompt-progress
     tests: []
     notes: >-
@@ -1672,7 +1672,10 @@ branches:
     release_impact: feature
     commit: "[CI][Build] Require tagged release provenance for images (JUSTAI)"
     order: 380
-    depends_on: [feat/build/mooncake-hip-gfx90a]
+    depends_on:
+      - feat/build/mooncake-hip-gfx90a
+      - feat/quant/act-rot128
+      - feat/perf/octave-k3v4-lora
     tests:
       - path: docker/justai/tests/test_build_attribution.py
     notes: >-
