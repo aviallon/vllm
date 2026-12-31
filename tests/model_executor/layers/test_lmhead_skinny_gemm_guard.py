@@ -10,7 +10,8 @@ decode step) hit this collapse. The guard keeps every weight above
 VLLM_SKINNY_GEMM_MAX_WEIGHT_BYTES on the generic GEMM fall-through at
 0 < n <= 5; the default cap is the memory-side cache size, read once
 from the hardware (256 MiB on MI355X, 128 MiB on MI300X-class parts),
-with a 256 MiB fallback where that cannot be read. The swap is NOT
+with a 256 MiB fallback where that cannot be read. Hardware without a
+memory-side cache has no automatic cap. The swap is NOT
 bit-exact (different GEMM kernel, different accumulation order) -- these
 tests check the decision table, dispatch selection, cap tuning and
 hardware-derivation, and numerical agreement within bf16 GEMM tolerance.
@@ -62,6 +63,10 @@ def _clean_env(monkeypatch):
     monkeypatch.delenv(_MAX_BYTES_VAR, raising=False)
     monkeypatch.setenv("VLLM_ROCM_USE_SKINNY_GEMM", "1")
     monkeypatch.delenv("VLLM_BATCH_INVARIANT", raising=False)
+    monkeypatch.setattr(
+        "vllm.model_executor.layers.utils._amd_l3_cache_bytes",
+        lambda cache_info=None: 128 * 1024 * 1024,
+    )
     _skinny_guard_warned.clear()
     envs.disable_envs_cache()
     _skinny_gemm_max_weight_bytes.cache_clear()
@@ -83,8 +88,9 @@ def _x(n, k, seed=1):
 
 def _set_cap(max_bytes):
     # None -> the hardware-derived default (memory-side cache size, with
-    # the 256 MiB fallback); an int -> that exact cap. The accessor caches
-    # its one evaluation, so clear it after every change.
+    # the 256 MiB fallback or no cap when that cache is absent); an int ->
+    # that exact cap. The accessor caches its one evaluation, so clear it
+    # after every change.
     if max_bytes is None:
         os.environ.pop(_MAX_BYTES_VAR, None)
     else:
@@ -137,6 +143,23 @@ def test_guard_decision():
     assert not lmhead_skinny_guard_permits(big, 5), "auto cap must gate"
 
 
+def test_no_memory_side_cache_disables_automatic_cap(monkeypatch):
+    monkeypatch.setattr(
+        "vllm.model_executor.layers.utils._amd_l3_cache_bytes",
+        lambda cache_info=None: 0,
+    )
+    _skinny_gemm_max_weight_bytes.cache_clear()
+    assert _skinny_gemm_max_weight_bytes() is None
+
+    big = torch.zeros(BIG_SHAPE, dtype=torch.bfloat16)
+    for n in (1, 2, 3, 4, 5):
+        assert lmhead_skinny_guard_permits(big, n)
+
+    _set_cap(128 * 1024 * 1024)
+    for n in (2, 3, 4, 5):
+        assert not lmhead_skinny_guard_permits(big, n)
+
+
 # Canned amdsmi cache lists (amdsmi_get_gpu_cache_info(...)["cache"]),
 # trimmed to the fields the parse keys on; sizes are KB as amdsmi
 # reports them.
@@ -176,12 +199,12 @@ def test_l3_parse_selects_level3_data_cache():
     assert _amd_l3_cache_bytes(_AMD_SMI_MI355X) == 256 * 1024 * 1024
     assert _amd_l3_cache_bytes(_AMD_SMI_MI300X_CLASS) == 128 * 1024 * 1024
     # Empty list, or instruction caches only: no L3 to key on.
-    assert _amd_l3_cache_bytes([]) is None
+    assert _amd_l3_cache_bytes([]) == 0
     assert (
         _amd_l3_cache_bytes(
             [{"cache_properties": ["INST_CACHE"], "cache_level": 3, "cache_size": 64}]
         )
-        is None
+        == 0
     )
 
 
@@ -203,6 +226,13 @@ def test_cap_env_hardware_fallback_precedence(monkeypatch):
     )
     _skinny_gemm_max_weight_bytes.cache_clear()
     assert _skinny_gemm_max_weight_bytes() == 256 * 1024 * 1024
+
+    monkeypatch.setattr(
+        "vllm.model_executor.layers.utils._amd_l3_cache_bytes",
+        lambda cache_info=None: 0,
+    )
+    _skinny_gemm_max_weight_bytes.cache_clear()
+    assert _skinny_gemm_max_weight_bytes() is None
 
     _set_cap(1024 * 1024 * 1024)
     assert _skinny_gemm_max_weight_bytes() == 1024 * 1024 * 1024
@@ -257,58 +287,10 @@ def test_guard_no_op_where_it_must_be(monkeypatch, shape, n, expect_skinny):
         torch.testing.assert_close(out, ref, rtol=2e-2, atol=2e-1)
 
 
-def _llmm1_dispatch(monkeypatch, x, w):
-    """Whether rocm_unquantized_gemm_impl took the LLMM1 path, and its output."""
-    calls = 0
-    llmm1 = ops.LLMM1
-
-    def spy(*args):
-        nonlocal calls
-        calls += 1
-        return llmm1(*args)
-
-    with monkeypatch.context() as m:
-        m.setattr(ops, "LLMM1", spy)
-        out = rocm_unquantized_gemm_impl(x, w, None)
-    return calls == 1, out
-
-
-@pytest.mark.parametrize(
-    "shape,n,expect_llmm1",
-    [
-        # A single row against a weight over the cap is the one case where
-        # LLMM1 streams faster than wvSplitK (1295 against 1005 GB/s on
-        # gfx90a), so it takes the call the cap would otherwise leave on the
-        # skinny kernel.
-        (BIG_SHAPE, 1, True),
-        # Below the cap wvSplitK wins every shape at n=1; LLMM1 must not
-        # touch those.
-        (SMALL_SHAPE, 1, False),
-        # LLMM1 needs m % 4 == 0; an over-cap weight without it keeps
-        # wvSplitK.
-        ((32321, 5120), 1, False),
-        # n >= 2 has one weight pass per row: LLMM1 is n==1 only, so the
-        # guard and the cap alone decide.
-        (BIG_SHAPE, 4, False),
-    ],
-)
-def test_n1_over_cap_takes_llmm1(monkeypatch, shape, n, expect_llmm1):
-    """One row against an over-cap weight goes to LLMM1; everything else
-    keeps the skinny decision the guard already made.
-
-    The tolerance is stated against the output's own magnitude: these are
-    random N(0,1) weights, so some logits cancel to near zero and a plain
-    per-element rtol rejects them for it. Measured on lm_head's shape,
-    LLMM1's error against an fp32 reference is 3.4e-3 of max|y| (wvSplitK's
-    is 2.9e-3), so 1e-2 of max|y| is a bf16-GEMM tolerance with margin.
-    """
-    w = _weight(shape)
-    x = _x(n, shape[1])
-    ref = torch.nn.functional.linear(x, w)
-    took, out = _llmm1_dispatch(monkeypatch, x, w)
-    assert took == expect_llmm1
-    err = (out.float() - ref.float()).abs().max().item()
-    assert err <= 1e-2 * ref.abs().max().item(), (
-        f"max abs error {err:.3e} over 1e-2 of max|y|="
-        f"{ref.abs().max().item():.3e}"
-    )
+def test_n1_big_weight_dispatch_unchanged(monkeypatch):
+    """n=1 must keep the stock wvSplitK skinny kernel under the guard
+    (default ON) -- the carve-out keeps n=1 bit-identical to stock."""
+    w = _weight(BIG_SHAPE)
+    x = _x(1, BIG_SHAPE[1])
+    skinny, _ = _skinny_dispatch(monkeypatch, x, w)
+    assert skinny, "n=1 was redirected by the guard; the carve-out is missing"
