@@ -9,8 +9,6 @@ import torch
 from torch import nn
 from transformers import Qwen4ExpConfig, Qwen4ExpTextConfig
 
-from vllm import envs
-from vllm.compilation.decorators import support_torch_compile
 from vllm.config import VllmConfig
 from vllm.distributed import get_pp_group
 from vllm.model_executor.layers.fusion.mm_input_norm import build_mm_input_norm
@@ -70,7 +68,11 @@ from vllm.model_executor.models.utils import (
     maybe_fuse_shared_experts,
     maybe_prefix,
 )
-from vllm.models.common.ops.sequence_parallel import sp_all_gather
+from vllm.models.common.ops.sequence_parallel import (
+    sp_all_gather,
+    sp_reduce_scatter,
+    sp_shard,
+)
 from vllm.multimodal import MULTIMODAL_REGISTRY
 from vllm.multimodal.inputs import MultiModalFeatureSpec
 from vllm.sequence import IntermediateTensors
@@ -81,13 +83,9 @@ from vllm.v1.kv_cache_interface import MambaSpec
 from ..common.hyperconnection import is_hc_sequence_parallel_enabled
 from .hyperconnection import GatedResidual, HyperConnectionConfig
 from .low_latency_gemm import enable_qwen4_exp_low_latency_gemm
-from .ops.sequence_parallel import sp_reduce_scatter, sp_shard
 from .ple_layer import Qwen4ExpPLELayer
 from .qsa import Qwen4ExpQSAAttention
-
-# Transformers v5.18 renamed `qwen_sparse_attention` to `indexed_attention`
-# TODO: Delete qwen_... once Transformers 5.18.0 is the minimum required version.
-_QSA_LAYER_TYPES = ("qwen_sparse_attention", "indexed_attention")
+from .specialized_decode.runtime import build_specialized_decode
 
 
 def without_modelopt_fp4(
@@ -199,12 +197,6 @@ class Qwen4ExpDecoderLayer(nn.Module):
         self.layer_type = layer_type
         # MoE SP also enables HC SP, while HC SP can be enabled independently.
         self.use_hc_sequence_parallel = is_hc_sequence_parallel_enabled(vllm_config)
-        # Fuse each row-parallel attention projection's all-reduce into the HC
-        # combine+norm that consumes it: the projection returns its rank
-        # partial and the reduce runs inside the combine. Sequence parallelism
-        # already defers that reduce to its own reduce-scatter, so the two are
-        # mutually exclusive by construction.
-        self.hc_ar_fusion = envs.VLLM_HC_AR_FUSION and not self.use_hc_sequence_parallel
         self.layer_idx = extract_layer_index(prefix)
         self.use_sequence_parallel = (
             vllm_config.parallel_config.use_sequence_parallel_moe
@@ -232,9 +224,9 @@ class Qwen4ExpDecoderLayer(nn.Module):
                 vllm_config=vllm_config,
                 prefix=f"{prefix}.linear_attn",
                 gqa_interleaved_layout=False,
-                reduce_results=not (self.use_hc_sequence_parallel or self.hc_ar_fusion),
+                reduce_results=not self.use_hc_sequence_parallel,
             )
-        elif layer_type in _QSA_LAYER_TYPES:
+        elif layer_type == "indexed_attention":
             use_qsa = getattr(config, "indexer_n_heads", None) is not None
             if not use_qsa:
                 self.self_attn = Qwen3NextAttention(
@@ -243,9 +235,7 @@ class Qwen4ExpDecoderLayer(nn.Module):
                     cache_config=vllm_config.cache_config,
                     quant_config=quant_config,
                     prefix=f"{prefix}.self_attn",
-                    reduce_results=not (
-                        self.use_hc_sequence_parallel or self.hc_ar_fusion
-                    ),
+                    reduce_results=not self.use_hc_sequence_parallel,
                 )
             else:
                 self.self_attn = Qwen4ExpQSAAttention(
@@ -254,9 +244,7 @@ class Qwen4ExpDecoderLayer(nn.Module):
                     layer_id=self.layer_idx,
                     quant_config=quant_config,
                     prefix=f"{prefix}.self_attn",
-                    reduce_results=not (
-                        self.use_hc_sequence_parallel or self.hc_ar_fusion
-                    ),
+                    reduce_results=not self.use_hc_sequence_parallel,
                 )
         else:
             raise ValueError(f"Invalid layer_type {layer_type}")
@@ -270,7 +258,7 @@ class Qwen4ExpDecoderLayer(nn.Module):
         hc_config = HyperConnectionConfig(
             hc_count=config.hc_count,
             hidden_size=config.hidden_size,
-            params_dtype=torch.bfloat16,
+            params_dtype=torch.get_default_dtype(),
             hc_lowrank=config.hc_lowrank,
             rms_norm_eps=config.rms_norm_eps,
             hc_per_branch_norm=True,
@@ -327,7 +315,7 @@ class Qwen4ExpDecoderLayer(nn.Module):
             block_input = sp_all_gather(block_input)[: positions.shape[-1]]
         if self.layer_type == "linear_attention":
             attn_out = self.linear_attn(hidden_states=block_input)
-        elif self.layer_type in _QSA_LAYER_TYPES:
+        elif self.layer_type == "indexed_attention":
             attn_out = self.self_attn(
                 hidden_states=block_input,
                 positions=positions,
@@ -339,10 +327,7 @@ class Qwen4ExpDecoderLayer(nn.Module):
         if self.use_hc_sequence_parallel:
             attn_out = sp_reduce_scatter(attn_out)
         hidden_states, block_input, injection = mlp_hc.combine_and_mix(
-            hidden_states,
-            attn_out,
-            injection,
-            block_output_is_rank_partial=self.hc_ar_fusion,
+            hidden_states, attn_out, injection
         )
         if self.use_sequence_parallel:
             # MoE consumes local tokens and returns complete local outputs.
@@ -411,17 +396,6 @@ class Qwen4ExpMixtureOfExperts(MixtureOfExperts):
             moe.experts.update_expert_map()
 
 
-@support_torch_compile(
-    dynamic_arg_dims={
-        "input_ids": 0,
-        "positions": -1,
-        "intermediate_tensors": 0,
-        "inputs_embeds": 0,
-        "query_start_loc": 0,
-        "ngram_context": 0,
-        "deepstack_input_embeds": 0,
-    }
-)
 class Qwen4ExpModel(nn.Module):
     hf_to_vllm_mapper = Qwen3_5Model.hf_to_vllm_mapper | _EXTRA_WEIGHTS_MAPPER
 
@@ -438,7 +412,7 @@ class Qwen4ExpModel(nn.Module):
         self._qsa_layer_ids = frozenset(
             layer_idx
             for layer_idx, layer_type in enumerate(config.layer_types)
-            if layer_type in _QSA_LAYER_TYPES
+            if layer_type == "indexed_attention"
             and getattr(config, "indexer_n_heads", None) is not None
         )
         self.embed_tokens: VocabParallelEmbedding | PPMissingLayer
@@ -475,7 +449,7 @@ class Qwen4ExpModel(nn.Module):
             hc_config = HyperConnectionConfig(
                 hc_count=config.hc_count,
                 hidden_size=config.hidden_size,
-                params_dtype=torch.bfloat16,
+                params_dtype=torch.get_default_dtype(),
                 hc_lowrank=config.hc_lowrank,
                 rms_norm_eps=config.rms_norm_eps,
                 hc_per_branch_norm=True,
@@ -507,6 +481,9 @@ class Qwen4ExpModel(nn.Module):
             )
         else:
             self._mtp_hidden_buffer = None
+        # --monokernel: the GDN layers of decode / MTP verify steps as persistent
+        # launches (specialized_decode); None runs the stock forward only
+        self.mono = build_specialized_decode(self, vllm_config)
 
     def process_weights_after_loading(self) -> None:
         buffer = self._mtp_hidden_buffer
@@ -514,6 +491,36 @@ class Qwen4ExpModel(nn.Module):
             assert self.hyper_connection_mixer is not None
             device = self.hyper_connection_mixer.hc_norm.weight.device
             torch.utils.swap_tensors(buffer, torch.empty_like(buffer, device=device))
+        if self.mono is not None:
+            self.mono.build()
+
+    def mono_forward(
+        self,
+        input_ids: torch.Tensor | None,
+        positions: torch.Tensor,
+        intermediate_tensors: IntermediateTensors | None,
+        inputs_embeds: torch.Tensor | None,
+        query_start_loc: torch.Tensor | None,
+        ngram_context: torch.Tensor | None,
+    ) -> torch.Tensor | None:
+        """A --monokernel step's forward, or None for the stock one.
+
+        The launches embed `input_ids` themselves. With the vision encoder loaded
+        the runner also passes `inputs_embeds`, but a step the launches take has
+        no prefill, so it has no image rows and `inputs_embeds` is the plain token
+        embedding of `input_ids`.
+        """
+        if self.mono is None or intermediate_tensors is not None or input_ids is None:
+            return None
+        step = self.mono.plan(positions, input_ids, ngram_context)
+        if step is None:
+            return None
+        hidden_states = self.mono.forward(
+            step, input_ids, positions, query_start_loc, ngram_context
+        )
+        if self.mono.capture_warmup():
+            return None  # and the stock forward, for the size's PIECEWISE graph
+        return hidden_states
 
     def embed_input_ids(self, input_ids: torch.Tensor) -> torch.Tensor:
         return self.embed_tokens(input_ids)
@@ -686,6 +693,11 @@ class Qwen4ExpForCausalLM(
     IsHybrid,
     SupportsReplaySSM,
 ):
+    # Maps PEFT lm_head LoRA targets onto vLLM embedding wrappers.
+    embedding_modules = {
+        "embed_tokens": "input_embeddings",
+        "lm_head": "output_embeddings",
+    }
     packed_modules_mapping = {
         "qkv_proj": ["q_proj", "k_proj", "v_proj"],
         "gate_up_proj": ["gate_proj", "up_proj"],
@@ -719,6 +731,7 @@ class Qwen4ExpForCausalLM(
             self.lm_head = ParallelLMHead(
                 config.vocab_size,
                 config.hidden_size,
+                quant_config=self.quant_config,
                 prefix=maybe_prefix(prefix, "lm_head"),
             )
         else:
@@ -744,6 +757,16 @@ class Qwen4ExpForCausalLM(
         inputs_embeds: torch.Tensor | None = None,
         **kwargs: object,
     ) -> torch.Tensor | IntermediateTensors:
+        hidden_states = self.model.mono_forward(
+            input_ids,
+            positions,
+            intermediate_tensors,
+            inputs_embeds,
+            kwargs.get("query_start_loc"),
+            kwargs.get("ngram_context"),
+        )
+        if hidden_states is not None:
+            return hidden_states
         return self.model(
             input_ids,
             positions,
@@ -1081,6 +1104,16 @@ class Qwen4ExpForConditionalGeneration(
     ) -> torch.Tensor | IntermediateTensors:
         if intermediate_tensors is not None:
             inputs_embeds = None
+        hidden_states = self.language_model.model.mono_forward(
+            input_ids,
+            positions,
+            intermediate_tensors,
+            inputs_embeds,
+            kwargs.get("query_start_loc"),
+            kwargs.get("ngram_context"),
+        )
+        if hidden_states is not None:
+            return hidden_states
         if inputs_embeds is not None and get_pp_group().is_first_rank:
             deepstack_input_embeds = self._get_deepstack_input_embeds(
                 inputs_embeds.size(0)

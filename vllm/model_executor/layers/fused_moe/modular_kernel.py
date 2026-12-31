@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING, Any, final
 import torch
 
 import vllm.envs as envs
-from vllm.logger import init_logger
 from vllm.model_executor.layers.fused_moe.activation import (
     ApplyMoEActivationConfig,
     MoEActivation,
@@ -49,11 +48,7 @@ from vllm.v1.worker.ubatching import (
 from vllm.v1.worker.workspace import current_workspace_manager
 
 if TYPE_CHECKING:
-    from vllm.model_executor.layers.fused_moe.weight_contract import (
-        MoEExpertsWeightContract,
-    )
-
-logger = init_logger(__name__)
+    pass
 
 #
 # This file defines a set of base classes used to make MoE kernels more modular.
@@ -166,6 +161,8 @@ class ExpertTokensMetadata:
     # local->global expert-id offset, set when globalization is deferred to the
     # experts' fused align kernel.
     rank_expert_offset: int | None = None
+    expert_input_alignment: int | None = None
+    """Alignment of input rows already grouped by expert, including padding."""
 
     @staticmethod
     def make_from_list(
@@ -237,6 +234,17 @@ PrepareMonolithicResultType = tuple[
 ]
 
 ReceiverType = Callable[[], PrepareResultType]
+
+# (w13, w2, w13_scale, w2_scale, w13_bias, w2_bias) returned by
+# `prepare_mxfp4_weights`. Triton backends return `PrecisionConfig` scales.
+Mxfp4MoEWeights = tuple[
+    torch.Tensor,
+    torch.Tensor,
+    Any,
+    Any,
+    torch.Tensor | None,
+    torch.Tensor | None,
+]
 
 ################################################################################
 # Prepare/Finalize
@@ -616,20 +624,10 @@ class FusedMoEExperts(ABC):
     # `prepare_fp8_weights(layer, w13, w2, w13_scale, w2_scale, w13_input_scale,
     # w2_input_scale) -> (w13, w2, w13_scale, w2_scale)` as a static method.
     # It is optional: without it, the loaded weights are used as is.
-
-    # What this class requires of the weights it consumes (see
-    # `MoEExpertsWeightContract`): scale dtype, group size, bias support and
-    # whether the kernel reads the scales on their own. A quantization method
-    # that creates those weights reads it, so the contract travels with the
-    # kernel rather than with the platform that happens to select it, and an
-    # out-of-tree class brings its own. `None`: the method's own defaults.
-    weight_contract: "MoEExpertsWeightContract | None" = None
-
-    # Experts whose kernel needs the 4-bit weights in its own byte layout may
-    # define `pack_w4a8_weights(w13, w2, w13_scale, w2_scale, group_size,
-    # w13_bias=None, w2_bias=None) -> (w13, w2, w13_scale, w2_scale, w13_bias,
-    # w2_bias)` as a static method; the quantization method calls it instead of
-    # its own packing. Optional, as `prepare_fp8_weights` above.
+    # Experts that run MXFP4 weights must define `prepare_mxfp4_weights(layer,
+    # w13, w2, w13_scale, w2_scale, w13_bias, w2_bias, activation_key) ->
+    # Mxfp4MoEWeights`. `activation_key` is the activation the experts run.
+    # Anything else they need comes from `layer.moe_config`.
 
     # Tensors this object allocates that its kernels read.
     kept_constants: tuple[str, ...] = ()
@@ -728,6 +726,18 @@ class FusedMoEExperts(ABC):
             return False, _make_reason("hash routing")
         elif moe_config.require_decomposed_backend and cls.is_monolithic():
             return False, _make_reason("routes adjusted after routing")
+        elif (
+            moe_config.require_partial_expert_execution
+            and cls.is_monolithic()
+            and not cls.supports_partial_expert_execution(moe_config)
+        ):
+            return False, _make_reason("partial expert execution")
+        elif (
+            moe_config.require_routing_replay_capture
+            and cls.is_monolithic()
+            and not cls.supports_routing_replay_capture()
+        ):
+            return False, _make_reason("routing replay capture")
         elif not cls._supports_routing_method(
             moe_config.routing_method, weight_key, executed_key
         ):
@@ -749,11 +759,33 @@ class FusedMoEExperts(ABC):
             return False, _make_reason("batch invariance")
         elif moe_config.is_lora_enabled and not cls.supports_lora():
             return False, _make_reason("LoRA")
+        elif moe_config.has_bias and not cls._supports_expert_bias():
+            return False, _make_reason("expert bias")
         elif reason := check_activation_quant_fallback(
             cls.__name__, activation_key, executed_key
         ):
             return False, reason
         return True, None
+
+    @staticmethod
+    def supports_partial_expert_execution(moe_config: FusedMoEConfig) -> bool:
+        """Whether monolithic routing can execute only a local expert range.
+
+        Route over `global_num_experts`, but access weights/scales only for
+        the configured local range. Selected experts outside that range add
+        zero without changing the original routing weights. An entirely
+        nonlocal selection must produce zero output, without dummy weights.
+        """
+        return False
+
+    @staticmethod
+    def supports_routing_replay_capture() -> bool:
+        """Whether the kernel can capture its selected logical expert IDs.
+
+        Monolithic kernels exposing `routing_replay_out` should override.
+        Captured IDs must include selections outside the local expert range.
+        """
+        return False
 
     @staticmethod
     @abstractmethod
@@ -846,6 +878,11 @@ class FusedMoEExperts(ABC):
         has specific shape requirements.
         """
         return True
+
+    @staticmethod
+    def _supports_expert_bias() -> bool:
+        """Whether the kernel applies the experts' w13/w2 biases."""
+        return False
 
     @staticmethod
     def _supports_batch_invariance() -> bool:
@@ -1183,14 +1220,6 @@ class FusedMoEExpertsMonolithic(FusedMoEExperts):
     @staticmethod
     def is_monolithic() -> bool:
         return True
-
-    def supports_routing_replay_capture(self) -> bool:
-        """Whether this expert supports routing replay capture.
-
-        Subclasses backed by a kernel that exposes routed expert IDs
-        (e.g. FlashInfer's `routing_replay_out`) should override.
-        """
-        return False
 
     def supports_precomputed_routing(self) -> bool:
         """Whether `apply_precomputed_routing` is implemented."""
@@ -1538,28 +1567,10 @@ class FusedMoEKernelModularImpl:
         # to skip the redundant copy in TopKWeightAndReduceNoOP.apply downstream.
         # This eliminates ~94% of __amd_rocclr_copyBuffer events (Copy 2 of the
         # double-copy MoE write-back path).
-        #
-        # The property that makes that copy redundant is the finalize being a
-        # NO-OP -- such an expert writes the whole weighted, reduced result into
-        # the `output` it is handed -- not which kernel the expert runs. The
-        # ROCm gate below asked the narrower question ("is AITER's fused MoE
-        # on?", the only ROCm expert verified when it was written), so every
-        # other ROCm expert paid an 8 MB-scale write-back per call that its own
-        # finalize says is unnecessary.
-        from vllm.model_executor.layers.fused_moe.topk_weight_and_reduce import (
-            TopKWeightAndReduceNoOP,
-        )
-
-        no_op_finalize = envs.VLLM_MOE_OUTPUT_ALIAS and isinstance(
-            self.fused_experts.finalize_weight_and_reduce_impl(),
-            TopKWeightAndReduceNoOP,
-        )
         if current_platform.is_rocm():
             from vllm._aiter_ops import rocm_aiter_ops
 
-            if use_output_alias and (
-                no_op_finalize or rocm_aiter_ops.is_fused_moe_enabled()
-            ):
+            if use_output_alias and rocm_aiter_ops.is_fused_moe_enabled():
                 fused_out = output_alias
         elif use_output_alias:
             fused_out = output_alias
