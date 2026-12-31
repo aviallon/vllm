@@ -547,8 +547,10 @@ def _local_readiness() -> tuple[bool, str, Any]:
         if tp.world_size < 2 or tp.world_size - 1 > PEERS_MAX:
             return (
                 False,
-                f"tp world_size {tp.world_size} outside 2..{PEERS_MAX + 1} "
-                f"(ring covers at most {PEERS_MAX} peers)",
+                (
+                    f"tp world_size {tp.world_size} outside 2..{PEERS_MAX + 1} "
+                    f"(ring covers at most {PEERS_MAX} peers)"
+                ),
                 None,
             )
         if world % tp.world_size != 0:
