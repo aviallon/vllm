@@ -7,22 +7,25 @@ n-gram embedding table can be kept in pinned host memory and looked up through
 Unified Virtual Addressing on any CUDA-alike platform.
 """
 
+import mmap
 import threading
+import weakref
 from abc import ABC, abstractmethod
 from typing import ClassVar
 
+import numpy as np
 import torch
 import torch.nn.functional as F
 from torch import nn
 
 from vllm.compilation.breakable_cudagraph import eager_break_during_capture
-from vllm.config import get_current_vllm_config
 from vllm.distributed import (
     get_dp_group,
     get_engram_dp_group,
     get_etp_group,
     get_tp_group,
 )
+from vllm.distributed.device_communicators.cuda_wrapper import CudaRTLibrary
 from vllm.forward_context import DPMetadata, get_forward_context
 from vllm.logger import init_logger
 from vllm.model_executor.layers.quantization.base_config import (
@@ -55,14 +58,10 @@ from vllm.model_executor.parameter import (
     PerTensorScaleParameter,
 )
 from vllm.model_executor.utils import is_weights_pre_processed, set_weight_attrs
-from vllm.models.deepseek_v41.common.engram import (
-    DPSharedEngramStorage,
-    SharedEngramTable,
-    shared_table_name,
-)
+from vllm.models.deepseek_v41.common.engram import DPSharedEngramStorage
+from vllm.platforms import current_platform
 from vllm.triton_utils import tl, triton
 from vllm.utils.platform_utils import is_uva_available
-from vllm.utils.torch_utils import get_accelerator_view_from_cpu_tensor
 
 from .ple import PLEVocabParallelEmbedding
 
@@ -320,11 +319,9 @@ class Qwen4ExpPLEEmbeddingMethod(QuantizeMethodBase):
                 raise ValueError(
                     "A cached host PLE table must be pinned for UVA lookup."
                 )
-            layer._uva_weight = get_accelerator_view_from_cpu_tensor(layer.weight)
-        if isinstance(layer, Qwen4ExpPLESharedHostEmbedding):
-            # The creator's table is complete once the model is loaded; the
-            # engines that mapped it wait for exactly this.
-            layer.finalize_shared_table()
+            layer._uva_weight = current_platform.get_accelerator_view_from_cpu_tensor(
+                layer.weight
+            )
         if isinstance(layer, Qwen4ExpPLEEmbedding):
             layer.bind_file_shards()
 
@@ -494,8 +491,10 @@ class Qwen4ExpPLENvFp4EmbeddingMethod(Qwen4ExpPLEEmbeddingMethod):
         )
         layer.register_parameter("weight_scale_2", weight_scale_2)
         if layer.weight_scale.is_pinned():
-            self._uva_weight_scale = get_accelerator_view_from_cpu_tensor(
-                layer.weight_scale
+            self._uva_weight_scale = (
+                current_platform.get_accelerator_view_from_cpu_tensor(
+                    layer.weight_scale
+                )
             )
 
     def process_weights_after_loading(self, layer: nn.Module) -> None:
@@ -511,8 +510,10 @@ class Qwen4ExpPLENvFp4EmbeddingMethod(Qwen4ExpPLEEmbeddingMethod):
                 raise ValueError(
                     "A cached host PLE weight scale must be pinned for UVA lookup."
                 )
-            self._uva_weight_scale = get_accelerator_view_from_cpu_tensor(
-                layer.weight_scale
+            self._uva_weight_scale = (
+                current_platform.get_accelerator_view_from_cpu_tensor(
+                    layer.weight_scale
+                )
             )
         super().process_weights_after_loading(layer)
 
@@ -703,6 +704,57 @@ def _lookup_ple_embedding_from_pinned_kernel(
     )
 
 
+def _unregister_host_table(
+    cudart: CudaRTLibrary, mapping: mmap.mmap, pointer: int
+) -> None:
+    # Holds the mapping until CUDA has released the registration.
+    if cudart.cudaHostUnregister(pointer) != 0:
+        cudart.cudaGetLastError()
+        logger.warning("cudaHostUnregister of the PLE table failed")
+
+
+def _registered_host_table(
+    num_embeddings: int, embedding_dim: int, dtype: torch.dtype
+) -> torch.Tensor | None:
+    """Exact-size registered host table, or None to fall back to pin_memory=True.
+
+    The mapping is unregistered once the table and every view of it, including
+    the UVA view, are gone.
+    """
+    num_bytes = num_embeddings * embedding_dim * dtype.itemsize
+    if num_bytes == 0 or not current_platform.is_cuda_alike():
+        return None
+    try:
+        cudart = CudaRTLibrary()
+        mapping = mmap.mmap(-1, num_bytes, flags=mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS)
+        # A fork must not copy-on-write the pinned pages into the child.
+        mapping.madvise(mmap.MADV_DONTFORK)
+    except (AssertionError, AttributeError, OSError) as exc:
+        logger.warning_once("PLE table mapping failed (%s); using pin_memory.", exc)
+        return None
+    owner = np.frombuffer(mapping, dtype=np.uint8)
+    pointer = owner.ctypes.data
+    # Register, drain and unregister through one runtime handle.
+    if (result := cudart.cudaHostRegister(pointer, num_bytes)) != 0:
+        cudart.cudaGetLastError()
+        logger.warning_once(
+            "cudaHostRegister of the PLE table failed (error %d); using pin_memory.",
+            result,
+        )
+        return None
+    # Tensor views retain owner; its finalizer retains mapping until unregister.
+    finalizer = weakref.finalize(
+        owner, _unregister_host_table, cudart, mapping, pointer
+    )
+    finalizer.atexit = False  # type: ignore[misc]
+    table = torch.from_numpy(owner)
+    # The UVA view would otherwise silently use a private pinned copy.
+    if not table.is_pinned():
+        logger.warning_once("CUDA did not pin the PLE table; using pin_memory.")
+        return None
+    return table.view(dtype).view(num_embeddings, embedding_dim)
+
+
 class Qwen4ExpPLEPinnedHostEmbedding(Qwen4ExpPLEEmbedding):
     """PLE table loaded into pinned CPU memory and looked up through UVA."""
 
@@ -737,7 +789,9 @@ class Qwen4ExpPLEPinnedHostEmbedding(Qwen4ExpPLEEmbedding):
             reduce_results=reduce_results,
         )
         if not self.weight.is_meta:
-            self._uva_weight = get_accelerator_view_from_cpu_tensor(self.weight)
+            self._uva_weight = current_platform.get_accelerator_view_from_cpu_tensor(
+                self.weight
+            )
         self._prefetch_stream: torch.cuda.Stream | None = None
         self._prefetch_buffer: torch.Tensor | None = None
         self._prefetch_alloc_lock = threading.Lock()
@@ -756,6 +810,9 @@ class Qwen4ExpPLEPinnedHostEmbedding(Qwen4ExpPLEEmbedding):
             return torch.empty(
                 num_embeddings, embedding_dim, dtype=dtype, device="meta"
             )
+        table = _registered_host_table(num_embeddings, embedding_dim, dtype)
+        if table is not None:
+            return table
         return torch.empty(
             num_embeddings,
             embedding_dim,
@@ -897,53 +954,19 @@ class Qwen4ExpPLEPinnedHostEmbedding(Qwen4ExpPLEEmbedding):
 
 
 class Qwen4ExpPLESharedHostEmbedding(Qwen4ExpPLEPinnedHostEmbedding):
-    """Pinned-host PLE tables mapped once per node, by every engine on it.
+    """Pinned-host PLE tables mapped once per node for co-located DP replicas.
 
     With `EngramConfig.dp_shared_memory`, the node-local Engram DP group maps
     each table from one /dev/shm file (as DeepSeek V4.1's Engram does), so
-    lookups are the pinned backend's; only the group leader loads it.
-
-    With `EngramConfig.shared_table_store`, each table is a named file in that
-    store instead, and the engines have no group between them: the first engine
-    to need a table creates and publishes it, and every other one -- the next
-    replicas, the prefill and decode engines of a disaggregated pair -- maps
-    what it published. One host copy of each TP-shard per node either way.
-
-    A table that cannot be shared stays per rank.
+    lookups are the pinned backend's; only the group leader loads it. A table
+    that cannot be shared stays per rank.
     """
 
     def __init__(self, *args, **kwargs) -> None:
-        engram_config = get_current_vllm_config().engram_config
-        assert engram_config is not None
         group = get_engram_dp_group()
+        assert group is not None, "dp_shared_memory requires the Engram DP group"
         self._shared_group = group
-        self._shared_store = engram_config.shared_table_store
-        assert group is not None or self._shared_store is not None, (
-            "sharing PLE tables requires the Engram DP group or a shared store"
-        )
-        # Set once `allocate_embedding_weight` has met the table; a rank still
-        # loading it, or one that fell back to a private table, leaves it None.
-        self._shared_table: SharedEngramTable | None = None
         super().__init__(*args, **kwargs)
-
-    def _shared_table_name(
-        self,
-        num_embeddings: int,
-        embedding_dim: int,
-        dtype: torch.dtype,
-    ) -> str:
-        """The name this rank's TP shard takes in the shared store."""
-        model_config = get_current_vllm_config().model_config
-        return shared_table_name(
-            model=model_config.model if model_config is not None else "",
-            revision=getattr(model_config, "revision", None),
-            param=self.prefix,
-            dtype=dtype,
-            shape=(num_embeddings, embedding_dim),
-            # All TP ranks of one table hold the same shape, so the shard
-            # index is what tells their files apart.
-            shard=f"etp{self.tp_rank}of{self.tp_size}",
-        )
 
     def allocate_embedding_weight(
         self,
@@ -957,20 +980,11 @@ class Qwen4ExpPLESharedHostEmbedding(Qwen4ExpPLEPinnedHostEmbedding):
             )
         num_bytes = num_embeddings * embedding_dim * dtype.itemsize
         try:
-            if self._shared_store is not None:
-                table, _, backing, handle = DPSharedEngramStorage.share_named_file(
-                    num_bytes,
-                    self._shared_store,
-                    self._shared_table_name(num_embeddings, embedding_dim, dtype),
-                )
-                self._shared_table = handle
-            else:
-                table, _, backing = DPSharedEngramStorage.share_shm_file(
-                    num_bytes, self._shared_group
-                )
+            table, _, backing = DPSharedEngramStorage.share_shm_file(
+                num_bytes, self._shared_group
+            )
         except RuntimeError as exc:
-            # Raised on every rank that would share the table, so all of them
-            # fall back; the engines of a pair keep one table each.
+            # Raised on every rank of the group, so all of them fall back.
             logger.warning_once("Keeping one PLE table per DP replica: %s", exc)
             return super().allocate_embedding_weight(
                 num_embeddings, embedding_dim, dtype
@@ -988,19 +1002,8 @@ class Qwen4ExpPLESharedHostEmbedding(Qwen4ExpPLEPinnedHostEmbedding):
         if not hasattr(param, "shared_host_file"):
             super().weight_loader(param, loaded_weight, checkpoint_start)
             return
-        if self._shared_table is not None:
-            # Whatever the other engines map is this table: only its creator
-            # writes it, and it publishes it once the model is loaded.
-            if self._shared_table.is_creator:
-                super().weight_loader(param, loaded_weight, checkpoint_start)
-            return
         if self._shared_group.rank_in_group == 0:
             super().weight_loader(param, loaded_weight, checkpoint_start)
         # Read order may differ across ranks. Equal load counts ensure all shared
         # tables are ready after the last weight-loader call returns.
         torch.distributed.barrier(group=self._shared_group.cpu_group)
-
-    def finalize_shared_table(self) -> None:
-        """Publish the table this rank created, once the model is loaded."""
-        if self._shared_table is not None:
-            self._shared_table.publish()
