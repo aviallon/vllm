@@ -1,5 +1,5 @@
 // Op registration for the Octave KV cache kernels (legacy _C extension, full
-// torch API). Built for gfx1100, gfx942 and gfx90a; see CMakeLists.txt.
+// torch API). Built for gfx1100, gfx1151, gfx942 and gfx90a; see CMakeLists.txt.
 #include <optional>
 
 #include <torch/all.h>
@@ -96,3 +96,5 @@ TORCH_LIBRARY_EXPAND(TORCH_EXTENSION_NAME, ops) {
       "int max_query_len, float sm_scale, int fmt) -> ()");
   ops.impl("octave_prefill", torch::kCUDA, &octave_prefill);
 }
+
+REGISTER_EXTENSION(TORCH_EXTENSION_NAME)

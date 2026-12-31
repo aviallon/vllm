@@ -6,8 +6,9 @@ from collections.abc import Callable, Mapping
 from typing import Any, Literal
 
 import vllm.envs as envs
-from vllm.config import ModelConfig, VllmConfig
+from vllm.config import VllmConfig
 from vllm.config.utils import hash_factors
+from vllm.distributed.aux_output_connector.params import check_object_request_n
 from vllm.exceptions import VLLMValidationError
 from vllm.inputs import (
     EngineInput,
@@ -51,19 +52,6 @@ def _has_multimodal_data(prompt: object) -> bool:
     )
 
 
-def effective_generation_config(model_config: ModelConfig) -> dict[str, Any]:
-    """The model's own generation config with the operator override on top.
-
-    `--override-generation-config` is documented as merged with the config the
-    model ships, and a request cannot tell the two apart, so both are read from
-    one dict.
-    """
-    return {
-        **model_config.try_get_generation_config(),
-        **(model_config.override_generation_config or {}),
-    }
-
-
 class InputProcessor:
     def __init__(
         self,
@@ -87,9 +75,7 @@ class InputProcessor:
             self._build_logits_processors_params_validator()
         )
 
-        # A served default and a model default reach a request the same way, so
-        # the operator override is merged where the config is read.
-        self.generation_config_fields = effective_generation_config(model_config)
+        self.generation_config_fields = model_config.try_get_generation_config()
 
         self.renderer = renderer or renderer_from_config(vllm_config)
 
@@ -513,6 +499,8 @@ class InputProcessor:
                     parameter="routed_experts_prompt_start",
                     value=sampling_params.routed_experts_prompt_start,
                 )
+            if self.vllm_config.aux_output_config.object_key_prefix is not None:
+                check_object_request_n(self.vllm_config, sampling_params)
             start = sampling_params.prompt_logprob_start or 0
             if start and start >= prompt_len - 1:
                 raise VLLMValidationError(

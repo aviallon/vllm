@@ -17,11 +17,8 @@ import vllm.envs as envs
 from vllm.config.utils import replace
 from vllm.entrypoints.serve.engine.protocol import OpenAIBaseModel, UsageInfo
 from vllm.exceptions import VLLMValidationError
-from vllm.logger import init_logger
 from vllm.renderers.chat_utils import make_tool_call_id
 from vllm.sampling_params import StructuredOutputsParams
-
-logger = init_logger(__name__)
 
 StopParam: TypeAlias = (
     str | Annotated[list[str], Field(max_length=envs.VLLM_MAX_STOP_STRINGS)] | None
@@ -71,6 +68,22 @@ def validate_cache_salt(cache_salt: object) -> None:
         )
 
 
+def validate_beam_search_request(data: dict) -> None:
+    """Reject logprob options that beam search does not compute."""
+    if not data.get("use_beam_search"):
+        return
+    if data.get("logprob_token_ids"):
+        raise VLLMValidationError(
+            "`logprob_token_ids` is not supported with beam search.",
+            parameter="logprob_token_ids",
+        )
+    if data.get("prompt_logprobs") is not None:
+        raise VLLMValidationError(
+            "`prompt_logprobs` is not supported with beam search.",
+            parameter="prompt_logprobs",
+        )
+
+
 def resolve_return_mm_kwargs_alias(data: Any) -> Any:
     """Map the deprecated `return_mm_kwargs=False` onto `mm_payload="none"`."""
     if (
@@ -80,69 +93,6 @@ def resolve_return_mm_kwargs_alias(data: Any) -> Any:
     ):
         data = {**data, "mm_payload": "none"}
     return data
-
-
-def validate_request_mm_kwargs(
-    *,
-    mm_processor_kwargs: dict[str, Any] | None,
-    media_io_kwargs: dict[str, dict[str, Any]] | None,
-    trust_request_mm_kwargs: bool,
-) -> None:
-    """Reject untrusted per-request multimodal kwarg overrides."""
-    if trust_request_mm_kwargs:
-        return
-
-    if mm_processor_kwargs:
-        raise VLLMValidationError(
-            "Per-request mm_processor_kwargs are disabled by default because "
-            "they can change multimodal preprocessing resource usage. Start "
-            "the server with --trust-request-mm-kwargs only when clients "
-            "are trusted.",
-            parameter="mm_processor_kwargs",
-        )
-    if media_io_kwargs:
-        raise VLLMValidationError(
-            "Per-request media_io_kwargs are disabled by default because "
-            "they can change multimodal media loading resource usage. Start "
-            "the server with --trust-request-mm-kwargs only when clients "
-            "are trusted.",
-            parameter="media_io_kwargs",
-        )
-
-
-def disaggregated_prefill_min_tokens(
-    min_tokens: int, kv_transfer_params: dict[str, Any] | None
-) -> int:
-    """Return the ``min_tokens`` that may constrain this request.
-
-    A P/D router splits the client's request in two and primes the prefill leg to a
-    single token: that engine only populates the KV cache and its sampled token is
-    discarded. The client's ``min_tokens`` is unsatisfiable on that leg, so the
-    ``min_tokens <= max_tokens`` check rejects the whole prefill request, no KV is
-    published, and the decode leg waits for it until the connector times out.
-    ``min_tokens`` therefore only applies to the decode half of the handoff.
-    """
-    if kv_transfer_params and kv_transfer_params.get("do_remote_decode"):
-        return 0
-    return min_tokens
-
-
-class PromptProgress(OpenAIBaseModel):
-    """Prefill progress reported on a streaming response.
-
-    Only emitted while a request is still prefilling and only when the request
-    set ``return_progress=True``.
-    """
-
-    total: int
-    """Total number of prompt tokens to prefill."""
-    cache: int
-    """Prompt tokens served from the prefix cache. Always ``0`` unless the
-    server was started with ``--enable-prompt-tokens-details``."""
-    processed: int
-    """Prompt tokens prefilled so far."""
-    time_ms: int
-    """Milliseconds elapsed since the request arrived in the engine."""
 
 
 class SpeculativeDecodingMetrics(OpenAIBaseModel):
@@ -383,14 +333,6 @@ class DeltaFunctionCall(BaseModel):
     name: str | None = None
     arguments: str | None = None
 
-    @model_serializer(mode="wrap")
-    def _serialize(self, handler):
-        # Prevents ``"name": null`` (and ``"arguments": null``) from being
-        # emitted on continuation tool-call deltas. The OpenAI streaming spec
-        # requires name/id/type only on the first delta for a tool-call index;
-        # continuation deltas must omit them entirely rather than send null.
-        return {k: v for k, v in handler(self).items() if v is not None}
-
 
 # a tool call delta where everything is optional
 class DeltaToolCall(OpenAIBaseModel):
@@ -398,10 +340,6 @@ class DeltaToolCall(OpenAIBaseModel):
     type: Literal["function"] | None = None
     index: int
     function: DeltaFunctionCall | None = None
-
-    @model_serializer(mode="wrap")
-    def _serialize(self, handler):
-        return {k: v for k, v in handler(self).items() if v is not None}
 
 
 class ExtractedToolCallInformation(BaseModel):
