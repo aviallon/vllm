@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -241,12 +243,22 @@ def released(workspace: Path) -> dict[str, Path | str]:
     df = workspace / "df"
     df.write_text("#!/usr/bin/env bash\nprintf '999G\\n'\n")
     df.chmod(0o755)
+    python_bin = workspace / "python-bin"
+    python_bin.mkdir()
+    for name in ("python", "python3"):
+        shim = python_bin / name
+        shim.write_text(
+            f"#!/bin/sh\nexec {shlex.quote(sys.executable)} \"$@\"\n",
+            encoding="utf-8",
+        )
+        shim.chmod(0o755)
     return {
         "repo": repo,
         "remote": remote,
         "ci_repo": ci_repo,
         "fake": fake,
         "workspace": workspace,
+        "python_bin": python_bin,
         "folded": folded,
     }
 
@@ -256,9 +268,10 @@ def run_build(
 ):
     repo = Path(state["repo"])
     workspace = Path(state["workspace"])
+    python_bin = Path(state["python_bin"])
     env = dict(
         os.environ,
-        PATH=f"{workspace}:{os.environ['PATH']}",
+        PATH=f"{python_bin}:{workspace}:{os.environ['PATH']}",
         PODMAN=str(state["fake"]),
         DRY_RUN="1",
         XDG_CACHE_HOME=str(workspace / "cache"),
