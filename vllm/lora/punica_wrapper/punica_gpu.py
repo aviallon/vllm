@@ -10,9 +10,10 @@ from typing import Any, final
 
 import torch
 
-from vllm import envs
 from vllm.lora.layers import LoRAMapping
+from vllm.lora.ops.torch_ops import lora_grouped_linear as lora_grouped_linear_torch
 from vllm.lora.utils import get_captured_lora_counts
+from vllm.platforms import current_platform
 from vllm.triton_utils import HAS_TRITON, triton
 from vllm.utils.gpu_sync_debug import gpu_sync_allowed
 from vllm.utils.math_utils import round_up
@@ -22,13 +23,8 @@ if HAS_TRITON:
         LoRAKernelMeta,
         fused_moe_lora,
         lora_expand,
+        lora_grouped_linear,
         lora_shrink,
-    )
-    from vllm.lora.ops.triton_ops.lora_linear_op import (
-        _supports_one_shot as supports_one_shot,
-    )
-    from vllm.lora.ops.triton_ops.lora_linear_op import (
-        lora_linear_one_shot as one_shot_linear,
     )
 
 from vllm import _custom_ops as ops
@@ -91,7 +87,7 @@ class PunicaWrapperGPU(PunicaWrapperBase):
         **kwargs,
     ):
         self.is_prefill = mapping.is_prefill
-        self._update_base_metadata(mapping, lora_index_to_id, max_loras, vocab_size)
+        self._update_base_metadata(mapping, lora_index_to_id, max_loras)
 
         # TODO avoid gpu<->cpu sync here
         with gpu_sync_allowed():
@@ -225,7 +221,6 @@ class PunicaWrapperGPU(PunicaWrapperBase):
         output_slices: tuple[int, ...],
         *,
         buffer: torch.Tensor | None = None,
-        slot_used: torch.Tensor | None = None,
         **kwargs: Any,
     ) -> None:
         """Applicable to linear-related lora.
@@ -247,9 +242,6 @@ class PunicaWrapperGPU(PunicaWrapperBase):
             scale (float): Scaling factor.
             output_slices (tuple[int, ...]): Every slice's size.
             buffer (Optional[torch.Tensor]): Defaults to None.
-            slot_used (Optional[torch.Tensor]): One flag per adapter slot saying
-                whether this module carries weights for it; lets the fused kernel
-                exit on the modules the active adapter does not touch.
             **kwargs: Accepts `add_inputs` (bool, defaults to True); any other
                 keys are ignored.
 
@@ -260,32 +252,6 @@ class PunicaWrapperGPU(PunicaWrapperBase):
             "To minimize overhead, the buffer should be created by "
             ".add_lora_linear() instead of being passed in."
         )
-        add_inputs = kwargs.pop("add_inputs", True)
-        x = x.view(-1, x.shape[-1])
-        # One launch instead of the buffer fill, the shrink and the expand. The
-        # no-LoRA exit stays on the host, as it is in the two-kernel path: a
-        # graph captured with it would otherwise launch a site per module for a
-        # batch that carries no adapter at all.
-        if envs.VLLM_LORA_DENSE_ONE_SHOT and supports_one_shot(
-            x, lora_a_stacked, lora_b_stacked
-        ):
-            # The no-LoRA exit and the active count are read inside the op: this
-            # function is traced, and a data-dependent host branch here cannot be
-            # guarded on.
-            one_shot_linear(
-                x,
-                list(lora_a_stacked),
-                list(lora_b_stacked),
-                y.view(-1, y.shape[-1]),
-                *self.token_mapping_meta.meta_args(
-                    x.size(0), self.lora_config.specialize_active_lora
-                ),
-                scale,
-                list(output_slices),
-                add_inputs=add_inputs,
-                slot_used=slot_used,
-            )
-            return
         r = lora_b_stacked[0].size(-1)
         # We set the buffer to be float32 by default, refer to:
         # https://github.com/triton-lang/triton/issues/1387
@@ -293,8 +259,9 @@ class PunicaWrapperGPU(PunicaWrapperBase):
         buffer = torch.empty(
             (len(output_slices), x.size(0), r), dtype=torch.float32, device=x.device
         )
+        add_inputs = kwargs.pop("add_inputs", True)
         self.add_shrink(
-            buffer,  # type: ignore
+            buffer,
             x,
             lora_a_stacked,
             scale,
@@ -302,12 +269,37 @@ class PunicaWrapperGPU(PunicaWrapperBase):
         )
         self.add_expand(
             y,
-            buffer,  # type: ignore
+            buffer,
             lora_b_stacked,
             output_slices,
             add_inputs=add_inputs,
             **kwargs,
         )
+
+    def add_lora_grouped_linear(
+        self,
+        y: torch.Tensor,
+        x: torch.Tensor,
+        lora_a_stacked: torch.Tensor,
+        lora_b_stacked: torch.Tensor,
+    ) -> None:
+        if not (
+            HAS_TRITON
+            and current_platform.is_cuda()
+            and x.dtype in (torch.bfloat16, torch.float16)
+            and x.dtype == lora_a_stacked.dtype == lora_b_stacked.dtype == y.dtype
+        ):
+            lora_grouped_linear_torch(
+                y, x, lora_a_stacked, lora_b_stacked, self.token_lora_indices
+            )
+            return
+
+        # Adapter offsets index the full sorted token buffer.
+        _, *kernel_meta = self.token_mapping_meta.meta_args(
+            token_nums=None,
+            specialize_active_lora=self.lora_config.specialize_active_lora,
+        )
+        lora_grouped_linear(y, x, lora_a_stacked, lora_b_stacked, *kernel_meta)
 
     def add_lora_logits(
         self,
@@ -637,6 +629,8 @@ class PunicaWrapperGPU(PunicaWrapperBase):
                 top_k=top_k,
                 dtype=config_dtype,
                 M=num_tokens,
+                num_slices=num_slices,
+                max_loras=max_loras,
             )
             shrink_config = get_config(op_type="fused_moe_lora_w13_shrink")
             expand_config = get_config(op_type="fused_moe_lora_w13_expand")
@@ -768,6 +762,7 @@ class PunicaWrapperGPU(PunicaWrapperBase):
                 top_k=top_k,
                 dtype=config_dtype,
                 M=num_tokens,
+                max_loras=max_loras,
             )
             shrink_config = get_config(op_type="fused_moe_lora_w2_shrink")
             expand_config = get_config(op_type="fused_moe_lora_w2_expand")

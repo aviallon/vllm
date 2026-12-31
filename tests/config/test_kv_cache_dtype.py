@@ -111,6 +111,34 @@ def test_cache_config_accepts_custom_dtype():
         CacheConfig(cache_dtype="not-a-dtype")
 
 
+@pytest.mark.parametrize(
+    ("recipe", "full_attention_dtype"),
+    [("nvfp4_swa_fp8", "nvfp4"), ("nvfp4_4over6_swa_fp8", "nvfp4_4over6")],
+)
+def test_cache_config_expands_kv_cache_dtype_recipe(recipe, full_attention_dtype):
+    """A recipe splits into full-attention and sliding-window dtypes, and
+    leaves layer-index skip layers alone."""
+    cache_config = CacheConfig(cache_dtype=recipe, kv_cache_dtype_skip_layers=["0"])
+    assert cache_config.cache_dtype == full_attention_dtype
+    assert cache_config.sliding_window_cache_dtype == "fp8"
+    assert cache_config.kv_cache_dtype_skip_layers == ["0"]
+
+
+def test_kv_cache_dtype_recipe_rejects_sliding_window_skip_layers():
+    """The recipe already sets the sliding-window dtype."""
+    with pytest.raises(ValueError, match="cannot be combined"):
+        CacheConfig(
+            cache_dtype="nvfp4_swa_fp8",
+            kv_cache_dtype_skip_layers=["sliding_window"],
+        )
+
+
+def test_sliding_window_cache_dtype_is_only_set_by_recipes():
+    assert CacheConfig(cache_dtype="nvfp4").sliding_window_cache_dtype is None
+    with pytest.raises(ValueError, match="sliding_window_cache_dtype"):
+        CacheConfig(sliding_window_cache_dtype="fp8")  # type: ignore[call-arg]
+
+
 def test_backend_sentinel_properties():
     """CUSTOM reads as quantized but matches no generic kernel mode."""
     mode = KVQuantMode.CUSTOM
@@ -118,29 +146,6 @@ def test_backend_sentinel_properties():
     assert mode.is_per_token_head is False
     assert mode.is_nvfp4 is False
     assert mode.is_octave is False
-
-
-def test_octave_k3v4_format_contract():
-    """k3v4 block-K layout: 4-bit RoPE block, 3-bit NoPE blocks, 4-bit V."""
-    from vllm.v1.attention.ops import rocm_octave as sq
-
-    fmt = sq.OctaveFormat.from_cache_dtype("octave_k3v4", 256, 64)
-    assert fmt.slot_bytes == 248
-    assert fmt.kernel_code == 4
-    assert fmt.v_bits == 4 and not fmt.compact
-    assert fmt.k_wide_dim == 64 and fmt.nope_dim == 192
-    assert fmt.off_k_nope == 32 and fmt.off_v == 104
-    assert fmt.off_scales == 232
-    assert fmt.num_k_scales == 4 and fmt.num_scales == 5
-    assert fmt.k_rotation_block == sq.HADAMARD_BLOCK
-
-    for dtype, slot in (
-        ("octave_k3v3", 216),
-        ("octave_k3v3_compact", 196),
-    ):
-        assert sq.OctaveFormat.from_cache_dtype(dtype, 256, 64).slot_bytes == slot
-    with pytest.raises(ValueError, match="multiples of"):
-        sq.OctaveFormat.from_cache_dtype("octave_k3v4", 256, 32)
 
 
 def test_no_snapshot_of_shared_dtype_registry():

@@ -117,21 +117,6 @@ def _supports_mnnvl_multimem_reduce_scatter(
 from vllm.distributed.utils import is_weak_contiguous  # noqa: E402
 
 
-def _two_stage_all_reduce_requested() -> bool:
-    """Whether VLLM_CUSTOM_ALLREDUCE_ALGO pins the two-shot kernel explicitly.
-
-    The two-shot kernel needs no fully connected fabric: the C++ dispatch
-    already honours this variable and tests force_2stage ahead of
-    fully_connected_ (csrc/custom_all_reduce.cuh:433-455), so a group of GPUs
-    linked only by PCIe is a supported configuration when the operator asks for
-    it. The gates below used to refuse such a group before that dispatch was
-    ever reached, which made the variable a no-op from Python.
-
-    Unset keeps the fully-connected requirement exactly as it was.
-    """
-    return envs.VLLM_CUSTOM_ALLREDUCE_ALGO in ("2stage", "twoshot")
-
-
 class CustomAllreduce:
     _SUPPORTED_WORLD_SIZES = [2, 4, 6, 8, 16]
     batch_invariant = False
@@ -181,7 +166,6 @@ class CustomAllreduce:
         self._capture_registered = register_graph_buffers
         self._ptr = 0
         self.disabled = True
-        self._forced_two_stage = _two_stage_all_reduce_requested()
         self.mnnvl_buffer = None
         self.mnnvl_handle = None
         self.mnnvl_peer_buffers: list[torch.Tensor] | None = None
@@ -292,26 +276,13 @@ class CustomAllreduce:
             physical_device_ids = [t.item() for t in gather_list]
             assert current_platform.is_cuda_alike()
             fully_connected = current_platform.is_fully_connected(physical_device_ids)
-        if (
-            same_node
-            and world_size > 2
-            and not fully_connected
-            and not self._forced_two_stage
-        ):
+        if same_node and world_size > 2 and not fully_connected:
             logger.warning(
                 "Custom allreduce is disabled because it's not supported on"
                 " more than two PCIe-only GPUs. To silence this warning, "
                 "specify disable_custom_all_reduce=True explicitly."
             )
             return
-        if same_node and not fully_connected:
-            logger.info(
-                "Custom allreduce uses the two-shot kernel across %d GPUs that"
-                " are not fully connected, as requested by"
-                " VLLM_CUSTOM_ALLREDUCE_ALGO=%s.",
-                world_size,
-                envs.VLLM_CUSTOM_ALLREDUCE_ALGO,
-            )
         # test P2P capability, this checks software/cudaruntime support
         # this is expensive to compute at the first time
         # then we cache the result
@@ -549,9 +520,8 @@ class CustomAllreduce:
         if not is_weak_contiguous(inp):
             return False
         # for 4 or more non NVLink-capable GPUs, custom allreduce provides
-        # little performance improvement over NCCL unless the two-shot kernel
-        # is pinned, which is what makes a PCIe-only group usable at all.
-        if self.world_size == 2 or self.fully_connected or self._forced_two_stage:
+        # little performance improvement over NCCL.
+        if self.world_size == 2 or self.fully_connected:
             return self.batch_invariant or inp_size < self.max_size
         return False
 
@@ -607,7 +577,7 @@ class CustomAllreduce:
             return self.all_reduce(input, registered=False)
 
     def should_custom_all_gather(self, inp: torch.Tensor) -> bool:
-        if self.disabled or not current_platform.is_cuda_alike():
+        if self.disabled or not current_platform.is_cuda():
             return False
         if self.world_size == 16 and not self.mnnvl_only:
             return False
@@ -627,13 +597,7 @@ class CustomAllreduce:
             0 < inp_size <= max_size
             and inp_size % 16 == 0
             and is_weak_contiguous(inp)
-            and (
-                self.fully_connected
-                or bool(self.mnnvl_multicast_ptr)
-                # IPC peer copies work over PCIe too, as for the two-rank
-                # custom all-reduce.
-                or (current_platform.is_rocm() and self.world_size == 2)
-            )
+            and (self.fully_connected or bool(self.mnnvl_multicast_ptr))
         )
 
     def custom_all_gather(self, inp: torch.Tensor) -> torch.Tensor | None:
@@ -795,7 +759,7 @@ class CustomAllreduce:
         pointers: list[int] = []
         for i, h in enumerate(handles):
             if i == rank:
-                pointers.append(pointer)  # type: ignore
+                pointers.append(pointer)
             else:
                 pointers.append(ops.open_mem_handle(h))
         return pointers
