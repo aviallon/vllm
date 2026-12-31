@@ -713,6 +713,61 @@ def moe_w4a8_decode_rdna3(
     )
 
 
+def moe_w4a8_moe_gfx90a(
+    out: torch.Tensor,
+    x: torch.Tensor,
+    topk_ids: torch.Tensor,
+    topk_weights: torch.Tensor,
+    w13: torch.Tensor,
+    w13_scale: torch.Tensor,
+    w2: torch.Tensor,
+    w2_scale: torch.Tensor,
+    topk: int,
+    weight_layout: int = 0,
+    wpad: int = 0,
+    rot_signs: torch.Tensor | None = None,
+    h_out: torch.Tensor | None = None,
+) -> None:
+    """Fused W4A8 MoE (int4 group-128 weights x dynamic per-token int8
+    activations) for gfx90a/MI210, all M.
+
+    w13 rows are in the kernel's internal INTERLEAVED order (gate j at row
+    2j, up j at row 2j+1); scales are fp32 [E, N, K/128] in the same row
+    order. weight_layout is the vendored kernel's --wlayout id (0 = V1
+    row-major, 1 = V2 tile-transposed, 4 = V5 with a wpad-byte hole per
+    row-block region) and the packed buffers must match it. See
+    csrc/rocm/moe_w4a8_gfx90a.cu for the full contract.
+
+    `rot_signs` (int32 [4], 128 bits) enables the fused block-Hadamard rotation
+    of the activation: the checkpoint's routed experts were quantised with the
+    weight rotated by the same block-diagonal signed Hadamard, so the layer must
+    rotate x the same way (see the act-rotation block in the wrapper). None
+    keeps the unrotated, bit-identical path.
+
+    `h_out` (bf16/fp16/fp32 [M*topk, I], row-major, row stride free) exports the
+    fused intermediate activation h = silu(gate)*up that the down GEMM
+    consumes, in (token, topk) pair order, so a down_proj LoRA delta
+    (h . A^T) . B^T can be added on top. It is the int8 yq the kernel already
+    computed, dequantized with its own scales. None (the default) skips the
+    export entirely and keeps the output bit-identical.
+    """
+    torch.ops._rocm_C.moe_w4a8_moe_gfx90a(
+        out,
+        x,
+        topk_ids,
+        topk_weights,
+        w13,
+        w13_scale,
+        w2,
+        w2_scale,
+        topk,
+        weight_layout,
+        wpad,
+        rot_signs,
+        h_out,
+    )
+
+
 def moe_q4_wmma_gemm_rdna3(
     a: torch.Tensor,
     c: torch.Tensor,
@@ -742,52 +797,6 @@ def moe_q4_wmma_gemm_rdna3(
         output_topk,
         block_size_m,
         use_v2_format,
-    )
-
-
-def moe_w4a8_moe_gfx90a(
-    out: torch.Tensor,
-    x: torch.Tensor,
-    topk_ids: torch.Tensor,
-    topk_weights: torch.Tensor,
-    w13: torch.Tensor,
-    w13_scale: torch.Tensor,
-    w2: torch.Tensor,
-    w2_scale: torch.Tensor,
-    topk: int,
-    weight_layout: int = 0,
-    wpad: int = 0,
-    rot_signs: torch.Tensor | None = None,
-) -> None:
-    """Fused W4A8 MoE (int4 group-128 weights x dynamic per-token int8
-    activations) for gfx90a/MI210, all M.
-
-    w13 rows are in the kernel's internal INTERLEAVED order (gate j at row
-    2j, up j at row 2j+1); scales are fp32 [E, N, K/128] in the same row
-    order. weight_layout is the vendored kernel's --wlayout id (0 = V1
-    row-major, 1 = V2 tile-transposed, 4 = V5 with a wpad-byte hole per
-    row-block region) and the packed buffers must match it. See
-    csrc/rocm/moe_w4a8_gfx90a.cu for the full contract.
-
-    `rot_signs` (int32 [4], 128 bits) enables the fused block-Hadamard rotation
-    of the activation: the checkpoint's routed experts were quantised with the
-    weight rotated by the same block-diagonal signed Hadamard, so the layer must
-    rotate x the same way (see the act-rotation block in the wrapper). None
-    keeps the unrotated, bit-identical path.
-    """
-    torch.ops._rocm_C.moe_w4a8_moe_gfx90a(
-        out,
-        x,
-        topk_ids,
-        topk_weights,
-        w13,
-        w13_scale,
-        w2,
-        w2_scale,
-        topk,
-        weight_layout,
-        wpad,
-        rot_signs,
     )
 
 

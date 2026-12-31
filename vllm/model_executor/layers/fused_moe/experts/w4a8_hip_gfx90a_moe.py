@@ -96,18 +96,101 @@ class Gfx90aW4A8Int8Experts(TritonWNA16Experts):
         )
         return w13, w2, w13_scale, w2_scale, None, None
 
-    @staticmethod
-    def supports_lora() -> bool:
-        """Decline LoRA: this kernel's apply() never consumes the LoRA context.
+    def set_lora_context(self, ctx) -> None:
+        super().set_lora_context(ctx)
+        # The kernel carries the down_proj (w2) delta only: gemm1's output is
+        # consumed inside it, so a gate_up factor has nowhere to land. Refuse
+        # at the first forward that sees this context rather than dropping a
+        # non-zero factor silently (setup runs before the adapters are read, so
+        # the check cannot live in set_mapping).
+        self._lora_factors_checked = None
 
-        `LoRAExpertsMixin` comes from `TritonWNA16Experts`, inherited for the
-        modular plumbing rather than for LoRA, so the inherited answer would be
-        True. It is not: `apply()` calls the vendored kernel and ignores
-        `self._lora_context`, which would drop the routed experts' delta with
-        no error at all. Saying no here makes the selection gate reject a LoRA
-        deployment instead.
+    def _check_lora_factors(self, lora_context) -> None:
+        """Fail loudly on a gate_up factor (only down_proj LoRA is served).
+
+        The scan is host-side and syncs, so it runs once per set of adapter
+        buffers (identity-keyed) and never during graph capture, where a host
+        read would break the capture.
         """
-        return False
+        key = tuple(
+            t.data_ptr()
+            for t in (
+                *lora_context.w13_lora_a_stacked,
+                *lora_context.w13_lora_b_stacked,
+            )
+        )
+        if key == self._lora_factors_checked:
+            return
+        if torch.cuda.is_current_stream_capturing():
+            return  # a later eager forward (or the next non-graph pass) checks
+        self._lora_factors_checked = key
+        has_w13 = any(
+            bool(t.any())
+            for t in (
+                *lora_context.w13_lora_a_stacked,
+                *lora_context.w13_lora_b_stacked,
+            )
+        )
+        if has_w13:
+            raise RuntimeError(
+                "Gfx90aW4A8Int8Experts serves the LoRA delta of the routed "
+                "experts' down_proj only: its gate_up (w13) factor has no "
+                "place to land inside the fused W4A8 kernel, so a non-zero "
+                "one would be dropped without any error. Load an adapter "
+                "whose experts gate_up factors are zero (e.g. the format "
+                "written by dev/qwen4/add_zero_gate_up.py), or serve this "
+                "adapter on the bf16 checkpoint."
+            )
+
+    def _add_w2_lora_delta(
+        self,
+        lora_context,
+        *,
+        output: torch.Tensor,
+        h: torch.Tensor,
+        w1: torch.Tensor,
+        w2: torch.Tensor,
+        topk_ids: torch.Tensor,
+        topk_weights: torch.Tensor,
+        workspace2: torch.Tensor,
+    ) -> None:
+        """Add the routed experts' down_proj delta, weight & reduce.
+
+        `h` is the activation the base down GEMM consumed; the per-(token,
+        expert) delta `(h . A_e^T) . B_e^T` is Punica's w2 kernel, so all the
+        adapter machinery (slots, scaling, sharding, router weights) is the
+        framework's, not a private kernel's. The delta lands in workspace2 (this
+        kernel uses no workspace) in the (token, topk) layout the reduce needs.
+        """
+        num_tokens, topk_num = h.size(0) // topk_ids.size(1), topk_ids.size(1)
+        hidden = output.size(1)
+        # [M, topk, hidden]: the kernel's own output contract, asserted there
+        # (stride(0) == topk * stride(1), and as many rows as tokens).
+        delta = workspace2.view(num_tokens, topk_num, -1)[:, :, :hidden]
+        delta.zero_()
+        self.apply_w2_lora(
+            lora_context,
+            y=delta,
+            x=h,
+            topk_weights=topk_weights,
+            # Naive per-pair expert table: with no sorted ids the kernel reads
+            # expert_ids[pair], which is exactly the flattened routing. Any
+            # other alignment would have to match the shrink kernel's own
+            # BLOCK_SIZE_M, and this one needs no such coupling.
+            sorted_token_ids_lora=None,
+            expert_ids_lora=topk_ids.view(-1),
+            num_tokens_post_padded_lora=None,
+            token_lora_mapping=lora_context.local_token_lora_mapping,
+            num_tokens=num_tokens,
+            w1=w1,
+            w2=w2,
+            top_k_num=topk_num,
+            add_inputs=True,
+        )
+        # fp32 accumulation over topk (what moe_sum does on the Triton path);
+        # the bf16 rounding happens once, here.
+        reduced = delta.sum(dim=1, dtype=torch.float32)
+        output.add_(reduced.to(output.dtype))
 
     @staticmethod
     def _supports_current_device() -> bool:
@@ -204,6 +287,22 @@ class Gfx90aW4A8Int8Experts(TritonWNA16Experts):
         # source (w4a8_weight_layout) the loader used: the op validates the
         # buffer against it, so a mismatch is a loud throw.
         _, weight_layout, wpad = w4a8_weight_layout()
+        lora_context = self._lora_context
+        # The LoRA path needs h, the activation the down GEMM consumes; this
+        # kernel keeps it as int8 yq, so the op exports it (dequantized, in
+        # (token, topk) order). The buffer is its own: h is read while the
+        # delta is written, and the delta takes the whole of workspace2's
+        # [M, topk, max(N, K)] rows, so they cannot share it. Without a LoRA
+        # context no export is asked for and this call is byte-identical.
+        h = None
+        if lora_context is not None:
+            self._check_lora_factors(lora_context)
+            intermediate = self.w2_scale.size(2) * _W4A8_GFX90A_GROUP_K
+            h = torch.empty(
+                (hidden_states.size(0) * topk_ids.size(1), intermediate),
+                dtype=hidden_states.dtype,
+                device=hidden_states.device,
+            )
         ops.moe_w4a8_moe_gfx90a(
             output,
             hidden_states,
@@ -220,4 +319,16 @@ class Gfx90aW4A8Int8Experts(TritonWNA16Experts):
             # kernel applies the matching one to the activation in-register.
             # None (unrotated checkpoint) keeps the shipped path untouched.
             w4a8_act_rot.signs_tensor(hidden_states.device),
+            h_out=h,
         )
+        if h is not None:
+            self._add_w2_lora_delta(
+                lora_context,
+                output=output,
+                h=h,
+                w1=w1,
+                w2=w2,
+                topk_ids=topk_ids,
+                topk_weights=topk_weights,
+                workspace2=workspace2,
+            )
