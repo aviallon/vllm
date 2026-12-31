@@ -56,7 +56,10 @@ CONTAINER_ENGINES = ("podman", "docker")
 
 
 def git(
-    *args: str, stdin: str | None = None, check: bool = True
+    *args: str,
+    stdin: str | None = None,
+    check: bool = True,
+    env: Mapping[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run git, capturing output."""
     return subprocess.run(
@@ -65,6 +68,7 @@ def git(
         capture_output=True,
         text=True,
         check=check,
+        env=env,
     )
 
 
@@ -408,12 +412,74 @@ def tree_entries(
     return entries
 
 
+def content_distances(
+    child: str, parent: str, paths: Sequence[str]
+) -> dict[str, int | None]:
+    """Return added+deleted lines between `parent` and `child`, per path."""
+    if not paths:
+        return {}
+    done = git(
+        "diff",
+        "--numstat",
+        "--no-renames",
+        "-z",
+        parent,
+        child,
+        "--",
+        *paths,
+        check=False,
+    )
+    if done.returncode != 0:
+        raise GateError(
+            f"cannot diff {parent}..{child}: {done.stderr.strip()}"
+        )
+    distances: dict[str, int | None] = {}
+    binary: list[str] = []
+    for record in done.stdout.split("\0"):
+        if not record:
+            continue
+        added, separator, rest = record.partition("\t")
+        deleted, separator2, path = rest.partition("\t")
+        if not separator or not separator2:
+            continue
+        if added == "-" or deleted == "-":
+            distances[path] = None
+            binary.append(path)
+        else:
+            distances[path] = int(added) + int(deleted)
+    if binary:
+        fallback = git(
+            "diff",
+            "--numstat",
+            "--no-renames",
+            "--text",
+            "-z",
+            parent,
+            child,
+            "--",
+            *binary,
+            check=False,
+        )
+        if fallback.returncode == 0:
+            for record in fallback.stdout.split("\0"):
+                if not record:
+                    continue
+                added, separator, rest = record.partition("\t")
+                deleted, separator2, path = rest.partition("\t")
+                if not separator or not separator2:
+                    continue
+                if added != "-" and deleted != "-":
+                    distances[path] = int(added) + int(deleted)
+    return distances
+
+
 def derive_base(
     tag: str,
     child: str,
     parents: Sequence[tuple[str, str]] = (),
     *,
     label: str = "",
+    left: str = "",
 ) -> DerivedBase:
     """Build a merge base for `child` from the tag and its declared parents.
 
@@ -424,10 +490,22 @@ def derive_base(
     touches stays at the tag in the base, so merging onto a tree holding that
     parent keeps the parent-only path instead of deleting it.
 
-    Several parents may change the same path; the rule is deterministic: the
-    first parent (in `depends_on` order) whose entry equals the child's wins,
-    otherwise the first parent that changes the path. The base is written
-    through a temporary index, so no worktree or existing ref is touched.
+    Several parents may change the same path. The rule is deterministic:
+
+    1. a parent whose entry equals the child's wins (first in `depends_on`
+       order);
+    2. when the fold side `left` already holds a candidate parent's entry, that
+       entry wins: the fold already materialised that parent's content, so the
+       child's change applies to it instead of re-reading the tag;
+    3. otherwise a parent that is an ancestor of another candidate is dropped,
+       because the descendant carries the derived content of that chain;
+    4. among the remaining candidates the parent closest to the child's whole
+       tree wins: most identical entries over the child-changed paths, then
+       fewest changed lines against the child, ties broken by `depends_on`
+       order.
+
+    The base is written through a temporary index, so no worktree or existing
+    ref is touched.
     """
     tag_tree = git_out("rev-parse", "--verify", f"{tag}^{{tree}}")
     paths = changed_paths(tag, child)
@@ -435,27 +513,113 @@ def derive_base(
         return DerivedBase(commit=tag, tree=tag_tree)
     tag_entries = tree_entries(tag_tree, paths)
     child_entries = tree_entries(child, paths)
+    left_entries = tree_entries(left, paths) if left else {}
     parent_entries = [
         (name, tree_entries(ref, paths)) for name, ref in parents
     ]
-    overrides: dict[str, tuple[str, str, str] | None] = {}
-    provenance: list[tuple[str, str]] = []
+    ancestors: dict[tuple[int, int], bool] = {}
+    for i, (_, ref_i) in enumerate(parents):
+        for j, (_, ref_j) in enumerate(parents):
+            if i != j:
+                ancestors[(i, j)] = ref_i != ref_j and ancestor_of(ref_i, ref_j)
+
+    choices: list[tuple[str, tuple[str, str, str] | None, list[int]]] = []
+    ambiguous: set[str] = set()
+    provenance_by_path: dict[str, str] = {}
     for path in paths:
         tag_entry = tag_entries.get(path)
         candidates = [
-            (name, entries.get(path))
-            for name, entries in parent_entries
+            (index, name, entries.get(path))
+            for index, (name, entries) in enumerate(parent_entries)
             if entries.get(path) != tag_entry
         ]
         if not candidates:
             continue
         child_entry = child_entries.get(path)
-        chosen_name, chosen_entry = next(
-            (candidate for candidate in candidates if candidate[1] == child_entry),
-            candidates[0],
+        exact = [
+            candidate
+            for candidate in candidates
+            if candidate[2] == child_entry
+        ]
+        if exact:
+            _, chosen_name, chosen_entry = exact[0]
+            choices.append((path, chosen_entry, [exact[0][0]]))
+            provenance_by_path[path] = chosen_name
+            continue
+        if left:
+            left_entry = left_entries.get(path)
+            matched_left = [
+                candidate
+                for candidate in candidates
+                if candidate[2] == left_entry
+            ]
+            if matched_left:
+                index, chosen_name, chosen_entry = matched_left[0]
+                choices.append((path, chosen_entry, [index]))
+                provenance_by_path[path] = chosen_name
+                continue
+        maximal = [
+            candidate
+            for candidate in candidates
+            if not any(
+                ancestors.get((candidate[0], other[0]), False)
+                for other in candidates
+                if other[0] != candidate[0]
+            )
+        ]
+        if len(maximal) == 1:
+            index, chosen_name, chosen_entry = maximal[0]
+            choices.append((path, chosen_entry, [index]))
+            provenance_by_path[path] = chosen_name
+            continue
+        ambiguous.add(path)
+        choices.append((path, None, [candidate[0] for candidate in maximal]))
+        provenance_by_path[path] = maximal[0][1]
+
+    if ambiguous:
+        candidate_indices = sorted(
+            {
+                index
+                for path, _entry, indices in choices
+                if path in ambiguous
+                for index in indices
+            }
         )
-        overrides[path] = chosen_entry
-        provenance.append((path, chosen_name))
+        match_counts = {
+            index: sum(
+                1
+                for path in paths
+                if parent_entries[index][1].get(path) == child_entries.get(path)
+            )
+            for index in candidate_indices
+        }
+        diff_totals: dict[int, int] = {}
+        for index in candidate_indices:
+            _, ref = parents[index]
+            measured = content_distances(child, ref, paths)
+            diff_totals[index] = sum(
+                value for value in measured.values() if value is not None
+            )
+        resolved: list[tuple[str, tuple[str, str, str] | None, list[int]]] = []
+        for path, entry, indices in choices:
+            if path not in ambiguous:
+                resolved.append((path, entry, indices))
+                continue
+            best_index = min(
+                indices,
+                key=lambda index: (
+                    -match_counts[index],
+                    diff_totals[index],
+                    index,
+                ),
+            )
+            chosen_name, chosen_entries = parent_entries[best_index]
+            resolved.append((path, chosen_entries.get(path), indices))
+            provenance_by_path[path] = chosen_name
+        choices = resolved
+
+    overrides = {path: entry for path, entry, _indices in choices}
+    provenance = [(path, provenance_by_path[path]) for path in paths if path in overrides]
     if not overrides:
         return DerivedBase(commit=tag, tree=tag_tree)
     with tempfile.TemporaryDirectory(prefix="vllm-derived-base-") as scratch:
@@ -489,7 +653,12 @@ def derive_base(
         if written.returncode != 0:
             raise GateError(f"cannot write derived base: {written.stderr.strip()}")
         tree = written.stdout.strip()
-    commit = commit_tree(tree, [tag], f"derived merge base for {label or child}")
+    commit = commit_tree(
+        tree,
+        [tag],
+        f"derived merge base for {label or child}",
+        date=DERIVED_BASE_DATE,
+    )
     return DerivedBase(
         commit=commit,
         tree=tree,
@@ -522,10 +691,25 @@ class DerivedBaseResolver:
             ref = resolve_ref(name)
         return ref
 
-    def for_branch(self, name: str) -> DerivedBase | None:
-        """Return the derived base of `name`, or None when it has no parents."""
-        if name in self._cache:
-            return self._cache[name]
+    def for_branch(
+        self, name: str, *, left: str = ""
+    ) -> DerivedBase | None:
+        """Return the derived base of `name`, or None when it has no parents.
+
+        When `left` is given and its tree differs from the tag, the derived
+        base is adapted to the content the fold already holds (see
+        `derive_base`), and memoised per (branch, left tree).
+        """
+        left_key = ""
+        tag_tree = ""
+        if left:
+            tag_tree = git_out("rev-parse", "--verify", f"{self.tag}^{{tree}}")
+            left_tree = git_out("rev-parse", "--verify", f"{left}^{{tree}}")
+            if left_tree != tag_tree:
+                left_key = left_tree
+        key: object = (name, left_key) if left_key else name
+        if key in self._cache:
+            return self._cache[key]
         entry = self.manifest.by_name.get(name)
         child_ref = self._ref(name)
         result: DerivedBase | None = None
@@ -536,8 +720,14 @@ class DerivedBaseResolver:
                 if (parent_ref := self._ref(parent)) is not None
             ]
             if parents:
-                result = derive_base(self.tag, child_ref, parents, label=name)
-        self._cache[name] = result
+                result = derive_base(
+                    self.tag,
+                    child_ref,
+                    parents,
+                    label=name,
+                    left=left if left_key else "",
+                )
+        self._cache[key] = result
         return result
 
 
@@ -595,7 +785,7 @@ def base_for(
     if resolver is None and manifest is not None and branch_refs is not None:
         resolver = DerivedBaseResolver(tag or reference, manifest, branch_refs)
     if resolver is not None:
-        derived = resolver.for_branch(branch)
+        derived = resolver.for_branch(branch, left=left)
         if derived is not None:
             return derived.commit
     if not reference:
@@ -647,6 +837,8 @@ def merge_one(left: str, right: str, base: str | None = None) -> MergeResult:
 
 #: Identity of the commits this module writes: a machine built them, not a person.
 BOT_IDENT = ("branch-fusion", "branch-fusion@localhost")
+#: Fixed date for synthetic derived-base commits, so their ids are reproducible.
+DERIVED_BASE_DATE = "2000-01-01T00:00:00 +0000"
 
 
 def commit_tree(
@@ -656,6 +848,7 @@ def commit_tree(
     *,
     ident: tuple[str, str] = BOT_IDENT,
     sign: bool = False,
+    date: str = "",
 ) -> str:
     """Materialize a merge result as a commit object (no ref, no worktree).
 
@@ -670,6 +863,8 @@ def commit_tree(
         sign: sign the commit. Off by default: a chain of candidates is written
             before anything is decided, and a pinentry prompt cannot be
             answered from a script.
+        date: fixed author/committer date for reproducible synthetic commits;
+            empty uses the current time.
 
     """
     args = ["-c", f"user.name={ident[0]}", "-c", f"user.email={ident[1]}"]
@@ -680,7 +875,10 @@ def commit_tree(
     for parent in parents:
         args += ["-p", parent]
     args += ["-m", message]
-    return git_out(*args)
+    if not date:
+        return git_out(*args)
+    env = {**os.environ, "GIT_AUTHOR_DATE": date, "GIT_COMMITTER_DATE": date}
+    return git(*args, env=env).stdout.strip()
 
 
 def tree_without(tree: str, paths: Iterable[str]) -> tuple[str, tuple[str, ...]]:

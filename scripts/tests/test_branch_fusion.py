@@ -279,8 +279,8 @@ def test_derived_base_multiple_parents_same_path_is_deterministic(repo: Path) ->
     assert dict(picked.provenance) == {"same.txt": "p2"}
     assert git(repo, "show", f"{picked.tree}:same.txt") == "p2"
 
-    # When no parent matches, the first declared parent is the deterministic
-    # winner, and reversing the declaration order changes it explicitly.
+    # When no parent matches and the content distance ties, the first declared
+    # parent is the deterministic winner, and reversing the order changes it.
     first = gate.derive_base(
         tag, distinct, [("p1", p1), ("p2", p2)], label="distinct"
     )
@@ -292,6 +292,208 @@ def test_derived_base_multiple_parents_same_path_is_deterministic(repo: Path) ->
     assert first.tree == gate.derive_base(
         tag, distinct, [("p1", p1), ("p2", p2)], label="distinct"
     ).tree
+
+
+def test_derived_base_follows_the_content_chain_not_the_first_parent(
+    repo: Path,
+) -> None:
+    tag = git(repo, "rev-parse", "v0.36.0")
+    write_files(repo, {"shared.txt": "tag\n"})
+    git(repo, "add", "--", "shared.txt")
+    git(repo, "commit", "-m", "shared")
+    tag = git(repo, "rev-parse", "HEAD")
+    git(repo, "tag", "-f", "v0.36.0", tag)
+
+    p1 = branch_from(
+        repo,
+        tag,
+        "tmp-p1",
+        {"shared.txt": "p1\n", "p1_only.txt": "only p1\n"},
+        "p1",
+    )
+    p2 = branch_from(
+        repo,
+        p1,
+        "tmp-p2",
+        {"shared.txt": "p1\np2\n", "p2_only.txt": "only p2\n"},
+        "p2",
+    )
+    child = branch_from(
+        repo,
+        tag,
+        "tmp-child",
+        {"shared.txt": "p1\np2\nchild\n", "child_only.txt": "only child\n"},
+        "child",
+    )
+    left = p2
+
+    derived = gate.derive_base(
+        tag, child, [("p1", p1), ("p2", p2)], label="child"
+    )
+    assert dict(derived.provenance) == {"shared.txt": "p2"}
+    assert git(repo, "show", f"{derived.tree}:shared.txt") == "p1\np2"
+    assert derived.tree != git(repo, "rev-parse", f"{p2}^{{tree}}")
+    for path in ("p1_only.txt", "p2_only.txt"):
+        assert (
+            subprocess.run(
+                ("git", "-C", str(repo), "cat-file", "-e", f"{derived.tree}:{path}"),
+                capture_output=True,
+                check=False,
+            ).returncode
+            != 0
+        )
+    # The old first-parent rule would have used p1 and conflicted here.
+    assert gate.merge_one(left, child, p1).conflicted
+    merged = gate.merge_one(left, child, derived.commit)
+    assert not merged.conflicted
+    assert git(repo, "show", f"{merged.tree}:shared.txt") == "p1\np2\nchild"
+    listing = git(repo, "ls-tree", "-r", "--name-only", merged.tree).splitlines()
+    assert "p2_only.txt" in listing
+    assert "child_only.txt" in listing
+
+
+def test_derived_base_incomparable_parents_pick_the_closest_content(
+    repo: Path,
+) -> None:
+    tag = git(repo, "rev-parse", "v0.36.0")
+    write_files(repo, {"shared.txt": "one\ntwo\nthree\n"})
+    git(repo, "add", "--", "shared.txt")
+    git(repo, "commit", "-m", "shared")
+    tag = git(repo, "rev-parse", "HEAD")
+    git(repo, "tag", "-f", "v0.36.0", tag)
+
+    p1 = branch_from(
+        repo,
+        tag,
+        "tmp-p1",
+        {
+            "shared.txt": "one\ntwo-p1\nthree\n",
+            "p1_only.txt": "only p1\n",
+        },
+        "p1",
+    )
+    p2 = branch_from(
+        repo,
+        tag,
+        "tmp-p2",
+        {
+            "shared.txt": "one\ntwo-p2\nthree\n",
+            "p2_only.txt": "only p2\n",
+        },
+        "p2",
+    )
+    child = branch_from(
+        repo,
+        p2,
+        "tmp-child",
+        {"shared.txt": "one\ntwo-child\nthree\n"},
+        "child",
+    )
+    left = p2
+
+    # p1 is declared first but p2 is the closer content.
+    derived = gate.derive_base(
+        tag, child, [("p1", p1), ("p2", p2)], label="child"
+    )
+    assert dict(derived.provenance)["shared.txt"] == "p2"
+    assert git(repo, "show", f"{derived.tree}:shared.txt") == "one\ntwo-p2\nthree"
+    # The old first-parent rule would have used p1 and conflicted here.
+    assert gate.merge_one(left, child, p1).conflicted
+    merged = gate.merge_one(left, child, derived.commit)
+    assert not merged.conflicted
+    assert git(repo, "show", f"{merged.tree}:shared.txt") == "one\ntwo-child\nthree"
+
+
+def test_derived_base_prefers_the_parent_matching_the_fold_left(
+    repo: Path,
+) -> None:
+    tag = git(repo, "rev-parse", "v0.36.0")
+    write_files(repo, {"shared.txt": "tag\n"})
+    git(repo, "add", "--", "shared.txt")
+    git(repo, "commit", "-m", "shared")
+    tag = git(repo, "rev-parse", "HEAD")
+    git(repo, "tag", "-f", "v0.36.0", tag)
+
+    p1 = branch_from(
+        repo,
+        tag,
+        "tmp-p1",
+        {"shared.txt": "p1\n", "p1_only.txt": "only p1\n"},
+        "p1",
+    )
+    p2 = branch_from(
+        repo,
+        tag,
+        "tmp-p2",
+        {"shared.txt": "p2\n", "p2_only.txt": "only p2\n"},
+        "p2",
+    )
+    child = branch_from(
+        repo,
+        tag,
+        "tmp-child",
+        {
+            "shared.txt": "p1\np2\nchild\n",
+            "child_only.txt": "only child\n",
+        },
+        "child",
+    )
+    left = branch_from(
+        repo,
+        tag,
+        "tmp-left",
+        {"shared.txt": "p2\n", "p1_only.txt": "only p1\n"},
+        "fold left",
+    )
+
+    without_left = gate.derive_base(
+        tag, child, [("p1", p1), ("p2", p2)], label="child"
+    )
+    assert dict(without_left.provenance)["shared.txt"] == "p1"
+    with_left = gate.derive_base(
+        tag, child, [("p1", p1), ("p2", p2)], label="child", left=left
+    )
+    assert dict(with_left.provenance)["shared.txt"] == "p2"
+    assert with_left.paths == ("shared.txt",)
+    assert git(repo, "show", f"{with_left.tree}:shared.txt") == "p2"
+    for path in ("p1_only.txt", "p2_only.txt"):
+        assert (
+            subprocess.run(
+                ("git", "-C", str(repo), "cat-file", "-e", f"{with_left.tree}:{path}"),
+                capture_output=True,
+                check=False,
+            ).returncode
+            != 0
+        )
+    merged = gate.merge_one(left, child, with_left.commit)
+    assert not merged.conflicted
+    assert git(repo, "show", f"{merged.tree}:shared.txt") == "p1\np2\nchild"
+    assert with_left.tree == gate.derive_base(
+        tag, child, [("p1", p1), ("p2", p2)], label="child", left=left
+    ).tree
+
+
+def test_derived_base_binary_conflict_is_deterministic(repo: Path) -> None:
+    tag = git(repo, "rev-parse", "v0.36.0")
+    (repo / "data.bin").write_bytes(b"\x00\x01\x02")
+    git(repo, "add", "--", "data.bin")
+    git(repo, "commit", "-m", "binary")
+    tag = git(repo, "rev-parse", "HEAD")
+    git(repo, "tag", "-f", "v0.36.0", tag)
+
+    p1 = branch_from(
+        repo, tag, "tmp-p1", {"data.bin": "\x00\x01\x03"}, "p1"
+    )
+    child = branch_from(
+        repo, tag, "tmp-child", {"data.bin": "\x00\x01\x04"}, "child"
+    )
+
+    distances = gate.content_distances(child, p1, ("data.bin",))
+    assert set(distances) == {"data.bin"}
+    first = gate.derive_base(tag, child, [("p1", p1)], label="child")
+    second = gate.derive_base(tag, child, [("p1", p1)], label="child")
+    assert first.tree == second.tree
+    assert dict(first.provenance) == {"data.bin": "p1"}
 
 
 def test_derived_base_is_the_tag_without_a_parent_changing_a_child_path(
