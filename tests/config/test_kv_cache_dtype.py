@@ -148,6 +148,29 @@ def test_backend_sentinel_properties():
     assert mode.is_octave is False
 
 
+def test_octave_k3v4_format_contract():
+    """k3v4 block-K layout: 4-bit RoPE block, 3-bit NoPE blocks, 4-bit V."""
+    from vllm.v1.attention.ops import rocm_octave as sq
+
+    fmt = sq.OctaveFormat.from_cache_dtype("octave_k3v4", 256, 64)
+    assert fmt.slot_bytes == 248
+    assert fmt.kernel_code == 4
+    assert fmt.v_bits == 4 and not fmt.compact
+    assert fmt.k_wide_dim == 64 and fmt.nope_dim == 192
+    assert fmt.off_k_nope == 32 and fmt.off_v == 104
+    assert fmt.off_scales == 232
+    assert fmt.num_k_scales == 4 and fmt.num_scales == 5
+    assert fmt.k_rotation_block == sq.HADAMARD_BLOCK
+
+    for dtype, slot in (
+        ("octave_k3v3", 216),
+        ("octave_k3v3_compact", 196),
+    ):
+        assert sq.OctaveFormat.from_cache_dtype(dtype, 256, 64).slot_bytes == slot
+    with pytest.raises(ValueError, match="multiples of"):
+        sq.OctaveFormat.from_cache_dtype("octave_k3v4", 256, 32)
+
+
 def test_no_snapshot_of_shared_dtype_registry():
     """The registration-time-mutable registries must never be snapshotted.
 

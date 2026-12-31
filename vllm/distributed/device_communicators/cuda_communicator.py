@@ -155,10 +155,22 @@ class CudaCommunicator(DeviceCommunicatorBase):
             )
 
         if use_custom_allreduce and self.aiter_ar_comm is None and self.world_size > 1:
+            # ROCm/TP=2 needs the custom buffer to cover the decode
+            # profile_run all-reduce (4096 tokens x hidden_size x bf16) and
+            # the full-vocabulary logits gather (max_num_seqs x vocab/TP).
+            # The CUDA defaults stay untouched.
+            ca_max_size = 8192 * 1024
+            ca_max_all_gather_size = CustomAllreduce._DEFAULT_ALL_GATHER_MAX_SIZE
+            if current_platform.is_rocm():
+                ca_limit = 64 * 1024 * 1024
+                ca_max_size = ca_limit
+                ca_max_all_gather_size = ca_limit
             # Initialize a custom fast all-reduce implementation.
             self.ca_comm = CustomAllreduce(
                 group=self.cpu_group,
                 device=self.device,
+                max_size=ca_max_size,
+                max_all_gather_size=ca_max_all_gather_size,
                 symm_mem_enabled=(
                     self.symm_mem_comm is not None and not self.symm_mem_comm.disabled
                 ),
@@ -467,6 +479,29 @@ class CudaCommunicator(DeviceCommunicatorBase):
             return out
         pynccl_comm = self.pynccl_comm
         if pynccl_comm is None or pynccl_comm.disabled:
+            # On ROCm a strided view is rejected by the custom kernels; retry
+            # its contiguous copy before falling back to the NCCL group, whose
+            # first collective leaves a persistent L1-miss-latency penalty on
+            # the Octave MFMA kernels (gfx90a).
+            if current_platform.is_rocm():
+                contig = input_.contiguous()
+                if contig is not input_:
+                    if (
+                        qr_comm is not None
+                        and not qr_comm.disabled
+                        and qr_comm.should_quick_allreduce(contig)
+                    ):
+                        out = qr_comm.quick_all_reduce(contig)
+                        assert out is not None
+                        return out
+                    if (
+                        ca_comm is not None
+                        and not ca_comm.disabled
+                        and ca_comm.should_custom_ar(contig)
+                    ):
+                        out = ca_comm.custom_all_reduce(contig)
+                        assert out is not None
+                        return out
             out = input_.clone()
             torch.distributed.all_reduce(out, group=self.device_group)
             return out
@@ -487,6 +522,29 @@ class CudaCommunicator(DeviceCommunicatorBase):
             return None
         return ca_comm.custom_all_gather(input_.contiguous())
 
+    def _custom_all_gather(
+        self, input_: torch.Tensor, dim: int
+    ) -> torch.Tensor | None:
+        """All-gather through the IPC kernel, gathering dim 0 then
+        reordering to `dim` the way the pynccl path does."""
+        ca_comm = self.ca_comm
+        if ca_comm is None or ca_comm.disabled:
+            return None
+        inp = input_.contiguous()
+        out = ca_comm.custom_all_gather(inp)
+        if out is None:
+            return None
+        if dim == 0:
+            return out
+        input_size = inp.size()
+        out = out.reshape((self.world_size,) + tuple(input_size))
+        out = out.movedim(0, dim)
+        return out.reshape(
+            input_size[:dim]
+            + (self.world_size * input_size[dim],)
+            + input_size[dim + 1 :]
+        )
+
     def custom_reduce_scatter(self, input_: torch.Tensor) -> torch.Tensor | None:
         ca_comm = self.ca_comm
         if ca_comm is None:
@@ -503,19 +561,21 @@ class CudaCommunicator(DeviceCommunicatorBase):
         if dim == 0 and should_nccl_symm_mem_ag_rs():
             return self._all_gather_symm_mem(input_.contiguous())
 
-        pynccl_comm = self.pynccl_comm
-        if pynccl_comm is None or pynccl_comm.disabled:
-            return super().all_gather(input_, dim)
-
-        # On ROCm, the base-class all_gather (all_gather_into_tensor) is faster
-        # than the manual pynccl + torch.empty + movedim + reshape path below,
-        # which adds a per-call output allocation and (for dim != 0) an extra
-        # copy on every step. This is on the hot path for TP forward passes, so
-        # keep ROCm on the base-class collective to avoid a decode regression.
+        # On ROCm the base-class all_gather is RCCL; its first collective on
+        # gfx90a leaves a persistent L1-miss-latency penalty on the Octave MFMA
+        # kernels. Use the IPC all-gather whenever the registered buffer fits,
+        # and keep the base-class collective only as a size fallback.
         if current_platform.is_rocm():
+            out = self._custom_all_gather(input_, dim)
+            if out is not None:
+                return out
             out = self._maybe_aiter_all_gather(input_, dim)
             if out is not None:
                 return out
+            return super().all_gather(input_, dim)
+
+        pynccl_comm = self.pynccl_comm
+        if pynccl_comm is None or pynccl_comm.disabled:
             return super().all_gather(input_, dim)
 
         input_size = input_.size()

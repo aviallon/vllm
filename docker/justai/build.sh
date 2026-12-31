@@ -9,12 +9,11 @@
 #     GATES_ONLY=1 IMAGE=<ref> docker/justai/build.sh   # re-run the gates on an image
 #
 # Everything the image needs is in this directory and in the tree it is in: the
-# Dockerfile, the pinned ROCr and Mooncake patches, the `nixl` stub module, the
-# two source nesting checks, the gate script, and this script. No harness, no
-# cache, no other repository -- `git archive` of the release commit plus this
-# directory is the whole build context, and the manifest of python hashes is
-# generated from `git cat-file blob HEAD:<path>`, i.e. from the commit, not from
-# the worktree.
+# Dockerfile, the pinned ROCr patch, the `nixl` stub module, the two source
+# nesting checks, the gate script, and this script. No harness, no cache, no
+# other repository -- `git archive` of the release commit plus this directory is
+# the whole build context, and the manifest of python hashes is generated from
+# `git cat-file blob HEAD:<path>`, i.e. from the commit, not from the worktree.
 #
 # What it does, in order:
 #
@@ -52,16 +51,15 @@ PODMAN="${PODMAN:-podman}"
 COMPARE_TO="${COMPARE_TO:-}"
 NIGHTLY="${NIGHTLY:-docker.io/vllm/vllm-openai-rocm@sha256:9a3186ce74fc4fa5a71a2921312188826c0f66593c33d289f4c6de79616a3e93}"
 ROCR_SO_SHA256="${ROCR_SO_SHA256:-78f24f5c97b9cd0e025ab98b040e076feef995bf5c2948b647218bfa047e9f9b}"
-# The Mooncake HIP transport: `mooncakebuilder` builds it from the pinned tag
-# plus `patches/mooncake-*.patch` and gates the produced `engine.so` on this
-# hash; `final` installs it over the PyPI wheel and the `mooncake` gate reads
-# what Python actually imports. `MOONCAKE-PIN` carries the source pin.
-MOONCAKE_ENGINE_SO_SHA256="${MOONCAKE_ENGINE_SO_SHA256:-e521deac6db41ae530a3be980d0d0daeee8a02d47c5bd1b050c1e2a7b04a286e}"
 REGISTRY="${REGISTRY:-y3992984.c1.gra9.container-registry.ovh.net}"
 REPO="${REPO:-$REGISTRY/brio/vllm-gfx90a}"
 REGISTRY_USER="${REGISTRY_USER:-robot\$aragorn}"
 REGISTRY_PASSWORD_FILE="${REGISTRY_PASSWORD_FILE:-$HOME/Programing/Pro/aragorn/helmfile/secrets/ovh-registry-password.txt}"
 EVIDENCE_ROOT="${EVIDENCE_ROOT:-$HOME/.local/share/justai-image-evidence}"
+# 120 GiB is the cold-build floor (base image, ROCm, torch and the vLLM
+# builder layer all new); a rebuild that reuses those layers only adds the
+# recompiled builder layer, so a busy workstation can pass a smaller floor.
+MIN_FREE_GB="${MIN_FREE_GB:-120}"
 
 die() { echo "FATAL: $*" >&2; exit 1; }
 say() { echo "# $*"; }
@@ -101,8 +99,6 @@ MANIFEST_FILES=(
   vllm/model_executor/layers/fused_moe/modular_kernel.py
   vllm/model_executor/layers/fused_moe/router/fused_topk_router.py
   vllm/model_executor/layers/fused_moe/router/aiter_shared_routed_fused_moe_router.py
-  vllm/model_executor/layers/fused_moe/experts/w4a8_act_rot.py
-  vllm/model_executor/layers/fused_moe/experts/w4a8_hip_gfx90a_moe.py
   vllm/model_executor/kernels/mhc/fused_seam.py
   vllm/model_executor/kernels/mhc/branch_stats.py
   vllm/model_executor/models/qwen3_moe.py
@@ -110,10 +106,13 @@ MANIFEST_FILES=(
   vllm/models/qwen4_exp/amd/model.py
   vllm/models/qwen4_exp/amd/hyperconnection.py
   vllm/models/qwen4_exp/amd/ops/hc_ar.py
+  vllm/models/qwen4_exp/amd/qsa.py
   vllm/kernels/triton/ar_norm_quant.py
   vllm/kernels/triton/fused_sigmoid_gate_mul.py
   vllm/tool_parsers/qwen4_engine_tool_parser.py
   vllm/distributed/device_communicators/quick_all_reduce.py
+  vllm/distributed/device_communicators/custom_all_reduce.py
+  vllm/distributed/device_communicators/cuda_communicator.py
   vllm/platforms/rocm.py
   vllm/v1/engine/__init__.py
 )
@@ -140,7 +139,6 @@ run_gates() {  # <image-ref> <evidence-dir>
     || die "$img carries a manifest that is not this commit's ($img_manifest)"
   timeout -k 5 900 "$PODMAN" run --rm -i --entrypoint python3 "$img" - \
       all "$VLLM_VERSION" /opt/manifest.sha256 "$ROCR_SO_SHA256" \
-      "$MOONCAKE_ENGINE_SO_SHA256" \
       < "$HERE/verify_image.py" 2>&1 | tee "$ev/gates.txt"
   rc="${PIPESTATUS[0]}"
   [ "$rc" = 0 ] || die "the identity gates failed on $img (rc=$rc), see $ev/gates.txt"
@@ -194,13 +192,6 @@ reg_has_tag() {  # <tag> -> 0 if the registry has it
         -H 'Accept: application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' \
         "https://$REGISTRY/v2/brio/vllm-gfx90a/manifests/$1")" = 200 ]
 }
-reg_manifest() {  # <tag> -> the manifest body the registry serves
-  local t; t="$(reg_token pull)" || die "cannot get a registry token to read a manifest"
-  curl -s --max-time 30 -H "Authorization: Bearer $t" \
-    -H 'Accept: application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' \
-    "https://$REGISTRY/v2/brio/vllm-gfx90a/manifests/$1"
-}
-
 reg_digest() {  # <tag> -> prints the manifest digest the registry serves
   local t; t="$(reg_token pull)" || die "cannot get a registry token to read a digest"
   curl -sI --max-time 20 -H "Authorization: Bearer $t" \
@@ -244,8 +235,6 @@ cp "$CTX/manifest.sha256" "$EV/manifest.sha256"
   echo "base image:   $NIGHTLY"
   echo "rocr:         ROCm/rocm-systems @ 4baa0670543683461635633d59c1f665c82a9fd8 + patches/rocr-named-socket-1.21.0.patch"
   echo "rocr .so:     sha256 $ROCR_SO_SHA256 (gated: byte equality with the shipped runtime)"
-  echo "mooncake:     kvcache-ai/Mooncake @ v0.3.14 e1ea5d31bb5e46ff2df9f90e7c2fbaf52fcdee8c + patches/mooncake-000{1,2}-*.patch"
-  echo "mooncake .so: sha256 $MOONCAKE_ENGINE_SO_SHA256 (gated: byte equality with the two-pod-proven engine.so)"
   echo "nixl stub:    nixl/__init__.py (re-exports nixl_rocm; aliases nixl._api, nixl._bindings)"
   echo "VLLM_VERSION  $VLLM_VERSION   MAX_JOBS $MAX_JOBS   PYTORCH_ROCM_ARCH=gfx90a"
   echo "compare to:   ${COMPARE_TO:-<none>}"
@@ -253,7 +242,7 @@ cp "$CTX/manifest.sha256" "$EV/manifest.sha256"
 } | tee "$EV/provenance.txt"
 
 FREE_GB="$(df -BG --output=avail "$("$PODMAN" info --format '{{.Store.GraphRoot}}')" | tail -1 | tr -dc '0-9')"
-say "podman store free: ${FREE_GB} GiB"; [ "${FREE_GB:-0}" -ge 120 ] || die "need ~120 GiB free"
+say "podman store free: ${FREE_GB} GiB"; [ "${FREE_GB:-0}" -ge "${MIN_FREE_GB}" ] || die "need ~${MIN_FREE_GB} GiB free"
 if [ "$DRY_RUN" = "1" ]; then say "DRY_RUN: context assembled at $CTX, nothing built"; exit 0; fi
 "$PODMAN" image exists "$NIGHTLY" || timeout -k 5 3600 "$PODMAN" pull "$NIGHTLY" || die "cannot pull the base"
 
@@ -263,7 +252,6 @@ timeout -k 5 14400 "$PODMAN" build --build-arg "NIGHTLY=$NIGHTLY" \
   --build-arg "VLLM_VERSION=$VLLM_VERSION" --build-arg "MAX_JOBS=$MAX_JOBS" \
   --build-arg "VLLM_RS_BUILD_VERSION=$VLLM_VERSION" \
   --build-arg "ROCR_SO_SHA256=$ROCR_SO_SHA256" \
-  --build-arg "MOONCAKE_ENGINE_SO_SHA256=$MOONCAKE_ENGINE_SO_SHA256" \
   -t "$LOCAL" -f "$CTX/Dockerfile" "$CTX" > "$EV/build.log" 2>&1
 BUILD_RC=$?
 tail -40 "$EV/build.log"
@@ -282,37 +270,23 @@ if [ "$PUSH" = "1" ]; then
   timeout -k 5 5400 "$PODMAN" push "$REPO:$TAG" > "$EV/push.txt" 2>&1
   PUSH_RC=$?; tail -3 "$EV/push.txt"
   [ "$PUSH_RC" = 0 ] || die "push of $TAG failed (rc=$PUSH_RC)"
-  # Two facts, and neither of them is podman's own `.Digest`: that one is the
-  # digest podman computes for the manifest it SENT, and Harbor re-serialises it
-  # (Docker v2 in, OCI out, canonicalised), so the two differ while the image is
-  # the same. What a consumer pins is the manifest the REGISTRY serves, and what
-  # says that manifest is this image is its config digest.
-  BODY="$EV/registry-manifest.json"
-  IMAGE_ID="$("$PODMAN" image inspect --format '{{.Id}}' "$LOCAL")"
+  LOCAL_MANIFEST="$("$PODMAN" image inspect --format '{{.Digest}}' "$REPO:$TAG")"
+  [ -n "$LOCAL_MANIFEST" ] || LOCAL_MANIFEST="$("$PODMAN" image inspect \
+    --format '{{range .RepoDigests}}{{println .}}{{end}}' "$REPO:$TAG" \
+    | sed -n 's/.*@//p' | head -1)"
   SERVED="$(reg_digest "$TAG")"
-  reg_manifest "$TAG" > "$BODY"
-  BODY_SHA="sha256:$(sha256sum "$BODY" | cut -d' ' -f1)"
-  CONFIG="$(jq -r '.config.digest // empty' "$BODY")"
-  PODMAN_DIGEST="$("$PODMAN" image inspect --format '{{.Digest}}' "$REPO:$TAG")"
-  [ -n "$CONFIG" ] || die "the manifest the registry serves for $TAG has no config"
   {
     echo "local image:   $LOCAL"
-    echo "local image id: $IMAGE_ID"
+    echo "local image id: $("$PODMAN" image inspect --format '{{.Id}}' "$LOCAL")"
     echo "tag:           $REPO:$TAG"
-    echo "manifest the registry serves (docker-content-digest): $SERVED"
-    echo "  sha256 of the body it actually served:             $BODY_SHA"
-    echo "  config digest inside it (= local image id):        $CONFIG"
-    echo "podman's own .Digest for the tag (NOT the pin: Harbor"
-    echo "re-serialises Docker v2 into OCI, so it differs):    $PODMAN_DIGEST"
+    echo "manifest (podman, after push): $LOCAL_MANIFEST"
+    echo "manifest (registry, docker-content-digest): $SERVED"
     echo "repo digests podman recorded:"
     "$PODMAN" image inspect --format '{{range .RepoDigests}}  {{println .}}{{end}}' "$REPO:$TAG"
   } | tee "$EV/digest.txt"
-  [ "$BODY_SHA" = "$SERVED" ] \
-    || die "the registry advertises $SERVED for $TAG but serves a manifest hashing to $BODY_SHA"
-  # podman reports the image id without the `sha256:` the manifest carries.
-  [ "${CONFIG#sha256:}" = "$IMAGE_ID" ] \
-    || die "the manifest for $TAG carries config $CONFIG, not this image ($IMAGE_ID)"
-  say "digest OK: $TAG -> $SERVED, whose config is this image ($CONFIG)"
+  [ "$LOCAL_MANIFEST" = "$SERVED" ] \
+    || die "the registry serves $SERVED for $TAG but podman recorded $LOCAL_MANIFEST"
+  say "digest OK: $TAG resolves to $SERVED"
 fi
 
 say "DONE: $LOCAL (push=$PUSH) -- evidence in $EV"
