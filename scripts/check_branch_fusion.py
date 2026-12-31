@@ -77,6 +77,16 @@ def git_out(*args: str) -> str:
     return str(git(*args).stdout.strip())
 
 
+def absolute_path(path: str | os.PathLike[str]) -> Path:
+    """Return `path` absolute without resolving symlinks.
+
+    A venv's `bin/python` is a symlink to the base interpreter; resolving it
+    would leave the venv. Callers use the result across a `cwd` change, so it
+    must not be relative.
+    """
+    return Path(os.path.abspath(os.path.expanduser(os.fspath(path))))
+
+
 class GateError(RuntimeError):
     """The gate cannot run (repository or manifest problem)."""
 
@@ -1044,7 +1054,11 @@ class Runner:
         image: str = "",
         scratch: Path | None = None,
     ) -> None:
-        self.python = python
+        self.python = (
+            str(absolute_path(python))
+            if python and (os.sep in python or python.startswith("~"))
+            else python
+        )
         self.engine = engine
         self.image = image
         self.scratch = scratch
@@ -1107,10 +1121,10 @@ def container_runner(image: str, engine: str = "") -> Runner:
             f"no container engine among {list(CONTAINER_ENGINES)}; install one, "
             "name one with --container-engine, or run with --no-container"
         )
-    root = Path(os.environ.get("XDG_CACHE_HOME", str(Path.home() / ".cache")))
+    root = absolute_path(os.environ.get("XDG_CACHE_HOME", str(Path.home() / ".cache")))
     scratch = root / "vllm-integration"
     scratch.mkdir(parents=True, exist_ok=True)
-    scratch = Path(tempfile.mkdtemp(prefix="vllm-run-", dir=scratch))
+    scratch = absolute_path(tempfile.mkdtemp(prefix="vllm-run-", dir=scratch))
     runner = Runner(engine=cli, image=image, scratch=scratch)
     done = subprocess.run(
         runner.command(None, ["-c", "import pytest, yaml"]),
@@ -1125,6 +1139,47 @@ def container_runner(image: str, engine: str = "") -> Runner:
             f"{(done.stdout + done.stderr).strip()[-400:]}"
         )
     return runner
+
+
+def checkout_tree(tree: str, label: str) -> tuple[Path, Path]:
+    """Materialise `tree` as a throwaway detached worktree.
+
+    A merge result is a tree, not a commit, so it is wrapped in an
+    unreferenced commit first. The caller must pass the returned paths to
+    `remove_checkout` in a `finally`: the worktree is registered in the
+    repository and leaves files on disk otherwise.
+
+    Args:
+        tree: tree oid to check out.
+        label: branch name used in the synthetic commit message.
+
+    Returns:
+        The scratch directory holding the worktree and the checkout path.
+
+    """
+    root = absolute_path(
+        os.environ.get("XDG_CACHE_HOME", str(Path.home() / ".cache"))
+    )
+    root = root / "vllm-integration"
+    root.mkdir(parents=True, exist_ok=True)
+    scratch = absolute_path(tempfile.mkdtemp(prefix="vllm-gate-", dir=root))
+    path = scratch / "tree"
+    try:
+        commit = commit_tree(tree, [], f"gate test tree: {label}")
+        git("worktree", "add", "--detach", str(path), commit)
+    except Exception:
+        shutil.rmtree(scratch, ignore_errors=True)
+        git("worktree", "prune", check=False)
+        raise
+    return scratch, path
+
+
+def remove_checkout(scratch: Path, path: Path) -> None:
+    """Remove a worktree materialised by `checkout_tree`, even after failure."""
+    git("worktree", "remove", "--force", str(path), check=False)
+    shutil.rmtree(path, ignore_errors=True)
+    shutil.rmtree(scratch, ignore_errors=True)
+    git("worktree", "prune", check=False)
 
 
 def run_tests(
@@ -1161,8 +1216,7 @@ def run_tests(
         entry["outcome"] = "SKIP"
         entry["why"] = f"plugin checkout absent ({test.describe()})"
         return entry
-    cwd = repo if test.repo == "fork" else plugin_root
-    assert cwd is not None
+    cwd = absolute_path(repo if test.repo == "fork" else plugin_root)
     how = runner or Runner(python=sys.executable)
     command = how.command(cwd, ["-m", "pytest", "-p", "no:cacheprovider", test.path])
     if test.k:
@@ -1425,34 +1479,62 @@ def main(argv: list[str] | None = None) -> int:
         except GateError as exc:
             print(f"gate: {exc}", file=sys.stderr)
             return 2
+        plugin_root = absolute_path(args.plugin_root) if args.plugin_root else None
         try:
-            repo_root = Path(git_out("rev-parse", "--show-toplevel"))
             for branch in checked:
                 report = by_name[branch.name]
-                for test in branch.tests:
-                    if test.needs_gpu and args.skip_gpu:
+                checkout: tuple[Path, Path] | None = None
+                try:
+                    for test in branch.tests:
+                        if test.needs_gpu and args.skip_gpu:
+                            report.tests.append(
+                                {
+                                    "branch": branch.name,
+                                    "repo": test.repo,
+                                    "path": test.path,
+                                    "k": test.k,
+                                    "outcome": "SKIP",
+                                    "why": "needs a ROCm runner",
+                                    "seconds": 0.0,
+                                }
+                            )
+                            continue
+                        repo_for_test = plugin_root
+                        if test.repo == "fork":
+                            tree = (
+                                report.versus_tag.tree
+                                if report.versus_tag is not None
+                                else ""
+                            )
+                            if not tree:
+                                report.tests.append(
+                                    {
+                                        "branch": branch.name,
+                                        "repo": test.repo,
+                                        "path": test.path,
+                                        "k": test.k,
+                                        "outcome": "SKIP",
+                                        "why": "no merged tree to test (branch missing)",
+                                        "seconds": 0.0,
+                                    }
+                                )
+                                continue
+                            if checkout is None:
+                                checkout = checkout_tree(tree, branch.name)
+                            repo_for_test = checkout[1]
                         report.tests.append(
-                            {
-                                "branch": branch.name,
-                                "repo": test.repo,
-                                "path": test.path,
-                                "k": test.k,
-                                "outcome": "SKIP",
-                                "why": "needs a ROCm runner",
-                                "seconds": 0.0,
-                            }
+                            run_tests(
+                                test,
+                                branch.name,
+                                repo_for_test if repo_for_test is not None else Path(),
+                                plugin_root,
+                                args.test_timeout,
+                                runner=runner,
+                            )
                         )
-                        continue
-                    report.tests.append(
-                        run_tests(
-                            test,
-                            branch.name,
-                            repo_root,
-                            args.plugin_root,
-                            args.test_timeout,
-                            runner=runner,
-                        )
-                    )
+                finally:
+                    if checkout is not None:
+                        remove_checkout(*checkout)
         finally:
             runner.close()
 

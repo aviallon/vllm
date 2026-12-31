@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+from argparse import Namespace
 from pathlib import Path
 
 import pytest
@@ -767,3 +768,218 @@ def test_the_manifest_declares_the_v0360_stack_dependencies() -> None:
     )
     layout = branch_manifest.layout(manifest)
     assert "merge=feat/quant/act-rot128,feat/quant/w4a8-lora-guard" in layout
+
+
+def _fake_python(root: Path, relative: str, log: Path) -> Path:
+    script = root / relative / "bin" / "python"
+    script.parent.mkdir(parents=True, exist_ok=True)
+    script.write_text(
+        "#!/bin/sh\n"
+        f"printf '%s|%s|%s\\n' \"$0\" \"$PWD\" \"$*\" >> '{log}'\n"
+        "exit 0\n",
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+    return script
+
+
+def test_integration_python_makes_a_relative_venv_absolute(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    script = _fake_python(tmp_path, ".gate-venv", tmp_path / "log")
+    args = Namespace(python="", venv=".gate-venv")
+    python, how = integrate.integration_python(args)
+    assert Path(python).is_absolute()
+    assert Path(python) == script
+    assert how.startswith("reused venv")
+
+
+def test_smoke_entries_runs_a_relative_venv_from_the_candidate_worktree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    log = tmp_path / "invocations.log"
+    script = _fake_python(tmp_path, ".gate-venv", log)
+    worktree = tmp_path / "candidate"
+    worktree.mkdir()
+    args = Namespace(
+        python="", venv=".gate-venv", no_container=True, container=""
+    )
+    runner, _how = integrate.integration_runner(
+        args, Namespace(integration_image="")
+    )
+    monkeypatch.setattr(integrate, "default_checks", lambda *_a: [])
+    entries = integrate.smoke_entries(
+        runner, worktree, "base", None, 1, 1.0, True
+    )
+    imported = next(e for e in entries if e["check"] == "import vllm")
+    assert imported["outcome"] == "PASS", entries
+    lines = log.read_text(encoding="utf-8").splitlines()
+    assert lines
+    assert all(line.startswith(str(script) + "|") for line in lines), lines
+    assert any(
+        line.startswith(str(script) + "|" + str(worktree) + "|")
+        and "import vllm" in line
+        for line in lines
+    ), lines
+
+
+def test_run_tests_uses_the_worktree_cwd_with_a_relative_venv_python(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    log = tmp_path / "pytest.log"
+    _fake_python(tmp_path, ".gate-venv", log)
+    worktree = tmp_path / "candidate"
+    (worktree / "tests").mkdir(parents=True)
+    (worktree / "tests" / "test_here.py").write_text(
+        "def test_here():\n    assert True\n", encoding="utf-8"
+    )
+    args = Namespace(
+        python="", venv=".gate-venv", no_container=True, container=""
+    )
+    runner, _how = integrate.integration_runner(
+        args, Namespace(integration_image="")
+    )
+    entry = gate.run_tests(
+        branch_manifest.Test(repo="fork", path="tests/test_here.py"),
+        "feat/ci/one",
+        worktree,
+        None,
+        10,
+        runner=runner,
+    )
+    assert entry["outcome"] == "PASS", entry
+    assert f"|{worktree}|" in log.read_text(encoding="utf-8")
+
+
+def _gate_repo_with_branch_test(
+    repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    files: dict[str, str],
+) -> Path:
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    tag = git(repo, "rev-parse", "v0.36.0")
+    branch = branch_from(repo, tag, name, files, "branch test")
+    git(repo, "update-ref", f"refs/remotes/origin/{name}", branch)
+    git(repo, "checkout", "--detach", tag)
+    git(repo, "branch", "-D", name)
+    entry_data = entry(name, 10)
+    entry_data["tests"] = [
+        "tests/test_branch_tree.py",
+        "docker/justai/tests/test_nested.py",
+    ]
+    return manifest_of(tmp_path / "branches.yaml", entry_data)
+
+
+def _assert_gate_clean(repo: Path, tmp_path: Path) -> None:
+    listed = [
+        line
+        for line in git(repo, "worktree", "list", "--porcelain").splitlines()
+        if line.startswith("worktree ")
+    ]
+    assert len(listed) == 1, listed
+    cache = tmp_path / "cache" / "vllm-integration"
+    leftovers = list(cache.iterdir()) if cache.exists() else []
+    assert leftovers == [], leftovers
+    assert git(repo, "status", "--porcelain") == ""
+    assert not (repo / "tests" / "test_branch_tree.py").exists()
+
+
+def test_gate_runs_declared_tests_in_the_branch_tree_not_the_overlay(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manifest = _gate_repo_with_branch_test(
+        repo,
+        tmp_path,
+        monkeypatch,
+        "feat/ci/branch-tree",
+        {
+            "branch_only.txt": "branch\n",
+            "docker/justai/marker.txt": "docker\n",
+            "tests/test_branch_tree.py": (
+                "from pathlib import Path\n"
+                "def test_branch_tree_is_checked_out():\n"
+                "    assert Path('branch_only.txt').read_text() == 'branch\\n'\n"
+            ),
+            "docker/justai/tests/test_nested.py": (
+                "from pathlib import Path\n"
+                "def test_nested_path_is_from_the_branch_root():\n"
+                "    assert Path('docker/justai/marker.txt').read_text() == 'docker\\n'\n"
+            ),
+        },
+    )
+    report = tmp_path / "gate.json"
+    rc = gate.main(
+        [
+            "--manifest", str(manifest),
+            "--tag", "v0.36.0",
+            "--no-fetch",
+            "--no-simulation",
+            "--strict",
+            "--tests",
+            "--skip-gpu",
+            "--no-container",
+            "--json", str(report),
+        ]
+    )
+    data = json.loads(report.read_text(encoding="utf-8"))
+    assert rc == 0, data["failures"]
+    assert data["failures"] == []
+    outcomes = [
+        test["outcome"]
+        for branch in data["branches"]
+        for test in branch["tests"]
+    ]
+    assert outcomes == ["PASS", "PASS"], data["branches"]
+    _assert_gate_clean(repo, tmp_path)
+
+
+def test_gate_cleans_up_the_branch_checkout_after_a_failing_selection(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manifest = _gate_repo_with_branch_test(
+        repo,
+        tmp_path,
+        monkeypatch,
+        "feat/ci/failing-tree",
+        {
+            "branch_only.txt": "branch\n",
+            "docker/justai/marker.txt": "docker\n",
+            "tests/test_branch_tree.py": (
+                "def test_this_selection_fails():\n"
+                "    assert False\n"
+            ),
+            "docker/justai/tests/test_nested.py": (
+                "from pathlib import Path\n"
+                "def test_nested_path_is_from_the_branch_root():\n"
+                "    assert Path('docker/justai/marker.txt').read_text() == 'docker\\n'\n"
+            ),
+        },
+    )
+    report = tmp_path / "gate-fail.json"
+    rc = gate.main(
+        [
+            "--manifest", str(manifest),
+            "--tag", "v0.36.0",
+            "--no-fetch",
+            "--no-simulation",
+            "--strict",
+            "--tests",
+            "--skip-gpu",
+            "--no-container",
+            "--json", str(report),
+        ]
+    )
+    data = json.loads(report.read_text(encoding="utf-8"))
+    assert rc == 1
+    tests = [
+        test
+        for branch in data["branches"]
+        for test in branch["tests"]
+    ]
+    assert any(test["outcome"] == "FAIL" and test["path"] == "tests/test_branch_tree.py" for test in tests), tests
+    _assert_gate_clean(repo, tmp_path)

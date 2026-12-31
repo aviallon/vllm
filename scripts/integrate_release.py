@@ -77,6 +77,16 @@ REF_SAFE = re.compile(r"[^A-Za-z0-9._+-]+")
 VENV_PACKAGES = ("pyyaml", "pytest")
 
 
+def absolute_path(path: str | os.PathLike[str]) -> Path:
+    """Return `path` absolute without resolving symlinks.
+
+    A venv's `bin/python` is a symlink to the base interpreter; resolving it
+    would leave the venv. Every path passed to a subprocess with its own `cwd`
+    goes through this before the change.
+    """
+    return Path(os.path.abspath(os.path.expanduser(os.fspath(path))))
+
+
 class IntegrationError(RuntimeError):
     """The tool cannot run (repository, option or environment problem)."""
 
@@ -433,12 +443,12 @@ def integration_python(args: argparse.Namespace) -> tuple[str, str]:
     second run costs nothing.
     """
     if args.python:
-        python = args.python
+        python = str(absolute_path(args.python))
         if not has_pytest(python):
             raise IntegrationError(f"--python {python} cannot `import pytest, yaml`")
         return python, "--python"
     venv = (
-        Path(args.venv).expanduser() if args.venv else common_dir() / "integration-venv"
+        absolute_path(args.venv) if args.venv else common_dir() / "integration-venv"
     )
     python = str(venv / "bin" / "python")
     if Path(python).exists() and has_pytest(python):
@@ -474,6 +484,7 @@ def integration_python(args: argparse.Namespace) -> tuple[str, str]:
 
 def add_candidate_worktree(root: Path, name: str, sha: str) -> Path:
     """Check the candidate out in a worktree of its own, removing a stale one."""
+    root = absolute_path(root)
     path = root / name
     if path.exists() or str(path) in worktree_paths():
         remove_candidate_worktree(path)
@@ -484,6 +495,7 @@ def add_candidate_worktree(root: Path, name: str, sha: str) -> Path:
 
 def remove_candidate_worktree(path: Path) -> None:
     """Remove a candidate worktree, including the files tests left in it."""
+    path = absolute_path(path)
     gate.git("worktree", "remove", "--force", str(path), check=False)
     shutil.rmtree(path, ignore_errors=True)
     gate.git("worktree", "prune", check=False)
@@ -531,6 +543,7 @@ def classify_import(worktree: Path, stderr: str) -> tuple[str, str]:
 
 def run_check(name: str, argv: list[str], worktree: Path) -> dict[str, object]:
     """Run one check against the candidate, as a smoke entry."""
+    worktree = absolute_path(worktree)
     done = subprocess.run(
         argv, cwd=str(worktree), capture_output=True, text=True, check=False
     )
@@ -563,7 +576,9 @@ def default_checks(worktree: Path, base: str) -> list[dict[str, object]]:
     own diff, which the container cannot see (the candidate is a linked worktree
     mounted alone, and its `.git` file points outside the mount).
     """
+    worktree = absolute_path(worktree)
     here = Path(__file__).resolve().parent
+    python = str(absolute_path(sys.executable))
     argv = [
         ("build conditionals", [here / "check_conditionals.py", worktree]),
         (
@@ -572,7 +587,7 @@ def default_checks(worktree: Path, base: str) -> list[dict[str, object]]:
         ),
     ]
     entries = [
-        run_check(name, [sys.executable, *(str(arg) for arg in args)], worktree)
+        run_check(name, [python, *(str(arg) for arg in args)], worktree)
         for name, args in argv
     ]
     linter = {"check": "undefined names", "outcome": "SKIP", "why": ""}
@@ -584,7 +599,7 @@ def default_checks(worktree: Path, base: str) -> list[dict[str, object]]:
         run_check(
             "undefined names",
             [
-                sys.executable,
+                python,
                 "-m",
                 "ruff",
                 "check",
@@ -600,6 +615,7 @@ def default_checks(worktree: Path, base: str) -> list[dict[str, object]]:
 
 def changed_paths(worktree: Path, base: str) -> list[str] | None:
     """Return the paths the candidate changes, or None when git cannot say."""
+    worktree = absolute_path(worktree)
     done = subprocess.run(
         ["git", "-C", str(worktree), "diff", "--name-only", base, "HEAD"],
         capture_output=True,
@@ -634,6 +650,7 @@ def compile_check(
     container cannot read (a linked worktree's `.git` points outside the mount),
     so the paths are computed here and passed in.
     """
+    worktree = absolute_path(worktree)
     entry: dict[str, object] = {
         "check": "compile csrc",
         "outcome": "SKIP",
@@ -670,12 +687,16 @@ def compile_check(
             ],
         )
     else:
-        root = Path(os.environ.get("XDG_CACHE_HOME", str(Path.home() / ".cache")))
+        root = absolute_path(
+            os.environ.get("XDG_CACHE_HOME", str(Path.home() / ".cache"))
+        )
         root = root / "vllm-integration"
         root.mkdir(parents=True, exist_ok=True)
-        scratch = Path(tempfile.mkdtemp(prefix="vllm-compile-", dir=root))
+        scratch = absolute_path(tempfile.mkdtemp(prefix="vllm-compile-", dir=root))
         command = [
-            runner.python or sys.executable,
+            str(absolute_path(runner.python))
+            if runner.python
+            else str(absolute_path(sys.executable)),
             str(script),
             "--source",
             str(worktree),
@@ -721,6 +742,7 @@ def smoke_entries(
     no_compile: bool,
 ) -> list[dict[str, object]]:
     """Check the candidate imports at all, and lists a model when asked to."""
+    worktree = absolute_path(worktree)
     entries: list[dict[str, object]] = default_checks(worktree, base)
     entries.append(
         compile_check(
@@ -793,6 +815,10 @@ def run_candidate_tests(
     args: argparse.Namespace,
 ) -> list[dict[str, object]]:
     """Run every declared selection with the candidate worktree as its checkout."""
+    worktree = absolute_path(worktree)
+    plugin_root = (
+        absolute_path(args.plugin_root) if args.plugin_root else None
+    )
     by_name = {b.name: b for b in entries}
     ran: list[dict[str, object]] = []
     for step in steps:
@@ -815,7 +841,7 @@ def run_candidate_tests(
                     test,
                     step.name,
                     worktree,
-                    args.plugin_root,
+                    plugin_root,
                     args.test_timeout,
                     runner=runner,
                 )
@@ -1337,8 +1363,11 @@ def main(argv: list[str] | None = None) -> int:
             runner, plan.runner_how = integration_runner(args, manifest)
             plan.runner = runner.describe()
             root = (
-                args.worktree_root
-                or Path(os.environ.get("XDG_CACHE_HOME", str(Path.home() / ".cache")))
+                absolute_path(args.worktree_root)
+                if args.worktree_root
+                else absolute_path(
+                    os.environ.get("XDG_CACHE_HOME", str(Path.home() / ".cache"))
+                )
                 / "vllm-integration"
             )
             try:
