@@ -830,7 +830,6 @@ def dense_gemm_bf16_gfx90a_stats() -> list[int]:
     """[MT, split-K, burst depth, grid] the last path-N launch chose."""
     return torch.ops._rocm_C.dense_gemm_bf16_gfx90a_stats()
 
-
 # cutlass
 def cutlass_scaled_mm_supports_fp4(cuda_device_capability: int) -> bool:
     return torch.ops._C.cutlass_scaled_mm_supports_fp4(cuda_device_capability)
