@@ -95,6 +95,8 @@ MANIFEST_FILES=(
   vllm/model_executor/layers/fused_moe/modular_kernel.py
   vllm/model_executor/layers/fused_moe/router/fused_topk_router.py
   vllm/model_executor/layers/fused_moe/router/aiter_shared_routed_fused_moe_router.py
+  vllm/model_executor/layers/fused_moe/experts/w4a8_act_rot.py
+  vllm/model_executor/layers/fused_moe/experts/w4a8_hip_gfx90a_moe.py
   vllm/model_executor/kernels/mhc/fused_seam.py
   vllm/model_executor/kernels/mhc/branch_stats.py
   vllm/model_executor/models/qwen3_moe.py
