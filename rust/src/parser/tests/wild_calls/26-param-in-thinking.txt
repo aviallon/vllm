@@ -1,5 +1,0 @@
-I should check the directory first.
-<function=bash>
-<parameter=command>ls</parameter>
-</function>
-</tool_call>

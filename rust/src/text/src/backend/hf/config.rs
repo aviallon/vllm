@@ -10,7 +10,6 @@ use serde_json::{Map, Value};
 use serde_with::{DefaultOnError, serde_as};
 use thiserror_ext::AsReport as _;
 use vllm_engine_core_client::protocol::dtype::ModelDtype;
-use vllm_engine_core_client::protocol::sampling::RepetitionDetectionParams;
 use vllm_tokenizer::parse_checkpoint_json;
 
 use crate::error::{Error, Result};
@@ -198,7 +197,6 @@ pub(super) struct SamplingDefaults {
     pub frequency_penalty: Option<f32>,
     pub max_new_tokens: Option<u32>,
     pub skip_special_tokens: Option<bool>,
-    pub repetition_detection: Option<RepetitionDetectionParams>,
 }
 
 /// Deserialize a generation-config `top_k` into the text sampling model.

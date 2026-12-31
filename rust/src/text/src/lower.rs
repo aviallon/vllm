@@ -19,7 +19,7 @@ use vllm_engine_core_client::protocol::sampling::{
 use vllm_engine_core_client::protocol::structured_outputs::{
     EngineCoreStructuredOutputsParams, StructuredOutputBackend,
 };
-use vllm_llm::GenerateRequest;
+use vllm_llm::{GenerateRequest, StopStrings};
 use vllm_tokenizer::Tokenizer;
 
 use crate::backend::{DefaultMaxTokens, SamplingHints, SamplingLimits};
@@ -109,6 +109,15 @@ pub fn lower_text_request(
         lora_request: request.lora_request.clone(),
         arrival_time: request.arrival_time,
         trace_headers: None,
+        stop_strings: request
+            .decode_options
+            .stop_strings
+            .clone()
+            .filter(|strings| !strings.is_empty())
+            .map(|strings| StopStrings {
+                strings,
+                skip_special_tokens: request.decode_options.skip_special_tokens,
+            }),
     };
 
     Ok(PreparedTextRequest {
@@ -131,7 +140,6 @@ pub fn lower_sampling_params(
         default_repetition_penalty,
         default_presence_penalty,
         default_frequency_penalty,
-        default_repetition_detection,
         default_max_tokens,
         // A decode option, resolved by `lower_text_request`.
         default_skip_special_tokens: _,
@@ -182,9 +190,6 @@ pub fn lower_sampling_params(
         sampling_limits,
     )?;
     validate_prompt_logprob_start(prompt_logprob_start, prompt_len)?;
-    // The served default applies to a request that names none; a request that
-    // names its own keeps it, `max_pattern_size: 0` included.
-    let repetition_detection = repetition_detection.or(default_repetition_detection);
     validate_repetition_detection(repetition_detection.as_ref())?;
     // Python validates against the (multimodal-expanded) prompt length.
     let routed_experts_prompt_start = routed_experts_prompt_start.unwrap_or(0);
@@ -497,7 +502,6 @@ mod tests {
             default_repetition_penalty: None,
             default_presence_penalty: None,
             default_frequency_penalty: None,
-            default_repetition_detection: None,
             default_max_tokens: None,
             default_skip_special_tokens: None,
         }
@@ -528,7 +532,6 @@ mod tests {
                 default_repetition_penalty: None,
                 default_presence_penalty: None,
                 default_frequency_penalty: None,
-                default_repetition_detection: None,
                 default_max_tokens: None,
                 default_skip_special_tokens: None,
             },
@@ -722,50 +725,6 @@ mod tests {
             panic!("expected repetition_detection validation error");
         };
         assert!(message.contains("min_count=1"));
-    }
-
-    #[test]
-    fn lower_sampling_params_takes_the_served_repetition_detection() {
-        let served = RepetitionDetectionParams {
-            max_pattern_size: 64,
-            min_pattern_size: 2,
-            min_count: 10,
-        };
-        let lower = |repetition_detection| {
-            lower_sampling_params(
-                SamplingParams {
-                    repetition_detection,
-                    ..SamplingParams::default()
-                },
-                SamplingHints {
-                    default_repetition_detection: Some(served.clone()),
-                    ..SamplingHints::default()
-                },
-                sample_sampling_limits(),
-                StructuredOutputBackend::Xgrammar,
-                1,
-                &TestTokenizer::new(),
-            )
-            .unwrap()
-            .repetition_detection
-        };
-
-        // A request that names none takes the served default.
-        assert_eq!(lower(None), Some(served.clone()));
-
-        // A request that names its own keeps it, switched off included.
-        let own = RepetitionDetectionParams {
-            max_pattern_size: 8,
-            min_pattern_size: 2,
-            min_count: 3,
-        };
-        assert_eq!(lower(Some(own.clone())), Some(own));
-        let off = RepetitionDetectionParams {
-            max_pattern_size: 0,
-            min_pattern_size: 0,
-            min_count: 0,
-        };
-        assert_eq!(lower(Some(off)), None);
     }
 
     #[test]
@@ -1005,6 +964,7 @@ mod tests {
                 is_embed: None,
             },
             mm_hash: Some("hash-1".to_string()),
+            is_metadata_only: false,
         }];
         let mut request = sample_request();
         request.mm_features = Some(features.clone());
@@ -1043,6 +1003,7 @@ mod tests {
                         is_embed: None,
                     },
                     mm_hash: Some("hash-1".to_string()),
+                    is_metadata_only: false,
                 }]);
             }
             lower_text_request(
@@ -1123,7 +1084,6 @@ mod tests {
                 default_repetition_penalty: None,
                 default_presence_penalty: None,
                 default_frequency_penalty: None,
-                default_repetition_detection: None,
                 default_max_tokens: None,
                 default_skip_special_tokens: None,
             }
@@ -1208,7 +1168,6 @@ mod tests {
                 default_repetition_penalty: None,
                 default_presence_penalty: None,
                 default_frequency_penalty: None,
-                default_repetition_detection: None,
                 default_max_tokens: None,
                 default_skip_special_tokens: None,
             },
@@ -1291,7 +1250,6 @@ mod tests {
                 default_repetition_penalty: Some(1.2),
                 default_presence_penalty: Some(1.5),
                 default_frequency_penalty: Some(0.5),
-                default_repetition_detection: None,
                 default_max_tokens: Some(DefaultMaxTokens::Fallback(128)),
                 default_skip_special_tokens: None,
             },
@@ -1358,7 +1316,6 @@ mod tests {
                 default_repetition_penalty: None,
                 default_presence_penalty: None,
                 default_frequency_penalty: None,
-                default_repetition_detection: None,
                 default_max_tokens: None,
                 default_skip_special_tokens: None,
             },
@@ -1846,7 +1803,6 @@ mod tests {
                 default_repetition_penalty: Some(1.2),
                 default_presence_penalty: Some(1.5),
                 default_frequency_penalty: Some(0.5),
-                default_repetition_detection: None,
                 default_max_tokens: Some(DefaultMaxTokens::Fallback(128)),
                 default_skip_special_tokens: None,
             },
@@ -1921,7 +1877,6 @@ mod tests {
             default_repetition_penalty: Some(1.2),
             default_presence_penalty: Some(1.5),
             default_frequency_penalty: Some(0.5),
-            default_repetition_detection: None,
             default_max_tokens: Some(DefaultMaxTokens::Fallback(128)),
             default_skip_special_tokens: Some(false),
         };
