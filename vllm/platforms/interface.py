@@ -38,18 +38,6 @@ logger = init_logger(__name__)
 
 _assigned_physical_gpu_ids: list[int] | None = None
 
-# Built by `register_oot_moe_backend`, below.
-_oot_moe_backends: dict[str, type["FusedMoEExperts"]] = {}
-
-
-def register_oot_moe_backend(name: str, experts_cls: type["FusedMoEExperts"]) -> None:
-    """Publish an experts class as `--moe-backend <name>` (plugin entry point).
-
-    `Platform.get_moe_backends` is a classmethod on the in-tree platform class,
-    which a plugin cannot extend, so registrations are collected here instead.
-    """
-    _oot_moe_backends[name] = experts_cls
-
 
 def set_assigned_physical_gpu_ids(ids: list[int]) -> None:
     """Set the physical GPU IDs assigned to this worker process.
@@ -262,6 +250,13 @@ class Platform:
 
         return cumem_available
 
+    def defer_lora_linear_bias(self) -> bool:
+        """Whether row-parallel LoRA adds bias after the TP all-reduce.
+
+        Platforms that require matching GEMM graphs across TP ranks can opt in.
+        """
+        return False
+
     @classmethod
     def is_confidential_compute(cls) -> bool:
         """Whether the device runs in a confidential-computing mode that makes
@@ -416,12 +411,8 @@ class Platform:
     def get_moe_backends(cls) -> dict[str, type["FusedMoEExperts"]]:
         """Out-of-tree MoE backends by `--moe-backend` name, in the priority
         order used by `auto`. Names are lowercase with underscores and must not
-        reuse an in-tree backend's.
-
-        Plugins add to this through `register_oot_moe_backend`; a platform that
-        supplies backends of its own must include those registrations.
-        """
-        return dict(_oot_moe_backends)
+        reuse an in-tree backend's."""
+        return {}
 
     @classmethod
     def get_attn_backend_cls(
@@ -845,7 +836,10 @@ class Platform:
         # Phase 3: Align block/page sizes when multiple KV dtypes share the
         # block pool (e.g. nvfp4 primary + unquantized skip layers).
         # May override the user's --block-size.
-        if cache_config.kv_cache_dtype_skip_layers:
+        if (
+            cache_config.kv_cache_dtype_skip_layers
+            or cache_config.sliding_window_cache_dtype is not None
+        ):
             cls._align_heterogeneous_kv_block_size(vllm_config, backend_classes[0])
         cls._check_aligned_block_size(vllm_config, backend_classes, pre_block_size)
 
@@ -939,6 +933,14 @@ class Platform:
         padded_pages: list[int] = []
         if cache_config.kv_cache_dtype_skip_layers:
             padded_pages.append(per_token_page_bytes(model_config.dtype, "auto"))
+        sliding_window_dtype = cache_config.sliding_window_cache_dtype
+        if sliding_window_dtype is not None:
+            padded_pages.append(
+                per_token_page_bytes(
+                    STR_DTYPE_TO_TORCH_DTYPE[sliding_window_dtype],
+                    sliding_window_dtype,
+                )
+            )
         # To add the first/last-N sibling:
         #   padded_pages.append(per_token_page_bytes(<sibling_dtype>, "auto"))
         if not padded_pages:
@@ -985,7 +987,12 @@ class Platform:
 
         # The shared page that every padded spec (and mamba) pads up to.
         shared_page = cache_config.block_size * primary_page
-        if cache_config.kv_cache_dtype_skip_layers:
+        # Sliding-window specs pad to `skip_page_size_padded` (see
+        # `Attention.get_kv_cache_config`), so it also covers their own dtype.
+        if (
+            cache_config.kv_cache_dtype_skip_layers
+            or cache_config.sliding_window_cache_dtype is not None
+        ):
             cache_config.skip_page_size_padded = shared_page
         # To add the first/last-N sibling:
         #   cache_config.sibling_page_size_padded = shared_page
@@ -1007,7 +1014,6 @@ class Platform:
         from vllm.model_executor.layers.mamba.abstract import (
             get_mamba_prefill_checkpoint_alignment,
         )
-        from vllm.model_executor.layers.mamba.mamba_utils import mamba_state_alignment
         from vllm.model_executor.models import ModelRegistry
         from vllm.utils.math_utils import cdiv
         from vllm.utils.torch_utils import STR_DTYPE_TO_TORCH_DTYPE
@@ -1035,14 +1041,14 @@ class Platform:
             from vllm.v1.attention.ops.mxfp4_mla import row_bytes as mxfp4_row_bytes
             from vllm.v1.kv_cache_interface import DS_MLA_STATE_CONTENT_BYTES
 
-            attn_page_size_1_token = MLAAttentionSpec(
+            mla_spec = MLAAttentionSpec(
                 block_size=1,
                 num_kv_heads=model_config.get_num_kv_heads(parallel_config),
                 head_size=model_config.get_head_size(),
                 dtype=kv_cache_dtype,
                 cache_dtype_str=cache_config.cache_dtype,
                 kv_quant_mode=kv_quant_mode,
-                # Must match MLAAttention.get_kv_cache_spec, else the mamba
+                # Must match MLAAttention.get_kv_cache_config, else the mamba
                 # state no longer fits the real (smaller) MLA page.
                 # test_hybrid_block_size_matches_the_layer_page checks both.
                 state_content_bytes=(
@@ -1050,7 +1056,11 @@ class Platform:
                     if cache_config.cache_dtype == "mxfp4_mla"
                     else DS_MLA_STATE_CONTENT_BYTES.get(cache_config.cache_dtype)
                 ),
-            ).page_size_bytes
+            )
+            with set_current_vllm_config(vllm_config):
+                attn_page_size_1_token = backend_cls.customize_spec(
+                    mla_spec
+                ).page_size_bytes
         elif (
             cache_config.cache_dtype.startswith("turboquant_")
             or cache_config.cache_dtype == "ultraquant_4bit"
@@ -1154,7 +1164,6 @@ class Platform:
             mamba_page_size = MambaSpec(
                 shapes=model_cls.get_mamba_state_shape_from_config(vllm_config),
                 dtypes=model_cls.get_mamba_state_dtype_from_config(vllm_config),
-                state_alignment=mamba_state_alignment(vllm_config),
                 block_size=-1,
             ).page_size_bytes
 
@@ -1343,6 +1352,14 @@ class Platform:
     def get_device_communicator_cls(cls) -> str:
         """Get device specific communicator class for distributed communication."""
         return "vllm.distributed.device_communicators.base_device_communicator.DeviceCommunicatorBase"  # noqa
+
+    @classmethod
+    def kv_cache_transient_reserve_bytes(cls, vllm_config: "VllmConfig") -> int:
+        """Bytes of torch memory growth to keep free for serving transients
+        when sizing the KV cache from the profile run (without the extensible
+        KV cache), at least. The sizing keeps the larger of this and the
+        profiled peak. 0: the profiled peak alone."""
+        return 0
 
     @classmethod
     def supports_eplb(cls) -> bool:
@@ -1745,6 +1762,15 @@ class Platform:
 
         """
         return "vllm.v1.core.kv_cache_planning.DefaultKVCacheConfigBuilder"
+
+    @classmethod
+    def get_accelerator_view_from_cpu_tensor(
+        cls, cpu_tensor: torch.Tensor
+    ) -> torch.Tensor:
+        """Create an accelerator view of a CPU tensor via UVA."""
+        raise NotImplementedError(
+            f"UVA tensor views are not supported on {cls.device_name}"
+        )
 
 
 class UnspecifiedPlatform(Platform):
