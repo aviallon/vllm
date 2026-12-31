@@ -79,12 +79,31 @@ def populate_ci_scripts(ci_repo: Path, workspace: Path) -> None:
 
 def git(repo: Path, *args: str) -> str:
     done = subprocess.run(
-        ("git", "-C", str(repo), "-c", "tag.gpgsign=false", *args),
+        (
+            "git",
+            "-C",
+            str(repo),
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "tag.gpgsign=false",
+            *args,
+        ),
         capture_output=True,
         text=True,
         check=True,
         timeout=45,
-        env=dict(os.environ, GIT_EDITOR="true", GIT_SEQUENCE_EDITOR="true"),
+        env=dict(
+            os.environ,
+            GIT_CONFIG_GLOBAL="/dev/null",
+            GIT_CONFIG_SYSTEM="/dev/null",
+            GIT_EDITOR="true",
+            GIT_SEQUENCE_EDITOR="true",
+        ),
     )
     return done.stdout.strip()
 
