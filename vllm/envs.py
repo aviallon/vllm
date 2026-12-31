@@ -99,11 +99,6 @@ if TYPE_CHECKING:
     VLLM_FLOAT32_MATMUL_PRECISION: Literal["highest", "high", "medium"] = "highest"
     VLLM_BATCH_INVARIANT: bool = False
     VLLM_TRITON_USE_TD: bool | None = None
-    VLLM_MOE_OUTPUT_ALIAS: bool = True
-    VLLM_ROCM_INT8_SKINNY_N_TILES: bool = False
-    VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION: bool = False
-    VLLM_ROCM_DENSE_GEMM_PATH_N: bool = False
-    VLLM_ROCM_FLA_PACKED_DECODE_NUM_WARPS: int = 1
     VLLM_GPU_SYNC_CHECK: Literal["warn", "error"] | None = None
     MAX_JOBS: str | None = None
     NVCC_THREADS: str | None = None
@@ -186,6 +181,7 @@ if TYPE_CHECKING:
     VLLM_ROCM_SHUFFLE_KV_CACHE_LAYOUT: bool = False
     VLLM_ROCM_ENGRAM_HIP_VMM: bool = False
     VLLM_ROCM_PARALLEL_INDEX_TOPK: bool = False
+    VLLM_ROWGATE_FUSION: bool = True
     VLLM_ENABLE_V1_MULTIPROCESSING: bool = True
     VLLM_LOG_BATCHSIZE_INTERVAL: float = -1
     VLLM_DISABLE_COMPILE_CACHE: bool = False
@@ -689,48 +685,6 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # benchmarking the TD path.
     "VLLM_TRITON_USE_TD": lambda: {"1": True, "0": False}.get(
         os.getenv("VLLM_TRITON_USE_TD", "").strip()
-    ),
-    # Let a modular MoE whose finalize is a NO-OP write straight into the
-    # caller's output buffer instead of a workspace it has to be copied back
-    # from (the `output.copy_(fused_expert_output)` in
-    # topk_weight_and_reduce.py, i.e. one D2D blit a layer on ROCm). Default ON;
-    # 0 restores the write-back for the A/B.
-    "VLLM_MOE_OUTPUT_ALIAS": lambda: bool(
-        int(os.getenv("VLLM_MOE_OUTPUT_ALIAS", "1") or 0)
-    ),
-    # N-aware tile selection for the Triton INT8 W8A8 scaled_mm at N<=32
-    # (decode GDN in_proj_ba, 32 columns per GPU shard). Default OFF = the
-    # M-only heuristic (BN>N pads the tile and collapses the grid to 1-2
-    # programs). BIT-EXACT when on: same BK, same ascending-K accumulation.
-    # Measured [128,2048]x[2048,32]: 39.6us -> 14.1us (MI210, graph replay).
-    # See research/gdn-bf16-optim-2026-10-24.
-    "VLLM_ROCM_INT8_SKINNY_N_TILES": lambda: bool(
-        int(os.getenv("VLLM_ROCM_INT8_SKINNY_N_TILES", "0") or 0)
-    ),
-    # Compute unquantized GEMMs with a single output feature (weight [1, K],
-    # e.g. qwen3.5's shared_expert_gate) as an fp32 dot reduction instead of a
-    # hipBLASLt GEMM (which runs 2 workgroups there). Default OFF = the
-    # shipped tgemm/hipBLASLt path. NOT bit-exact: only the K summation order
-    # differs (bf16 operands, fp32 products and accumulator kept).
-    "VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION": lambda: bool(
-        int(os.getenv("VLLM_ROCM_UNIT_OUTPUT_GEMM_REDUCTION", "0") or 0)
-    ),
-    # Route the n = 6..8 dense bf16 linears whose (M, K) the campaign measured
-    # to the vendored gfx90a MFMA kernel (path N) instead of the tgemm/
-    # hipBLASLt fall-through. Default OFF = the shipped dispatcher, so the A/B
-    # is one image and one env var. The routed shapes are the measured table
-    # minus the three families path N loses on (lm_head, ple.kv_proj,
-    # mixer.down); see layers/utils.py and DENSE-MFMA-NOPAD-REPORT.md §6.
-    "VLLM_ROCM_DENSE_GEMM_PATH_N": lambda: bool(
-        int(os.getenv("VLLM_ROCM_DENSE_GEMM_PATH_N", "0") or 0)
-    ),
-    # num_warps of the FLA packed-decode GDN kernel (fused_recurrent.py:443).
-    # Default 1 = shipped value; 2 doubles the in-flight loads (register
-    # footprint halves: waves/SIMD 3 -> 7 on gfx90a) and measures -9% at
-    # B=32/64, -1.7% at B=128 (HBM ceiling). Kept an int so A/B arms can carry
-    # a dose; the coherence battery arbitrates.
-    "VLLM_ROCM_FLA_PACKED_DECODE_NUM_WARPS": lambda: int(
-        os.getenv("VLLM_ROCM_FLA_PACKED_DECODE_NUM_WARPS", "1") or 1
     ),
     # If set, enable GPU<->CPU synchronization checking around the worker's
     # `execute_model` and `sample_tokens` calls, via PyTorch's sync debug mode
@@ -1680,6 +1634,14 @@ environment_variables: dict[str, Callable[[], Any]] = {
             or 16
         )
         or 16
+    ),
+    # Fuse the Qwen3-family shared-expert gate into one Triton kernel instead of
+    # the eager `sigmoid(gate) * out` pair. Default ON: the fused kernel is
+    # bit-identical to the pair by construction and one launch cheaper, so this
+    # switch exists for the A/B, not for shipping (VLLM_ROWGATE_FUSION=0 is the
+    # unfused arm).
+    "VLLM_ROWGATE_FUSION": lambda: bool(
+        int(os.getenv("VLLM_ROWGATE_FUSION", "1") or 0)
     ),
     # If set, enable multiprocessing in LLM for the V1 code path.
     "VLLM_ENABLE_V1_MULTIPROCESSING": lambda: bool(
