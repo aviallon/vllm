@@ -23,7 +23,6 @@ from vllm.v1.engine import EngineCoreOutput
 WIRE_FIELDS = [
     "request_id",
     "new_token_ids",
-    "new_logprobs",
     "new_prompt_logprobs_tensors",
     "pooling_output",
     "finish_reason",
@@ -41,6 +40,7 @@ WIRE_FIELDS = [
     "prompt_token_id_logprobs",
     "error",
     "watermarking",
+    "aux_objects",
     "num_computed_tokens",
     "num_cached_tokens",
 ]
