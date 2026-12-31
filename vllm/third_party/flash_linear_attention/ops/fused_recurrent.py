@@ -10,7 +10,6 @@
 
 import torch
 
-from vllm import envs
 from vllm.platforms import current_platform
 from vllm.triton_utils import tl, triton
 
@@ -198,15 +197,7 @@ def fused_recurrent_gated_delta_rule_fwd(
     NK, NV = triton.cdiv(K, BK), triton.cdiv(V, BV)
     assert NK == 1, "NK > 1 is not supported yet"
     num_stages = 3
-    # num_warps=1 places the whole [BV, BK] fp32 recurrent state (4096 floats at
-    # BV=32, BK=128) into 32 threads, i.e. 128 fp32 registers per thread, which
-    # thrashes the VGPR file and halves occupancy on CDNA2. Two warps halves the
-    # per-thread footprint; measured 14.198 -> 9.814 us (-30.9%) on gfx90a,
-    # CUDA-graph timed, through this wrapper.  NOTE: the packed decode wrapper
-    # below (the one qwen3.6 prod decode calls) keeps num_warps=1 on purpose —
-    # the same knob there is measured +2.2% (B=1) / -3.7..-6.3% (B=8), not a
-    # clear win (aragorn research/int8-kernel-audit-2026-10-18/REPORT.md §2).
-    num_warps = 2
+    num_warps = 1
 
     o = q.new_empty(NK, *v.shape)
     if inplace_final_state:
@@ -488,15 +479,7 @@ def fused_recurrent_gated_delta_rule_packed_decode(
         # No BF16-state tile wins everywhere on SM90, so BF16 keeps 32.
         BV = 4
     num_stages = 3
-    # num_warps: occupancy calc for gfx90a (CDNA2, 512 VGPR/SIMD, granule 4,
-    # wave slots/SIMD = 10): the [BV=32, BK=128] fp32 state is 64 regs/lane at
-    # nw=1 (total VGPR=134 -> floor(512/136)=3 waves/SIMD, register-limited) vs
-    # 32 regs/lane at nw=2 (VGPR~70 -> floor(512/72)=7 waves/SIMD): twice the
-    # in-flight memory loads. Measured (CUDA-graph, aragorn
-    # research/gdn-bf16-optim-2026-10-24): nw=2 wins everywhere (-9% B=32/64,
-    # -1.7% B=128 where the kernel sits on the HBM ceiling), nw=4 loses (the
-    # cross-wave reductions need more sync). Env-overridable for A/B arms.
-    num_warps = envs.VLLM_ROCM_FLA_PACKED_DECODE_NUM_WARPS
+    num_warps = 1
 
     stride_mixed_qkv_tok = mixed_qkv.stride(0)
     stride_a_tok = a.stride(0)
