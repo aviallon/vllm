@@ -16,9 +16,6 @@ from vllm.entrypoints.openai.chat_completion.protocol import (
 )
 from vllm.entrypoints.openai.chat_completion.serving import OpenAIServingChat
 from vllm.entrypoints.serve.engine.protocol import ErrorResponse
-from vllm.entrypoints.serve.exception_handling.error_response import (
-    error_response_to_json_response,
-)
 from vllm.entrypoints.serve.utils.api_utils import (
     json_or_sse_responses,
     load_aware_call,
@@ -27,9 +24,6 @@ from vllm.entrypoints.serve.utils.api_utils import (
 )
 from vllm.entrypoints.serve.utils.orca_metrics import metrics_header
 from vllm.entrypoints.serve.utils.sse_keep_alive import with_sse_keep_alive
-from vllm.logger import init_logger
-
-logger = init_logger(__name__)
 
 router = APIRouter()
 ENDPOINT_LOAD_METRICS_FORMAT_HEADER_LABEL = "endpoint-load-metrics-format"
@@ -70,7 +64,9 @@ async def create_chat_completion(request: ChatCompletionRequest, raw_request: Re
     generator = await handler.create_chat_completion(request, raw_request)
 
     if isinstance(generator, ErrorResponse):
-        return error_response_to_json_response(generator)
+        return JSONResponse(
+            content=generator.model_dump(), status_code=generator.error.code
+        )
 
     elif isinstance(generator, ChatCompletionResponse):
         return JSONResponse(
@@ -109,7 +105,7 @@ async def create_batch_chat_completion(
     result = await handler.create_batch_chat_completion(request, raw_request)
 
     if isinstance(result, ErrorResponse):
-        return error_response_to_json_response(result)
+        return JSONResponse(content=result.model_dump(), status_code=result.error.code)
 
     return JSONResponse(content=result.model_dump())
 

@@ -254,10 +254,11 @@ class Base(
         # Before the pipeline parallel split, which may remove their parent modules
         self._input_embeddings = set(self.model.get_input_embeddings().modules())
         # LoRA matches embeddings by the last part of their name, which varies by model
+        vocab_embeddings = self._vocab_embeddings()
         embedding_modules = {
             name.rpartition(".")[2]: "input_embeddings"
             for name, module in self.model.named_modules()
-            if module in self._input_embeddings and isinstance(module, nn.Embedding)
+            if module in vocab_embeddings
         }
         self.embedding_modules = self.embedding_modules | embedding_modules
 
@@ -469,7 +470,7 @@ class Base(
         unexpected_bmp_pattern = re.compile(rf"^(model\.)((?!{model_children}).+)")
         orig_to_new_regex[unexpected_bmp_pattern] = r"\2"
         # Handle lm_head which was saved inside the base model
-        nested_lm_head_pattern = re.compile(r"^model\.(.+\.)*(lm_head.+)")
+        nested_lm_head_pattern = re.compile(r"^model\.(.+\.)?(lm_head.+)")
         orig_to_new_regex[nested_lm_head_pattern] = r"\2"
 
         # Before the other transforms, which expect Transformers' names
@@ -677,7 +678,7 @@ class Base(
 
             if (
                 isinstance(fuser, AttentionFuser)
-                and (index := fuser.layer_index(module)) is not None
+                and (index := fuser.layer_index(module, prefix)) is not None
             ):
                 if index in self.attention_fusers:
                     other, _ = self.attention_fusers[index]
@@ -687,6 +688,15 @@ class Base(
                         "layer cannot serve."
                     )
                 self.attention_fusers[index] = (prefix, fuser)
+                arch_config = self.model_config.model_arch_config
+                layer_types = getattr(self.text_config, "layer_types", None)
+                layers_differ = arch_config.per_layer_overrides or layer_types
+                if layers_differ and not hasattr(module, "layer_idx"):
+                    logger.warning_once(
+                        "%s does not declare `layer_idx`, so the layer each one "
+                        "is configured as is inferred from its name.",
+                        type(module).__name__,
+                    )
 
             orig_to_new_stacked.update(fuser.orig_to_new_stacked(prefix))
 
@@ -1229,7 +1239,8 @@ class Base(
 
     def _record_layer_output(self, module, args, output) -> None:
         hidden_states = output[0] if isinstance(output, tuple) else output
-        self._aux_hidden_states.append(hidden_states)
+        # Later fused layers can update the same storage in place.
+        self._aux_hidden_states.append(hidden_states.clone())
 
     def get_eagle3_default_aux_hidden_state_layers(self) -> tuple[int, ...]:
         num_layers = self.text_config.num_hidden_layers

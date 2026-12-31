@@ -81,6 +81,9 @@ class CompletionOutput:
             single-sequence (`n == 1`) requests.
         weight_versions: Contiguous weight version spans over output-token indexes.
             Set on the final output only.
+        aux_objects: With `AuxOutputConfig.object_key_prefix` set,
+            `(key, start, end)`: positions `[start, end)` are the first rows of
+            object `key`. Final output only.
 
     """
 
@@ -96,6 +99,7 @@ class CompletionOutput:
     sampling_mask: SamplingMask | None = None
     spec_decode_metrics: RequestSpecDecodeMetrics | None = None
     weight_versions: list[WeightVersionSpan] | None = None
+    aux_objects: list[tuple[str, int, int]] | None = None
 
     def finished(self) -> bool:
         return self.finish_reason is not None
@@ -161,9 +165,6 @@ class RequestOutput:
         num_cached_tokens: The number of tokens with prefix cache hit.
         num_cache_creation_tokens: Prompt tokens currently counted as local
             prefix-cache writes for this request.
-        num_computed_tokens: Prompt tokens prefilled so far. Only set on the
-            partial-prefill outputs of a request that asked for
-            `return_progress`.
         kv_transfer_params: The params for remote K/V transfer.
         ec_transfer_params: The params for remote encoder-cache transfer.
 
@@ -183,7 +184,6 @@ class RequestOutput:
         encoder_prompt_token_ids: list[int] | None = None,
         num_cached_tokens: int | None = None,
         num_cache_creation_tokens: int | None = None,
-        num_computed_tokens: int | None = None,
         *,
         prompt_token_id_logprobs: np.ndarray | None = None,
         kv_transfer_params: dict[str, Any] | None = None,
@@ -209,7 +209,6 @@ class RequestOutput:
         self.encoder_prompt_token_ids = encoder_prompt_token_ids
         self.num_cached_tokens = num_cached_tokens
         self.num_cache_creation_tokens = num_cache_creation_tokens
-        self.num_computed_tokens = num_computed_tokens
         self.kv_transfer_params = kv_transfer_params
         self.ec_transfer_params = ec_transfer_params
 
@@ -251,6 +250,7 @@ class RequestOutput:
                             completion.routed_experts = next_completion.routed_experts
                         # Like finish_reason, spans come only with the terminal output.
                         completion.weight_versions = next_completion.weight_versions
+                        completion.aux_objects = next_completion.aux_objects
                         completion.finish_reason = next_completion.finish_reason
                         completion.stop_reason = next_completion.stop_reason
                     else:

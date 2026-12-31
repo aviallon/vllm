@@ -25,7 +25,8 @@ use vllm_tokenizer::DecodedText;
 use crate::tool::qwen_coder::Qwen3CoderToolParser;
 use crate::tool::test_utils::test_tokenizer;
 use crate::tool::{
-    Tool, ToolParser, ToolParserError, ToolParserEvent, ToolParserOutput, WildCallScan,
+    Tool, ToolParser, ToolParserContext, ToolParserError, ToolParserEvent, ToolParserOutput,
+    WildCallScan,
 };
 
 /// Where the corpus lives, relative to the crate root.
@@ -98,7 +99,11 @@ impl Outcome {
 
 /// Run one text through the parser the way the frontend does.
 fn run(text: &str, tools: &[Tool], chunk_chars: usize) -> Outcome {
-    let mut parser = Qwen3CoderToolParser::create(tools, test_tokenizer()).unwrap();
+    let mut parser = Qwen3CoderToolParser::create(ToolParserContext {
+        tools,
+        tokenizer: test_tokenizer(),
+    })
+    .unwrap();
     let mut outcome = Outcome::default();
     let chunks = if chunk_chars == 0 {
         vec![text]
