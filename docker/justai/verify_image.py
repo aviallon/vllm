@@ -41,6 +41,7 @@ between two images (this recipe's image and the one already in production).
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import importlib.metadata as md
 import importlib.util
@@ -84,6 +85,14 @@ PATH_N_SHAPES = {
     (640, 2048),
 }
 PATH_N_EXCLUDED = ((124160, 2048), (10240, 2048), (256, 8192))
+
+
+def _has(dist: str) -> bool:
+    try:
+        md.version(dist)
+    except md.PackageNotFoundError:
+        return False
+    return True
 
 
 def package_dir() -> pathlib.Path:
@@ -341,6 +350,22 @@ def census(manifest: pathlib.Path | None) -> dict:
         d.metadata["Name"].lower() for d in md.distributions() if d.metadata["Name"]
     )
     facts["dist_count"] = len(dists)
+    # The names alone cannot see a wheel that resolved to another patch release
+    # (`transformers>=5.16.1,<5.26.0` is a range, and pip takes the newest in it);
+    # these are the ones the recipe pins or reasons about.
+    facts["dist_versions"] = {}
+    for name in (
+        "vllm",
+        "torch",
+        "transformers",
+        "orjson",
+        "tilelang",
+        "apache-tvm-ffi",
+        "numpy",
+        "triton",
+        "nixl-rocm",
+    ):
+        facts["dist_versions"][name] = md.version(name) if _has(name) else "ABSENT"
     facts["dist_hash"] = hashlib.sha256(("\n".join(dists)).encode()).hexdigest()
     for tool in ("ffmpeg", "numactl"):
         found = subprocess.run(["sh", "-c", f"command -v {tool}"], capture_output=True, text=True)
@@ -371,8 +396,13 @@ def main(argv: list[str]) -> int:
         print("IMAGE PASS:", argv[2])
         return 0
     if mode == "census":
+        # stdout carries the JSON and nothing else: the probes below print their
+        # own progress, and a census that mixes prose into its JSON is a file
+        # `compare_census.py` cannot read (it did, until this redirect).
         manifest = pathlib.Path(argv[2]) if len(argv) > 2 else None
-        print(json.dumps(census(manifest), indent=1, sort_keys=True))
+        with contextlib.redirect_stdout(sys.stderr):
+            facts = census(manifest)
+        print(json.dumps(facts, indent=1, sort_keys=True))
         return 0
     print(__doc__)
     return 2
