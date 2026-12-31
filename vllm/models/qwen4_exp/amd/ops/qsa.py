@@ -29,140 +29,6 @@ _TOPK_WORKSPACE_BYTES = 1024 * 1024
 # 168-page decode table on MI300X and MI325X (CDNA3) and MI355X (CDNA4).
 _ROWS_KERNEL_PROFILES = {3: (32, 32, 4), 4: (128, 128, 2)}
 
-# The row atom of the matrix instruction on gfx9: a tl.dot narrower than this is
-# padded up to it anyway, and one built on it costs an atom's worth of MFMA
-# rather than a scalar-FMA fallback.
-MFMA_M = 16
-
-# With the tile put on the atom, the column tile measured fastest on MI210 at
-# the prefill shape (32768 rows, one KV head per TP=2 rank, 2048-key budget,
-# 45.1 -> 26.9 ms); a 32-wide one is 5% slower and 64-wide 54% slower.
-GFX90A_PREFILL_BLOCK_N = 16
-
-
-def splitk_prefill_under_atom(
-    cdna_version: int, is_bf16: bool, base_programs: int, block_m: int
-) -> bool:
-    """Is this a CDNA2/bf16 call whose head group is narrower than the atom?
-
-    The prefill regime of the split-K kernel (`base_programs > 512`) is the one
-    measured: there the tile pays for one narrow `tl.dot` per key tile and
-    nothing else, so an under-atom head group is the whole problem. Decode
-    regimes (fewer programs) keep their tuned profiles, and gfx908 is not
-    measured here.
-    """
-    return cdna_version == 2 and is_bf16 and base_programs > 512 and block_m < MFMA_M
-
-
-@dataclass(frozen=True, slots=True)
-class SparsePagedProfile:
-    """The constexpr config `qsa_sparse_paged_attention` launches."""
-
-    block_m: int
-    block_n: int
-    num_splits: int
-    num_tiles: int
-    num_warps: int
-    fp8_qk_dots: bool
-    fp8_pv_dots: bool
-
-
-def sparse_paged_profile(
-    num_rows: int,
-    num_kv_heads: int,
-    group_size: int,
-    is_bf16: bool,
-    selection_width: int,
-    is_fp8: bool = False,
-) -> SparsePagedProfile:
-    """The launch config the sparse attention picks for this call.
-
-    Shared with the warmup so the two cannot drift apart.
-    """
-    block_m = triton.next_power_of_2(group_size)
-    base_programs = num_rows * num_kv_heads
-    cdna_version = get_cdna_version()
-    cdna_bf16 = cdna_version in (3, 4) and is_bf16
-    # With FP8 K/V on CDNA3/4 the QK dot runs as FP8 MFMA on hi + lo e4m3
-    # parts of the query, and K is never widened. On CDNA4 the PV dot does the
-    # same with P; on CDNA3 those two dots cost more than widening V to FP16.
-    # A full head group under 32 programs runs faster on CDNA3 with K/V widened.
-    fp8_qk_dots = (
-        cdna_version in (3, 4)
-        and is_fp8
-        and not (cdna_version == 3 and base_programs < 32 and block_m >= 16)
-    )
-    fp8_pv_dots = fp8_qk_dots and cdna_version == 4
-    if cdna_bf16 or fp8_qk_dots:
-        # tl.dot with fewer than 16 rows is slow on CDNA3/4; pad the head group.
-        block_m = max(block_m, 16)
-    gfx90a_prefill = splitk_prefill_under_atom(
-        cdna_version, is_bf16, base_programs, block_m
-    )
-    if gfx90a_prefill:
-        block_m = max(block_m, MFMA_M)
-    small_profile_limit = 8 if block_m <= 8 else 4
-
-    if fp8_qk_dots and base_programs < 32:
-        block_n, num_warps = 32, 4
-        target_splits = 64 if base_programs <= small_profile_limit else 32
-    elif fp8_qk_dots and cdna_version == 3:
-        # 64-wide tiles and one warp, with enough splits for about 1024 programs.
-        block_n, num_warps = 64, 1
-        target_splits = min(16, triton.next_power_of_2(-(-1024 // base_programs)))
-    elif fp8_qk_dots and base_programs <= 128:
-        block_n, num_warps = 32, 2
-        target_splits = triton.next_power_of_2(-(-1024 // base_programs))
-    elif fp8_qk_dots:
-        block_n, num_warps = 64, 1
-        target_splits = min(4, triton.next_power_of_2(-(-2048 // base_programs)))
-    elif cdna_bf16 and base_programs >= 32:
-        # Narrow tiles, one warp, and enough splits for about 2048 programs.
-        # CDNA4 decode prefers about 1024 programs with four warps.
-        block_n = 16
-        target_splits = min(16, triton.next_power_of_2(-(-2048 // base_programs)))
-        num_warps = 2 if base_programs <= 128 else 1
-        if cdna_version == 4 and base_programs <= 128:
-            target_splits = triton.next_power_of_2(-(-1024 // base_programs))
-            num_warps = 4
-    # The shared profiles were tuned on GB300 for the Qwen-Air TP1, TP2, and TP4
-    # attention shapes. Narrow tiles favor decode; wide tiles improve throughput
-    # for prefill.
-    elif base_programs <= small_profile_limit:
-        block_n, target_splits, num_warps = 16, 64, 4
-    elif base_programs < 32:
-        block_n, target_splits, num_warps = 16, 32, 4
-    elif base_programs <= 256:
-        block_n, target_splits, num_warps = 64, 8, 2
-    elif base_programs <= 512:
-        block_n, target_splits, num_warps = 64, 4, 2
-    elif gfx90a_prefill:
-        # gfx90a has the same 16-row tl.dot atom as CDNA3/4 and the head group
-        # of a TP=2 rank (8) is half of it, so the atom is what the tile is put
-        # on: measured on MI210 at the 32768-row prefill shape, 45.1 -> 26.9 ms
-        # (-40%) with the column tile narrowed to the atom as well
-        # (research/qwen4-prefill-opt-2026-12-16). One split: at prefill the
-        # grid is already ~32k programs, so split-K only adds a merge pass.
-        block_n, target_splits, num_warps = GFX90A_PREFILL_BLOCK_N, 1, 2
-    else:
-        block_n, target_splits, num_warps = 64, 1, 2
-        if cdna_version in (3, 4):
-            # Two warps fault on gfx942 with FP16 K/V and 8-row head groups.
-            num_warps = 1
-    num_tiles = triton.cdiv(selection_width, block_n)
-    # Avoid empty splits when the selection width is smaller than the profile.
-    max_useful_splits = 1 << (num_tiles.bit_length() - 1)
-    return SparsePagedProfile(
-        block_m=block_m,
-        block_n=block_n,
-        num_splits=min(max_useful_splits, target_splits),
-        num_tiles=num_tiles,
-        num_warps=num_warps,
-        fp8_qk_dots=fp8_qk_dots,
-        fp8_pv_dots=fp8_pv_dots,
-    )
-
-
 # The row, column and request bounds vary with every batch, and a cache-sized
 # stride that of the batch's longest sequence. Their 16-divisibility hints would
 # put each serving shape in a compile key of its own; the row-indexed views are
@@ -1387,6 +1253,143 @@ def qsa_select_paged_tokens(
     return out
 
 
+# The row atom of the matrix instruction on gfx9: a tl.dot narrower than this is
+# padded up to it anyway, and one built on it costs an atom's worth of MFMA
+# rather than a scalar-FMA fallback.
+MFMA_M = 16
+
+# With the tile put on the atom, the column tile measured fastest on MI210 at
+# the prefill shape (32768 rows, one KV head per TP=2 rank, 2048-key budget,
+# 45.1 -> 26.9 ms); a 32-wide one is 5% slower and 64-wide 54% slower.
+GFX90A_PREFILL_BLOCK_N = 16
+
+
+def splitk_prefill_under_atom(
+    cdna_version: int, is_bf16: bool, base_programs: int, block_m: int
+) -> bool:
+    """Is this a CDNA2/bf16 call whose head group is narrower than the atom?
+
+    The prefill regime of the split-K kernel (`base_programs > 512`) is the one
+    measured: there the tile pays for one narrow `tl.dot` per key tile and
+    nothing else, so an under-atom head group is the whole problem. Decode
+    regimes (fewer programs) keep their tuned profiles, and gfx908 is not
+    measured here.
+    """
+    return cdna_version == 2 and is_bf16 and base_programs > 512 and block_m < MFMA_M
+
+
+@dataclass(frozen=True, slots=True)
+class SparsePagedProfile:
+    """The constexpr config `qsa_sparse_paged_attention` launches."""
+
+    block_m: int
+    block_n: int
+    num_splits: int
+    num_tiles: int
+    num_warps: int
+    fp8_qk_dots: bool
+    fp8_pv_dots: bool
+
+
+def sparse_paged_profile(
+    num_rows: int,
+    num_kv_heads: int,
+    group_size: int,
+    is_bf16: bool,
+    selection_width: int,
+    is_fp8: bool = False,
+) -> SparsePagedProfile:
+    """The launch config the sparse attention picks for this call.
+
+    Shared with the warmup so the two cannot drift apart.
+    """
+    block_m = triton.next_power_of_2(group_size)
+    base_programs = num_rows * num_kv_heads
+    cdna_version = get_cdna_version()
+    cdna_bf16 = cdna_version in (3, 4) and is_bf16
+    # With FP8 K/V on CDNA3/4 the QK dot runs as FP8 MFMA on hi + lo e4m3
+    # parts of the query, and K is never widened. On CDNA4 the PV dot does the
+    # same with P; on CDNA3 those two dots cost more than widening V to FP16.
+    # A full head group under 32 programs runs faster on CDNA3 with K/V widened.
+    fp8_qk_dots = (
+        cdna_version in (3, 4)
+        and is_fp8
+        and not (cdna_version == 3 and base_programs < 32 and block_m >= 16)
+    )
+    fp8_pv_dots = fp8_qk_dots and cdna_version == 4
+    if cdna_bf16 or fp8_qk_dots:
+        # tl.dot with fewer than 16 rows is slow on CDNA3/4; pad the head group.
+        block_m = max(block_m, 16)
+    gfx90a_prefill = splitk_prefill_under_atom(
+        cdna_version, is_bf16, base_programs, block_m
+    )
+    if gfx90a_prefill:
+        block_m = max(block_m, MFMA_M)
+    small_profile_limit = 8 if block_m <= 8 else 4
+
+    if fp8_qk_dots and base_programs < 32:
+        block_n, num_warps = 32, 4
+        target_splits = 64 if base_programs <= small_profile_limit else 32
+    elif fp8_qk_dots and cdna_version == 3:
+        # 64-wide tiles and one warp, with enough splits for about 1024 programs.
+        block_n, num_warps = 64, 1
+        target_splits = min(16, triton.next_power_of_2(-(-1024 // base_programs)))
+    elif fp8_qk_dots and base_programs <= 128:
+        block_n, num_warps = 32, 2
+        target_splits = triton.next_power_of_2(-(-1024 // base_programs))
+    elif fp8_qk_dots:
+        block_n, num_warps = 64, 1
+        target_splits = min(4, triton.next_power_of_2(-(-2048 // base_programs)))
+    elif cdna_bf16 and base_programs >= 32:
+        # Narrow tiles, one warp, and enough splits for about 2048 programs.
+        # CDNA4 decode prefers about 1024 programs with four warps.
+        block_n = 16
+        target_splits = min(16, triton.next_power_of_2(-(-2048 // base_programs)))
+        num_warps = 2 if base_programs <= 128 else 1
+        if cdna_version == 4 and base_programs <= 128:
+            target_splits = triton.next_power_of_2(-(-1024 // base_programs))
+            num_warps = 4
+    # The shared profiles were tuned on GB300 for the Qwen-Air TP1, TP2, and TP4
+    # attention shapes. Narrow tiles favor decode; wide tiles improve throughput
+    # for prefill.
+    elif base_programs <= small_profile_limit:
+        block_n, target_splits, num_warps = 16, 64, 4
+    elif base_programs < 32:
+        block_n, target_splits, num_warps = 16, 32, 4
+    elif base_programs <= 256:
+        block_n, target_splits, num_warps = 64, 8, 2
+    elif base_programs <= 512:
+        block_n, target_splits, num_warps = 64, 4, 2
+    elif gfx90a_prefill:
+        # gfx90a has the same 16-row tl.dot atom as CDNA3/4 and the head group
+        # of a TP=2 rank (8) is half of it, so the atom is what the tile is put
+        # on: measured on MI210 at the 32768-row prefill shape, 45.1 -> 26.9 ms
+        # (-40%) with the column tile narrowed to the atom as well
+        # (research/qwen4-prefill-opt-2026-12-16). One warp keeps that atom in
+        # a single wavefront where two warps hold 8 of its 16 rows each, and
+        # measures a further -12% at the same shape
+        # (research/qwen4-prefill-opt-2026-12-18). One split: at prefill the
+        # grid is already ~32k programs, so split-K only adds a merge pass.
+        block_n, target_splits, num_warps = GFX90A_PREFILL_BLOCK_N, 1, 1
+    else:
+        block_n, target_splits, num_warps = 64, 1, 2
+        if cdna_version in (3, 4):
+            # Two warps fault on gfx942 with FP16 K/V and 8-row head groups.
+            num_warps = 1
+    num_tiles = triton.cdiv(selection_width, block_n)
+    # Avoid empty splits when the selection width is smaller than the profile.
+    max_useful_splits = 1 << (num_tiles.bit_length() - 1)
+    return SparsePagedProfile(
+        block_m=block_m,
+        block_n=block_n,
+        num_splits=min(max_useful_splits, target_splits),
+        num_tiles=num_tiles,
+        num_warps=num_warps,
+        fp8_qk_dots=fp8_qk_dots,
+        fp8_pv_dots=fp8_pv_dots,
+    )
+
+
 def qsa_mqa_uses_aiter(k_cache: torch.Tensor, page_table: torch.Tensor) -> bool:
     """Whether `qsa_select_paged_tokens` hands this cache's scoring to AITER.
 
@@ -1581,18 +1584,87 @@ def qsa_sparse_paged_attention(
         return out
 
     group_size = q.shape[1] // k_cache.shape[2]
-    profile = sparse_paged_profile(
-        q.shape[0],
-        k_cache.shape[2],
-        group_size,
-        k_cache.dtype == torch.bfloat16,
-        logical_indices.shape[1],
-        is_fp8,
+    block_m = triton.next_power_of_2(group_size)
+    base_programs = q.shape[0] * k_cache.shape[2]
+    cdna_version = get_cdna_version()
+    cdna_bf16 = cdna_version in (3, 4) and k_cache.dtype == torch.bfloat16
+    # With FP8 K/V on CDNA3/4 the QK dot runs as FP8 MFMA on hi + lo e4m3
+    # parts of the query, and K is never widened. On CDNA4 the PV dot does the
+    # same with P; on CDNA3 those two dots cost more than widening V to FP16.
+    # A full head group under 32 programs runs faster on CDNA3 with K/V widened.
+    fp8_qk_dots = (
+        cdna_version in (3, 4)
+        and is_fp8
+        and not (cdna_version == 3 and base_programs < 32 and block_m >= 16)
     )
+    fp8_pv_dots = fp8_qk_dots and cdna_version == 4
+    if cdna_bf16 or fp8_qk_dots:
+        # tl.dot with fewer than 16 rows is slow on CDNA3/4; pad the head group.
+        block_m = max(block_m, 16)
+    gfx90a_prefill = splitk_prefill_under_atom(
+        cdna_version, k_cache.dtype == torch.bfloat16, base_programs, block_m
+    )
+    if gfx90a_prefill:
+        block_m = max(block_m, MFMA_M)
+    small_profile_limit = 8 if block_m <= 8 else 4
+
+    if fp8_qk_dots and base_programs < 32:
+        block_n, partial_warps = 32, 4
+        target_splits = 64 if base_programs <= small_profile_limit else 32
+    elif fp8_qk_dots and cdna_version == 3:
+        # 64-wide tiles and one warp, with enough splits for about 1024 programs.
+        block_n, partial_warps = 64, 1
+        target_splits = min(16, triton.next_power_of_2(-(-1024 // base_programs)))
+    elif fp8_qk_dots and base_programs <= 128:
+        block_n, partial_warps = 32, 2
+        target_splits = triton.next_power_of_2(-(-1024 // base_programs))
+    elif fp8_qk_dots:
+        block_n, partial_warps = 64, 1
+        target_splits = min(4, triton.next_power_of_2(-(-2048 // base_programs)))
+    elif cdna_bf16 and base_programs >= 32:
+        # Narrow tiles, one warp, and enough splits for about 2048 programs.
+        # CDNA4 decode prefers about 1024 programs with four warps.
+        block_n = 16
+        target_splits = min(16, triton.next_power_of_2(-(-2048 // base_programs)))
+        partial_warps = 2 if base_programs <= 128 else 1
+        if cdna_version == 4 and base_programs <= 128:
+            target_splits = triton.next_power_of_2(-(-1024 // base_programs))
+            partial_warps = 4
+    # The shared profiles were tuned on GB300 for the Qwen-Air TP1, TP2, and TP4
+    # attention shapes. Narrow tiles favor decode; wide tiles improve throughput
+    # for prefill.
+    elif base_programs <= small_profile_limit:
+        block_n, target_splits, partial_warps = 16, 64, 4
+    elif base_programs < 32:
+        block_n, target_splits, partial_warps = 16, 32, 4
+    elif base_programs <= 256:
+        block_n, target_splits, partial_warps = 64, 8, 2
+    elif base_programs <= 512:
+        block_n, target_splits, partial_warps = 64, 4, 2
+    elif gfx90a_prefill:
+        # gfx90a has the same 16-row tl.dot atom as CDNA3/4 and the head group
+        # of a TP=2 rank (8) is half of it, so the atom is what the tile is put
+        # on: measured on MI210 at the 32768-row prefill shape, 45.1 -> 26.9 ms
+        # (-40%) with the column tile narrowed to the atom as well
+        # (research/qwen4-prefill-opt-2026-12-16). One warp keeps that atom in
+        # a single wavefront where two warps hold 8 of its 16 rows each, and
+        # measures a further -12% at the same shape
+        # (research/qwen4-prefill-opt-2026-12-18). One split: at prefill the
+        # grid is already ~32k programs, so split-K only adds a merge pass.
+        block_n, target_splits, partial_warps = GFX90A_PREFILL_BLOCK_N, 1, 1
+    else:
+        block_n, target_splits, partial_warps = 64, 1, 2
+        if cdna_version in (3, 4):
+            # Two warps fault on gfx942 with FP16 K/V and 8-row head groups.
+            partial_warps = 1
     # gfx942 and gfx950 have a 64 KiB LDS limit. One software-pipelining
     # stage keeps the wide TP4 tile within that shared-memory budget.
     partial_stages = 1 if current_platform.is_rocm() else 2
-    num_splits = profile.num_splits
+
+    num_tiles = triton.cdiv(logical_indices.shape[1], block_n)
+    # Avoid empty splits when the selection width is smaller than the profile.
+    max_useful_splits = 1 << (num_tiles.bit_length() - 1)
+    num_splits = min(max_useful_splits, target_splits)
 
     # Split=1 writes output directly and compiles out all workspace accesses.
     if num_splits == 1:
@@ -1643,15 +1715,15 @@ def qsa_sparse_paged_attention(
         HEAD_DIM=q.shape[2],
         NUM_QUERY_HEADS=q.shape[1],
         NUM_SPLITS=num_splits,
-        NUM_TILES=profile.num_tiles,
-        BLOCK_M=profile.block_m,
-        BLOCK_N=profile.block_n,
+        NUM_TILES=num_tiles,
+        BLOCK_M=block_m,
+        BLOCK_N=block_n,
         IS_FP8=is_fp8,
-        FP8_QK_DOTS=profile.fp8_qk_dots,
-        FP8_PV_DOTS=profile.fp8_pv_dots,
+        FP8_QK_DOTS=fp8_qk_dots,
+        FP8_PV_DOTS=fp8_pv_dots,
         # P <= 1: the largest power of two below both e4m3 maxima (240, 448).
-        P_SCALE=128.0 if profile.fp8_pv_dots else 1.0,
-        num_warps=profile.num_warps,
+        P_SCALE=128.0 if fp8_pv_dots else 1.0,
+        num_warps=partial_warps,
         num_stages=partial_stages,
     )
     if num_splits == 1:
