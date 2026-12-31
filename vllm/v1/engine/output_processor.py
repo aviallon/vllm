@@ -33,7 +33,6 @@ from vllm.tracing import (
 from vllm.utils import length_from_prompt_token_ids_or_embeds
 from vllm.utils.gc_utils import gc_untrack
 from vllm.v1.engine import EngineCoreOutput, EngineCoreRequest, FinishReason
-from vllm.v1.engine.admission_control import RetryAfterEstimator
 from vllm.v1.engine.detokenizer import IncrementalDetokenizer
 from vllm.v1.engine.logprobs import LogprobsProcessor
 from vllm.v1.engine.parallel_sampling import ParentRequest
@@ -44,7 +43,7 @@ from vllm.v1.metrics.stats import (
     RequestStateStats,
     SchedulerStats,
 )
-from vllm.v1.outputs import SamplingMaskLists
+from vllm.v1.outputs import LogprobsLists, SamplingMaskLists
 
 if TYPE_CHECKING:
     from vllm.v1.engine.admission_control import SharedAdmissionStats
@@ -244,6 +243,7 @@ class RequestState:
 
         # Routed experts accumulation (prompt + sample chunks)
         self.routed_experts_chunks: list[np.ndarray] = []
+        self.aux_objects: list[tuple[str, int, int]] | None = None
         self.sampling_mask_chunks: list[SamplingMaskLists] = []
         # (weight version, first output-token index) for each span.
         self.weight_version_starts: list[tuple[str, int]] = []
@@ -285,10 +285,6 @@ class RequestState:
             self.num_cached_tokens = self.remote_prefill_cached_tokens
         elif stats is not None:
             self.num_cached_tokens = stats.num_cached_tokens
-        elif output.num_cached_tokens is not None:
-            # A partial-prefill output reports the cache count reached so far;
-            # the finalized count still arrives with the prefill's last chunk.
-            self.num_cached_tokens = output.num_cached_tokens
 
         if stats is None:
             return
@@ -389,7 +385,6 @@ class RequestState:
         kv_transfer_params: dict[str, Any] | None = None,
         ec_transfer_params: dict[str, Any] | None = None,
         error: RequestError | None = None,
-        num_computed_tokens: int | None = None,
     ) -> RequestOutput | PoolingRequestOutput | None:
         finished = finish_reason is not None
         final_only = self.output_kind == RequestOutputKind.FINAL_ONLY
@@ -456,7 +451,6 @@ class RequestState:
             ec_transfer_params,
             num_cached_tokens=num_cached_tokens,
             num_cache_creation_tokens=num_cache_creation_tokens,
-            num_computed_tokens=num_computed_tokens,
         )
 
     def _new_request_output(
@@ -470,7 +464,6 @@ class RequestState:
         *,
         num_cached_tokens: int,
         num_cache_creation_tokens: int,
-        num_computed_tokens: int | None = None,
     ) -> RequestOutput | PoolingRequestOutput:
         # If prompt embeds were used, put placeholder prompt token ids
         prompt_token_ids = self.prompt_token_ids
@@ -513,7 +506,6 @@ class RequestState:
             ec_transfer_params=ec_transfer_params,
             num_cached_tokens=num_cached_tokens,
             num_cache_creation_tokens=num_cache_creation_tokens,
-            num_computed_tokens=num_computed_tokens,
             metrics=copy.copy(self.stats),
         )
 
@@ -564,6 +556,7 @@ class RequestState:
             text=text,
             token_ids=token_ids,
             routed_experts=routed_experts,
+            aux_objects=self.aux_objects,
             sampling_mask=sampling_mask,
             logprobs=logprobs,
             cumulative_logprob=self.logprobs_processor.cumulative_logprob,
@@ -604,7 +597,6 @@ class OutputProcessor:
         stream_interval: int = 1,
         tracing_enabled: bool = False,
         admission_stats: "SharedAdmissionStats | None" = None,
-        retry_estimator: RetryAfterEstimator | None = None,
     ):
         self.collect_stats = collect_stats
         self.tokenizer = tokenizer
@@ -615,7 +607,6 @@ class OutputProcessor:
         self.lora_states = LoRARequestStates(collect_stats)
         self.tracing_enabled = tracing_enabled
         self.admission_stats = admission_stats
-        self.retry_estimator = retry_estimator
 
     def get_num_unfinished_requests(self):
         return len(self.request_states)
@@ -680,7 +671,6 @@ class OutputProcessor:
             req_state = self.request_states.pop(request_id, None)
             if req_state is not None:
                 self.lora_states.request_finished(request_id, req_state.lora_name)
-                self._observe_request_done()
                 request_ids_to_abort.append(request_id)
                 # Produce final abort output.
                 if req_state.queue is not None and (
@@ -779,6 +769,8 @@ class OutputProcessor:
         engine_core_timestamp: float | None = None,
         iteration_stats: IterationStats | None = None,
         weight_version: str | None = None,
+        packed_logprobs: LogprobsLists | None = None,
+        first_output_idx: int = 0,
     ) -> OutputProcessorOutput:
         """Process the EngineCoreOutputs:
         1) Compute stats for logging
@@ -802,7 +794,9 @@ class OutputProcessor:
         """
         request_outputs: list[RequestOutput | PoolingRequestOutput] = []
         reqs_to_abort: list[str] = []
-        for engine_core_output in engine_core_outputs:
+        for output_idx, engine_core_output in enumerate(
+            engine_core_outputs, first_output_idx
+        ):
             req_id = engine_core_output.request_id
             req_state = self.request_states.get(req_id)
             if req_state is None:
@@ -834,13 +828,12 @@ class OutputProcessor:
                 req_state.routed_experts_chunks.append(
                     engine_core_output.routed_experts
                 )
+            if engine_core_output.aux_objects is not None:
+                req_state.aux_objects = engine_core_output.aux_objects
 
             if req_state.is_prefilling:
                 req_state.observe_prefill(engine_core_output)
-                # Partial-prefill outputs (emitted only for requests that set
-                # return_progress) carry no tokens and do not end the prefill.
-                if len(new_token_ids) > 0 or finish_reason is not None:
-                    req_state.is_prefilling = False
+                req_state.is_prefilling = False
 
             if engine_core_output.spec_decode_metrics is not None:
                 req_state.spec_decode_metrics = engine_core_output.spec_decode_metrics
@@ -882,7 +875,9 @@ class OutputProcessor:
 
                 # 3) Compute sample and prompt logprobs for request,
                 # if required.
-                req_state.logprobs_processor.update_from_output(engine_core_output)
+                req_state.logprobs_processor.update_from_output(
+                    engine_core_output, packed_logprobs, output_idx
+                )
 
             streaming_chunk_boundary = req_state.streaming_input and (
                 finish_reason not in (FinishReason.ABORT, FinishReason.ERROR)
@@ -897,7 +892,6 @@ class OutputProcessor:
                 kv_transfer_params,
                 ec_transfer_params,
                 error=request_error,
-                num_computed_tokens=engine_core_output.num_computed_tokens,
             ):
                 if streaming_chunk_boundary:
                     request_output.finished = False
@@ -949,8 +943,6 @@ class OutputProcessor:
         if num_dropped <= 0:
             return
         del output.new_token_ids[num_kept:]
-        if output.new_logprobs is not None:
-            output.new_logprobs = output.new_logprobs.slice_request(0, num_kept)
         if output.new_sampling_mask is not None:
             output.new_sampling_mask = output.new_sampling_mask.slice_request(
                 0, num_kept
@@ -973,12 +965,7 @@ class OutputProcessor:
             parent_req.child_requests.discard(req_id)
             if not parent_req.child_requests:
                 self.parent_requests.pop(parent_req.request_id, None)
-        self._observe_request_done()
         self._update_admission_stats()
-
-    def _observe_request_done(self) -> None:
-        if self.retry_estimator is not None:
-            self.retry_estimator.observe(num_finished=1)
 
     def _update_admission_stats(self) -> None:
         if self.admission_stats is not None:
@@ -1056,7 +1043,6 @@ class OutputProcessor:
         engine_core_timestamp: float | None,
         iteration_stats: IterationStats | None,
     ):
-        self._observe_prefill_tokens(req_state, engine_core_output)
         if iteration_stats is None:
             return
 
@@ -1069,32 +1055,6 @@ class OutputProcessor:
             req_state.stats,
             self.lora_states,
             req_state.lora_name,
-        )
-
-    def _observe_prefill_tokens(
-        self, req_state: RequestState, output: EngineCoreOutput
-    ) -> None:
-        """Feed the retry estimate with the prompt work this output's prefill did.
-
-        Observed once per request, on the output that leaves prefill: a
-        partial-prefill chunk carries no tokens and keeps `is_prefilling` set.
-        The cached count is read from the output, because the state is only
-        refreshed later in the same step; the precedence — a remote prefill's
-        count, then the prefill stats, then the flat count — is
-        `RequestState.observe_prefill`'s.
-        """
-        if self.retry_estimator is None or not req_state.is_prefilling:
-            return
-        if not output.new_token_ids and output.finish_reason is None:
-            return
-        if req_state.remote_prefill_cached_tokens is not None:
-            cached = req_state.remote_prefill_cached_tokens
-        elif output.prefill_stats is not None:
-            cached = output.prefill_stats.num_cached_tokens
-        else:
-            cached = getattr(output, "num_cached_tokens", None) or 0
-        self.retry_estimator.observe(
-            prefill_tokens=max(req_state.prompt_len - cached, 0)
         )
 
     def _update_stats_from_finished(
