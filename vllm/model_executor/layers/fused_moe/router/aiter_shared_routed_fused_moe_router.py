@@ -11,7 +11,6 @@ from vllm.model_executor.layers.fused_moe.config import (
 )
 from vllm.model_executor.layers.fused_moe.router.base_router import BaseRouter
 from vllm.model_executor.layers.fused_moe.router.fused_topk_router import (
-    aiter_topk_usable,
     dispatch_topk_softmax_func,
 )
 
@@ -89,15 +88,8 @@ class AiterSharedRoutedFusedMoERouter(BaseRouter):
             M, topk, dtype=torch.int32, device=hidden_states.device
         )
 
-        # The pre-allocated buffer is only correct when an AITER top-k kernel
-        # writes it: that kernel is the one that fills the shared-expert slots.
-        if (
-            rocm_aiter_ops.is_topk_routing_enabled()
-            and aiter_topk_usable()
-            and (
-                not self.has_shared_expert_gate
-                or rocm_aiter_ops.fuse_sigmoid_in_kernel(aiter_topK_meta_data)
-            )
+        if not self.has_shared_expert_gate or rocm_aiter_ops.fuse_sigmoid_in_kernel(
+            aiter_topK_meta_data
         ):
             assert aiter_topK_meta_data is not None, (
                 "AITER topK meta data is not initialized. Ensure "
