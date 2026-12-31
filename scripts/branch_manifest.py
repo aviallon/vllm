@@ -20,7 +20,21 @@ import yaml
 #: The areas a branch name may carry. `tests` is the one that names no code: a
 #: branch whose whole change is an existing suite, which has no other domain to
 #: be filed under without lying about what it touches.
-DOMAINS = ("moe", "quant", "ar", "attn", "build", "ci", "docs", "perf", "tests")
+DOMAINS = (
+    "moe",
+    "quant",
+    "ar",
+    "attn",
+    "build",
+    "ci",
+    "docs",
+    "perf",
+    "tests",
+    "kv",
+    "lora",
+    "capture",
+    "mooncake",
+)
 
 #: Statuses the gate checks, for which a merge conflict or a failing test is
 #: fatal, and which the fold considers.
@@ -51,7 +65,7 @@ RETIRED_STATUS = "merged"
 TEST_REPOS = frozenset({"fork", "plugin"})
 RELEASE_IMPACTS = frozenset({"feature", "fix"})
 
-FEAT_NAME = re.compile(r"^feat/(?P<domain>[^/]+)/(?P<slug>[^/]+)$")
+FEAT_NAME = re.compile(r"^feat/(?:(?P<domain>[^/]+)/)?(?P<slug>[^/]+)$")
 PARKING_NAME = re.compile(r"^parking/(?:[^/]+/)?(?P<slug>[^/]+)$")
 FINAL_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 
@@ -190,12 +204,13 @@ def _branch_from_raw(raw: object, index: int) -> Branch:
     feat, parking = FEAT_NAME.match(name), PARKING_NAME.match(name)
     if not (feat or parking):
         raise ManifestError(
-            f"{name}: a branch is either feat/<domain>/<slug> or parking/<slug>"
+            f"{name}: a branch is either feat/<domain>/<slug>, feat/<slug> "
+            "(legacy) or parking/<slug>"
         )
     domain = raw.get("domain")
     if domain not in DOMAINS:
         raise ManifestError(f"{name}: domain must be one of {list(DOMAINS)}")
-    if feat and feat.group("domain") != domain:
+    if feat and feat.group("domain") and feat.group("domain") != domain:
         raise ManifestError(
             f"{name}: the domain in the name ({feat.group('domain')}) and in the "
             f"domain field ({domain}) disagree"

@@ -103,6 +103,32 @@ def test_a_ready_branch_is_a_candidate_until_the_release_marks_it():
     assert [b.name for b in in_release] == ["feat/ci/a"]
 
 
+def test_legacy_names_and_extended_domains_load():
+    parsed = manifest_of(
+        "  - name: feat/gfx90a-plugin-doc\n"
+        "    domain: docs\n"
+        "    status: infrastructure\n"
+        "  - name: feat/kv/octave-old\n"
+        "    domain: kv\n"
+        "    status: parked\n"
+        "    epitaph: superseded\n"
+    )
+    assert [(b.name, b.domain) for b in parsed.branches] == [
+        ("feat/gfx90a-plugin-doc", "docs"),
+        ("feat/kv/octave-old", "kv"),
+    ]
+
+
+def test_a_domain_that_disagrees_with_the_name_is_still_refused():
+    with pytest.raises(branch_manifest.ManifestError, match="disagree"):
+        manifest_of(
+            "  - name: feat/moe/x\n"
+            "    domain: ci\n"
+            "    status: parked\n"
+            "    epitaph: superseded\n"
+        )
+
+
 def test_a_finished_branch_is_not_rebased_in_the_machete_layout():
     parsed = manifest_of(
         entry("feat/ci/a", "ready", 10), entry("feat/ci/b", "active", 20)

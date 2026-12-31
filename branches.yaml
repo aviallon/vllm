@@ -1741,3 +1741,330 @@ branches:
       (requires_qsa_kernels, no GPU). Residual `physical_block >= 0` at
       vllm/models/qwen4_exp/common/qsa_indexer.py:325 is not covered by upstream
       and remains a follow-up.
+
+  # Branches historiques déclarées le 2026-12-31 pour le gate --strict :
+  # aucune n'est active/ready, aucune n'entre dans le fold de v0.36.0.
+  - name: feat/ci/branches-manifest
+    domain: ci
+    status: infrastructure
+    order: 500
+    depends_on: []
+    tests: []
+    notes: >-
+      Overlay CI historique (branche de travail du manifeste et du gate,
+      décembre 2026), hors manifeste v0.36.0.
+
+  - name: feat/ci/github-app-token
+    domain: ci
+    status: infrastructure
+    order: 501
+    depends_on: []
+    tests: []
+    notes: >-
+      Overlay CI historique : token GitHub App pour branch-fusion
+      (`4fa741e90a`, déjà dans l'historique de justai/ci), hors manifeste
+      v0.36.0.
+
+  - name: feat/ci/mooncake-hip-declare
+    domain: ci
+    status: infrastructure
+    order: 502
+    depends_on: []
+    tests: []
+    notes: >-
+      Overlay CI historique : déclaration de feat/build/mooncake-hip-gfx90a
+      (déjà portée par le manifeste v0.36.0), hors manifeste v0.36.0.
+
+  - name: feat/ci/release-checks
+    domain: ci
+    status: infrastructure
+    order: 503
+    depends_on: []
+    tests: []
+    notes: >-
+      Overlay CI historique (checks du candidat), hors manifeste v0.36.0.
+
+  - name: feat/docs/port-map
+    domain: docs
+    status: infrastructure
+    order: 504
+    depends_on: []
+    tests: []
+    notes: >-
+      Branche de documentation historique (docs/port-map), hors manifeste
+      v0.36.0.
+
+  - name: feat/gfx90a-plugin-doc
+    domain: docs
+    status: infrastructure
+    order: 505
+    depends_on: []
+    tests: []
+    notes: >-
+      Documentation historique du plugin gfx90a, hors manifeste v0.36.0.
+
+  - name: feat/plugin-only-router
+    domain: docs
+    status: infrastructure
+    order: 506
+    depends_on: []
+    tests: []
+    notes: >-
+      Documentation plugin historique (retrait du router de l'arbre), hors
+      manifeste v0.36.0.
+
+  - name: feat/plugin-topk-gate
+    domain: docs
+    status: infrastructure
+    order: 507
+    depends_on: []
+    tests: []
+    notes: >-
+      Documentation plugin historique (gate top-k porté par le plugin), hors
+      manifeste v0.36.0.
+
+  - name: feat/kv/octave-k3v4-lora
+    domain: kv
+    status: parked
+    order: 508
+    depends_on: []
+    tests: []
+    epitaph: >-
+      Ancien nom de la branche de production Octave k3v4 LoRA, remplacé par
+      feat/perf/octave-k3v4-lora (même arbre au commit 3417c75345).
+
+  - name: feat/kv/octave-k3v4-perf12
+    domain: kv
+    status: parked
+    order: 509
+    depends_on: []
+    tests: []
+    epitaph: >-
+      Expérience de perf Octave k3v4 (split du store en trois blocs
+      parallèles), non retenue dans le manifeste v0.36.0.
+
+  - name: feat/kv/octave-k3v4-perf13
+    domain: kv
+    status: parked
+    order: 510
+    depends_on: []
+    tests: []
+    epitaph: >-
+      Expérience de perf Octave k3v4 (bloc exact-window réduit), non retenue
+      dans le manifeste v0.36.0.
+
+  - name: feat/kv/octave-k3v4-perf5
+    domain: kv
+    status: parked
+    order: 511
+    depends_on: []
+    tests: []
+    epitaph: >-
+      Expérience Octave k3v4 (dump debug du sparse decode), non retenue dans le
+      manifeste v0.36.0.
+
+  - name: feat/kv/octave-k3v4-perf7
+    domain: kv
+    status: parked
+    order: 512
+    depends_on: []
+    tests: []
+    epitaph: >-
+      Expérience Octave k3v4 (gate par trigger file), non retenue dans le
+      manifeste v0.36.0.
+
+  - name: feat/kv/octave-k3v4-perf8
+    domain: kv
+    status: parked
+    order: 513
+    depends_on: []
+    tests: []
+    epitaph: >-
+      Doublon de feat/kv/octave-k3v4-perf7 (même commit d6de896b89), non retenu
+      dans le manifeste v0.36.0.
+
+  - name: feat/kv/octave-k3v4-perf9
+    domain: kv
+    status: parked
+    order: 514
+    depends_on: []
+    tests: []
+    epitaph: >-
+      Doublon de feat/kv/octave-k3v4-perf7 (même commit d6de896b89), non retenu
+      dans le manifeste v0.36.0.
+
+  - name: feat/lora/anti-loop
+    domain: lora
+    status: parked
+    order: 515
+    depends_on: []
+    tests: []
+    epitaph: >-
+      Ancienne branche LoRA anti-loop, hors manifeste v0.36.0.
+
+  - name: feat/lora/anti-loop-val
+    domain: lora
+    status: parked
+    order: 516
+    depends_on: []
+    tests: []
+    epitaph: >-
+      Ancienne branche LoRA anti-loop (variante val), hors manifeste v0.36.0.
+
+  - name: feat/moe/w4a8-lora-delta3d
+    domain: moe
+    status: parked
+    order: 517
+    depends_on: []
+    tests: []
+    epitaph: >-
+      Expérience de développement LoRA W4A8 (delta 3-D), hors manifeste
+      v0.36.0.
+
+  - name: feat/moe/w4a8-lora-deltabound
+    domain: moe
+    status: parked
+    order: 518
+    depends_on: []
+    tests: []
+    epitaph: >-
+      Expérience de développement LoRA W4A8 (borne du delta par son résidu
+      mesuré), hors manifeste v0.36.0.
+
+  - name: feat/moe/w4a8-lora-deltaiso
+    domain: moe
+    status: parked
+    order: 519
+    depends_on: []
+    tests: []
+    epitaph: >-
+      Expérience de développement LoRA W4A8 (delta isolé de la sortie), hors
+      manifeste v0.36.0.
+
+  - name: feat/moe/w4a8-lora-hbuf
+    domain: moe
+    status: parked
+    order: 520
+    depends_on: []
+    tests: []
+    epitaph: >-
+      Expérience de développement LoRA W4A8 (buffer dédié à l'export LoRA),
+      hors manifeste v0.36.0.
+
+  - name: feat/moe/w4a8-lora-precision
+    domain: moe
+    status: parked
+    order: 521
+    depends_on: []
+    tests: []
+    epitaph: >-
+      Expérience de développement LoRA W4A8 (arrondi de stockage du delta),
+      hors manifeste v0.36.0.
+
+  - name: feat/moe/w4a8-lora-routing
+    domain: moe
+    status: parked
+    order: 522
+    depends_on: []
+    tests: []
+    epitaph: >-
+      Expérience de développement LoRA W4A8 (routing du noyau w2 LoRA), hors
+      manifeste v0.36.0.
+
+  - name: feat/moe/w4a8-lora-routing2
+    domain: moe
+    status: parked
+    order: 523
+    depends_on: []
+    tests: []
+    epitaph: >-
+      Expérience de développement LoRA W4A8 (table de routing du noyau w2
+      LoRA), hors manifeste v0.36.0.
+
+  - name: feat/moe/w4a8-prefill-bm128
+    domain: moe
+    status: parked
+    order: 524
+    depends_on: []
+    tests: []
+    epitaph: >-
+      Expérience prefill MoE (BLOCK_M=128), hors manifeste v0.36.0.
+
+  - name: feat/mooncake/store-het-tp
+    domain: mooncake
+    status: parked
+    order: 525
+    depends_on: []
+    tests: []
+    epitaph: >-
+      Expérience de chronométrage MooncakeStore, non retenue dans le manifeste
+      v0.36.0.
+
+  - name: feat/perf/prefill-moe-fp16-vec
+    domain: perf
+    status: parked
+    order: 526
+    depends_on: []
+    tests: []
+    epitaph: >-
+      Ancien commit unique, remplacé par la pile feat/perf/prefill-moe-fp16-stack.
+
+  - name: feat/perf/prefill-only-proto
+    domain: perf
+    status: parked
+    order: 527
+    depends_on: []
+    tests: []
+    epitaph: >-
+      Prototype de conversion fp16 saturante pour la bande prefill, non retenu
+      dans le manifeste v0.36.0.
+
+  - name: feat/perf/prefill-tp1-moe-tile
+    domain: perf
+    status: parked
+    order: 528
+    depends_on: []
+    tests: []
+    epitaph: >-
+      Expérience A/B de tuile prefill MoE (VLLM_W4A8_BLOCK_M), non retenue dans
+      le manifeste v0.36.0.
+
+  - name: feat/moe-weight-contract-v1
+    domain: moe
+    status: parked
+    order: 529
+    depends_on: []
+    tests: []
+    epitaph: >-
+      Ancien prototype absorbé par feat/moe/w4a8-hip-gfx90a, hors manifeste
+      v0.36.0.
+
+  - name: feat/plugin-hooks
+    domain: moe
+    status: parked
+    order: 530
+    depends_on: []
+    tests: []
+    epitaph: >-
+      Ancien prototype de hook plugin MoE (register_oot_moe_backend), hors
+      manifeste v0.36.0.
+
+  - name: feat/attn/qwen4-octave-prefill-hi-lo
+    domain: attn
+    status: blocked
+    order: 531
+    depends_on: []
+    tests: []
+    notes: >-
+      historique, hors manifeste v0.36.0, à trier (branche bugfix Qwen4Exp
+      Octave prefill hi_lo du 2026-12-30).
+
+  - name: feat/capture/qwen4-hidden-states
+    domain: capture
+    status: blocked
+    order: 532
+    depends_on: []
+    tests: []
+    notes: >-
+      historique, hors manifeste v0.36.0, à trier (branche capture hidden states
+      et alignement protocole Rust du 2026-12-29).
