@@ -35,11 +35,13 @@ justai/ci                      the CI overlay, orphan, no shared history
   branch itself stays alive, untouched, as the record of how the change was
   built. Nothing is deployed from a feature branch, ever.
 * `<domain>` is one of `moe`, `quant`, `ar`, `attn`, `build`, `ci`, `docs`,
-  `perf`, `tests`. It is the **only** thing about the branch that lives in its name,
-  because it is stable for the whole life of the branch and it is the key the
-  tests are selected by. Order and status live in `branches.yaml`: encoding them
-  in the name means renaming a branch to move it, which breaks the manifest, the
-  gate, and every note referring to it.
+  `perf`, `tests`; the manifest also admits the historical domains `kv`, `lora`,
+  `capture` and `mooncake`, and legacy `feat/<slug>` names without a domain for
+  branches declared after the fact. It is the **only** thing about the branch
+  that lives in its name, because it is stable for the whole life of the branch
+  and it is the key the tests are selected by. Order and status live in
+  `branches.yaml`: encoding them in the name means renaming a branch to move it,
+  which breaks the manifest, the gate, and every note referring to it.
 
 ## `branches.yaml`
 
@@ -329,7 +331,7 @@ how a CI ends up executing a feature branch's code with a write token:
 Why it matters, in one sentence each:
 
 * the two jobs that push (`release`, `advance`) mint a short-lived GitHub App
-  installation token from `CI_APP_ID` / `CI_APP_PRIVATE_KEY`, limited to
+  installation token from `CI_APP_CLIENT_ID` / `CI_APP_PRIVATE_KEY`, limited to
   `aviallon/vllm`. That App carries **Contents: write** and **Workflows:
   write**, because `GITHUB_TOKEN` cannot be granted workflow permission:
   GitHub refuses its pushes that touch `.github/workflows/` even when the
@@ -484,7 +486,7 @@ What this pipeline needs that is not code:
   says so and turns red (exit 3) instead of failing silently. Enabling them is a
   repository setting, i.e. an operator decision, and the reporter never works
   around a refusal.
-* repository secrets `JUSTAI_INFERENCE_TOKEN`, `CI_APP_ID` and
+* repository secrets `JUSTAI_INFERENCE_TOKEN`, `CI_APP_CLIENT_ID` and
   `CI_APP_PRIVATE_KEY`, plus the GitHub App installed on `aviallon/vllm` (below).
   No branch protection is in the way (a refused push is reported, never forced).
 
@@ -499,23 +501,24 @@ resulting secrets.
 2. Repository permissions: **Contents: Read and write** and **Workflows: Read
    and write** (Metadata: Read-only is implied). No organisation or account
    permission is needed.
-3. Create the App, **Generate a private key** (`.pem`), and note the numeric
-   **App ID** (the workflow passes it as `app-id`, which v3.5.0 still accepts
-   together with a private key).
+3. Create the App, **Generate a private key** (`.pem`), and note its **App ID**
+   (numeric, still useful in GitHub's settings) and its **Client ID** (the
+   `client-id` input the action expects; `app-id` is deprecated in v3.5.0's
+   `action.yml` with `deprecationMessage: "Use 'client-id' instead."`).
 4. **Install the App** on the `aviallon/vllm` repository only.
 5. Repository → **Settings → Secrets and variables → Actions → New repository
    secret**:
-   * `CI_APP_ID`: the App ID;
+   * `CI_APP_CLIENT_ID`: the App's Client ID;
    * `CI_APP_PRIVATE_KEY`: the full PEM private key, including the
      `-----BEGIN …-----` and `-----END …-----` lines.
 
 The workflow mints an installation token per job with
 `actions/create-github-app-token` pinned to `v3.5.0` by commit SHA, limited to
-`owner: aviallon` and `repositories: vllm`. It passes `app-id` and
-`private-key`; `app-id` remains accepted with a private key in v3.5.0. The
-token expires after one hour and is revoked when the job ends. The App's
-private key exists only in the `release` and `advance` jobs; `GITHUB_TOKEN` in
-those jobs stays `contents: read`.
+`owner: aviallon` and `repositories: vllm`. It passes `client-id` and
+`private-key` (the v3.5.0 `action.yml` defines `client-id` as the GitHub App
+Client ID and marks `app-id` deprecated). The token expires after one hour and
+is revoked when the job ends. The App's private key exists only in the `release`
+and `advance` jobs; `GITHUB_TOKEN` in those jobs stays `contents: read`.
 
 ### Pushing a branch that carries a workflow
 

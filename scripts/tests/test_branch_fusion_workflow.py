@@ -24,7 +24,7 @@ WRITE_JOBS = ("release", "advance")
 READ_ONLY_JOBS = ("gate", "candidate")
 SHA_PIN = re.compile(r"^[^@]+@[0-9a-f]{40}$")
 APP_INPUTS = {
-    "app-id": "${{ secrets.CI_APP_ID }}",
+    "client-id": "${{ secrets.CI_APP_CLIENT_ID }}",
     "private-key": "${{ secrets.CI_APP_PRIVATE_KEY }}",
     "owner": "aviallon",
     "repositories": "vllm",
@@ -94,6 +94,10 @@ def validate(doc: dict[str, Any]) -> list[str]:
                     f"{name}: App action input {key!r} must be {expected!r}, "
                     f"got {with_.get(key)!r}"
                 )
+        if "app-id" in with_:
+            errors.append(
+                f"{name}: App action input 'app-id' is deprecated; use 'client-id'"
+            )
         step_id = app_step.get("id")
         if not step_id:
             errors.append(f"{name}: App token step needs an id")
@@ -208,6 +212,19 @@ def test_a_job_falling_back_to_the_default_token_is_refused() -> None:
 
     errors = validate(mutated(mutate))
     assert any("checkout must use the App token" in error for error in errors)
+
+
+def test_the_deprecated_app_id_input_is_refused() -> None:
+    def mutate(doc: dict[str, Any]) -> None:
+        for job_name in WRITE_JOBS:
+            for step in doc["jobs"][job_name]["steps"]:
+                if str(step.get("uses", "")).startswith(APP_TOKEN_ACTION + "@"):
+                    with_ = step["with"]
+                    with_["app-id"] = with_.pop("client-id")
+                    with_["app-id"] = "${{ secrets.CI_APP_ID }}"
+
+    errors = validate(mutated(mutate))
+    assert any("deprecated" in error and "app-id" in error for error in errors)
 
 
 def test_reintroducing_contents_write_is_refused() -> None:
