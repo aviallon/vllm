@@ -1,0 +1,5 @@
+<tool_call>
+<function=todo>
+<parameter=replace>[{"text": "a", "status": "done"}]</parameter>
+</function>
+</tool_call>

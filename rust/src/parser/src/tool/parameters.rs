@@ -135,6 +135,19 @@ impl ToolSchemas {
         tool_schema.convert(name, value.into())
     }
 
+    /// Whether the request declared a tool of this name.
+    ///
+    /// A call to a name the request never declared cannot be executed by the
+    /// client that declared the list, however well-formed it is.
+    pub(crate) fn declares(&self, function_name: &str) -> bool {
+        self.tools.contains_key(function_name)
+    }
+
+    /// How many tools the request declared.
+    pub(crate) fn len(&self) -> usize {
+        self.tools.len()
+    }
+
     /// Whether [`Self::convert_param_with_schema`] keeps any text of the named
     /// parameter verbatim as a JSON string, so a parser can stream its value
     /// as it arrives.

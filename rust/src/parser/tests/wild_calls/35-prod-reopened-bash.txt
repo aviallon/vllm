@@ -1,0 +1,6 @@
+The worker put its report in /tmp scratch. Let me find the real file the worker produced —<tool_call><tool_call>
+<function=bash>
+<parameter=command>fd research/ research/sc2-display 2>/dev/null | head; ls research/ 2>/dev/null | grep -i sc2; ls research/sc2-display/ 2>/dev/null | head
+</parameter>
+</function>
+</tool_call>

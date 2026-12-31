@@ -1,0 +1,9 @@
+<tool_call>
+<function=bash>
+<parameter=command>
+cd /tmp
+ls -la
+rg -n foo bar
+</parameter>
+</function>
+</tool_call>

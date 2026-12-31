@@ -1,0 +1,9 @@
+Here is the body of a call, without its wrapper:
+
+```
+<function=bash>
+<parameter=command>ls</parameter>
+</function>
+```
+
+No wrapper, so nothing is called.

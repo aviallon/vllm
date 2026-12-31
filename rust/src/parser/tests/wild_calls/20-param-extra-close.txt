@@ -1,0 +1,6 @@
+<tool_call>
+<function=bash>
+<parameter=command>ls | head</parameter>
+</parameter>
+</function>
+</tool_call>
