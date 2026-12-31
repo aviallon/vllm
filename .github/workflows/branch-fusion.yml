@@ -259,6 +259,14 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      - name: Fetch the upstream tag the lineage guard compares against
+        env:
+          TAG: ${{ needs.release.outputs.tag }}
+        run: |
+          if [ -n "$TAG" ]; then
+            git fetch --no-tags "$UPSTREAM_URL" "refs/tags/$TAG:refs/tags/$TAG"
+          fi
+
       - name: Prove release lineage and complete branch attribution
         run: |
           .gate-venv/bin/python scripts/release_guard.py check \
