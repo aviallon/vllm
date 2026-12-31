@@ -14,13 +14,19 @@
 #                 on the sha256 of the produced `.so`, so the library shipped is
 #                 byte-identical to the one production has proven -- not merely
 #                 "built from the same commit".
+#   mooncakebuilder
+#                 the Mooncake HIP transport wheel, from upstream `v0.3.14` plus
+#                 the two patches in `patches/mooncake-*.patch`. Gated on the
+#                 sha256 of the produced `engine.so`, by the same reasoning as
+#                 ROCr. `MOONCAKE-PIN` carries that source pin.
 #   rustbuilder   `vllm-rs` against the runtime image's glibc (2.35): the
 #                 nightly carries no cargo, and the base's glibc is newer.
 #   builder       only the vLLM wheel (`setup.py bdist_wheel`), gated on the
 #                 tree's own content and on the six checks in between.
 #   final         the nightly with `dist-packages/vllm` replaced by our wheel,
-#                 the rebuilt `vllm-rs`, the `nixl` stub and the patched ROCr
-#                 `.so` in both `_rocm_sdk_*` copies.
+#                 the rebuilt `vllm-rs`, the `nixl` stub, the patched ROCr `.so`
+#                 in both `_rocm_sdk_*` copies and our Mooncake wheel in place of
+#                 the PyPI one.
 #
 # Every stage fails the BUILD, not the pod, when its piece is not the one
 # intended: `verify_image.py` runs in here on the INSTALLED package (identity,
@@ -37,12 +43,25 @@
 #     import cannot work and KV transfer falls back to host staging
 #     (0.8 GB/s measured vs 14.3 GB/s with the fix). `docker/justai/ROCR-PIN`
 #     carries the source pin and why a tag does not work.
+#   * patched Mooncake HIP transport -- stock `v0.3.14` transfers a KV block to
+#     the wrong GPU address while returning success (the HIP IPC handle covers
+#     the whole allocation, not the sub-buffer registerLocalMemory was handed),
+#     and refuses a peer in another pod of the same machine that shares
+#     /dev/shm. Both matter for a P/D pair in two pods; `MOONCAKE-PIN` carries
+#     the measurements. The wheel is built in the image upstream's ROCm release
+#     workflow builds it in, because a binary no run has proven is worth less
+#     than the byte-equality gate that pin buys.
 #
 # ARGs are the whole pin set: a different base, commit or library is a build-arg
 # change, not an edit.
 
 ARG NIGHTLY=docker.io/vllm/vllm-openai-rocm@sha256:9a3186ce74fc4fa5a71a2921312188826c0f66593c33d289f4c6de79616a3e93
 ARG RUST_BASE=docker.io/library/ubuntu:22.04
+# The image upstream `.github/workflows/release-rocm.yaml` builds the official
+# ROCm wheel in, i.e. the one the measured wheel came from. It is NOT the
+# runtime image (ROCm 7.2.3 here, 10.1 there); `MOONCAKE-PIN` says why that is a
+# deliberate choice and what it costs.
+ARG MOONCAKE_BASE=docker.io/rocm/dev-ubuntu-22.04:7.2.3-complete@sha256:b64aecbed6cc2d8227407899831d5c53fa8450d4db08f6a2400c29587ce15be9
 
 # ---------------------------------------------------------------------------
 # rocrbuilder -- the named-socket ROCr runtime, from the pinned commit.
@@ -130,6 +149,173 @@ RUN set -eux; \
     test "$(nm -D --defined-only "$SO" | wc -l)" = 283; \
     echo "${ROCR_SO_SHA256}  $SO" | sha256sum -c -; \
     echo "rocr runtime OK: named socket, build id, symbol, 283 exported symbols, sha256 pinned"
+
+# ---------------------------------------------------------------------------
+# mooncakebuilder -- the Mooncake HIP transport wheel, from the pinned tag.
+# ---------------------------------------------------------------------------
+FROM ${MOONCAKE_BASE} AS mooncakebuilder
+
+ARG MOONCAKE_REPO=https://github.com/kvcache-ai/Mooncake.git
+# `v0.3.14`, the tag the two patches are cut against. The fixes were developed
+# on a local branch that has never been pushed (`fix/hip-ipc-across-pods-
+# shared-shm`), so the build takes the tag and the two commits as patch files:
+# a reader of this directory rebuilds the wheel from what they can fetch.
+ARG MOONCAKE_COMMIT=e1ea5d31bb5e46ff2df9f90e7c2fbaf52fcdee8c
+ARG MOONCAKE_PATCH_1=patches/mooncake-0001-hip-ipc-relocate-from-allocation-base.patch
+ARG MOONCAKE_PATCH_1_SHA256=11eef4d392dc3c3841f0f518e8ab6f7d5589506ca6a0c500bd275ab5eee63da4
+ARG MOONCAKE_PATCH_2=patches/mooncake-0002-hip-ipc-across-pods-shared-shm.patch
+ARG MOONCAKE_PATCH_2_SHA256=69374efbd56bcb8f1988b9eef20ed6f6ab6e3cc4dfe444a9ece5cf824faab40a
+# The interpreter is pinned as an IMMUTABLE TARBALL at the exact path the proven
+# `engine.so` embeds, and both halves of that matter:
+#
+#   * `engine.so` embeds the PYTHON INCLUDE PATH of every pybind11 header it
+#     included (`/…/include/python3.14/cpython/listobject.h` and friends), so its
+#     bytes are a function of WHERE the interpreter lives, not only of its
+#     version. Built against `/opt/python3.14`, the same tree produces
+#     `9df3410f…`; at the path below it produces the proven `e521deac…`.
+#   * `uv python install 3.14` is the wrong mechanism for a gate: it resolves the
+#     newest release its index offers, and that index MOVED during this work —
+#     3.14.11 an hour before the first build, 3.14.8 after — so the same
+#     Dockerfile stopped reproducing its own pin without a word. A pinned
+#     tarball cannot do that.
+ARG PYTHON_URL=https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.14.11%2B20261215-x86_64-unknown-linux-gnu-install_only.tar.gz
+ARG PYTHON_SHA256=a4077fcbc4043af06bde0e6739bacc660dcbacb52d39d0f69287031f6113d018
+ARG PYTHON_VERSION=3.14.11
+ARG PYTHON_DIR=/root/.local/share/uv/python/cpython-3.14.11-linux-x86_64-gnu
+ARG MAX_JOBS=8
+
+COPY ${MOONCAKE_PATCH_1} ${MOONCAKE_PATCH_2} /patch/
+
+# The dev image ships no git, and `dependencies.sh` (below) needs it before
+# anything else. `/opt/rocm/llvm/bin` goes on PATH for the wheel stage: the
+# interpreter's `sysconfig` names `clang` as the C compiler for its own
+# `_fast_copy` extension, and the dev image keeps clang there rather than on
+# PATH (a wheel built without it dies on `No such file or directory: 'clang'`).
+ENV PATH=/opt/rocm/llvm/bin:/opt/rocm/bin:/usr/local/bin:${PATH}
+RUN set -eux; \
+    apt-get update -qq; \
+    apt-get install -y --no-install-recommends \
+      git curl ca-certificates build-essential sudo pkg-config ninja-build; \
+    rm -rf /var/lib/apt/lists/*; \
+    git --version
+
+# The source is at `/src`, the path the measured wheel was built at: the
+# compiler embeds `__FILE__` per translation unit, so a different clone path is
+# a different binary and the byte-equality gate below could not be a gate.
+RUN set -eux; \
+    git clone --filter=blob:none "${MOONCAKE_REPO}" /src; \
+    cd /src; \
+    git fetch --depth 1 origin "${MOONCAKE_COMMIT}"; \
+    git checkout -q FETCH_HEAD; \
+    test "$(git rev-parse HEAD)" = "${MOONCAKE_COMMIT}"
+
+# Gate A -- `extern/pybind11` is how this tree gets `pybind11_add_module`
+# outside a PEP-517 build (`CMakeLists.txt` includes it unconditionally in that
+# branch). A clone without submodules configures 40 lines further on with
+# "Unknown CMake command pybind11_add_module", which names neither the module
+# nor the cause.
+RUN set -eux; \
+    cd /src; \
+    git submodule update --init --recursive --depth 1; \
+    test -f extern/pybind11/include/pybind11/pybind11.h; \
+    echo "mooncake source OK: $(git rev-parse HEAD), pybind11 submodule present"
+
+# Gate B -- both patches are the pinned ones and they apply to THIS tree. Not
+# tolerated when they do not: a patch that silently does nothing ships an image
+# that behaves exactly like the unpatched one, which here means a KV transfer
+# into the wrong GPU address that reports success.
+RUN set -eux; \
+    cd /src; \
+    echo "${MOONCAKE_PATCH_1_SHA256}  /patch/$(basename ${MOONCAKE_PATCH_1})" | sha256sum -c -; \
+    echo "${MOONCAKE_PATCH_2_SHA256}  /patch/$(basename ${MOONCAKE_PATCH_2})" | sha256sum -c -; \
+    git apply --check -v /patch/$(basename ${MOONCAKE_PATCH_1}); \
+    git apply --check -v /patch/$(basename ${MOONCAKE_PATCH_2}); \
+    git apply /patch/$(basename ${MOONCAKE_PATCH_1}); \
+    git apply /patch/$(basename ${MOONCAKE_PATCH_2}); \
+    grep -q 'MC_HIP_SHARED_SHM_IPC' \
+      mooncake-transfer-engine/include/multi_transport_locality.h; \
+    grep -q 'hipMemGetAddressRange' \
+      mooncake-transfer-engine/src/transport/hip_transport/hip_transport.cpp; \
+    grep -q 'refusing to register non-device' \
+      mooncake-transfer-engine/src/transport/hip_transport/hip_transport.cpp; \
+    echo "hip-transport patches OK: allocation base, shared-/dev/shm opt-in"
+
+# CPython 3.14.11 from the pinned tarball, extracted at ${PYTHON_DIR}. The
+# version is asserted after the extraction rather than requested from a
+# resolver, and the directory is the one the provenance section of MOONCAKE-PIN
+# names.
+RUN set -eux; \
+    curl -fsSL --retry 3 "${PYTHON_URL}" -o /tmp/python.tar.gz; \
+    echo "${PYTHON_SHA256}  /tmp/python.tar.gz" | sha256sum -c -; \
+    mkdir -p "${PYTHON_DIR}"; \
+    tar -xzf /tmp/python.tar.gz -C "${PYTHON_DIR}" --strip-components=1; \
+    rm -f /tmp/python.tar.gz; \
+    ln -sf "${PYTHON_DIR}/bin/python3.14" /usr/local/bin/python3.14; \
+    python3.14 --version; \
+    test "$(python3.14 --version)" = "Python ${PYTHON_VERSION}" \
+      || { echo "FATAL: the pinned tarball is $(python3.14 --version), this recipe was measured with ${PYTHON_VERSION}"; exit 1; }; \
+    python3.14 -m pip --version; \
+    command -v clang
+
+# `dependencies.sh` is the script upstream CI runs (apt packages, the Go 1.26
+# the etcd wrapper is built with, the pybind11 submodule). Re-implementing its
+# package list here would drift from the tree it belongs to.
+RUN set -eux; \
+    cd /src; \
+    bash -x dependencies.sh -y > /tmp/dependencies.log 2>&1 || { tail -50 /tmp/dependencies.log; exit 1; }; \
+    PATH=/usr/local/go/bin:$PATH go version
+
+# The ROCm release recipe of `.github/workflows/release-rocm.yaml`, plus the two
+# things that workflow gets from elsewhere: `-DCMAKE_HIP_ARCHITECTURES=gfx90a`
+# (the CI matrix does not set one) and the interpreter.
+RUN set -eux; \
+    cd /src; \
+    mkdir -p build; \
+    cd build; \
+    PATH=/opt/rocm/bin:$PATH cmake -G Ninja .. \
+      -DUSE_HIP=ON -DUSE_CUDA=OFF -DWITH_EP=OFF \
+      -DENABLE_MULTI_PROTOCOL=ON \
+      -DUSE_HTTP=ON -DUSE_ETCD=ON -DSTORE_USE_ETCD=ON \
+      -DBUILD_UNIT_TESTS=OFF -DENABLE_DEBUG_SYMBOLS=OFF \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_HIP_ARCHITECTURES=gfx90a \
+      -DPython3_EXECUTABLE=/usr/local/bin/python3.14 > /tmp/cmake.log 2>&1 \
+      || { tail -60 /tmp/cmake.log; exit 1; }; \
+    PATH=/opt/rocm/bin:$PATH:/usr/local/go/bin cmake --build . -j "${MAX_JOBS}" > /tmp/build.log 2>&1 \
+      || { tail -80 /tmp/build.log; exit 1; }; \
+    cmake --install . > /tmp/install.log 2>&1; \
+    echo "mooncake built (HIP transport, gfx90a only)"
+
+# The wheel, by the tree's own builder -- it renames the package to
+# `mooncake-transfer-engine-rocm` under `HIP_BUILD=1` and runs `auditwheel
+# repair`, which is what makes the tag `manylinux_2_35`.
+RUN set -eux; \
+    cd /src; \
+    PATH="${PYTHON_DIR}/bin:$PATH" \
+    HIP_BUILD=1 PYTHON_VERSION=3.14 OUTPUT_DIR=dist-rocm-py314 \
+      ./scripts/build_wheel.sh > /tmp/wheel.log 2>&1 \
+      || { tail -60 /tmp/wheel.log; exit 1; }; \
+    ls -la mooncake-wheel/dist-rocm-py314/; \
+    mkdir -p /out; \
+    cp mooncake-wheel/dist-rocm-py314/*.whl /out/
+
+# Gate C -- the produced `engine.so` is the one the two-pod run proved: the
+# sha256 is byte equality with the shipped library, not "built from the same
+# commit". The build is reproducible (rebuilt 2026-12-21 in a different build
+# directory, same bytes), so a moved tag, a lost patch or a changed flag fails
+# it. The other wheel members are deliberately not gated: the Go-built ones
+# (`_store`, `mooncake_client`, `mooncake_master`) and `_fast_copy` differ
+# between two builds by build ids, and none of them is this transport.
+ARG MOONCAKE_ENGINE_SO_SHA256=e521deac6db41ae530a3be980d0d0daeee8a02d47c5bd1b050c1e2a7b04a286e
+RUN set -eux; \
+    cd /tmp; \
+    rm -rf unz && mkdir unz && cd unz; \
+    unzip -q /out/*.whl mooncake/engine.so; \
+    test "$(stat -c %s mooncake/engine.so)" = 6102649; \
+    strings mooncake/engine.so | grep -qx 'MC_HIP_SHARED_SHM_IPC'; \
+    strings mooncake/engine.so | grep -q 'refusing to register non-device memory'; \
+    echo "${MOONCAKE_ENGINE_SO_SHA256}  mooncake/engine.so" | sha256sum -c -; \
+    echo "mooncake engine.so OK: HIP transport, shared-/dev/shm opt-in, sha256 pinned"
 
 # ---------------------------------------------------------------------------
 # rustbuilder -- `vllm-rs` against the RUNTIME image's glibc.
@@ -292,12 +478,16 @@ RUN mkdir -p /out/wheels && cd /src/vllm \
 
 # ---------------------------------------------------------------------------
 # final -- the nightly, with dist-packages/vllm replaced by our wheel, the
-# rebuilt vllm-rs, the `nixl` stub and the patched ROCr runtime.
+# rebuilt vllm-rs, the `nixl` stub, the patched ROCr runtime and our Mooncake
+# HIP transport wheel.
 # ---------------------------------------------------------------------------
 FROM ${NIGHTLY} AS final
 
 ARG VLLM_VERSION=0.35.0+SHA10PLACEHOLDER
 ARG ROCR_SO_SHA256=78f24f5c97b9cd0e025ab98b040e076feef995bf5c2948b647218bfa047e9f9b
+# The Mooncake wheel is installed in `final`, so the pin has to be visible there
+# as well as in `mooncakebuilder`, where it is asserted against the build.
+ARG MOONCAKE_ENGINE_SO_SHA256=e521deac6db41ae530a3be980d0d0daeee8a02d47c5bd1b050c1e2a7b04a286e
 # The two copies of the same library: `_rocm_sdk_devel` is what the workers map
 # (checked with /proc/self/maps in the image), `_rocm_sdk_core` is what other
 # tools load. Replacing one and not the other is how a patch looks applied and
@@ -342,6 +532,18 @@ RUN python3 -m pip uninstall -y vllm \
  && python3 -c "import transformers, orjson; print('transformers', transformers.__version__, 'orjson', orjson.__version__)" \
  && rm -rf /tmp/wheels /root/.cache/pip
 
+# The Mooncake wheel REPLACES the PyPI `mooncake-transfer-engine-rocm==0.3.14`
+# the base carries: same distribution name and version, so pip would consider
+# the requirement satisfied and keep the stock one. Uninstall first, install
+# ours second, and let gate H prove which `engine.so` is on disk -- two copies
+# of that library is how a patched transport looks installed and is not.
+COPY --from=mooncakebuilder /out/*.whl /tmp/mooncake/
+RUN set -eux; \
+    python3 -m pip uninstall -y mooncake-transfer-engine-rocm; \
+    python3 -m pip install --no-deps --no-cache-dir /tmp/mooncake/*.whl; \
+    rm -rf /tmp/mooncake /root/.cache/pip; \
+    test "$(ls /usr/local/lib/python3.14/dist-packages/mooncake/engine*.so | wc -l)" = 1
+
 COPY --from=rustbuilder /opt/vllm-rs /opt/vllm-rs
 COPY verify_image.py /opt/verify_image.py
 COPY manifest.sha256 /opt/manifest.sha256
@@ -370,9 +572,17 @@ COPY --from=rocrbuilder /out/libhsa-runtime64.so.1.21.0 ${ROCR_DEVEL}
 COPY --from=rocrbuilder /out/libhsa-runtime64.so.1.21.0 ${ROCR_CORE}
 RUN python3 /opt/verify_image.py rocr "${ROCR_SO_SHA256}"
 
-# Gate G -- all three again, in one process, on the finished image: the run
-# that proves the image is the sum of its parts instead of three separate greens.
+# Gate H -- the Mooncake HIP transport: the sha256 of the `engine.so` the import
+# loads, the two patch markers in it, `SUPPORT_HIP` true, and exactly one
+# `engine*.so` in the package. Read off the installed tree rather than off the
+# wheel, because the wheel being ours in `/tmp` says nothing about what Python
+# will import.
+RUN python3 /opt/verify_image.py mooncake "${MOONCAKE_ENGINE_SO_SHA256}"
+
+# Gate G -- all four again, in one process, on the finished image: the run
+# that proves the image is the sum of its parts instead of four separate greens.
 RUN HIP_VISIBLE_DEVICES= ROCR_VISIBLE_DEVICES= \
-      python3 /opt/verify_image.py all "${VLLM_VERSION}" /opt/manifest.sha256 "${ROCR_SO_SHA256}"
+      python3 /opt/verify_image.py all "${VLLM_VERSION}" /opt/manifest.sha256 \
+        "${ROCR_SO_SHA256}" "${MOONCAKE_ENGINE_SO_SHA256}"
 
 WORKDIR /app
