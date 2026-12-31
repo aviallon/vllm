@@ -1,0 +1,114 @@
+From 94e1d0515db79483629c9476947dd02f2d37df0a Mon Sep 17 00:00:00 2001
+From: Antoine Viallon <antoine@lesviallon.fr>
+Date: Mon, 21 Dec 2026 02:04:40 +0100
+Subject: [PATCH 2/2] [transport] let HIP IPC reach a peer that shares /dev/shm
+
+Two ranks running as separate pods on one machine can exchange GPU IPC handles
+when they share the host's /dev/shm: the HSA named socket bound there is a
+rendezvous both reach, and hostPID lets the handle be imported across the pod
+boundary. The locality gate only compared segment hostnames, so those pods fell
+back to TCP even though IPC was available.
+
+MC_HIP_SHARED_SHM_IPC=1 states that guarantee explicitly. It is opt-in because
+the same gate must keep refusing a peer on another machine, where no shared
+/dev/shm exists and an IPC transport can only fail.
+
+Assisted-by: deepseek/deepseek-v4.1-flash-1017
+---
+ .../include/multi_transport_locality.h        | 26 ++++++++++++++
+ .../tests/multi_transport_locality_test.cpp   | 36 +++++++++++++++++++
+ 2 files changed, 62 insertions(+)
+
+diff --git a/mooncake-transfer-engine/include/multi_transport_locality.h b/mooncake-transfer-engine/include/multi_transport_locality.h
+index 6b9fe91..6fed944 100644
+--- a/mooncake-transfer-engine/include/multi_transport_locality.h
++++ b/mooncake-transfer-engine/include/multi_transport_locality.h
+@@ -16,6 +16,8 @@
+ #define MULTI_TRANSPORT_LOCALITY_H
+ 
+ #include <cctype>
++#include <cstdlib>
++
+ #include <string>
+ 
+ namespace mooncake {
+@@ -69,8 +71,32 @@ inline bool hostEquals(const std::string& a, const std::string& b) {
+ // processes on the same physical host. A cross-host target must fall back to
+ // RDMA/TCP. Two engines co-located on one host share the host portion of their
+ // segment name (they differ only in port).
++// HIP/MUSA GPU IPC and POSIX SHM need a rendezvous both processes can reach.
++// The default is the segment hostname: same host means the kernel can pass a
++// handle, different hosts means it cannot.
++//
++// Some deployments run the two ranks as SEPARATE PODS on the same machine that
++// share the host's /dev/shm (and hostPID), so the HSA named socket the runtime
++// binds under /dev/shm is reachable from both and an IPC handle does cross the
++// pod boundary even though their IPs differ. MC_HIP_SHARED_SHM_IPC=1 states that
++// guarantee explicitly. It must never be set when the peers are on different
++// machines: it would route an IPC transport at a host that cannot satisfy it.
++inline bool sharedShmIpcEnabled() {
++    // Read per call, not cached: the value is process-wide policy that a test
++    // (or a launcher) may legitimately change, and getenv is free next to a
++    // transfer.
++    const char* value = std::getenv("MC_HIP_SHARED_SHM_IPC");
++    if (value == nullptr) return false;
++    std::string lowered(value);
++    for (char& c : lowered) {
++        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
++    }
++    return lowered == "1" || lowered == "true";
++}
++
+ inline bool isLocalIpcReachableTarget(const std::string& target_segment_name,
+                                       const std::string& local_server_name) {
++    if (sharedShmIpcEnabled()) return true;
+     return hostEquals(segmentHost(target_segment_name),
+                       segmentHost(local_server_name));
+ }
+diff --git a/mooncake-transfer-engine/tests/multi_transport_locality_test.cpp b/mooncake-transfer-engine/tests/multi_transport_locality_test.cpp
+index 750d9e6..d2167c1 100644
+--- a/mooncake-transfer-engine/tests/multi_transport_locality_test.cpp
++++ b/mooncake-transfer-engine/tests/multi_transport_locality_test.cpp
+@@ -82,3 +82,39 @@ int main(int argc, char** argv) {
+     ::testing::InitGoogleTest(&argc, argv);
+     return RUN_ALL_TESTS();
+ }
++
++// Two ranks running as separate pods on one machine share the host's /dev/shm, so
++// the HSA named socket is a rendezvous for both and an IPC handle crosses the pod
++// boundary even though the segment hostnames differ. MC_HIP_SHARED_SHM_IPC=1 makes
++// that explicit; without it the hostname comparison must keep deciding.
++TEST(MultiTransportLocalityTest, SharedShmOptInLiftsTheHostGate) {
++    const std::string peer = "10.42.0.17:15325";   // the other pod
++    const std::string self = "10.42.0.42:15700";   // this pod
++
++    unsetenv("MC_HIP_SHARED_SHM_IPC");
++    EXPECT_FALSE(sharedShmIpcEnabled());
++    EXPECT_FALSE(isLocalIpcReachableTarget(peer, self))
++        << "different hosts must stay unreachable by default: an IPC transport "
++           "at another machine cannot work";
++
++    // Same host, no opt-in: unchanged behaviour.
++    EXPECT_TRUE(isLocalIpcReachableTarget("10.42.0.42:16492", self));
++
++    setenv("MC_HIP_SHARED_SHM_IPC", "1", 1);
++    EXPECT_TRUE(sharedShmIpcEnabled());
++    EXPECT_TRUE(isLocalIpcReachableTarget(peer, self))
++        << "the opt-in must lift the gate for a peer that shares /dev/shm";
++
++    // The value is policy, not a one-shot: clearing it restores the default.
++    unsetenv("MC_HIP_SHARED_SHM_IPC");
++    EXPECT_FALSE(isLocalIpcReachableTarget(peer, self));
++}
++
++TEST(MultiTransportLocalityTest, SharedShmOptInAcceptsStringTrue) {
++    setenv("MC_HIP_SHARED_SHM_IPC", "true", 1);
++    EXPECT_TRUE(sharedShmIpcEnabled());
++    setenv("MC_HIP_SHARED_SHM_IPC", "0", 1);
++    EXPECT_FALSE(sharedShmIpcEnabled())
++        << "only an explicit 1/true opts in";
++    unsetenv("MC_HIP_SHARED_SHM_IPC");
++}
+-- 
+2.55.0
+
