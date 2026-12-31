@@ -97,6 +97,19 @@ class Gfx90aW4A8Int8Experts(TritonWNA16Experts):
         return w13, w2, w13_scale, w2_scale, None, None
 
     @staticmethod
+    def supports_lora() -> bool:
+        """Decline LoRA: this kernel's apply() never consumes the LoRA context.
+
+        `LoRAExpertsMixin` comes from `TritonWNA16Experts`, inherited for the
+        modular plumbing rather than for LoRA, so the inherited answer would be
+        True. It is not: `apply()` calls the vendored kernel and ignores
+        `self._lora_context`, which would drop the routed experts' delta with
+        no error at all. Saying no here makes the selection gate reject a LoRA
+        deployment instead.
+        """
+        return False
+
+    @staticmethod
     def _supports_current_device() -> bool:
         from vllm.platforms import current_platform
 
