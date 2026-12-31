@@ -1,1 +1,0 @@
-The answer is 4: 2 + 2, nothing else to do.
