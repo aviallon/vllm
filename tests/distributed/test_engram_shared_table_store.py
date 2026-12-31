@@ -330,7 +330,9 @@ def test_ple_rank_writes_the_table_it_created_and_publishes_it(tmp_path, monkeyp
         engram_ops, "_registered_host_tensor", _fake_registered_host_tensor
     )
     monkeypatch.setattr(
-        engram_ops, "get_accelerator_view_from_cpu_tensor", _fake_accelerator_view
+        engram_ops.current_platform,
+        "get_accelerator_view_from_cpu_tensor",
+        _fake_accelerator_view,
     )
     store = str(tmp_path)
     writer_writes, reader_writes = _WeightWrites(), _WeightWrites()
