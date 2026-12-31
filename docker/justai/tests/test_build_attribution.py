@@ -13,13 +13,68 @@ import pytest
 import yaml
 
 JUSTAI = Path(__file__).resolve().parents[1]
-CI_SCRIPTS = (
-    Path(__file__).resolve().parents[4] / "release-process-guard-ci" / "scripts"
+CHECKOUT_ROOT = Path(__file__).resolve().parents[3]
+LEGACY_CI_SCRIPTS = CHECKOUT_ROOT.parent / "release-process-guard-ci" / "scripts"
+CI_REFS = (
+    "refs/remotes/origin/justai/ci",
+    "justai/ci",
+)
+REQUIRED_CI_SCRIPTS = (
+    "release_guard.py",
+    "branch_manifest.py",
+    "check_branch_fusion.py",
 )
 SUBJECT = "[CI] Add the release guard (JUSTAI)"
 RELEASE_WORKFLOW = (
     "aviallon/vllm/.github/workflows/release-image.yml@refs/heads/justai/ci"
 )
+
+
+def has_ci_scripts(directory: Path) -> bool:
+    return all((directory / name).is_file() for name in REQUIRED_CI_SCRIPTS)
+
+
+def archive_ci_scripts(ci_repo: Path, workspace: Path) -> bool:
+    refs = list(CI_REFS)
+    head = subprocess.run(
+        ("git", "-C", str(CHECKOUT_ROOT), "symbolic-ref", "--short", "-q", "HEAD"),
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=45,
+    )
+    if head.returncode == 0 and head.stdout.strip() == "justai/ci":
+        refs.append("HEAD")
+    for ref in refs:
+        archived = subprocess.run(
+            ("git", "-C", str(CHECKOUT_ROOT), "archive", ref, "scripts"),
+            capture_output=True,
+            check=False,
+            timeout=45,
+        )
+        if archived.returncode != 0 or not archived.stdout:
+            continue
+        archive_path = workspace / "ci-scripts.tar"
+        archive_path.write_bytes(archived.stdout)
+        shutil.unpack_archive(archive_path, ci_repo, format="tar")
+        if has_ci_scripts(ci_repo / "scripts"):
+            return True
+        shutil.rmtree(ci_repo / "scripts", ignore_errors=True)
+    return False
+
+
+def populate_ci_scripts(ci_repo: Path, workspace: Path) -> None:
+    for candidate in (CHECKOUT_ROOT / "scripts", LEGACY_CI_SCRIPTS):
+        if candidate.is_dir() and has_ci_scripts(candidate):
+            shutil.copytree(candidate, ci_repo / "scripts")
+            return
+    if archive_ci_scripts(ci_repo, workspace):
+        return
+    raise AssertionError(
+        "CI overlay scripts not found in "
+        f"{CHECKOUT_ROOT / 'scripts'}, {LEGACY_CI_SCRIPTS}, "
+        f"or refs {', '.join(CI_REFS)} of {CHECKOUT_ROOT}"
+    )
 
 
 def git(repo: Path, *args: str) -> str:
@@ -120,19 +175,7 @@ def released(workspace: Path) -> dict[str, Path | str]:
     git(repo, "push", "origin", "v0.35.0+justai1.0")
 
     git(ci_repo, "init")
-    scripts_target = ci_repo / "scripts"
-    if CI_SCRIPTS.is_dir():
-        shutil.copytree(CI_SCRIPTS, scripts_target)
-    else:
-        # Once the two branches are integrated, a plain clone is sufficient.
-        archive = subprocess.run(
-            ("git", "-C", str(repo), "archive", "origin/justai/ci", "scripts"),
-            capture_output=True,
-            check=True,
-        ).stdout
-        archive_path = workspace / "ci-scripts.tar"
-        archive_path.write_bytes(archive)
-        shutil.unpack_archive(archive_path, ci_repo)
+    populate_ci_scripts(ci_repo, workspace)
     manifest = {
         "version": 1,
         "release": "release/v0.35.0+justai1",
