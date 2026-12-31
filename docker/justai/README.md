@@ -1,0 +1,128 @@
+# `docker/justai/` — the release image, buildable from the release
+
+Everything the production image contains is here, or in the tree this directory
+is in. A checkout of a `release/v0.35.0+justai1` commit, a machine with podman
+and the network are enough:
+
+```sh
+git checkout release/v0.35.0+justai1          # or a detached release commit
+docker/justai/build.sh                        # build + the identity gates
+PUSH=1 docker/justai/build.sh                 # + push to Harbor, prove the digest
+COMPARE_TO=<existing-image> PUSH=1 docker/justai/build.sh   # + diff the two images
+```
+
+The image is `v$BASE_VERSION-<sha10>-justai$NN`, `NN` free: the script asks the
+registry (or the local store) and moves to the next numero instead of
+overwriting a pushed tag. Evidence — the build log, the provenance block, the
+manifest, the gate output, the censuses, the digest proof — goes to
+`$EVIDENCE_ROOT/<sha10>-<tag>` (default `~/.local/share/justai-image-evidence`),
+never to `/tmp`.
+
+## What each piece is, and why it exists
+
+| file | what it is |
+|---|---|
+| `Dockerfile` | four stages: `rocrbuilder`, `rustbuilder`, `builder`, `final` |
+| `build.sh` | attribution, context, a free tag, the build, the gates, the push |
+| `verify_image.py` | the gates, run against the INSTALLED package (`identity`, `stub`, `rocr`, `all`, `census`) |
+| `compare_census.py` | diffs two censuses and names every difference that is not the commit moving |
+| `ROCR-PIN` | the ROCr source pin: repo, commit, why not a tag, and what the build checks |
+| `patches/rocr-named-socket-1.21.0.patch` | the named-socket fix, verbatim |
+| `nixl/__init__.py` | the stub module that makes `import nixl` work on ROCm |
+| `check_cmake_nesting.py`, `check_sources_nesting.py` | the two source gates the build runs before `cmake` |
+
+### `builder` — the tree's vLLM, compiled
+
+`setup.py bdist_wheel` on the ROCm nightly the tree pins (`torch == 2.14.0`), with
+`PYTORCH_ROCM_ARCH=gfx90a`, `VLLM_VERSION_OVERRIDE=0.35.0+<sha10>`. Six gates
+run before the wheel, each for a defect a green build did not catch: the two
+gfx90a kernel artifacts by sha256; the python surface of every integrated
+feature; the gfx90a build wiring; the `CMakeLists.txt` nesting (two `endif()`
+were lost when two features were folded beside each other, and `cmake` names a
+line 300 away); the same defect class in `csrc/`; and `ruff --select F821`
+(a `set_kernel_parameter(...)` call without its import built fine and died at
+model load).
+
+### `rustbuilder` — `vllm-rs` against the runtime image's glibc
+
+The nightly carries no cargo, and the Rust frontend must run in the runtime image
+(glibc 2.35), so it is built in `ubuntu:22.04` and the gate refuses a binary
+whose highest `GLIBC_` requirement is above 2.35.
+
+### `rocrbuilder` — the named-socket ROCr runtime
+
+ROCr 1.21.0 from `ROCm/rocm-systems@4baa067054`, with
+`patches/rocr-named-socket-1.21.0.patch` applied, built with `cmake`/`ninja`.
+`ROCR-PIN` carries the reasoning; the short version is that HSA IPC published on
+an ABSTRACT unix socket, two pods do not share a network namespace, so cross-pod
+dmabuf import cannot connect and KV transfer falls back to host staging
+(0.8 GB/s measured, 14.3 GB/s with the socket named). The built `.so` is gated on
+its sha256 — byte equality with the library production runs — which is a real
+gate because the build is reproducible.
+
+### `final` — the nightly, our wheel, our binary, the stub, the patched runtime
+
+`dist-packages/vllm` is replaced by our wheel; `vllm-rs` is installed where
+`envs._resolve_rust_cli_path()` looks; `nixl/__init__.py` is copied into
+`dist-packages/nixl/`; the patched `libhsa-runtime64.so.1.21.0` is copied into
+BOTH `_rocm_sdk_devel/lib/` (what the workers map) and `_rocm_sdk_core/lib/`
+(what other tools load). Four gates run in order, each after the layer it
+judges — `identity`, `stub`, `rocr`, then `all` — so a broken layer fails the
+build at the step that added it, not in a pod.
+
+### The `nixl` stub
+
+The ROCm wheels of NIXL install the package as `nixl_rocm`, the CUDA ones as
+`nixl`. vLLM does not care (it looks the name up itself), but KServe's stock
+prefill/decode templates inject `--kv-transfer-config` only when
+`python -c "import nixl"` succeeds — a P/D pair without it boots, answers HTTP
+200 on every request, and transfers nothing. `nixl/__init__.py` re-exports
+`nixl_rocm` and aliases `nixl._api` / `nixl._bindings`; it carries no code of its
+own, so it cannot drift, and the gate asserts
+`nixl.nixl_agent is nixl_rocm.nixl_agent` — identity, not equality of copies.
+
+## The gates, and what they can fail on
+
+`verify_image.py` is run twice with the same source: inside the build (the
+`COPY`ed copy) and by `build.sh` **from the checkout**, fed on stdin to
+`python3 -` in a fresh container. The second run is the one that counts, because
+it is not the image's own copy.
+
+* `identity` — `vllm.__version__` is the version asked for; the twenty python
+  surfaces of the integrated features match `manifest.sha256`, which `build.sh`
+  writes from `git cat-file blob <release-sha>:<path>` (from the commit, not from
+  the worktree); the compiled ops are registered with their schemas; the path-N
+  routing table is the measured one (eleven shapes, three exclusions absent, band
+  6..8); the hc-ar fused seam and the row gate exist and the row gate defaults ON;
+  the qwen4 model is in the registry and its tool parser imports; and the rebuilt
+  `vllm-rs` resolves and runs.
+* `stub` — `import nixl`, `nixl._api`, `nixl._bindings` work, from the image's own
+  site directory, and the re-export is the same object.
+* `rocr` — both copies hash to the pinned sha256, carry `/dev/shm/xhsa%i`,
+  the pinned build id and `hsa_amd_signal_create_v2@@ROCR_1`, with 283 exported
+  symbols.
+
+`census` asserts nothing: it records what the image contains, and
+`compare_census.py` diffs two of them. Two images built from the same tree differ
+in exactly one thing — `vllm_version`, because the release commit moved when this
+directory landed in it — and anything else is a real difference, which is why the
+script has an allowlist instead of an opinion.
+
+## Re-running the gates on an image that already exists
+
+```sh
+GATES_ONLY=1 IMAGE=<image-ref> docker/justai/build.sh
+```
+
+It regenerates the manifest from the commit and checks that the image carries
+that same manifest before it judges anything else — a gate that passed against a
+manifest the image supplies about itself would prove nothing.
+
+## What is NOT in here
+
+* no plugin wheel: the release image carries none (`research/release-0335-plugin-gates`
+  in `aragorn`: the plugin's +4.8 % did not reproduce on the release image).
+* no CI overlay: `branches.yaml`, `scripts/`, `docs/BRANCHING.md` live on
+  `justai/ci` and never enter a release.
+* no harness state: the build context is `git archive <release-sha>` plus this
+  directory, so an image can be rebuilt from a clone of the fork alone.
