@@ -9,6 +9,11 @@ import vllm.lora.ops.torch_ops as torch_ops
 import vllm.lora.ops.triton_ops as triton_ops
 from vllm.distributed import cleanup_dist_env_and_memory
 from vllm.lora.ops.triton_ops import LoRAKernelMeta
+from vllm.lora.ops.triton_ops.lora_linear_op import (
+    MAX_RANK,
+    _lora_linear_one_shot,
+    _supports_one_shot,
+)
 from vllm.lora.ops.triton_ops.utils import _LORA_A_PTR_DICT, _LORA_B_PTR_DICT
 from vllm.platforms import current_platform
 from vllm.utils.torch_utils import set_random_seed
@@ -708,3 +713,314 @@ def test_torch_ops_bgmv_skips_no_lora_tokens():
     )
     assert torch.equal(ys[1], torch.full((out_dim + offset,), 5.0))
     torch.testing.assert_close(ys[0, offset : offset + out_dim], xe[0] @ b[0].T)
+
+
+def _one_shot_vs_pair(
+    batches: int,
+    num_loras: int,
+    rank: int,
+    hidden_size: int,
+    nslices: int,
+    dtype: torch.dtype,
+    device: str,
+    add_inputs: bool,
+    scaling: float = 0.5,
+    seq_length: int = 128,
+):
+    """Run both dense paths on identical inputs and return (pair, one_shot, x).
+
+    The pair is what the engine ships (zeroed fp32 buffer -> shrink -> expand);
+    the one-shot keeps that buffer in registers. Both are given the same
+    metadata, so the only difference under test is the arithmetic order.
+    """
+    data = generate_data_for_nslices(
+        batches,
+        hidden_size,
+        num_loras,
+        rank,
+        seq_length,
+        nslices,
+        dtype,
+        "shrink",
+        device,
+    )
+    _, token_nums = data.meta()
+    lora_meta = LoRAKernelMeta.make(
+        max_loras=num_loras,
+        max_num_tokens=token_nums,
+        device=DEVICE_TYPE,
+    )
+    lora_meta.prepare_tensors(data.token_lora_mapping)
+    meta = lora_meta.meta_args(token_nums=token_nums, specialize_active_lora=False)
+
+    a_weights = data.lora_weights
+    b_weights = [
+        torch.rand((num_loras, hidden_size, rank), dtype=dtype, device=device)
+        for _ in range(nslices)
+    ]
+    base = torch.rand((token_nums, hidden_size * nslices), dtype=dtype, device=device)
+
+    with _dict_lock:
+        _LORA_A_PTR_DICT.clear()
+        _LORA_B_PTR_DICT.clear()
+        pair = base.clone()
+        buffer = torch.zeros(
+            (nslices, token_nums, rank), dtype=torch.float32, device=device
+        )
+        triton_ops.lora_shrink(data.inputs_tensor, a_weights, buffer, *meta, scaling)
+        triton_ops.lora_expand(
+            buffer, b_weights, pair, *meta, offset_start=0, add_inputs=add_inputs
+        )
+
+        one_shot = base.clone()
+        _lora_linear_one_shot(
+            data.inputs_tensor,
+            list(a_weights),
+            b_weights,
+            one_shot,
+            *meta[:7],
+            scaling,
+            [hidden_size] * nslices,
+            add_inputs=add_inputs,
+        )
+    return (
+        pair,
+        one_shot,
+        data.inputs_tensor,
+        a_weights,
+        b_weights,
+        base,
+        scaling,
+        data.token_lora_mapping,
+    )
+
+
+@pytest.mark.parametrize("batches", [1, 8])
+@pytest.mark.parametrize("num_loras", [1, 4])
+@pytest.mark.parametrize("rank", [1, 2, 8, 16])
+@pytest.mark.parametrize("hidden_size", [256, 2048])
+@pytest.mark.parametrize("nslices", [1, 2, 3])
+@pytest.mark.parametrize("dtype", DTYPES)
+@pytest.mark.parametrize("add_inputs", [True, False])
+@pytest.mark.parametrize("device", DEVICES)
+def test_lora_linear_one_shot_matches_the_two_kernel_path(
+    batches: int,
+    num_loras: int,
+    rank: int,
+    hidden_size: int,
+    nslices: int,
+    dtype: torch.dtype,
+    add_inputs: bool,
+    device: str,
+):
+    """The one-shot kernel must land where shrink+expand lands.
+
+    Same inputs, same metadata, same fp32 accumulation depth; they differ only
+    in that the pair writes the rank-dim intermediate to memory and the
+    one-shot keeps it in registers. A bf16/fp16 ulp on that intermediate is the
+    most the two can disagree by, so the tolerance is a fraction of a percent --
+    the reference `assert_close` in this file is 6e-2 wide for a different job.
+    """
+    pair, one_shot, *_ = _one_shot_vs_pair(
+        batches, num_loras, rank, hidden_size, nslices, dtype, device, add_inputs
+    )
+    torch.testing.assert_close(one_shot, pair, rtol=2e-2, atol=2e-2)
+
+
+@pytest.mark.parametrize("num_loras", [1, 4])
+@pytest.mark.parametrize("hidden_size", [256, 2048])
+@pytest.mark.parametrize("nslices", [1, 3])
+@pytest.mark.parametrize("dtype", DTYPES)
+@pytest.mark.parametrize("device", DEVICES)
+def test_lora_linear_one_shot_is_no_worse_than_the_pair_against_fp32(
+    num_loras: int,
+    hidden_size: int,
+    nslices: int,
+    dtype: torch.dtype,
+    device: str,
+):
+    """Both paths are approximations; the one-shot must not be the worse one.
+
+    The exact answer is computed in fp32 from the same factors, and each path's
+    distance to it is measured. The one-shot sums K in one order while the pair
+    splits it across atomics, so they are not expected to agree bit for bit --
+    but a fusion that lost accuracy would show up here as a larger error.
+    """
+    pair, one_shot, x, a_weights, b_weights, base, scaling, mapping = _one_shot_vs_pair(
+        8, num_loras, 8, hidden_size, nslices, dtype, device, True
+    )
+    exact = base.float()
+    for slice_id in range(nslices):
+        offset = slice_id * hidden_size
+        for lora_id in range(num_loras):
+            rows = mapping == lora_id
+            if not rows.any():
+                continue
+            a = a_weights[slice_id][lora_id].float()  # [rank, hidden]
+            b = b_weights[slice_id][lora_id].float()  # [hidden, rank]
+            delta = scaling * (x[rows].float() @ a.T @ b.T)
+            exact[rows, offset : offset + hidden_size] += delta
+
+    def err(t):
+        return (t.float() - exact).abs().max().item()
+
+    pair_err, shot_err = err(pair), err(one_shot)
+    assert shot_err <= pair_err * 1.1 + 1e-6, (shot_err, pair_err)
+
+
+@pytest.mark.parametrize("num_loras", [1, 4])
+@pytest.mark.parametrize("hidden_size", [256, 2048])
+@pytest.mark.parametrize("nslices", [1, 3])
+@pytest.mark.parametrize("dtype", DTYPES)
+@pytest.mark.parametrize("device", DEVICES)
+def test_lora_linear_one_shot_zero_factors_are_bit_identical(
+    num_loras: int,
+    hidden_size: int,
+    nslices: int,
+    dtype: torch.dtype,
+    device: str,
+):
+    """A site with no adapter weights must leave the output untouched.
+
+    Most LoRA-wrapped modules carry no adapter for a narrow one: their stacked
+    factors are the zeros `reset_lora` writes. The one-shot kernel then has to
+    reproduce the base output exactly, bit for bit -- a delta of any size there
+    would silently corrupt every step that uses the base model.
+    """
+    torch.set_default_device(device)
+    token_nums, rank, scale = 16, 8, 0.5
+    x = torch.rand((token_nums, hidden_size), dtype=dtype, device=device)
+    a_weights = [
+        torch.zeros((num_loras, rank, hidden_size), dtype=dtype, device=device)
+        for _ in range(nslices)
+    ]
+    b_weights = [
+        torch.rand((num_loras, hidden_size, rank), dtype=dtype, device=device)
+        for _ in range(nslices)
+    ]
+    mapping = torch.zeros(token_nums, dtype=torch.int32, device=device)
+    sorted_ids = torch.arange(token_nums, dtype=torch.int32, device=device)
+    per_lora = torch.zeros(num_loras + 1, dtype=torch.int32, device=device)
+    per_lora[0] = token_nums
+    start = torch.zeros(num_loras + 2, dtype=torch.int32, device=device)
+    start[1:] = token_nums
+    lora_ids = torch.zeros(num_loras + 1, dtype=torch.int32, device=device)
+    lora_ids[1:] = -1
+
+    base = torch.rand((token_nums, hidden_size * nslices), dtype=dtype, device=device)
+    out = base.clone()
+    used = torch.tensor([1, 0, 0], dtype=torch.int32, device=device)
+    with _dict_lock:
+        _LORA_A_PTR_DICT.clear()
+        _LORA_B_PTR_DICT.clear()
+        _lora_linear_one_shot(
+            x,
+            a_weights,
+            b_weights,
+            out,
+            mapping,
+            sorted_ids,
+            per_lora,
+            start,
+            lora_ids,
+            torch.tensor([0]),
+            torch.tensor([1], dtype=torch.int32),
+            scale,
+            [hidden_size] * nslices,
+            add_inputs=True,
+            slot_used=used,
+        )
+    assert torch.equal(out, base)
+
+
+@pytest.mark.parametrize("nslices", [1, 2])
+@pytest.mark.parametrize("dtype", DTYPES)
+@pytest.mark.parametrize("device", DEVICES)
+def test_lora_linear_one_shot_skips_a_cold_module(
+    nslices: int, dtype: torch.dtype, device: str
+):
+    """A slot the module carries no weights for must contribute nothing.
+
+    This is what keeps a narrow adapter from paying for every LoRA-wrapped
+    module in the model: the flag decides on the device, so a graph captured
+    earlier reads the flag of the adapter that is active when it replays.
+    """
+    token_nums, hidden_size, rank, scale = 8, 512, 8, 0.5
+    x = torch.rand((token_nums, hidden_size), dtype=dtype, device=device)
+    a_weights = [
+        torch.rand((2, rank, hidden_size), dtype=dtype, device=device)
+        for _ in range(nslices)
+    ]
+    b_weights = [
+        torch.rand((2, hidden_size, rank), dtype=dtype, device=device)
+        for _ in range(nslices)
+    ]
+    base = torch.rand((token_nums, hidden_size * nslices), dtype=dtype, device=device)
+    mapping = torch.zeros(token_nums, dtype=torch.int32, device=device)
+    sorted_ids = torch.arange(token_nums, dtype=torch.int32, device=device)
+    per_lora = torch.zeros(3, dtype=torch.int32, device=device)
+    per_lora[0] = token_nums
+    start = torch.zeros(4, dtype=torch.int32, device=device)
+    start[1:] = token_nums
+    lora_ids = torch.tensor([0, -1, -1], dtype=torch.int32, device=device)
+
+    outs = {}
+    with _dict_lock:
+        _LORA_A_PTR_DICT.clear()
+        _LORA_B_PTR_DICT.clear()
+        for used in (1, 0):
+            out = base.clone()
+            _lora_linear_one_shot(
+                x,
+                a_weights,
+                b_weights,
+                out,
+                mapping,
+                sorted_ids,
+                per_lora,
+                start,
+                lora_ids,
+                torch.tensor([0]),
+                torch.tensor([1], dtype=torch.int32),
+                scale,
+                [hidden_size] * nslices,
+                add_inputs=True,
+                slot_used=torch.tensor([used, 0, 0], dtype=torch.int32, device=device),
+            )
+            outs[used] = out
+
+    assert not torch.equal(outs[1], base)
+    assert torch.equal(outs[0], base)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_lora_linear_one_shot_offers_every_batch_size(device):
+    """The offer must not depend on the batch size.
+
+    A compiled piece is traced at the top of its token range and captured at a
+    much smaller one; with backed dynamic shapes and `evaluate_guards` off, a
+    batch-size test taken while tracing is baked into the piece, and every
+    decode step would silently take the two-kernel path instead. Rank and dtype
+    are static, so those are what the offer may look at.
+    """
+    torch.set_default_device(device)
+    hidden, rank = 2048, 8
+    weights = (
+        [torch.zeros((2, rank, hidden), dtype=torch.bfloat16, device=device)],
+        [torch.zeros((2, hidden, rank), dtype=torch.bfloat16, device=device)],
+    )
+    for tokens in (1, 64, 8192):
+        assert _supports_one_shot(
+            torch.zeros((tokens, hidden), dtype=torch.bfloat16, device=device),
+            *weights,
+        )
+    wide = (
+        [torch.zeros((2, MAX_RANK * 2, hidden), dtype=torch.bfloat16, device=device)],
+        [torch.zeros((2, hidden, MAX_RANK * 2), dtype=torch.bfloat16, device=device)],
+    )
+    assert not _supports_one_shot(
+        torch.zeros((1, hidden), dtype=torch.bfloat16, device=device), *wide
+    )
+    assert not _supports_one_shot(
+        torch.zeros((1, hidden), dtype=torch.float32, device=device), *weights
+    )
