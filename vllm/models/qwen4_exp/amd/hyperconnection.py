@@ -35,23 +35,18 @@ from vllm.model_executor.layers.linear import (
 )
 from vllm.model_executor.layers.utils import rocm_unquantized_gemm_impl
 from vllm.model_executor.models.utils import maybe_prefix
-from vllm.utils.torch_utils import direct_register_custom_op
 
 from ..common.hyperconnection import (
     GroupedGemmaRMSNorm,
     HyperConnectionConfig,
 )
 from .ops.hc import (
-    _hc_combine_norm,
-    _hc_gate_mix,
-    _hc_silu,
     grouped_gemma_rmsnorm,
     hc_combine,
     hc_combine_norm,
     hc_gate_mix,
     hc_silu,
 )
-from .ops.hc_ar import hc_combine_norm_ar
 
 logger = init_logger(__name__)
 
@@ -69,8 +64,6 @@ def _hc_two_stage_combine_and_mix(
     hc_lowrank: int,
     max_tokens: int,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    # The graph is compiled for a symbolic token count, so the choice between
-    # the skinny decode kernels and the Triton chain has to be made here.
     if 1 <= residual.shape[0] <= max_tokens:
         return rocm_aiter_ops.hc_two_stage_combine_and_mix(
             residual=residual,
@@ -84,45 +77,14 @@ def _hc_two_stage_combine_and_mix(
             eps=eps,
         )
 
-    out, xn = _hc_combine_norm(
+    out, xn = hc_combine_norm(
         residual, block_output, injection, norm_weight, eps, hc_count
     )
     down = rocm_unquantized_gemm_impl(xn, w_down_inject)
-    lowrank = _hc_silu(down[:, :hc_lowrank], hc_count)
+    lowrank = hc_silu(down[:, :hc_lowrank], hc_count)
     gate = rocm_unquantized_gemm_impl(lowrank, w_up)
-    block_input = _hc_gate_mix(xn, gate, hc_count)
+    block_input = hc_gate_mix(xn, gate, hc_count)
     return out, block_input, down[:, hc_lowrank : hc_lowrank + hc_count]
-
-
-def _hc_two_stage_combine_and_mix_fake(
-    residual: torch.Tensor,
-    block_output: torch.Tensor,
-    injection: torch.Tensor,
-    norm_weight: torch.Tensor,
-    w_down_inject: torch.Tensor,
-    w_down_inject_folded: torch.Tensor,
-    w_up: torch.Tensor,
-    eps: float,
-    hc_count: int,
-    hc_lowrank: int,
-    max_tokens: int,
-) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    # Both paths return the injection as a column slice of the down output,
-    # and Inductor checks the real strides against these.
-    n, dim = residual.shape
-    down = residual.new_empty((n, w_down_inject.shape[0]))
-    return (
-        residual.new_empty(residual.shape),
-        residual.new_empty((n, dim // hc_count)),
-        down[:, hc_lowrank : hc_lowrank + hc_count],
-    )
-
-
-direct_register_custom_op(
-    op_name="qwen4_exp_hc_two_stage_combine_and_mix",
-    op_func=_hc_two_stage_combine_and_mix,
-    fake_impl=_hc_two_stage_combine_and_mix_fake,
-)
 
 
 # ---------------------------------------------------------------------------
@@ -290,23 +252,13 @@ class GatedResidual(nn.Module):
         hidden_states: torch.Tensor,
         prev_block_output: torch.Tensor,
         prev_injection: torch.Tensor,
-        *,
-        block_output_is_rank_partial: bool = False,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
         """Consume a pending combine, then prepare the next block input.
 
         `hidden_states` is the multi-stream state from before the pending
         block's mix. Its combine with `block_output` is fused with this
         module's input RMSNorm.
-
-        `block_output_is_rank_partial` says the producer returned before its
-        row-parallel all-reduce: the reduce then runs INSIDE the combine+norm
-        (one launch for the pair, instead of two), rather than in the
-        projection that produced the tensor.
         """
-        assert not (self.hc_two_stage_max_tokens and block_output_is_rank_partial), (
-            "the two-stage op consumes an already-reduced block output"
-        )
         if (
             self.hc_two_stage_max_tokens
             # LoRA wraps the projections after __init__, and the op reads their
@@ -316,7 +268,7 @@ class GatedResidual(nn.Module):
                 self.input_mix_weight_down_block_inject, MergedColumnParallelLinear
             )
         ):
-            return torch.ops.vllm.qwen4_exp_hc_two_stage_combine_and_mix(
+            return _hc_two_stage_combine_and_mix(
                 hidden_states,
                 prev_block_output,
                 prev_injection,
@@ -330,10 +282,7 @@ class GatedResidual(nn.Module):
                 self.hc_two_stage_max_tokens,
             )
 
-        combine = (
-            hc_combine_norm_ar if block_output_is_rank_partial else hc_combine_norm
-        )
-        hidden_states, xn = combine(
+        hidden_states, xn = hc_combine_norm(
             hidden_states,
             prev_block_output,
             prev_injection,
