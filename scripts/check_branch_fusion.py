@@ -54,6 +54,12 @@ HEX40 = re.compile(rb"^[0-9a-f]{40}$")
 #: Container CLIs a runner may use, in the order they are tried.
 CONTAINER_ENGINES = ("podman", "docker")
 
+#: The two spellings of a missing import: `ModuleNotFoundError` on Python 3 and
+#: the legacy `ImportError` wording an extension may still raise.
+MISSING_MODULE = re.compile(
+    r"(?:ModuleNotFoundError|ImportError): No module named ['\"]([^'\"]+)['\"]"
+)
+
 
 def git(
     *args: str,
@@ -1182,6 +1188,46 @@ def remove_checkout(scratch: Path, path: Path) -> None:
     git("worktree", "prune", check=False)
 
 
+def module_in_tree(worktree: Path, module: str) -> bool:
+    """Tell whether the top-level module ships in this checkout."""
+    top = module.split(".")[0]
+    if not top:
+        return False
+    for prefix in (Path(), Path("src")):
+        base = worktree / prefix
+        if (base / top).exists() or (base / f"{top}.py").exists():
+            return True
+        if any(base.glob(f"{top}.*.so")) or any(base.glob(f"{top}.so")):
+            return True
+    return False
+
+
+def missing_environment_module(
+    worktree: Path,
+    output: str,
+    *,
+    container: bool = False,
+) -> str:
+    """Return the missing module when a run failed only on the environment.
+
+    Only a missing-module error (`ModuleNotFoundError: No module named 'x'`) is
+    an environment gap, and only when none of the named modules ships in
+    `worktree` as a package, `x.py` or an extension under its root or `src/`.
+    A module the tree does ship is a candidate defect; an image supplies the
+    dependencies on purpose, so a container run never excuses one. Every other
+    error -- a symbol `ImportError`, `SyntaxError`, an assertion, a failing test
+    -- stays the candidate's.
+    """
+    if container:
+        return ""
+    found = MISSING_MODULE.findall(output)
+    if not found:
+        return ""
+    if any(module_in_tree(worktree, module) for module in found):
+        return ""
+    return found[-1]
+
+
 def run_tests(
     test: Test,
     branch: str,
@@ -1192,6 +1238,15 @@ def run_tests(
     runner: Runner | None = None,
 ) -> dict[str, object]:
     """Run one declared pytest selection.
+
+    A bare interpreter lacks the dependencies a vLLM selection imports, and
+    pytest reports that as a collection/import interruption (exit 2, or 4 on a
+    runner that maps it there) naming a module the checkout does not ship. Such
+    a run is a SKIP labelled `environment gap: missing module <x>`, never a
+    verdict on the candidate; with a container image, or for a module the tree
+    ships, or for any other failure, the selection stays FAIL. A selection
+    whose tests skip normally stays PASS, and one skipped at module level
+    (pytest exit 5 with skipped items) stays SKIP.
 
     Args:
         test: the declared selection.
@@ -1233,9 +1288,24 @@ def run_tests(
         )
         entry["seconds"] = round(time.monotonic() - started, 1)
         if done.returncode != 0:
-            entry["outcome"] = "FAIL"
-            entry["why"] = f"pytest exit {done.returncode}"
-            entry["tail"] = "\n".join((done.stdout + done.stderr).splitlines()[-25:])
+            combined = done.stdout + done.stderr
+            gap = ""
+            if done.returncode in (2, 4):
+                gap = missing_environment_module(
+                    cwd, combined, container=bool(how.image)
+                )
+            if gap:
+                entry["outcome"] = "SKIP"
+                entry["why"] = f"environment gap: missing module {gap}"
+            elif done.returncode == 5 and re.search(
+                r"\b\d+ skipped\b", combined
+            ):
+                entry["outcome"] = "SKIP"
+                entry["why"] = "pytest skipped every test (exit 5)"
+            else:
+                entry["outcome"] = "FAIL"
+                entry["why"] = f"pytest exit {done.returncode}"
+                entry["tail"] = "\n".join(combined.splitlines()[-25:])
     except subprocess.TimeoutExpired:
         entry["outcome"] = "FAIL"
         entry["why"] = f"pytest timed out after {timeout}s"
@@ -1307,10 +1377,11 @@ def markdown(
     inspected = [r for r in reports if r.tests]
     if inspected:
         passed = sum(1 for r in inspected for t in r.tests if t["outcome"] == "PASS")
+        skipped = sum(1 for r in inspected for t in r.tests if t["outcome"] == "SKIP")
         total = sum(len(r.tests) for r in inspected)
         lines.append("")
         lines.append(
-            f"pytest: {passed}/{total} passing selections"
+            f"pytest: {passed}/{total} passing selections, {skipped} skipped"
             + (f", run in {runner}" if runner else "")
         )
     lines += ["", summary, ""]

@@ -983,3 +983,384 @@ def test_gate_cleans_up_the_branch_checkout_after_a_failing_selection(
     ]
     assert any(test["outcome"] == "FAIL" and test["path"] == "tests/test_branch_tree.py" for test in tests), tests
     _assert_gate_clean(repo, tmp_path)
+
+
+def _run_selection(
+    tree: Path,
+    path: str = "tests/test_selected.py",
+    *,
+    runner: gate.Runner | None = None,
+) -> dict[str, object]:
+    return gate.run_tests(
+        branch_manifest.Test(repo="fork", path=path),
+        "feat/ci/selection",
+        tree,
+        None,
+        30,
+        runner=runner or gate.Runner(python=sys.executable),
+    )
+
+
+def test_missing_module_classifier_names_tblib_and_torch(tmp_path: Path) -> None:
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    for module in ("tblib", "torch"):
+        output = f"E   ModuleNotFoundError: No module named '{module}'\n"
+        assert gate.missing_environment_module(tree, output) == module
+    # A symbol ImportError is a defect, never a missing module.
+    symbol = "E   ImportError: cannot import name 'missing' from 'pkg'\n"
+    assert gate.missing_environment_module(tree, symbol) == ""
+
+
+def test_candidate_import_check_shares_the_environment_gap_rule(
+    tmp_path: Path,
+) -> None:
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    missing = "ModuleNotFoundError: No module named 'torch'\n"
+    assert integrate.classify_import(tree, missing)[0] == "SKIP"
+    assert integrate.classify_import(tree, missing, container=True)[0] == "FAIL"
+    symbol = "ImportError: cannot import name 'x' from 'y'\n"
+    assert integrate.classify_import(tree, symbol)[0] == "FAIL"
+
+
+@pytest.mark.parametrize(
+    ("files", "path"),
+    [
+        (
+            {
+                "tests/conftest.py": "import ci_fix_6_absent_dependency\n",
+                "tests/test_plain.py": (
+                    "def test_plain():\n    assert True\n"
+                ),
+            },
+            "tests/test_plain.py",
+        ),
+        (
+            {
+                "tests/test_gap.py": (
+                    "import ci_fix_6_absent_dependency\n\n"
+                    "def test_gap():\n    assert True\n"
+                ),
+            },
+            "tests/test_gap.py",
+        ),
+    ],
+    ids=["conftest", "test-file"],
+)
+def test_missing_external_module_is_an_environment_gap_skip(
+    tmp_path: Path, files: dict[str, str], path: str
+) -> None:
+    tree = tmp_path / "tree"
+    write_files(tree, files)
+    entry = _run_selection(tree, path)
+    assert entry["outcome"] == "SKIP", entry
+    assert entry["why"] == (
+        "environment gap: missing module ci_fix_6_absent_dependency"
+    ), entry
+
+
+@pytest.mark.parametrize(
+    ("local_file", "module"),
+    [
+        ("local_package/__init__.py", "local_package.gone"),
+        ("local_module.py", "local_module.gone"),
+    ],
+    ids=["package", "module-file"],
+)
+def test_missing_module_shipped_by_the_tree_stays_fail(
+    tmp_path: Path, local_file: str, module: str
+) -> None:
+    tree = tmp_path / "tree"
+    write_files(
+        tree,
+        {
+            local_file: "",
+            "tests/test_selected.py": (
+                f"import {module}\n\n"
+                "def test_never_collected():\n    assert True\n"
+            ),
+        },
+    )
+    entry = _run_selection(tree)
+    assert entry["outcome"] == "FAIL", entry
+    assert entry["why"] == "pytest exit 2", entry
+
+
+def test_missing_external_module_with_a_container_image_stays_fail(
+    tmp_path: Path,
+) -> None:
+    tree = tmp_path / "tree"
+    write_files(
+        tree,
+        {
+            "tests/test_selected.py": (
+                "import ci_fix_6_absent_dependency\n\n"
+                "def test_gap():\n    assert True\n"
+            ),
+        },
+    )
+    engine = tmp_path / "fake-engine"
+    engine.write_text(
+        "#!/bin/sh\n"
+        "while [ \"$#\" -gt 0 ] && [ \"$1\" != \"fake-image\" ]; do shift; done\n"
+        "shift\n"
+        "if [ \"$1\" = \"python\" ]; then shift; fi\n"
+        f"exec '{sys.executable}' \"$@\"\n",
+        encoding="utf-8",
+    )
+    engine.chmod(0o755)
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    runner = gate.Runner(engine=str(engine), image="fake-image", scratch=scratch)
+    try:
+        entry = _run_selection(tree, runner=runner)
+    finally:
+        runner.close()
+    assert entry["outcome"] == "FAIL", entry
+    assert entry["why"] == "pytest exit 2", entry
+
+
+@pytest.mark.parametrize(
+    ("content", "why"),
+    [
+        (
+            "def test_fails():\n    assert False\n",
+            "pytest exit 1",
+        ),
+        (
+            "from collections import ci_fix_6_not_a_symbol\n",
+            "pytest exit 2",
+        ),
+        (
+            "def test_broken(:\n    pass\n",
+            "pytest exit 2",
+        ),
+    ],
+    ids=["assertion", "symbol-import", "syntax"],
+)
+def test_real_candidate_defects_are_never_environment_gaps(
+    tmp_path: Path, content: str, why: str
+) -> None:
+    tree = tmp_path / "tree"
+    write_files(tree, {"tests/test_selected.py": content})
+    entry = _run_selection(tree)
+    assert entry["outcome"] == "FAIL", entry
+    assert entry["why"] == why, entry
+
+
+@pytest.mark.parametrize(
+    ("content", "outcome"),
+    [
+        (
+            "import pytest\n\npytest.skip('collective', allow_module_level=True)\n",
+            "SKIP",
+        ),
+        (
+            (
+                "import pytest\n\n"
+                "def test_skips():\n    pytest.skip('normal')\n"
+            ),
+            "PASS",
+        ),
+    ],
+    ids=["module-skip", "test-skip"],
+)
+def test_pytest_skip_stays_skip_or_pass(
+    tmp_path: Path, content: str, outcome: str
+) -> None:
+    tree = tmp_path / "tree"
+    write_files(tree, {"tests/test_selected.py": content})
+    entry = _run_selection(tree)
+    assert entry["outcome"] == outcome, entry
+
+
+def test_gate_environment_gaps_are_skipped_and_counted_in_the_summary(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manifest = _gate_repo_with_branch_test(
+        repo,
+        tmp_path,
+        monkeypatch,
+        "feat/ci/env-gaps",
+        {
+            "branch_only.txt": "branch\n",
+            "docker/justai/marker.txt": "docker\n",
+            "tests/test_branch_tree.py": (
+                "import ci_fix_6_absent_dependency\n\n"
+                "def test_never_collected():\n    assert True\n"
+            ),
+            "docker/justai/tests/test_nested.py": (
+                "import ci_fix_6_absent_dependency\n\n"
+                "def test_never_collected_either():\n    assert True\n"
+            ),
+        },
+    )
+    report = tmp_path / "gate.json"
+    summary = tmp_path / "summary.md"
+    rc = gate.main(
+        [
+            "--manifest", str(manifest),
+            "--tag", "v0.36.0",
+            "--no-fetch",
+            "--no-simulation",
+            "--strict",
+            "--tests",
+            "--skip-gpu",
+            "--no-container",
+            "--json", str(report),
+            "--summary-markdown", str(summary),
+        ]
+    )
+    data = json.loads(report.read_text(encoding="utf-8"))
+    assert rc == 0, data["failures"]
+    assert data["failures"] == []
+    tests = [t for b in data["branches"] for t in b["tests"]]
+    assert [t["outcome"] for t in tests] == ["SKIP", "SKIP"], tests
+    assert all(
+        str(t["why"]).startswith("environment gap: missing module ")
+        for t in tests
+    ), tests
+    assert "pytest: 0/2 passing selections, 2 skipped" in summary.read_text(
+        encoding="utf-8"
+    )
+    _assert_gate_clean(repo, tmp_path)
+
+
+def test_gate_real_failure_stays_fatal_next_to_environment_gap(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manifest = _gate_repo_with_branch_test(
+        repo,
+        tmp_path,
+        monkeypatch,
+        "feat/ci/gap-and-failure",
+        {
+            "branch_only.txt": "branch\n",
+            "docker/justai/marker.txt": "docker\n",
+            "tests/test_branch_tree.py": (
+                "import ci_fix_6_absent_dependency\n\n"
+                "def test_never_collected():\n    assert True\n"
+            ),
+            "docker/justai/tests/test_nested.py": (
+                "def test_this_selection_fails():\n    assert False\n"
+            ),
+        },
+    )
+    report = tmp_path / "gate-fail.json"
+    rc = gate.main(
+        [
+            "--manifest", str(manifest),
+            "--tag", "v0.36.0",
+            "--no-fetch",
+            "--no-simulation",
+            "--strict",
+            "--tests",
+            "--skip-gpu",
+            "--no-container",
+            "--json", str(report),
+        ]
+    )
+    data = json.loads(report.read_text(encoding="utf-8"))
+    assert rc == 1, data
+    tests = [t for b in data["branches"] for t in b["tests"]]
+    assert [t["outcome"] for t in tests] == ["SKIP", "FAIL"], tests
+    assert any("pytest exit 1" in reason for reason in data["failures"]), data
+    _assert_gate_clean(repo, tmp_path)
+
+
+def test_gate_real_conflict_stays_fatal(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    old_tag = git(repo, "rev-parse", "v0.36.0")
+    name = "feat/ci/conflict"
+    branch = branch_from(
+        repo, old_tag, name, {"base.txt": "branch\n"}, "branch conflict"
+    )
+    git(repo, "checkout", "--detach", old_tag)
+    write_files(repo, {"base.txt": "main\n"})
+    git(repo, "add", "--", "base.txt")
+    git(repo, "commit", "-m", "main moved")
+    new_tag = git(repo, "rev-parse", "HEAD")
+    git(repo, "tag", "-f", "v0.36.0", new_tag)
+    git(repo, "update-ref", f"refs/remotes/origin/{name}", branch)
+    git(repo, "checkout", "--detach", new_tag)
+    git(repo, "branch", "-D", name)
+    manifest = manifest_of(tmp_path / "branches.yaml", entry(name, 10))
+    report = tmp_path / "gate.json"
+    rc = gate.main(
+        [
+            "--manifest", str(manifest),
+            "--tag", "v0.36.0",
+            "--no-fetch",
+            "--no-simulation",
+            "--strict",
+            "--json", str(report),
+        ]
+    )
+    data = json.loads(report.read_text(encoding="utf-8"))
+    assert rc == 1, data
+    assert any("conflicts with the tag" in r for r in data["failures"]), data
+
+
+def test_candidate_environment_gap_is_skipped_and_still_green(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    tag = git(repo, "rev-parse", "v0.36.0")
+    release = "release/v0.36.0+justai1"
+    git(repo, "branch", release, tag)
+    name = "feat/ci/candidate-gap"
+    branch = branch_from(
+        repo,
+        tag,
+        name,
+        {
+            "tests/test_gap.py": (
+                "import ci_fix_6_absent_dependency\n\n"
+                "def test_gap():\n    assert True\n"
+            ),
+            "tests/test_ok.py": "def test_ok():\n    assert True\n",
+        },
+        "branch test",
+    )
+    git(repo, "update-ref", f"refs/remotes/origin/{name}", branch)
+    git(repo, "checkout", "--detach", tag)
+    git(repo, "branch", "-D", name)
+    entry_data = entry(name, 10)
+    entry_data["tests"] = ["tests/test_gap.py", "tests/test_ok.py"]
+    manifest = manifest_of(tmp_path / "branches.yaml", entry_data)
+    summary = tmp_path / "candidate-summary.md"
+    report = tmp_path / "candidate.json"
+    rc = integrate.main(
+        [
+            "--manifest", str(manifest),
+            "--base", "v0.36.0",
+            "--release", release,
+            "--no-fetch",
+            "--dry-run",
+            "--no-compile",
+            "--no-smoke",
+            "--no-container",
+            "--python", sys.executable,
+            "--worktree-root", str(tmp_path / "worktrees"),
+            "--summary-markdown", str(summary),
+            "--json", str(report),
+        ]
+    )
+    payload = json.loads(report.read_text(encoding="utf-8"))
+    assert rc == 0, payload["failures"]
+    assert payload["green"] is True, payload
+    tests = [t for step in payload["steps"] for t in step["tests"]]
+    by_path = {t["path"]: t for t in tests}
+    assert by_path["tests/test_gap.py"]["outcome"] == "SKIP", by_path
+    assert str(by_path["tests/test_gap.py"]["why"]).startswith(
+        "environment gap: missing module "
+    )
+    assert by_path["tests/test_ok.py"]["outcome"] == "PASS", by_path
+    text = summary.read_text(encoding="utf-8")
+    assert "pytest: 1/2 passing, 1 skipped" in text, text
+    assert "1/2 declared selections passing, 1 skipped" in text, text
+    assert "**GREEN**" in text, text
+    assert payload["cleanup"]["clean"] is True, payload["cleanup"]

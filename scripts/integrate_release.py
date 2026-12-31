@@ -520,24 +520,26 @@ def cleanup_report(path: Path, kept: bool) -> dict[str, object]:
 
 def in_tree(worktree: Path, module: str) -> bool:
     """Tell whether a top-level module of that name ships in this checkout."""
-    return any((worktree / root / module).exists() for root in (Path(), Path("src")))
+    return gate.module_in_tree(worktree, module)
 
 
-def classify_import(worktree: Path, stderr: str) -> tuple[str, str]:
+def classify_import(
+    worktree: Path, stderr: str, *, container: bool = False
+) -> tuple[str, str]:
     """Tell an environment gap from a candidate defect, from the traceback.
 
     `import vllm` in a venv that only carries pytest and pyyaml cannot fail for
     a reason that is the candidate's fault: vllm imports torch at module level.
     So a `ModuleNotFoundError` naming a module the checkout does **not** ship is
     an environment gap (SKIP, with the module named) -- and a missing module
-    that *is* in the tree, an ImportError, a syntax error, anything else, is a
-    defect of the candidate (FAIL).
+    that *is* in the tree, a container image's run, an ImportError, a syntax
+    error, anything else, is a defect of the candidate (FAIL). The classifier
+    itself is shared with the declared selections (`gate.missing_environment_module`).
     """
-    missing = re.findall(r"ModuleNotFoundError: No module named '([^']+)'", stderr)
-    if missing:
-        module = missing[-1].split(".")[0]
-        if not in_tree(worktree, module):
-            return "SKIP", f"the interpreter has no `{module}`, so nothing is judged"
+    module = gate.missing_environment_module(worktree, stderr, container=container)
+    if module:
+        top = module.split(".")[0]
+        return "SKIP", f"the interpreter has no `{top}`, so nothing is judged"
     return "FAIL", "import failed"
 
 
@@ -758,7 +760,9 @@ def smoke_entries(
         check=False,
     )
     if done.returncode != 0:
-        entry["outcome"], why = classify_import(worktree, done.stderr)
+        entry["outcome"], why = classify_import(
+            worktree, done.stderr, container=bool(runner.image)
+        )
         entry["why"] = f"{why} (exit {done.returncode})"
         if entry["outcome"] == "FAIL":
             entry["tail"] = "\n".join(done.stderr.splitlines()[-15:])
@@ -904,7 +908,10 @@ class Plan:
         """
         ran = [t for step in self.steps for t in step.tests]
         passed = sum(1 for t in ran if t["outcome"] == "PASS")
+        skipped = sum(1 for t in ran if t["outcome"] == "SKIP")
         text = f"{passed}/{len(ran)} declared selections passing"
+        if skipped:
+            text += f", {skipped} skipped"
         checks = sum(1 for s in self.smoke if s["outcome"] == "PASS")
         text += f", {checks}/{len(self.smoke)} candidate checks passing"
         gaps = [
