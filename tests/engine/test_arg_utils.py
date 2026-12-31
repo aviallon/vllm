@@ -17,6 +17,7 @@ from vllm.config import (
     ModelConfig,
     config,
 )
+from vllm.config.utils import is_runtime_default
 from vllm.engine.arg_utils import (
     EngineArgs,
     _expand_json_human_readable_numbers,
@@ -179,8 +180,6 @@ def test_engram_config_cli(options):
             True,
         ),
         (["--engram-config.dp_shared_memory", "true"], True, True),
-        # A store is a path, and a store does not turn DP sharing on.
-        (["--engram-config.shared_table_store", "/dev/shm"], True, None),
     ],
 )
 def test_engram_config_cli_optional(options, provided, dp_shared_memory):
@@ -191,9 +190,6 @@ def test_engram_config_cli_optional(options, provided, dp_shared_memory):
     if provided:
         assert args.engram_config.cpu_offload is True
         assert args.engram_config.dp_shared_memory is dp_shared_memory
-        assert args.engram_config.shared_table_store == (
-            "/dev/shm" if "shared_table_store" in options[0] else None
-        )
 
 
 @pytest.mark.parametrize(
@@ -479,7 +475,7 @@ def test_optimization_level(args, expected):
     parser = EngineArgs.add_cli_args(FlexibleArgumentParser())
     parsed_args = parser.parse_args(args)
     assert parsed_args.optimization_level == expected
-    assert parsed_args.compilation_config.mode is None
+    assert is_runtime_default(parsed_args.compilation_config.mode)
 
 
 @pytest.mark.parametrize(

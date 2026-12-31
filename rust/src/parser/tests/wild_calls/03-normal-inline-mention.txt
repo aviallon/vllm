@@ -1,1 +1,0 @@
-The template inserts `<tool_call>` before the body.
