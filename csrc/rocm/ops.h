@@ -80,6 +80,16 @@ moe_w4a8_moe_gfx90a(
     const std::optional<at::Tensor>& lora_slot = std::nullopt,
     const std::optional<at::Tensor>& lora_probe = std::nullopt);
 
+// gfx90a dense bf16 GEMM (the vendored campaign kernel, wrapper in
+// dense_gemm_bf16_gfx90a.cu): x [n, K] bf16, w [M, K] bf16, out [n, M] bf16,
+// bias-free, K % 16 == 0, n in 1..32. The routing (which shapes take it) is
+// the caller's measured table; prewarm sizes the split-K workspace before any
+// graph capture, stats reports what the last launch chose.
+void dense_gemm_bf16_gfx90a(at::Tensor& out, const at::Tensor& x,
+                            const at::Tensor& w);
+std::vector<int64_t> dense_gemm_bf16_gfx90a_prewarm(const at::Tensor& w,
+                                                    int64_t n);
+std::vector<int64_t> dense_gemm_bf16_gfx90a_stats();
 // RDNA3.5 only: Fused Gated Delta Net prefill kernel.
 // Mutates `out` and `final_state` in place.
 void rdna35_gdn_chunked(torch::Tensor& q, torch::Tensor& k, torch::Tensor& v,
