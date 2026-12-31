@@ -494,3 +494,56 @@ def test_qsa_fused_prepare_matches_unfused(
         torch.testing.assert_close(
             fused_compressed, unfused_compressed, rtol=RTOL, atol=ATOL
         )
+
+    if not main_fp8:
+        # An Octave cache packs its slots from bf16 K/V buffers instead of
+        # having the kernel write the main cache directly.
+        key_out = torch.empty(
+            num_tokens, MAIN_HK, MAIN_D, dtype=torch.bfloat16, device=device
+        )
+        value_out = torch.empty_like(key_out)
+        kv_kwargs = dict(main)
+        kv_kwargs["main_kv_cache"] = None
+        kv_kwargs["main_kv_out_key"] = key_out
+        kv_kwargs["main_kv_out_value"] = value_out
+        qsa_prepare(
+            projected_qk[:, : HQ * D],
+            projected_qk[:, HQ * D :],
+            positions,
+            rope.cos_sin_cache,
+            q_weight,
+            k_weight,
+            EPS,
+            fused_query,
+            fused_raw,
+            raw_slots,
+            raw_block_table,
+            query_start_loc,
+            logical_positions,
+            fused_compressed,
+            compressed_slots,
+            k_work_metadata,
+            compress_ratio=CR,
+            mrope_section=MROPE_SECTION if mrope else None,
+            rope_pos_offset=ROPE_POS_OFFSET if cache_rope_positions else None,
+            **kv_kwargs,
+        )
+        cache = main["main_kv_cache"]
+        slots = main["main_slot_mapping"]
+        for token in range(num_tokens):
+            slot = int(slots[token])
+            if slot < 0:
+                continue
+            block, offset = divmod(slot, MAIN_PAGE)
+            torch.testing.assert_close(
+                key_out[token],
+                cache[block, offset, :, :MAIN_D],
+                rtol=0,
+                atol=0,
+            )
+            torch.testing.assert_close(
+                value_out[token],
+                cache[block, offset, :, MAIN_D:],
+                rtol=0,
+                atol=0,
+            )

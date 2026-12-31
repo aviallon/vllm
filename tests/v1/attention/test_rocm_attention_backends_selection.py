@@ -311,6 +311,47 @@ def test_rdna4_octave_advertises_only_the_supported_head_size(monkeypatch):
     assert RocmOctaveAttentionBackend.get_supported_head_sizes() == [256]
 
 
+def test_octave_accepts_cdna2_and_exposes_the_mfma_tier(monkeypatch):
+    """CDNA2/gfx90a is eligible for Octave k3v4 and runs the MFMA tier."""
+    from vllm.platforms import rocm
+    from vllm.platforms.interface import DeviceCapability
+    from vllm.v1.attention.backends import rocm_octave_attn as octave
+    from vllm.v1.kv_cache_layout import KVCacheLayout
+
+    monkeypatch.setattr(rocm, "get_cdna_version", lambda: 2)
+    monkeypatch.setattr(rocm, "get_rdna_version", lambda: 0)
+    monkeypatch.setattr(rocm, "on_rdna4", lambda: False)
+    backend = octave.RocmOctaveAttentionBackend
+    assert backend.supports_compute_capability(DeviceCapability(9, 0))
+    assert octave._kernel_tier() == "mfma"
+    assert backend.supported_kv_cache_layouts() == (KVCacheLayout.LBHNC,)
+
+
+@pytest.mark.parametrize("head_dim,rope_dim", [(128, 64), (256, 32), (256, 128)])
+def test_native_octave_spec_rejects_unsupported_geometry(
+    monkeypatch, head_dim, rope_dim
+):
+    """The native (non-RDNA4) path rejects every geometry outside 256/64."""
+    from vllm.platforms import rocm
+    from vllm.v1.attention.backends.rocm_octave_attn import (
+        RocmOctaveAttentionBackend,
+    )
+    from vllm.v1.attention.ops import rocm_octave
+    from vllm.v1.kv_cache_interface import AttentionSpec, get_kv_quant_mode
+
+    monkeypatch.setattr(rocm, "on_rdna4", lambda: False)
+    monkeypatch.setattr(rocm_octave, "registered_rope_dim", lambda _: rope_dim)
+    spec = AttentionSpec(
+        block_size=16,
+        num_kv_heads=1,
+        head_size=head_dim,
+        dtype=torch.uint8,
+        kv_quant_mode=get_kv_quant_mode("octave_k3v4"),
+    )
+    with pytest.raises(ValueError, match="only head dimension 256 with 64 RoPE"):
+        RocmOctaveAttentionBackend.customize_spec(spec)
+
+
 @pytest.mark.parametrize("head_dim,rope_dim", [(128, 32), (256, 32), (256, 128)])
 def test_qsa_octave_spec_selection_rejects_unsupported_geometry(
     monkeypatch, head_dim, rope_dim

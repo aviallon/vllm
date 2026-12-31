@@ -130,12 +130,81 @@ __device__ __forceinline__ void rotate_full(float (&x)[DPL], int lane,
   for (int i = 0; i < DPL; ++i) x[i] *= 0.0625f;
 }
 
-// Midpoints of the int8 codebooks (rocm_octave.LUT), in codebook units.
-__device__ constexpr float kThr3[7] = {-103.f, -62.f, -29.5f, 0.f,
-                                       29.5f,  62.f,  103.f};
-__device__ constexpr float kThr4[15] = {-110.5f, -84.5f, -66.f, -50.5f, -36.5f,
-                                        -24.f,   -12.f,  0.f,   12.f,   24.f,
-                                        36.5f,   50.5f,  66.f,  84.5f,  110.5f};
+// Codebook index as the number of midpoints strictly below y. The midpoint
+// tables are {-103,-62,-29.5,0,29.5,62,103} (3-bit) and
+// {-110.5,-84.5,-66,-50.5,-36.5,-24,-12,0,12,24,36.5,50.5,66,84.5,110.5}
+// (4-bit); comparing against them as a binary tree keeps the store kernel's
+// code small, which dominates its latency once the code is evicted from cache.
+__device__ __forceinline__ int code3(float y) {
+  const int gt0 = y > 0.f;
+  const float t1 = gt0 ? 62.f : -62.f;
+  const int gt1 = y > t1;
+  const float t2 = gt0 ? (gt1 ? 103.f : 29.5f) : (gt1 ? -29.5f : -103.f);
+  const int gt2 = y > t2;
+  return (gt0 << 2) + (gt1 << 1) + gt2;
+}
+__device__ __forceinline__ int code4(float y) {
+  const int gt0 = y > 0.f;
+  const float t1 = gt0 ? 50.5f : -50.5f;
+  const int gt1 = y > t1;
+  const float t2 = gt0 ? (gt1 ? 84.5f : 24.f) : (gt1 ? -24.f : -84.5f);
+  const int gt2 = y > t2;
+  const float t3 = gt0 ? (gt1 ? (gt2 ? 110.5f : 66.f) : (gt2 ? 36.5f : 12.f))
+                       : (gt1 ? (gt2 ? -12.f : -36.5f) : (gt2 ? -66.f : -110.5f));
+  const int gt3 = y > t3;
+  return (gt0 << 3) + (gt1 << 2) + (gt2 << 1) + gt3;
+}
+
+// Compact FWHT for the store kernel: the cross-lane stages stay a runtime
+// loop instead of unrolling into ~11 KB of SASS.
+template <int LANE_MASK>
+__device__ __forceinline__ void fwht_wave_compact(float (&x)[DPL], int lane) {
+  #pragma unroll
+  for (int h = 1; h < DPL; h <<= 1) {
+  #pragma unroll
+    for (int i = 0; i < DPL; ++i) {
+      if ((i & h) == 0) {
+        const float a = x[i], b = x[i + h];
+        x[i] = a + b;
+        x[i + h] = a - b;
+      }
+    }
+  }
+  #pragma clang loop unroll(disable)
+  for (int m = 1; m <= LANE_MASK; m <<= 1) {
+    const bool hi = (lane & m) != 0;
+  #pragma unroll
+    for (int i = 0; i < DPL; ++i) {
+      const float o = __shfl_xor(x[i], m);
+      x[i] = hi ? o - x[i] : x[i] + o;
+    }
+  }
+}
+
+// One lane's 8 dims always sit inside one 32-bit sign word.
+__device__ __forceinline__ void apply_signs8(float (&x)[DPL], int lane,
+                                             const int* bits) {
+  const int base = lane * DPL;
+  const uint32_t w = (uint32_t)bits[base >> 5] >> (base & 31);
+  #pragma unroll
+  for (int i = 0; i < DPL; ++i) x[i] *= ((w >> i) & 1u) ? -1.0f : 1.0f;
+}
+
+__device__ __forceinline__ void rotate_k_compact(float (&x)[DPL], int lane,
+                                                 const int* signs) {
+  apply_signs8(x, lane, signs);
+  fwht_wave_compact<4>(x, lane);
+  #pragma unroll
+  for (int i = 0; i < DPL; ++i) x[i] *= 0.125f;
+}
+
+__device__ __forceinline__ void rotate_full_compact(float (&x)[DPL], int lane,
+                                                    const int* signs) {
+  apply_signs8(x, lane, signs);
+  fwht_wave_compact<16>(x, lane);
+  #pragma unroll
+  for (int i = 0; i < DPL; ++i) x[i] *= 0.0625f;
+}
 
 // Nearest codebook entry on the group RMS (4- or 3-bit per lane), codes in
 // [0, 2^bits). Returns the stored scale, times LUT_ONE: the one that makes
@@ -145,21 +214,20 @@ __device__ __forceinline__ float quantize_group(const float (&x)[DPL],
                                                 int (&codes)[DPL],
                                                 float group_dims, bool four) {
   float ss = 0.f;
-  #pragma unroll
+  #pragma unroll 1
   for (int i = 0; i < DPL; ++i) ss += x[i] * x[i];
   ss = xor_sum<MASK>(ss);
   const float to_lut =
       (four ? 46.0f : 59.0f) / fmaxf(sqrtf(ss / group_dims), 1e-12f);
   float num = 0.f;
-  #pragma unroll
+  #pragma unroll 1
   for (int i = 0; i < DPL; ++i) {
     const float y = x[i] * to_lut;
-    int c = 0;
-  #pragma unroll
-    for (int k = 0; k < 15; ++k)
-      c += (four ? y > kThr4[k] : (k < 7 && y > kThr3[k])) ? 1 : 0;
+    const int c = four ? code4(y) : code3(y);
     codes[i] = c;
-    num += x[i] * (float)(int8_t)(four ? lut4((uint32_t)c) : lut3((uint32_t)c));
+    const uint32_t val =
+        four ? lut4((uint32_t)c) : lut3((uint32_t)c);
+    num += x[i] * (float)(int8_t)(val & 0xFFu);
   }
   num = xor_sum<MASK>(num);
   return num > 0.f ? ss / num * LUT_ONE : 0.f;
@@ -188,10 +256,117 @@ __device__ __forceinline__ void pack3(const int (&c)[DPL], int idx,
   }
 }
 
+// Unpack the dequantized K/V values of one packed slot for this lane's eight
+// dims (lane * 8 .. lane * 8 + 7). The codebook values are scaled by the
+// slot's hidden scales, so the caller sees x_hat = LUT[c] * scale / LUT_ONE.
+template <int VB, bool KC>
+__device__ __forceinline__ void load_k8_dequant(const uint8_t* p, int lane,
+                                                float (&k)[8]) {
+  using F = Format<VB, KC>;
+  const uint32_t* ps = reinterpret_cast<const uint32_t*>(p + F::OFF_SC);
+  if constexpr (KC) {
+    const float s0 = half_bits_to_f(ps[0] & 0xFFFFu) * (1.0f / LUT_ONE);
+    const int nl = lane;
+    const int lb = nl & 7, vb = lb >> 1;
+    const uint32_t lo =
+        *reinterpret_cast<const uint32_t*>(p + F::OFF_KN + 4 * (nl >> 1));
+    const uint32_t hi = *reinterpret_cast<const uint32_t*>(
+        p + F::OFF_KN + F::KN / 4 + 4 * (nl >> 2));
+    #pragma unroll
+    for (int k4 = 0; k4 < 2; ++k4) {
+      const int i = (lb & 1) * 2 + k4;
+      const uint32_t c = ((lo >> (2 * i)) & 0x03030303u) |
+                         (((hi >> (4 * (vb & 1) + i)) & 0x01010101u) << 2);
+      const uint32_t v = lut3(c);
+      #pragma unroll
+      for (int j = 0; j < 4; ++j)
+        k[4 * k4 + j] = (float)(int8_t)(v >> (8 * j)) * s0;
+    }
+  } else {
+    const uint32_t u0 = ps[0], u1 = ps[1];
+    const float ks[4] = {
+        half_bits_to_f(u0 & 0xFFFFu) * (1.0f / LUT_ONE),
+        half_bits_to_f(u0 >> 16) * (1.0f / LUT_ONE),
+        half_bits_to_f(u1 & 0xFFFFu) * (1.0f / LUT_ONE),
+        half_bits_to_f(u1 >> 16) * (1.0f / LUT_ONE)};
+    if (lane < 8) {
+      const uint32_t w = *reinterpret_cast<const uint32_t*>(p + 4 * lane);
+      const uint32_t lo = lut4(w & 0x0F0F0F0Fu);
+      const uint32_t hi = lut4((w >> 4) & 0x0F0F0F0Fu);
+      #pragma unroll
+      for (int j = 0; j < 4; ++j) {
+        k[j] = (float)(int8_t)(lo >> (8 * j)) * ks[0];
+        k[4 + j] = (float)(int8_t)(hi >> (8 * j)) * ks[0];
+      }
+    } else {
+      const int nl = lane - 8;
+      const int lb = nl & 7, vb = lb >> 1;
+      const uint32_t lo =
+          *reinterpret_cast<const uint32_t*>(p + F::OFF_KN + 4 * (nl >> 1));
+      const uint32_t hi = *reinterpret_cast<const uint32_t*>(
+          p + F::OFF_KN + F::KN / 4 + 4 * (nl >> 2));
+      const float ks_b = ks[1 + (nl >> 3)];
+      #pragma unroll
+      for (int k4 = 0; k4 < 2; ++k4) {
+        const int i = (lb & 1) * 2 + k4;
+        const uint32_t c = ((lo >> (2 * i)) & 0x03030303u) |
+                           (((hi >> (4 * (vb & 1) + i)) & 0x01010101u) << 2);
+        const uint32_t v = lut3(c);
+        #pragma unroll
+        for (int j = 0; j < 4; ++j)
+          k[4 * k4 + j] = (float)(int8_t)(v >> (8 * j)) * ks_b;
+      }
+    }
+  }
+}
+
+template <int VB, bool KC>
+__device__ __forceinline__ void load_v8_dequant(const uint8_t* p, int lane,
+                                                float (&v)[8]) {
+  using F = Format<VB, KC>;
+  const uint32_t* ps = reinterpret_cast<const uint32_t*>(p + F::OFF_SC);
+  const float vs = (KC ? half_bits_to_f(ps[0] >> 16)
+                       : half_bits_to_f(ps[2] & 0xFFFFu)) *
+                   (1.0f / LUT_ONE);
+  if constexpr (VB == 4) {
+    const uint32_t w =
+        *reinterpret_cast<const uint32_t*>(p + F::OFF_V + 4 * lane);
+    const uint32_t lo = lut4(w & 0x0F0F0F0Fu);
+    const uint32_t hi = lut4((w >> 4) & 0x0F0F0F0Fu);
+    #pragma unroll
+    for (int j = 0; j < 4; ++j) {
+      v[j] = (float)(int8_t)(lo >> (8 * j)) * vs;
+      v[4 + j] = (float)(int8_t)(hi >> (8 * j)) * vs;
+    }
+  } else {
+    const int nl = lane;
+    const int lb = nl & 7, vb = lb >> 1;
+    const uint32_t lo =
+        *reinterpret_cast<const uint32_t*>(p + F::OFF_V + 4 * (nl >> 1));
+    const uint32_t hi = *reinterpret_cast<const uint32_t*>(
+        p + F::OFF_V + D / 4 + 4 * (nl >> 2));
+    #pragma unroll
+    for (int k4 = 0; k4 < 2; ++k4) {
+      const int i = (lb & 1) * 2 + k4;
+      const uint32_t c = ((lo >> (2 * i)) & 0x03030303u) |
+                         (((hi >> (4 * (vb & 1) + i)) & 0x01010101u) << 2);
+      const uint32_t val = lut3(c);
+      #pragma unroll
+      for (int j = 0; j < 4; ++j)
+        v[4 * k4 + j] = (float)(int8_t)(val >> (8 * j)) * vs;
+    }
+  }
+}
+
 // ---------------------------------------------------------------------------
-// Store: grid (num_tokens, num_kv_heads), block 32.
+// Store: grid (num_tokens, num_kv_heads, 3), block 32. The three z slices
+// write disjoint bytes (K pack, V pack, exact-window shadow rows) so each
+// block runs on a small instruction footprint: a one-token launch is bound by
+// fetching a kernel whose code was evicted by the layer's weights, and three
+// blocks fetch their slices in parallel instead of one warp walking the whole
+// kernel. WIN=true adds the shadow rows in slice 2 (h == 0 of a token).
 // ---------------------------------------------------------------------------
-template <int VB, bool KC, typename KT>
+template <int VB, bool KC, typename KT, bool WIN = false>
 __global__ void __launch_bounds__(32)
     store_kernel(const KT* __restrict__ key, const KT* __restrict__ value,
                  uint8_t* __restrict__ cache,
@@ -199,34 +374,100 @@ __global__ void __launch_bounds__(32)
                  const int* __restrict__ k_signs,
                  const int* __restrict__ v_signs, int block_size, int64_t sk0,
                  int64_t sk1, int64_t sv0, int64_t sv1, int64_t scb,
-                 int64_t sch, int64_t sct) {
+                 int64_t sch, int64_t sct, const int* __restrict__ positions,
+                 KT* __restrict__ wtab, int* __restrict__ wtags,
+                 int* __restrict__ wlocks, int wmask, KT* __restrict__ stab,
+                 int* __restrict__ stags, int* __restrict__ slocks, int smask,
+                 int hkv) {
   using F = Format<VB, KC>;
   const int t = blockIdx.x;
   const int h = blockIdx.y;
+  const int part = blockIdx.z;
   const int lane = threadIdx.x;
   const int64_t slot = slot_mapping[t];
   if (slot < 0) return;
+  if (part == 2) {
+    if constexpr (!WIN) return;
+    if (h != 0) return;
+    const int pos = positions[t];
+    // Window row first, sink row when the token is one of the first four:
+    // one body walked twice keeps the slice small.
+    #pragma clang loop unroll(disable)
+    for (int ti = 0; ti < 2; ++ti) {
+      const bool sink = ti != 0;
+      if (sink && !(pos >= 0 && pos < 4)) continue;
+      KT* tab = sink ? stab : wtab;
+      int* tags = sink ? stags : wtags;
+      int* locks = sink ? slocks : wlocks;
+      const int e = (int)(slot & (sink ? smask : wmask));
+      if (lane == 0) {
+        while (atomicCAS(&locks[e], 0, 1) != 0) {
+        }
+        atomicExch(&tags[e], -1);
+      }
+      __threadfence();
+      for (int hh = 0; hh < hkv; ++hh) {
+        KT* row = tab + ((int64_t)e * hkv + hh) * (2 * D);
+        #pragma clang loop unroll(disable)
+        for (int d = 0; d < DPL; ++d) {
+          const int dim = lane * DPL + d;
+          row[dim] = key[t * sk0 + hh * sk1 + dim];
+          row[D + dim] = value[t * sv0 + hh * sv1 + dim];
+        }
+      }
+      __threadfence();
+      if (lane == 0) {
+        atomicExch(&tags[e], (int)slot);
+        __threadfence();
+        atomicExch(&locks[e], 0);
+      }
+    }
+    return;
+  }
   uint8_t* dst =
       cache + (slot / block_size) * scb + h * sch + (slot % block_size) * sct;
-
-  float k[DPL], v[DPL];
-  #pragma unroll
-  for (int i = 0; i < DPL; ++i) {
-    k[i] = to_f<KT>(key[t * sk0 + h * sk1 + lane * DPL + i]);
-    v[i] = to_f<KT>(value[t * sv0 + h * sv1 + lane * DPL + i]);
+  uint16_t* sc = reinterpret_cast<uint16_t*>(dst + F::OFF_SC);
+  if (part == 1) {
+    // V: rotate all 256 dims, one scale.
+    float v[DPL];
+    #pragma unroll
+    for (int i = 0; i < DPL; ++i)
+      v[i] = to_f<KT>(value[t * sv0 + h * sv1 + lane * DPL + i]);
+    rotate_full_compact(v, lane, v_signs);
+    int vc[DPL];
+    const float v_scale = quantize_group<16>(v, vc, (float)D, VB == 4);
+    if constexpr (VB == 4) {
+      *reinterpret_cast<uint32_t*>(dst + F::OFF_V + 4 * lane) = pack4(vc);
+    } else {
+      uint32_t lo, hi;
+      pack3(vc, lane, lo, hi);
+      lo = xor_or<1>(lo);
+      hi = xor_or<2>(hi);
+      if ((lane & 1) == 0)
+        *reinterpret_cast<uint32_t*>(dst + F::OFF_V + 4 * (lane >> 1)) = lo;
+      if ((lane & 3) == 0)
+        *reinterpret_cast<uint32_t*>(dst + F::OFF_V + D / 4 +
+                                     4 * (lane >> 2)) = hi;
+    }
+    if (lane == 0) sc[F::NUM_KSC] = f_to_half_bits(v_scale);
+    return;
   }
 
   // K, block layout: rotate, then quantize per 64-dim block (8 lanes): the
   // RoPE block at 4 bits, the NoPE blocks at 3. Compact layout: rotate over
   // all dims like V, 3 bits, one scale.
+  float k[DPL];
+  #pragma unroll
+  for (int i = 0; i < DPL; ++i)
+    k[i] = to_f<KT>(key[t * sk0 + h * sk1 + lane * DPL + i]);
   const bool rope_lane = !KC && lane < R / DPL;
   int kc[DPL];
   float k_scale;
   if constexpr (KC) {
-    rotate_full(k, lane, k_signs);
+    rotate_full_compact(k, lane, k_signs);
     k_scale = quantize_group<16>(k, kc, (float)D, false);
   } else {
-    rotate_k(k, lane, k_signs);
+    rotate_k_compact(k, lane, k_signs);
     k_scale = quantize_group<4>(k, kc, 64.f, rope_lane);
   }
   const int nl = lane - F::KR / DPL;  // 3-bit lane index (valid when >= 0)
@@ -245,28 +486,7 @@ __global__ void __launch_bounds__(32)
                                      4 * (nl >> 2)) = hi;
     }
   }
-
-  // V: rotate all 256 dims, one scale.
-  rotate_full(v, lane, v_signs);
-  int vc[DPL];
-  const float v_scale = quantize_group<16>(v, vc, (float)D, VB == 4);
-  if constexpr (VB == 4) {
-    *reinterpret_cast<uint32_t*>(dst + F::OFF_V + 4 * lane) = pack4(vc);
-  } else {
-    uint32_t lo, hi;
-    pack3(vc, lane, lo, hi);
-    lo = xor_or<1>(lo);
-    hi = xor_or<2>(hi);
-    if ((lane & 1) == 0)
-      *reinterpret_cast<uint32_t*>(dst + F::OFF_V + 4 * (lane >> 1)) = lo;
-    if ((lane & 3) == 0)
-      *reinterpret_cast<uint32_t*>(dst + F::OFF_V + D / 4 + 4 * (lane >> 2)) =
-          hi;
-  }
-
-  uint16_t* sc = reinterpret_cast<uint16_t*>(dst + F::OFF_SC);
   if (KC ? lane == 0 : (lane & 7) == 0) sc[lane >> 3] = f_to_half_bits(k_scale);
-  if (lane == 0) sc[F::NUM_KSC] = f_to_half_bits(v_scale);
 }
 
 // ---------------------------------------------------------------------------
@@ -277,6 +497,8 @@ __global__ void __launch_bounds__(32)
 // ---------------------------------------------------------------------------
 constexpr int WAVES = 4;
 constexpr int CHUNK = 32 * WAVES;
+constexpr int kWindow = 64;
+constexpr int kSinks = 4;
 
 template <int VB, bool KC, int G, int QG, typename QT>
 __global__ void __launch_bounds__(128)
@@ -574,6 +796,107 @@ __global__ void __launch_bounds__(128)
 }
 
 // ---------------------------------------------------------------------------
+// Sparse decode (QSA): one logical warp per (query row, query head, split),
+// block 64 (two logical warps, portable on wave32 and wave64: shuffles never
+// cross the 32-lane halves). Each selected position is read from the packed
+// cache; entries in the exact-window shadow tables are masked out here and
+// attended by window_attn_kernel as the last split.
+// ---------------------------------------------------------------------------
+template <int VB, bool KC, typename QT>
+__global__ void __launch_bounds__(64)
+    decode_sparse_kernel(const QT* __restrict__ Q,
+                         const uint8_t* __restrict__ cache,
+                         const int* __restrict__ block_table,
+                         const int* __restrict__ q_to_req,
+                         const int* __restrict__ indices,
+                         float* __restrict__ mid_o,
+                         const int* __restrict__ k_signs,
+                         const int* __restrict__ qpos,
+                         const int* __restrict__ wtags, int wmask,
+                         const int* __restrict__ stags, int smask,
+                         float sm_scale_log2, int num_q, int hq, int hkv,
+                         int block_size, int max_blocks, int num_reqs,
+                         int num_phys_blocks, int num_splits, int64_t sidx,
+                         int topk, int64_t sq0, int64_t sq1, int64_t scb,
+                         int64_t sch, int64_t sct, int64_t smo, int64_t smh,
+                         int64_t sms) {
+  const int qi = blockIdx.x;
+  const int head = blockIdx.y;
+  const int tid = threadIdx.x;
+  const int warp = tid >> 5;
+  const int lane = tid & 31;
+  const int si = blockIdx.z * 2 + warp;
+  if (si >= num_splits || qi >= num_q) return;
+  const int hpk = hq / hkv;
+  const int kvh = head / hpk;
+
+  int req = q_to_req[qi];
+  const bool req_ok = req >= 0 && req < num_reqs;
+  if (!req_ok) req = 0;
+
+  float x[8];
+  #pragma unroll
+  for (int i = 0; i < 8; ++i)
+    x[i] = to_f<QT>(Q[qi * sq0 + head * sq1 + lane * 8 + i]);
+  if constexpr (KC)
+    rotate_full(x, lane, k_signs);
+  else
+    rotate_k(x, lane, k_signs);
+
+  float* op =
+      mid_o + (int64_t)qi * smo + (int64_t)head * smh + (int64_t)si * sms;
+  float o[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+  float m = -INFINITY, l = 0.0f;
+
+  const int tps = (topk + num_splits - 1) / num_splits;
+  const int start = si * tps;
+  const int end = min(start + tps, topk);
+  if (req_ok && start < end) {
+    const int* irow = indices + (int64_t)qi * sidx;
+    for (int pos = start; pos < end; ++pos) {
+      const int t = irow[pos];
+      if (t < 0) continue;
+      const int lb = t / block_size;
+      if (lb >= max_blocks) continue;
+      const int pb = block_table[req * max_blocks + lb];
+      if (pb < 0 || pb >= num_phys_blocks) continue;
+      const int off = t - lb * block_size;
+      if (wtags) {
+        const int slot = pb * block_size + off;
+        const int d = qpos[qi] - t;
+        const bool in_win =
+            (d >= 0 && d < kWindow && wtags[slot & wmask] == slot) ||
+            (t < kSinks && stags[slot & smask] == slot);
+        if (in_win) continue;
+      }
+      const uint8_t* p = cache + (int64_t)pb * scb +
+                         (int64_t)kvh * sch + (int64_t)off * sct;
+      float kv[8], vv[8];
+      load_k8_dequant<VB, KC>(p, lane, kv);
+      float dot = 0.0f;
+      #pragma unroll
+      for (int i = 0; i < 8; ++i) dot += x[i] * kv[i];
+      dot = xor_sum<16>(dot);
+      const float score = dot * sm_scale_log2;
+      load_v8_dequant<VB, KC>(p, lane, vv);
+      const float m_new = fmaxf(m, score);
+      const float alpha = m == -INFINITY ? 0.0f : exp2f(m - m_new);
+      const float pr = exp2f(score - m_new);
+      l = l * alpha + pr;
+      m = m_new;
+      #pragma unroll
+      for (int i = 0; i < 8; ++i) o[i] = o[i] * alpha + pr * vv[i];
+    }
+  }
+  #pragma unroll
+  for (int i = 0; i < 8; ++i) op[lane * 8 + i] = o[i];
+  if (lane == 0) {
+    op[D] = m;
+    op[D + 1] = l;
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Decode stage 2: combine splits, rotate V back. grid (num_q, num_q_heads),
 // block 256. Up to 1024 splits: their weights at once, then 8 waves take the
 // splits round-robin (lane = 8 dims) and skip the ones that weigh zero.
@@ -602,7 +925,7 @@ __global__ void __launch_bounds__(256)
   if (lane == 0) swm[w] = m;
   __syncthreads();
   float mg = swm[0];
-  #pragma unroll
+  #pragma clang loop unroll(disable)
   for (int i = 1; i < 8; ++i) mg = fmaxf(mg, swm[i]);
   float l = 0.0f;
   #pragma unroll
@@ -634,10 +957,10 @@ __global__ void __launch_bounds__(256)
   for (int d = 0; d < 8; ++d) so[w][lane * 8 + d] = o[d];
   __syncthreads();
   float lg = 0.0f;
-  #pragma unroll
+  #pragma clang loop unroll(disable)
   for (int i = 0; i < 8; ++i) lg += swl[i];
   float acc = 0.0f;
-  #pragma unroll
+  #pragma clang loop unroll(disable)
   for (int i = 0; i < 8; ++i) acc += so[i][tid];
   __syncthreads();
   // Inverse rotation of V over the 256 dims (so[0] reused as scratch).
@@ -661,6 +984,48 @@ __global__ void __launch_bounds__(256)
   const float inv_l = lg > 0.f ? 1.0f / lg : 0.f;
   out[qi * soo + hi * soh + tid] =
       from_f<OutT>(x[tid] * 0.0625f * sign_of(v_signs, tid) * inv_l);
+}
+
+// ---------------------------------------------------------------------------
+// Split combine for small split counts (the sparse QSA path returns 1..32
+// splits): one logical warp per (query, head) block pair, no shared memory or
+// block barriers; the inverse V rotation runs in warp shuffles.
+// ---------------------------------------------------------------------------
+template <typename OutT>
+__global__ void __launch_bounds__(64)
+    reduce_warp_kernel(const float* __restrict__ mid_o, OutT* __restrict__ out,
+                       const int* __restrict__ v_signs, int num_splits,
+                       int64_t smo, int64_t smh, int64_t sms, int64_t soo,
+                       int64_t soh, int hq) {
+  const int tid = threadIdx.x, w = tid >> 5, lane = tid & 31;
+  const int qi = blockIdx.x, hi = blockIdx.y * 2 + w;
+  if (hi >= hq) return;
+  const float* base = mid_o + qi * smo + hi * smh;
+  float m = -INFINITY;
+  for (int s = 0; s < num_splits; ++s) m = fmaxf(m, base[s * sms + D]);
+  float l = 0.0f, o[DPL] = {0, 0, 0, 0, 0, 0, 0, 0};
+  for (int s = 0; s < num_splits; ++s) {
+    const float ms = base[s * sms + D];
+    if (ms == -INFINITY) continue;
+    const float a = exp2f(ms - m);
+    l += base[s * sms + D + 1] * a;
+    const float4 x = *(const float4*)(base + s * sms + lane * 8);
+    const float4 y = *(const float4*)(base + s * sms + lane * 8 + 4);
+    o[0] += x.x * a;
+    o[1] += x.y * a;
+    o[2] += x.z * a;
+    o[3] += x.w * a;
+    o[4] += y.x * a;
+    o[5] += y.y * a;
+    o[6] += y.z * a;
+    o[7] += y.w * a;
+  }
+  fwht_wave<16>(o, lane);
+  const float inv = l > 0.0f ? 0.0625f / l : 0.0f;
+  OutT* op = out + qi * soo + hi * soh + lane * 8;
+  #pragma unroll
+  for (int d = 0; d < 8; ++d)
+    op[d] = from_f<OutT>(o[d] * inv * sign_of(v_signs, lane * 8 + d));
 }
 
 // ---------------------------------------------------------------------------
@@ -698,14 +1063,215 @@ __global__ void __launch_bounds__(32)
 }
 
 // ---------------------------------------------------------------------------
+// Portable prefill (CDNA2/gfx90a): one logical warp per query vector
+// (token, head), block 128 (four logical warps). No shared memory and no
+// block barriers, so wave64 halves run independently. Phase 1 attends to the
+// packed prefix (split over the prefix length) and writes (O, m, l)
+// partials; phase 2 merges them and attends causally to the chunk's own fp16
+// K/V. Both phases work in log2 softmax units, like the decode kernels.
+// ---------------------------------------------------------------------------
+constexpr int kPrefillWaves = 4;
+constexpr int kPrefillMinSplitTokens = 2048;
+__device__ __forceinline__ int prefill_used_splits(int ctx, int num_splits) {
+  if (ctx <= 0) return 0;
+  return min(num_splits,
+             (ctx + kPrefillMinSplitTokens - 1) / kPrefillMinSplitTokens);
+}
+__device__ __forceinline__ int prefill_split_len(int ctx, int used) {
+  return ((ctx + used - 1) / used + 31) / 32 * 32;
+}
+
+template <int VB, bool KC>
+__global__ void __launch_bounds__(128)
+    prefill_prefix_kernel(const __half* __restrict__ q,
+                          const uint8_t* __restrict__ cache,
+                          const int* __restrict__ block_table,
+                          const int* __restrict__ cu_seqlens_q,
+                          const int* __restrict__ seq_lens,
+                          float* __restrict__ ws, float sm_scale_log2, int hq,
+                          int hkv, int block_size, int max_blocks,
+                          int num_splits, int total_q, int64_t sq_tok,
+                          int64_t sq_head, int64_t scb, int64_t sch,
+                          int64_t sct, int rowtiles) {
+  const int seqrow = blockIdx.x;
+  const int seq = seqrow / rowtiles;
+  const int rowtile = seqrow % rowtiles;
+  const int kvh = blockIdx.y;
+  const int split = blockIdx.z;
+  const int tid = threadIdx.x;
+  const int warp = tid >> 5;
+  const int lane = tid & 31;
+
+  const int q0 = cu_seqlens_q[seq];
+  const int qlen = cu_seqlens_q[seq + 1] - q0;
+  const int hpk = hq / hkv;
+  const int nqv = qlen * hpk;
+  const int qv = rowtile * kPrefillWaves + warp;
+  if (qv >= nqv) return;
+  const int qtok = qv / hpk;
+  const int head = kvh * hpk + (qv % hpk);
+  const int ctx_raw = seq_lens[seq] - qlen;
+  const int ctx = max(0, min(ctx_raw, max_blocks * block_size));
+  const int used = prefill_used_splits(ctx, num_splits);
+  if (split >= used) return;
+
+  const int64_t split_stride = (int64_t)total_q * hq * (D + 2);
+  const int64_t row_base = ((int64_t)(q0 + qtok) * hq + head) * (D + 2);
+  float* wp = ws + (int64_t)split * split_stride + row_base;
+  auto write_empty = [&]() {
+    #pragma unroll
+    for (int i = 0; i < 8; ++i) wp[lane * 8 + i] = 0.0f;
+    if (lane == 0) {
+      wp[D] = -INFINITY;
+      wp[D + 1] = 0.0f;
+    }
+  };
+
+  const int klen = prefill_split_len(ctx, used);
+  const int k_begin = min(ctx, split * klen);
+  const int k_stop = min(ctx, k_begin + klen);
+  if (k_begin >= k_stop) {
+    write_empty();
+    return;
+  }
+
+  const __half* qrow = q + (int64_t)(q0 + qtok) * sq_tok +
+                       (int64_t)head * sq_head;
+  float xq[8];
+  #pragma unroll
+  for (int i = 0; i < 8; ++i) xq[i] = __half2float(qrow[lane * 8 + i]);
+
+  float o[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+  float m = -INFINITY, l = 0.0f;
+  for (int tok = k_begin; tok < k_stop; ++tok) {
+    const int lb = tok / block_size;
+    const int pb = block_table[seq * max_blocks + lb];
+    if (pb < 0) continue;
+    const uint8_t* p = cache + (int64_t)pb * scb + (int64_t)kvh * sch +
+                       (int64_t)(tok - lb * block_size) * sct;
+    float kv[8], vv[8];
+    load_k8_dequant<VB, KC>(p, lane, kv);
+    float dot = 0.0f;
+    #pragma unroll
+    for (int i = 0; i < 8; ++i) dot += xq[i] * kv[i];
+    dot = xor_sum<16>(dot);
+    const float score = dot * sm_scale_log2;
+    load_v8_dequant<VB, KC>(p, lane, vv);
+    const float m_new = fmaxf(m, score);
+    const float alpha = m == -INFINITY ? 0.0f : exp2f(m - m_new);
+    const float pr = exp2f(score - m_new);
+    l = l * alpha + pr;
+    m = m_new;
+    #pragma unroll
+    for (int i = 0; i < 8; ++i) o[i] = o[i] * alpha + pr * vv[i];
+  }
+  #pragma unroll
+  for (int i = 0; i < 8; ++i) wp[lane * 8 + i] = o[i];
+  if (lane == 0) {
+    wp[D] = m;
+    wp[D + 1] = l;
+  }
+}
+
+__global__ void __launch_bounds__(128)
+    prefill_chunk_kernel(__half* __restrict__ out,
+                         const float* __restrict__ ws,
+                         const __half* __restrict__ q,
+                         const __half* __restrict__ k,
+                         const __half* __restrict__ v,
+                         const int* __restrict__ cu_seqlens_q,
+                         const int* __restrict__ seq_lens, int hq, int hkv,
+                         int max_ctx, float sm_scale_log2, int num_splits,
+                         int total_q, int64_t sq_tok, int64_t sq_head,
+                         int64_t sk_tok, int64_t sk_head, int64_t sv_tok,
+                         int64_t sv_head, int64_t so_tok, int64_t so_head,
+                         int rowtiles) {
+  const int seqrow = blockIdx.x;
+  const int seq = seqrow / rowtiles;
+  const int rowtile = seqrow % rowtiles;
+  const int kvh = blockIdx.y;
+  const int tid = threadIdx.x;
+  const int warp = tid >> 5;
+  const int lane = tid & 31;
+
+  const int q0 = cu_seqlens_q[seq];
+  const int qlen = cu_seqlens_q[seq + 1] - q0;
+  const int hpk = hq / hkv;
+  const int nqv = qlen * hpk;
+  const int qv = rowtile * kPrefillWaves + warp;
+  if (qv >= nqv) return;
+  const int qtok = qv / hpk;
+  const int head = kvh * hpk + (qv % hpk);
+  const int ctx_raw = seq_lens[seq] - qlen;
+  const int ctx = max(0, min(ctx_raw, max_ctx));
+  const int used = prefill_used_splits(ctx, num_splits);
+
+  const __half* qrow = q + (int64_t)(q0 + qtok) * sq_tok +
+                       (int64_t)head * sq_head;
+  float xq[8];
+  #pragma unroll
+  for (int i = 0; i < 8; ++i) xq[i] = __half2float(qrow[lane * 8 + i]);
+
+  float o[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+  float m = -INFINITY, l = 0.0f;
+  const int64_t split_stride = (int64_t)total_q * hq * (D + 2);
+  const int64_t row_base = ((int64_t)(q0 + qtok) * hq + head) * (D + 2);
+  if (used > 0) {
+    float mp = -INFINITY;
+    for (int s = 0; s < used; ++s)
+      mp = fmaxf(mp, ws[(int64_t)s * split_stride + row_base + D]);
+    if (mp > -INFINITY) {
+      m = mp;
+      for (int s = 0; s < used; ++s) {
+        const float* wp = ws + (int64_t)s * split_stride + row_base;
+        const float ms = wp[D];
+        if (ms == -INFINITY) continue;
+        const float wgt = exp2f(ms - mp);
+        l += wp[D + 1] * wgt;
+        #pragma unroll
+        for (int i = 0; i < 8; ++i)
+          o[i] += wp[lane * 8 + i] * wgt;
+      }
+    }
+  }
+
+  for (int t = 0; t <= qtok; ++t) {
+    const int64_t krow = (int64_t)(q0 + t);
+    const __half* kp = k + krow * sk_tok + (int64_t)kvh * sk_head;
+    const __half* vp = v + krow * sv_tok + (int64_t)kvh * sv_head;
+    float kv[8], vv[8];
+    #pragma unroll
+    for (int i = 0; i < 8; ++i) {
+      kv[i] = __half2float(kp[lane * 8 + i]);
+      vv[i] = __half2float(vp[lane * 8 + i]);
+    }
+    float dot = 0.0f;
+    #pragma unroll
+    for (int i = 0; i < 8; ++i) dot += xq[i] * kv[i];
+    dot = xor_sum<16>(dot);
+    const float score = dot * sm_scale_log2;
+    const float m_new = fmaxf(m, score);
+    const float alpha = m == -INFINITY ? 0.0f : exp2f(m - m_new);
+    const float pr = exp2f(score - m_new);
+    l = l * alpha + pr;
+    m = m_new;
+    #pragma unroll
+    for (int i = 0; i < 8; ++i) o[i] = o[i] * alpha + pr * vv[i];
+  }
+  const float inv = l > 0.0f ? 1.0f / l : 0.0f;
+  __half* orow = out + (int64_t)(q0 + qtok) * so_tok +
+                 (int64_t)head * so_head;
+  #pragma unroll
+  for (int i = 0; i < 8; ++i) orow[lane * 8 + i] = __float2half(o[i] * inv);
+}
+
+// ---------------------------------------------------------------------------
 // Exact window (sparse decode). Direct-mapped fp16 shadow tables keyed by the
 // cache slot: entry slot & mask holds that token's exact K and V ([hkv, 2D])
 // and is valid while tags[entry] == slot. The recent table takes every stored
 // token, the sink table the first kSinks positions of a sequence. A lost
 // entry only means the token is read from the packed cache instead.
 // ---------------------------------------------------------------------------
-constexpr int kWindow = 64;
-constexpr int kSinks = 4;
 constexpr int kMaxWindowHits = 128;
 
 // One wave per token. The per-entry lock keeps two tokens that share an
@@ -764,9 +1330,10 @@ __global__ void __launch_bounds__(256) window_attn_kernel(
     int64_t sidx, int block_size, int max_blocks, int num_reqs,
     int num_phys_blocks, int hq, int hkv, int64_t sq0, int64_t sq1, int64_t smo,
     int64_t smh, int64_t sms) {
+  constexpr int CH = 28;  // shadow rows staged per chunk
   __shared__ int s_entry[kMaxWindowHits];
-  __shared__ float s_score[8][kMaxWindowHits];
   __shared__ int s_count;
+  __shared__ __attribute__((aligned(16))) T srow[CH * 2 * D];
   const int qi = blockIdx.x, kvh = blockIdx.y;
   const int tid = threadIdx.x, w = tid >> 5, lane = tid & 31;
   const int hpk = hq / hkv;
@@ -797,45 +1364,71 @@ __global__ void __launch_bounds__(256) window_attn_kernel(
   __syncthreads();
   const int n = min(s_count, kMaxWindowHits);
   const float sl2 = sm_scale * 1.4426950408889634f;
-  for (int g = w; g < hpk; g += 8) {
-    const int head = kvh * hpk + g;
+  auto row_of = [&](int e) {
+    const T* tab = (e >> 30) ? stab : wtab;
+    return tab + ((int64_t)(e & ((1 << 30) - 1)) * hkv + kvh) * (2 * D);
+  };
+  // Uniform loop over head groups so the block barriers are reached by every
+  // lane of every wave (wave64 on CDNA runs two logical warps per wave).
+  for (int g0 = 0; g0 < hpk; g0 += 8) {
+    const int g = g0 + w;
+    const bool active = g < hpk;
+    const int head = kvh * hpk + (active ? g : 0);
     float q[DPL];
   #pragma unroll
     for (int d = 0; d < DPL; ++d)
-      q[d] = to_f<T>(query[qi * sq0 + head * sq1 + lane * DPL + d]);
-    auto row_of = [&](int e) {
-      const T* tab = (e >> 30) ? stab : wtab;
-      return tab + ((int64_t)(e & ((1 << 30) - 1)) * hkv + kvh) * (2 * D);
-    };
+      q[d] = active
+                 ? to_f<T>(query[qi * sq0 + head * sq1 + lane * DPL + d])
+                 : 0.0f;
     float m = -INFINITY;
-    for (int i = 0; i < n; ++i) {
-      const T* r = row_of(s_entry[i]);
-      float acc = 0.f;
-  #pragma unroll
-      for (int d = 0; d < DPL; ++d) acc += q[d] * to_f<T>(r[lane * DPL + d]);
-      acc = xor_sum<16>(acc) * sl2;
-      if (lane == 0) s_score[w][i] = acc;
-      m = fmaxf(m, acc);
+    float l = 0.0f, o[DPL] = {0, 0, 0, 0, 0, 0, 0, 0};
+    // Stage CH selected rows (K and V, 2D values each) into shared memory in
+    // one coalesced burst, then run online softmax for all 8 heads in
+    // parallel from LDS. One pair of block barriers per chunk, not per token.
+    #pragma unroll 1
+    for (int c0 = 0; c0 < n; c0 += CH) {
+      const int cnt = min(CH, n - c0);
+      const int nvec = cnt * (2 * D / 8);
+      for (int c = tid; c < nvec; c += 256) {
+        const int t = c / (2 * D / 8);
+        const int oo = (c % (2 * D / 8)) * 8;
+        const T* r = row_of(s_entry[c0 + t]);
+        *(uint4*)&srow[t * (2 * D) + oo] = *(const uint4*)(r + oo);
+      }
+      __syncthreads();
+      if (active) {
+        #pragma unroll 1
+        for (int t = 0; t < cnt; ++t) {
+          const T* r = &srow[t * (2 * D)];
+          float acc = 0.f;
+    #pragma unroll
+          for (int d = 0; d < DPL; ++d)
+            acc += q[d] * to_f<T>(r[lane * DPL + d]);
+          acc = xor_sum<16>(acc) * sl2;
+          const float mn = fmaxf(m, acc);
+          const float alpha =
+              m == -INFINITY ? 0.0f : __builtin_amdgcn_exp2f(m - mn);
+          const float pr = __builtin_amdgcn_exp2f(acc - mn);
+          m = mn;
+          l = l * alpha + pr;
+    #pragma unroll
+          for (int d = 0; d < DPL; ++d)
+            o[d] = o[d] * alpha + pr * to_f<T>(r[D + lane * DPL + d]);
+        }
+      }
+      __syncthreads();
     }
-    __builtin_amdgcn_fence(__ATOMIC_RELEASE, "wavefront");
-    __builtin_amdgcn_wave_barrier();
-    __builtin_amdgcn_fence(__ATOMIC_ACQUIRE, "wavefront");
-    float l = 0.f, o[DPL] = {0, 0, 0, 0, 0, 0, 0, 0};
-    for (int i = 0; i < n; ++i) {
-      const float pr = exp2f(s_score[w][i] - m);
-      l += pr;
-      const T* r = row_of(s_entry[i]) + D;
-  #pragma unroll
-      for (int d = 0; d < DPL; ++d) o[d] += pr * to_f<T>(r[lane * DPL + d]);
+    if (active) {
+      rotate_full(o, lane, v_signs);
+      float* op = mid_o + qi * smo + head * smh + (int64_t)split * sms;
+    #pragma unroll
+      for (int d = 0; d < DPL; ++d) op[lane * DPL + d] = o[d];
+      if (lane == 0) {
+        op[D] = n > 0 ? m : -INFINITY;
+        op[D + 1] = l;
+      }
     }
-    rotate_full(o, lane, v_signs);
-    float* op = mid_o + qi * smo + head * smh + (int64_t)split * sms;
-  #pragma unroll
-    for (int d = 0; d < DPL; ++d) op[lane * DPL + d] = o[d];
-    if (lane == 0) {
-      op[D] = n > 0 ? m : -INFINITY;
-      op[D + 1] = l;
-    }
+    __syncthreads();
   }
 }
 
@@ -882,14 +1475,15 @@ void octave_cache_store(torch::Tensor key, torch::Tensor value,
   const int hkv = cache.size(1);
   const at::cuda::OptionalCUDAGuard guard(device_of(key));
   auto stream = at::cuda::getCurrentCUDAStream().stream();
-  dim3 grid(n, hkv);
+  dim3 grid(n, hkv, 3);
   #define SQ_STORE(B, KC, T)                                             \
     store_kernel<B, KC, T><<<grid, 32, 0, stream>>>(                     \
         (const T*)key.data_ptr(), (const T*)value.data_ptr(),            \
         (uint8_t*)cache.data_ptr(), slot_mapping.data_ptr<int64_t>(),    \
         k_signs.data_ptr<int>(), v_signs.data_ptr<int>(), cache.size(2), \
         key.stride(0), key.stride(1), value.stride(0), value.stride(1),  \
-        cache.stride(0), cache.stride(1), cache.stride(2))
+        cache.stride(0), cache.stride(1), cache.stride(2), nullptr,      \
+        nullptr, nullptr, nullptr, 0, nullptr, nullptr, nullptr, 0, 0)
   const bool bf = key.dtype() == at::kBFloat16;
   if (fmt == 4) {
     if (bf)
@@ -962,19 +1556,65 @@ int octave_decode_wmma(torch::Tensor query, torch::Tensor cache,
                        int64_t num_kv_splits, int64_t fmt,
                        const std::optional<torch::Tensor>& indices,
                        const int* qpos, const int* wtags, int wmask,
-                       const int* stags, int smask, int64_t query_group);
+                       const int* stags, int smask, int64_t query_group,
+                       bool sparse_single_q, const void* wtab,
+                       const void* stab, const int* v_signs, bool fuse_window,
+                       bool* fused_out);
+
+bool octave_window_mfma_eligible(torch::Tensor query, torch::Tensor positions,
+                                 torch::Tensor q_to_req,
+                                 torch::Tensor block_table,
+                                 torch::Tensor indices, torch::Tensor mid_o,
+                                 torch::Tensor wtab, torch::Tensor wtags,
+                                 torch::Tensor stab, torch::Tensor stags,
+                                 torch::Tensor v_signs);
+
+bool octave_window_mfma(torch::Tensor query, torch::Tensor positions,
+                        torch::Tensor q_to_req, torch::Tensor block_table,
+                        torch::Tensor indices, torch::Tensor mid_o,
+                        torch::Tensor wtab, torch::Tensor wtags, int wmask,
+                        torch::Tensor stab, torch::Tensor stags, int smask,
+                        torch::Tensor v_signs, double sm_scale, int64_t split,
+                        int64_t block_size, int64_t num_phys_blocks);
 
 bool octave_reduce_mfma(torch::Tensor out, torch::Tensor mid_o,
                         torch::Tensor v_signs, int num_splits,
                         cudaStream_t stream);
 
+static bool octave_reduce_warp(torch::Tensor out, torch::Tensor mid_o,
+                               torch::Tensor v_signs, int num_splits,
+                               cudaStream_t stream) {
+  if (num_splits < 1 || num_splits > 64 || out.size(2) != D ||
+      out.stride(2) != 1 || mid_o.stride(3) != 1)
+    return false;
+  const int hq = (int)out.size(1);
+  dim3 grid(out.size(0), (hq + 1) / 2);
+  if (out.dtype() == at::kBFloat16)
+    reduce_warp_kernel<__hip_bfloat16><<<grid, 64, 0, stream>>>(
+        mid_o.data_ptr<float>(), (__hip_bfloat16*)out.data_ptr(),
+        v_signs.data_ptr<int>(), num_splits, mid_o.stride(0), mid_o.stride(1),
+        mid_o.stride(2), out.stride(0), out.stride(1), hq);
+  else
+    reduce_warp_kernel<half><<<grid, 64, 0, stream>>>(
+        mid_o.data_ptr<float>(), (half*)out.data_ptr(), v_signs.data_ptr<int>(),
+        num_splits, mid_o.stride(0), mid_o.stride(1), mid_o.stride(2),
+        out.stride(0), out.stride(1), hq);
+  return true;
+}
+
 static void launch_reduce(torch::Tensor out, torch::Tensor mid_o,
                           torch::Tensor v_signs, int num_splits,
                           cudaStream_t stream) {
-  static const bool cdna3 =
-      std::string(at::cuda::getCurrentDeviceProperties()->gcnArchName)
-          .rfind("gfx942", 0) == 0;
+  static const std::string arch =
+      at::cuda::getCurrentDeviceProperties()->gcnArchName;
+  static const bool cdna3 = arch.rfind("gfx942", 0) == 0;
+  static const bool cdna2 = arch.rfind("gfx90a", 0) == 0;
   if (cdna3 && octave_reduce_mfma(out, mid_o, v_signs, num_splits, stream))
+    return;
+  // Large prefill grids win from the barrier-free warp reduce; small decode
+  // batches keep the 256-thread kernel (eight warps share one head's splits).
+  if (cdna2 && out.size(0) >= 256 &&
+      octave_reduce_warp(out, mid_o, v_signs, num_splits, stream))
     return;
   dim3 grid(out.size(0), out.size(1));
   if (out.dtype() == at::kBFloat16)
@@ -1016,7 +1656,8 @@ void octave_decode(torch::Tensor out, torch::Tensor query, torch::Tensor cache,
       use_wmma ? octave_decode_wmma(query, cache, block_table, q_to_req,
                                     q_to_klen, mid_o, k_signs, sm_scale,
                                     num_kv_splits, fmt, std::nullopt, nullptr,
-                                    nullptr, 0, nullptr, 0, qg)
+                                    nullptr, 0, nullptr, 0, qg, false, nullptr,
+                                    nullptr, nullptr, false, nullptr)
                : 0;
   if (wmma_splits > 0) {
     ns = wmma_splits;
@@ -1041,8 +1682,58 @@ void octave_decode(torch::Tensor out, torch::Tensor query, torch::Tensor cache,
   launch_reduce(out, mid_o, v_signs, ns, stream);
 }
 
+// Portable sparse decode tier (gfx90a and any target without a native
+// sparse WMMA kernel): returns the number of packed splits written.
+static int octave_decode_sparse_portable(
+    torch::Tensor query, torch::Tensor cache, torch::Tensor block_table,
+    torch::Tensor q_to_req, torch::Tensor indices, torch::Tensor mid_o,
+    torch::Tensor k_signs, double sm_scale, int64_t num_kv_splits,
+    int64_t fmt, const int* qpos, const int* wtags, int wmask,
+    const int* stags, int smask) {
+  const int num_q = query.size(0);
+  const int ns = (int)num_kv_splits;
+  TORCH_CHECK(ns >= 1, "octave_decode_sparse: invalid split count");
+  if (num_q == 0) return ns;
+  const int hq = query.size(1), hkv = cache.size(1);
+  const int topk = (int)indices.size(1);
+  const int64_t sidx = indices.stride(0);
+  const float sl2 = (float)sm_scale * 1.4426950408889634f;
+  const at::cuda::OptionalCUDAGuard guard(device_of(query));
+  auto stream = at::cuda::getCurrentCUDAStream().stream();
+  dim3 grid(num_q, hq, (ns + 1) / 2);
+  #define SQ_SPARSE(B, KC, T)                                               \
+    decode_sparse_kernel<B, KC, T><<<grid, 64, 0, stream>>>(                \
+        (const T*)query.data_ptr(), (const uint8_t*)cache.data_ptr(),       \
+        block_table.data_ptr<int>(), q_to_req.data_ptr<int>(),              \
+        indices.data_ptr<int>(), mid_o.data_ptr<float>(),                   \
+        k_signs.data_ptr<int>(), qpos, wtags, wmask, stags, smask, sl2,     \
+        num_q, hq, hkv, cache.size(2), block_table.size(1),                 \
+        block_table.size(0), cache.size(0), ns, sidx, topk,                 \
+        query.stride(0), query.stride(1), cache.stride(0), cache.stride(1), \
+        cache.stride(2), mid_o.stride(0), mid_o.stride(1), mid_o.stride(2))
+  const bool bf = query.dtype() == at::kBFloat16;
+  if (fmt == 4) {
+    if (bf)
+      SQ_SPARSE(4, false, __hip_bfloat16);
+    else
+      SQ_SPARSE(4, false, half);
+  } else if (fmt == 3) {
+    if (bf)
+      SQ_SPARSE(3, false, __hip_bfloat16);
+    else
+      SQ_SPARSE(3, false, half);
+  } else {
+    if (bf)
+      SQ_SPARSE(3, true, __hip_bfloat16);
+    else
+      SQ_SPARSE(3, true, half);
+  }
+  #undef SQ_SPARSE
+  return ns;
+}
+
 // Sparse decode: query row i attends to the logical positions indices[i, :]
-// of request q_to_req[i] (negative entries are skipped). WMMA tier only.
+// of request q_to_req[i] (negative entries are skipped).
 void octave_decode_sparse(torch::Tensor out, torch::Tensor query,
                           torch::Tensor cache, torch::Tensor block_table,
                           torch::Tensor q_to_req, torch::Tensor indices,
@@ -1053,7 +1744,8 @@ void octave_decode_sparse(torch::Tensor out, torch::Tensor query,
                           const std::optional<torch::Tensor>& wtab,
                           const std::optional<torch::Tensor>& wtags,
                           const std::optional<torch::Tensor>& stab,
-                          const std::optional<torch::Tensor>& stags) {
+                          const std::optional<torch::Tensor>& stags,
+                          bool single_q) {
   const int num_q = query.size(0);
   if (num_q == 0) return;
   check_cache(cache, fmt);
@@ -1074,22 +1766,44 @@ void octave_decode_sparse(torch::Tensor out, torch::Tensor query,
   TORCH_CHECK(
       !win || (((wmask + 1) & wmask) == 0 && ((smask + 1) & smask) == 0),
       "octave_decode_sparse: shadow tables must be powers of two");
-  const int ns = octave_decode_wmma(
+  const bool fuse_win =
+      win && !single_q &&
+      octave_window_mfma_eligible(query, *positions, q_to_req, block_table,
+                                  indices, mid_o, *wtab, *wtags, *stab,
+                                  *stags, v_signs);
+  bool fused = false;
+  int ns = octave_decode_wmma(
       query, cache, block_table, q_to_req, q_to_req, mid_o, k_signs, sm_scale,
       win ? num_kv_splits - 1 : num_kv_splits, fmt, indices,
       win ? positions->data_ptr<int>() : nullptr,
       win ? wtags->data_ptr<int>() : nullptr, wmask,
-      win ? stags->data_ptr<int>() : nullptr, smask, 4);
+      win ? stags->data_ptr<int>() : nullptr, smask, 4, single_q,
+      win ? wtab->data_ptr() : nullptr, win ? stab->data_ptr() : nullptr,
+      win ? v_signs.data_ptr<int>() : nullptr, fuse_win, &fused);
+  if (ns <= 0) {
+    fused = false;
+    ns = octave_decode_sparse_portable(
+        query, cache, block_table, q_to_req, indices, mid_o, k_signs, sm_scale,
+        win ? num_kv_splits - 1 : num_kv_splits, fmt,
+        win ? positions->data_ptr<int>() : nullptr,
+        win ? wtags->data_ptr<int>() : nullptr, wmask,
+        win ? stags->data_ptr<int>() : nullptr, smask);
+  }
   TORCH_CHECK(ns > 0,
-              "octave_decode_sparse: needs the WMMA tier (gfx1100 or gfx1151, "
-              "head size 256, GQA group <= 8)");
+              "octave_decode_sparse: no sparse decode tier for this shape");
   if (!win) {
     launch_reduce(out, mid_o, v_signs, ns, stream);
     return;
   }
   const int hq = query.size(1), hkv = cache.size(1);
   TORCH_CHECK(hq / hkv <= 8 && wtab->size(1) == hkv && wtab->size(2) == 2 * D);
-  dim3 grid(num_q, hkv);
+  const bool win_mfma =
+      fused ||
+      octave_window_mfma(query, *positions, q_to_req, block_table, indices,
+                         mid_o, *wtab, *wtags, wmask, *stab, *stags, smask,
+                         v_signs, sm_scale, ns, cache.size(2), cache.size(0));
+  if (!win_mfma) {
+    dim3 grid(num_q, hkv);
   #define SQ_WIN(T)                                                         \
     window_attn_kernel<T><<<grid, 256, 0, stream>>>(                        \
         (const T*)query.data_ptr(), positions->data_ptr<int>(),             \
@@ -1101,12 +1815,74 @@ void octave_decode_sparse(torch::Tensor out, torch::Tensor query,
         indices.stride(0), cache.size(2), block_table.size(1),              \
         block_table.size(0), cache.size(0), hq, hkv, query.stride(0),       \
         query.stride(1), mid_o.stride(0), mid_o.stride(1), mid_o.stride(2))
-  if (query.dtype() == at::kBFloat16)
-    SQ_WIN(__hip_bfloat16);
-  else
-    SQ_WIN(half);
+    if (query.dtype() == at::kBFloat16)
+      SQ_WIN(__hip_bfloat16);
+    else
+      SQ_WIN(half);
   #undef SQ_WIN
+  }
   launch_reduce(out, mid_o, v_signs, ns + 1, stream);
+}
+
+void octave_cache_store_window(
+    torch::Tensor key, torch::Tensor value, torch::Tensor cache,
+    torch::Tensor slot_mapping, torch::Tensor positions, torch::Tensor k_signs,
+    torch::Tensor v_signs, int64_t fmt, torch::Tensor wtab,
+    torch::Tensor wtags, torch::Tensor wlocks, torch::Tensor stab,
+    torch::Tensor stags, torch::Tensor slocks) {
+  const int n = slot_mapping.size(0);
+  if (n == 0) return;
+  check_cache(cache, fmt);
+  TORCH_CHECK(key.size(-1) == D && key.stride(-1) == 1 && value.stride(-1) == 1,
+              "octave: head_size must be 256 with contiguous last dim");
+  TORCH_CHECK(slot_mapping.dtype() == at::kLong &&
+                  positions.dtype() == at::kInt,
+              "octave: slot_mapping must be int64 and positions int32");
+  TORCH_CHECK(wtab.dtype() == key.dtype() && stab.dtype() == key.dtype(),
+              "octave: shadow tables must match the key dtype");
+  const int hkv = cache.size(1);
+  TORCH_CHECK(wtab.dim() == 3 && stab.dim() == 3 &&
+                  wtab.size(1) == hkv && stab.size(1) == hkv &&
+                  wtab.size(2) == 2 * D && stab.size(2) == 2 * D,
+              "octave: shadow tables must be [entries, hkv, 2*D]");
+  TORCH_CHECK(wtags.dtype() == at::kInt && stags.dtype() == at::kInt &&
+                  wlocks.dtype() == at::kInt && slocks.dtype() == at::kInt,
+              "octave: shadow tags/locks must be int32");
+  const int wmask = (int)wtags.size(0) - 1, smask = (int)stags.size(0) - 1;
+  TORCH_CHECK(((wmask + 1) & wmask) == 0 && ((smask + 1) & smask) == 0,
+              "octave: shadow tables must be powers of two");
+  const at::cuda::OptionalCUDAGuard guard(device_of(key));
+  auto stream = at::cuda::getCurrentCUDAStream().stream();
+  dim3 grid(n, hkv, 3);
+  #define SQ_STOREW(B, KC, T)                                              \
+    store_kernel<B, KC, T, true><<<grid, 32, 0, stream>>>(                 \
+        (const T*)key.data_ptr(), (const T*)value.data_ptr(),              \
+        (uint8_t*)cache.data_ptr(), slot_mapping.data_ptr<int64_t>(),      \
+        k_signs.data_ptr<int>(), v_signs.data_ptr<int>(), cache.size(2),   \
+        key.stride(0), key.stride(1), value.stride(0), value.stride(1),    \
+        cache.stride(0), cache.stride(1), cache.stride(2),                 \
+        positions.data_ptr<int>(), (T*)wtab.data_ptr(),                    \
+        wtags.data_ptr<int>(), wlocks.data_ptr<int>(), wmask,              \
+        (T*)stab.data_ptr(), stags.data_ptr<int>(), slocks.data_ptr<int>(),\
+        smask, hkv)
+  const bool bf = key.dtype() == at::kBFloat16;
+  if (fmt == 4) {
+    if (bf)
+      SQ_STOREW(4, false, __hip_bfloat16);
+    else
+      SQ_STOREW(4, false, half);
+  } else if (fmt == 3) {
+    if (bf)
+      SQ_STOREW(3, false, __hip_bfloat16);
+    else
+      SQ_STOREW(3, false, half);
+  } else {
+    if (bf)
+      SQ_STOREW(3, true, __hip_bfloat16);
+    else
+      SQ_STOREW(3, true, half);
+  }
+  #undef SQ_STOREW
 }
 
 void octave_window_store(torch::Tensor key, torch::Tensor value,
@@ -1156,6 +1932,54 @@ void octave_rotate(torch::Tensor x, torch::Tensor signs, bool k_layout,
                                   k_layout, inverse, x.stride(0), x.stride(1));
 }
 
+// Portable prefill launcher for CDNA2/gfx90a (see octave_prefill_rdna3.cu).
+void octave_prefill_portable(torch::Tensor out, torch::Tensor q,
+                             torch::Tensor k, torch::Tensor v,
+                             torch::Tensor cache, torch::Tensor block_table,
+                             torch::Tensor cu_seqlens_q,
+                             torch::Tensor seq_lens, int64_t max_query_len,
+                             double sm_scale, int64_t fmt, float* ws,
+                             int num_splits) {
+  const int num_seqs = seq_lens.size(0);
+  if (num_seqs == 0 || q.size(0) == 0) return;
+  const at::cuda::OptionalCUDAGuard guard(device_of(q));
+  auto stream = at::cuda::getCurrentCUDAStream().stream();
+  const int hq = q.size(1), hkv = cache.size(1), hpk = hq / hkv;
+  const int block_size = cache.size(2);
+  const int max_blocks = block_table.size(1);
+  const int total_q = q.size(0);
+  const int rowtiles =
+      (int)(((int64_t)max_query_len * hpk + kPrefillWaves - 1) /
+            kPrefillWaves);
+  if (rowtiles <= 0) return;
+  const float sl2 = (float)sm_scale * 1.4426950408889634f;
+  #define SQ_PREF_FMT(B, KC)                                                \
+    do {                                                                    \
+      dim3 grid1(num_seqs * rowtiles, hkv, num_splits);                     \
+      prefill_prefix_kernel<B, KC><<<grid1, 128, 0, stream>>>(              \
+          (const __half*)q.data_ptr(), cache.data_ptr<uint8_t>(),           \
+          block_table.data_ptr<int>(), cu_seqlens_q.data_ptr<int>(),        \
+          seq_lens.data_ptr<int>(), ws, sl2, hq, hkv, block_size,           \
+          max_blocks, num_splits, total_q, q.stride(0), q.stride(1),        \
+          cache.stride(0), cache.stride(1), cache.stride(2), rowtiles);     \
+      dim3 grid2(num_seqs * rowtiles, hkv);                                 \
+      prefill_chunk_kernel<<<grid2, 128, 0, stream>>>(                      \
+          (__half*)out.data_ptr(), ws, (const __half*)q.data_ptr(),         \
+          (const __half*)k.data_ptr(), (const __half*)v.data_ptr(),         \
+          cu_seqlens_q.data_ptr<int>(), seq_lens.data_ptr<int>(), hq, hkv,  \
+          max_blocks * block_size, sl2, num_splits, total_q, q.stride(0),   \
+          q.stride(1), k.stride(0), k.stride(1), v.stride(0), v.stride(1),  \
+          out.stride(0), out.stride(1), rowtiles);                          \
+    } while (0)
+  if (fmt == 4)
+    SQ_PREF_FMT(4, false);
+  else if (fmt == 3)
+    SQ_PREF_FMT(3, false);
+  else
+    SQ_PREF_FMT(3, true);
+  #undef SQ_PREF_FMT
+}
+
 #else
 void octave_cache_store(torch::Tensor, torch::Tensor, torch::Tensor,
                         torch::Tensor, torch::Tensor, torch::Tensor, int64_t) {
@@ -1173,7 +1997,7 @@ void octave_decode_sparse(torch::Tensor, torch::Tensor, torch::Tensor,
                           const std::optional<torch::Tensor>&,
                           const std::optional<torch::Tensor>&,
                           const std::optional<torch::Tensor>&,
-                          const std::optional<torch::Tensor>&) {
+                          const std::optional<torch::Tensor>&, bool) {
   TORCH_CHECK(false, "octave requires ROCm");
 }
 void octave_window_store(torch::Tensor, torch::Tensor, torch::Tensor,

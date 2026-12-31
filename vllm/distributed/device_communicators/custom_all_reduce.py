@@ -577,7 +577,7 @@ class CustomAllreduce:
             return self.all_reduce(input, registered=False)
 
     def should_custom_all_gather(self, inp: torch.Tensor) -> bool:
-        if self.disabled or not current_platform.is_cuda():
+        if self.disabled or not current_platform.is_cuda_alike():
             return False
         if self.world_size == 16 and not self.mnnvl_only:
             return False
@@ -597,7 +597,13 @@ class CustomAllreduce:
             0 < inp_size <= max_size
             and inp_size % 16 == 0
             and is_weak_contiguous(inp)
-            and (self.fully_connected or bool(self.mnnvl_multicast_ptr))
+            and (
+                self.fully_connected
+                or bool(self.mnnvl_multicast_ptr)
+                # IPC peer copies work over PCIe too, as for the two-rank
+                # custom all-reduce.
+                or (current_platform.is_rocm() and self.world_size == 2)
+            )
         )
 
     def custom_all_gather(self, inp: torch.Tensor) -> torch.Tensor | None:
