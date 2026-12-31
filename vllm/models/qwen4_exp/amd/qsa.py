@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, ClassVar, cast
 
 import torch
@@ -450,6 +451,32 @@ class Qwen4ExpQSAImpl(AttentionImplBase[Qwen4ExpQSAMetadata]):
             self._slocks,
         )
 
+    def invalidate_octave_shadow_blocks(
+        self,
+        block_ids: Sequence[int],
+        block_size: int,
+        *,
+        kernel_blocks_per_logical: int = 1,
+    ) -> None:
+        """Forget shadow rows for blocks whose bytes changed outside the store."""
+        if self.octave_fmt is None:
+            return
+        rocm_octave.invalidate_shadow_blocks(
+            self._wtags,
+            self._stags,
+            block_ids,
+            block_size,
+            kernel_blocks_per_logical,
+        )
+
+    def invalidate_octave_shadow_slots(self, slot_mapping: torch.Tensor) -> None:
+        """Forget shadow rows for token slots written outside the store."""
+        if self.octave_fmt is None:
+            return
+        rocm_octave.invalidate_shadow_slots(
+            self._wtags, self._stags, slot_mapping
+        )
+
     def forward(
         self,
         layer: torch.nn.Module,
@@ -711,6 +738,29 @@ class Qwen4ExpQSAAttention(Qwen3NextAttention, AttentionLayerBase):
     def process_weights_after_loading(self) -> None:
         self._k_scale_float = self._k_scale.item()
         self._v_scale_float = self._v_scale.item()
+
+    def invalidate_kv_cache_shadow(
+        self, block_ids: list[int], *, kernel_blocks_per_logical: int = 1
+    ) -> None:
+        """Invalidate exact-window entries for externally overwritten blocks."""
+        impl = self.impl
+        if impl.octave_fmt is None or not block_ids:
+            return
+        kv_cache = self.kv_cache
+        if not isinstance(kv_cache, torch.Tensor) or kv_cache.numel() == 0:
+            return
+        block_size = rocm_octave.shadow_block_size(kv_cache)
+        impl.invalidate_octave_shadow_blocks(
+            block_ids,
+            block_size,
+            kernel_blocks_per_logical=kernel_blocks_per_logical,
+        )
+
+    def invalidate_kv_cache_shadow_slots(self, slot_mapping: torch.Tensor) -> None:
+        """Invalidate exact-window entries for externally loaded token slots."""
+        if self.impl.octave_fmt is None:
+            return
+        self.impl.invalidate_octave_shadow_slots(slot_mapping)
 
     def get_attn_backend(self) -> type[AttentionBackend]:
         return self.attn_backend

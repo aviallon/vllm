@@ -35,6 +35,7 @@ from vllm.distributed.kv_transfer.kv_connector.utils import (
     check_compressed_kernel_split,
     get_current_attn_backends,
     get_current_attn_backends_and_specs,
+    invalidate_kv_cache_shadow_blocks,
     sliding_window_transfer_blocks,
 )
 from vllm.distributed.kv_transfer.kv_connector.v1.base import (
@@ -1806,7 +1807,38 @@ class MooncakeBaseConnector(KVConnectorBase_V1, SupportsHMA):
     def start_load_kv(self, forward_context: "ForwardContext", **kwargs) -> None:
         assert self.connector_worker is not None
         assert isinstance(self._connector_metadata, MooncakeConnectorMetadata)
-        self.connector_worker.start_load_kv(self._connector_metadata)
+        metadata = self._connector_metadata
+        if metadata.reqs_to_recv:
+            ratio = getattr(
+                self.connector_worker, "_physical_blocks_per_logical_kv_block", 1
+            )
+            assert ratio == 1, (
+                "Mooncake shadow invalidation expects logical block IDs to map "
+                f"1:1 to kernel blocks, got {ratio}; extend the block mapping "
+                "before enabling this path."
+            )
+            blocks_by_group: list[list[int]] = [
+                [] for _ in range(len(self._kv_cache_config.transfer_groups))
+            ]
+            seen: list[set[int]] = [set() for _ in blocks_by_group]
+            for reqs in metadata.reqs_to_recv.values():
+                for pull_meta in reqs.values():
+                    for group_index, block_ids in enumerate(pull_meta.local_block_ids):
+                        if group_index >= len(blocks_by_group):
+                            raise ValueError(
+                                f"Mooncake received block group {group_index} for "
+                                f"{len(pull_meta.local_block_ids)} groups, but "
+                                f"{len(blocks_by_group)} transfer groups exist."
+                            )
+                        for block_id in block_ids:
+                            if block_id not in seen[group_index]:
+                                seen[group_index].add(block_id)
+                                blocks_by_group[group_index].append(block_id)
+            if any(blocks_by_group):
+                invalidate_kv_cache_shadow_blocks(
+                    forward_context, self._kv_cache_config, blocks_by_group
+                )
+        self.connector_worker.start_load_kv(metadata)
 
     def wait_for_layer_load(self, layer_name: str) -> None:
         """KV loads complete at request granularity."""
