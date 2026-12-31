@@ -1,3 +1,0 @@
-```json
-{"name": "bash", "arguments": {"command": "ls"}}
-```

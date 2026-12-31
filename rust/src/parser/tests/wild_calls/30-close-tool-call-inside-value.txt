@@ -1,8 +1,0 @@
-<tool_call>
-<function=todo>
-<parameter=replace>
-<goal>x</goal>
-</tool_call>
-</parameter>
-</function>
-</tool_call>
