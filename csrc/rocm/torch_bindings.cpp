@@ -85,6 +85,8 @@ TORCH_LIBRARY_EXPAND(TORCH_EXTENSION_NAME, rocm_ops) {
       "Tensor? plan=None, Tensor? query_start_loc=None, int head_group=0) -> "
       "()");
   rocm_ops.impl("rdna_prefill_attn", torch::kCUDA, &rdna_prefill_attn);
+#endif
+
 #ifdef VLLM_ROCM_W4A8_GFX90A
   // Fused W4A8 (int4 group-128 weights x dynamic per-token int8 activations)
   // MoE for gfx90a/MI210, all M (the vendored campaign kernel; see
@@ -95,6 +97,23 @@ TORCH_LIBRARY_EXPAND(TORCH_EXTENSION_NAME, rocm_ops) {
       "Tensor topk_weights, Tensor w13, Tensor w13_scale, Tensor w2, "
       "Tensor w2_scale, int topk, int weight_layout, int wpad) -> ()");
   rocm_ops.impl("moe_w4a8_moe_gfx90a", torch::kCUDA, &moe_w4a8_moe_gfx90a);
+#endif
+
+#ifdef VLLM_ROCM_DENSE_GEMM_GFX90A
+  // Dense bf16 GEMM for gfx90a/MI210 at the n = 6..8 decode shapes the shipped
+  // dispatcher serves through hipBLASLt (the vendored campaign kernel; see
+  // dense_gemm_bf16_gfx90a.cu). Shape-keyed: the caller's measured table picks
+  // the shapes, the kernel's own measured plan table picks the configuration.
+  rocm_ops.def("dense_gemm_bf16_gfx90a(Tensor! out, Tensor x, Tensor w) -> ()");
+  rocm_ops.impl("dense_gemm_bf16_gfx90a", torch::kCUDA,
+                &dense_gemm_bf16_gfx90a);
+  rocm_ops.def("dense_gemm_bf16_gfx90a_prewarm(Tensor w, int n) -> int[]");
+  rocm_ops.impl("dense_gemm_bf16_gfx90a_prewarm", torch::kCUDA,
+                &dense_gemm_bf16_gfx90a_prewarm);
+  // No tensor argument, so no dispatch key to hang it on: the schema with a
+  // function pointer IS the catch-all registration (the rdna_*_configs pattern).
+  rocm_ops.def("dense_gemm_bf16_gfx90a_stats() -> int[]",
+               &dense_gemm_bf16_gfx90a_stats);
 #endif
 
   // The paged attention op (paged_attention) is registered into this
