@@ -8,6 +8,7 @@ from typing import Literal
 
 import torch
 
+from vllm import envs
 from vllm._aiter_ops import rocm_aiter_ops
 from vllm.config import VllmConfig
 from vllm.model_executor.layers.mamba.abstract import (
@@ -159,7 +160,13 @@ class GDNAttentionMetadata:
 
     checkpoint: MambaPrefillCheckpointMetadata | None = None
     flashinfer_checkpoint_plan: GDNFlashInferCheckpointPlan | None = None
+    # Per checkpoint row, the 64-token chunk its checkpoint starts (-1: none),
+    # for AITER's fused FlyDSL prefill.
+    aiter_checkpoint_chunk_indices: torch.Tensor | None = None
     has_initial_state: torch.Tensor | None = None
+    # Batch invariance: the conv metadata covers the prefills only, and decodes
+    # take the decode conv kernel, as in a decode-only step.
+    convolve_decodes_separately: bool = False
 
     spec_query_start_loc: torch.Tensor | None = None  # shape: [num_spec_decodes + 1,]
     non_spec_query_start_loc: torch.Tensor | None = (
@@ -237,7 +244,7 @@ class GDNAttentionMetadataBuilder(AttentionMetadataBuilder[GDNAttentionMetadata]
             and self.speculative_config.enable_adaptive_verification
         )
         self.checkpoint_builder = MambaPrefillCheckpointBuilder(
-            vllm_config, kv_cache_spec, self.checkpoint_alignment
+            vllm_config, self.checkpoint_alignment
         )
         from vllm.model_executor.layers.mamba.gdn.qwen_gdn_linear_attn import (
             _resolve_gdn_prefill_backend,
@@ -265,7 +272,7 @@ class GDNAttentionMetadataBuilder(AttentionMetadataBuilder[GDNAttentionMetadata]
 
         if self.speculative_config:
             assert self.speculative_config.num_speculative_tokens is not None
-            self.num_spec: int = self.speculative_config.num_speculative_tokens
+            self.num_spec: int = vllm_config.num_spec_tokens_for_verification
         else:
             self.num_spec = 0
         self.use_spec_decode: bool = self.num_spec > 0
@@ -674,6 +681,12 @@ class GDNAttentionMetadataBuilder(AttentionMetadataBuilder[GDNAttentionMetadata]
                     query_start_loc.device,
                 )
 
+        convolve_decodes_separately = (
+            envs.VLLM_BATCH_INVARIANT
+            and spec_sequence_masks is None
+            and num_prefills > 0
+            and num_decodes > 0
+        )
         if num_prefills > 0:
             context_lens_tensor = m.compute_num_computed_tokens()
             has_initial_state = context_lens_tensor > 0
@@ -682,7 +695,9 @@ class GDNAttentionMetadataBuilder(AttentionMetadataBuilder[GDNAttentionMetadata]
                 assert non_spec_query_start_loc_cpu is not None
             nums_dict, batch_ptr, token_chunk_offset_ptr = (
                 compute_causal_conv1d_metadata(
-                    non_spec_query_start_loc_cpu,
+                    prefill_query_start_loc_cpu
+                    if convolve_decodes_separately
+                    else non_spec_query_start_loc_cpu,
                     device=query_start_loc.device,
                 )
             )
@@ -698,18 +713,31 @@ class GDNAttentionMetadataBuilder(AttentionMetadataBuilder[GDNAttentionMetadata]
             has_initial_state = None
 
         checkpoint: MambaPrefillCheckpointMetadata | None = None
+        aiter_checkpoint_chunk_indices: torch.Tensor | None = None
         if num_prefills > 0:
             request_rows = list(range(m.num_reqs))
             if spec_sequence_masks_cpu is not None:
                 request_rows = (~spec_sequence_masks_cpu).nonzero().flatten().tolist()
             checkpoint = self.checkpoint_builder.build(m, request_rows)
             if checkpoint is not None and self.gdn_prefill_backend == "aiter_flydsl":
-                # FlyDSL cannot store checkpoints, so this step runs the
-                # Triton/FLA prefill, which needs FLA's chunk metadata.
+                # The fused FlyDSL prefill stores checkpoints at chunk starts;
+                # the staged FlyDSL kernels cannot, so without the fused
+                # kernel this step runs the Triton/FLA prefill, which needs
+                # FLA's chunk metadata.
                 chunk_indices, chunk_offsets = self._build_chunk_metadata(
                     prefill_query_start_loc,
                     prefill_query_start_loc_cpu,
                     query_start_loc.device,
+                )
+                from vllm.third_party.flash_linear_attention.ops.utils import (
+                    FLA_CHUNK_SIZE,
+                )
+
+                assert checkpoint.offsets is not None
+                aiter_checkpoint_chunk_indices = async_tensor_h2d(
+                    [offset // FLA_CHUNK_SIZE or -1 for offset in checkpoint.offsets],
+                    query_start_loc.device,
+                    torch.int32,
                 )
 
         flashinfer_checkpoint_plan: GDNFlashInferCheckpointPlan | None = None
@@ -832,7 +860,9 @@ class GDNAttentionMetadataBuilder(AttentionMetadataBuilder[GDNAttentionMetadata]
             num_actual_tokens=m.num_actual_tokens,
             checkpoint=checkpoint,
             flashinfer_checkpoint_plan=flashinfer_checkpoint_plan,
+            aiter_checkpoint_chunk_indices=aiter_checkpoint_chunk_indices,
             has_initial_state=has_initial_state,
+            convolve_decodes_separately=convolve_decodes_separately,
             chunk_indices=chunk_indices,
             chunk_offsets=chunk_offsets,
             prefill_query_start_loc=prefill_query_start_loc,
@@ -896,11 +926,7 @@ class GDNAttentionMetadataBuilder(AttentionMetadataBuilder[GDNAttentionMetadata]
         """Re-gather this group's state indices. The other fields are
         batch-level and stay shared with `metadata`."""
         m = metadata
-        checkpoint = (
-            m.checkpoint.regather_state_indices(blk_table)
-            if m.checkpoint is not None
-            else None
-        )
+        assert m.checkpoint is None
         if self.vllm_config.cache_config.enable_prefix_caching:
             assert self.mamba_aligned_state_indices is not None
             blk_table = self.mamba_aligned_state_indices
@@ -942,7 +968,6 @@ class GDNAttentionMetadataBuilder(AttentionMetadataBuilder[GDNAttentionMetadata]
             spec_state_indices_tensor=spec_indices,
             non_spec_state_indices_tensor=non_spec_indices,
             prefill_state_indices=prefill_indices,
-            checkpoint=checkpoint,
         )
 
     def build_for_cudagraph_capture(

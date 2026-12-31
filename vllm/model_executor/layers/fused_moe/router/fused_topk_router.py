@@ -103,15 +103,12 @@ def dispatch_topk_softmax_func(
     """Pick the softmax top-k implementation for one launch.
 
     On ROCm with AITER, `topk_gating` is chosen on gfx942 and gfx950 when the
-    launch described by the tensors and shared-expert arguments is one it
-    supports; every other AITER launch uses the legacy `topk_softmax`, unless
-    `rocm_aiter_ops.is_topk_routing_enabled()` has been closed for this device
-    by a plugin, which pins the launch to vLLM's own launcher. The tensors are
+    launch described by the tensors and shared-expert arguments is one it supports;
+    every other AITER launch uses the legacy `topk_softmax`. The tensors are
     optional: without them the launch cannot be judged and the legacy launcher
-    is used. Whether this device keeps vLLM's own launcher is the gate's
-    answer, not this file's: the router names no device.
+    is used.
     """
-    if use_rocm_aiter and rocm_aiter_ops.is_topk_routing_enabled():
+    if use_rocm_aiter:
         if (
             rocm_aiter_ops.is_topk_gating_enabled()
             and topk_weights is not None
@@ -141,24 +138,19 @@ def dispatch_topk_sigmoid_func(
 
     On ROCm with AITER, `topk_gating` is chosen on gfx942 and gfx950 when it
     supports the launch described by the tensors; every other launch uses
-    `vllm_topk_sigmoid`, and a device that closed
-    `rocm_aiter_ops.is_topk_routing_enabled()` never reaches AITER at all.
+    `vllm_topk_sigmoid`.
     """
-    if (
-        use_rocm_aiter
-        and rocm_aiter_ops.is_topk_routing_enabled()
-        and (
-            rocm_aiter_ops.is_topk_gating_enabled()
-            and topk_weights is not None
-            and topk_indices is not None
-            and gating_output is not None
-            and _aiter_topk_gating_supported(
-                topk_weights,
-                topk_indices,
-                gating_output,
-                num_shared_experts=0,
-                shared_expert_scoring_func="",
-            )
+    if use_rocm_aiter and (
+        rocm_aiter_ops.is_topk_gating_enabled()
+        and topk_weights is not None
+        and topk_indices is not None
+        and gating_output is not None
+        and _aiter_topk_gating_supported(
+            topk_weights,
+            topk_indices,
+            gating_output,
+            num_shared_experts=0,
+            shared_expert_scoring_func="",
         )
     ):
         return rocm_aiter_ops.topk_sigmoid_gating

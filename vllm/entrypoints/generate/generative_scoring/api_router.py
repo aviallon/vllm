@@ -11,19 +11,13 @@ from vllm.entrypoints.generate.generative_scoring.serving import (
     ServingGenerativeScoring,
 )
 from vllm.entrypoints.serve.engine.protocol import ErrorResponse
-from vllm.entrypoints.serve.exception_handling.error_response import (
-    error_response_to_json_response,
-)
 from vllm.entrypoints.serve.utils.api_utils import (
     load_aware_call,
     validate_json_request,
     with_cancellation,
 )
-from vllm.logger import init_logger
 
 router = APIRouter()
-
-logger = init_logger(__name__)
 
 
 def generative_scoring(request: Request) -> ServingGenerativeScoring | None:
@@ -53,7 +47,7 @@ async def create_generative_scoring(
     result = await handler.create_generative_scoring(request, raw_request)
 
     if isinstance(result, ErrorResponse):
-        return error_response_to_json_response(result)
+        return JSONResponse(content=result.model_dump(), status_code=result.error.code)
     elif isinstance(result, GenerativeScoringResponse):
         return JSONResponse(content=result.model_dump())
 
