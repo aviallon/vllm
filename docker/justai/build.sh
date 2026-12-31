@@ -185,6 +185,13 @@ reg_has_tag() {  # <tag> -> 0 if the registry has it
         -H 'Accept: application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' \
         "https://$REGISTRY/v2/brio/vllm-gfx90a/manifests/$1")" = 200 ]
 }
+reg_manifest() {  # <tag> -> the manifest body the registry serves
+  local t; t="$(reg_token pull)" || die "cannot get a registry token to read a manifest"
+  curl -s --max-time 30 -H "Authorization: Bearer $t" \
+    -H 'Accept: application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' \
+    "https://$REGISTRY/v2/brio/vllm-gfx90a/manifests/$1"
+}
+
 reg_digest() {  # <tag> -> prints the manifest digest the registry serves
   local t; t="$(reg_token pull)" || die "cannot get a registry token to read a digest"
   curl -sI --max-time 20 -H "Authorization: Bearer $t" \
@@ -263,23 +270,37 @@ if [ "$PUSH" = "1" ]; then
   timeout -k 5 5400 "$PODMAN" push "$REPO:$TAG" > "$EV/push.txt" 2>&1
   PUSH_RC=$?; tail -3 "$EV/push.txt"
   [ "$PUSH_RC" = 0 ] || die "push of $TAG failed (rc=$PUSH_RC)"
-  LOCAL_MANIFEST="$("$PODMAN" image inspect --format '{{.Digest}}' "$REPO:$TAG")"
-  [ -n "$LOCAL_MANIFEST" ] || LOCAL_MANIFEST="$("$PODMAN" image inspect \
-    --format '{{range .RepoDigests}}{{println .}}{{end}}' "$REPO:$TAG" \
-    | sed -n 's/.*@//p' | head -1)"
+  # Two facts, and neither of them is podman's own `.Digest`: that one is the
+  # digest podman computes for the manifest it SENT, and Harbor re-serialises it
+  # (Docker v2 in, OCI out, canonicalised), so the two differ while the image is
+  # the same. What a consumer pins is the manifest the REGISTRY serves, and what
+  # says that manifest is this image is its config digest.
+  BODY="$EV/registry-manifest.json"
+  IMAGE_ID="$("$PODMAN" image inspect --format '{{.Id}}' "$LOCAL")"
   SERVED="$(reg_digest "$TAG")"
+  reg_manifest "$TAG" > "$BODY"
+  BODY_SHA="sha256:$(sha256sum "$BODY" | cut -d' ' -f1)"
+  CONFIG="$(jq -r '.config.digest // empty' "$BODY")"
+  PODMAN_DIGEST="$("$PODMAN" image inspect --format '{{.Digest}}' "$REPO:$TAG")"
+  [ -n "$CONFIG" ] || die "the manifest the registry serves for $TAG has no config"
   {
     echo "local image:   $LOCAL"
-    echo "local image id: $("$PODMAN" image inspect --format '{{.Id}}' "$LOCAL")"
+    echo "local image id: $IMAGE_ID"
     echo "tag:           $REPO:$TAG"
-    echo "manifest (podman, after push): $LOCAL_MANIFEST"
-    echo "manifest (registry, docker-content-digest): $SERVED"
+    echo "manifest the registry serves (docker-content-digest): $SERVED"
+    echo "  sha256 of the body it actually served:             $BODY_SHA"
+    echo "  config digest inside it (= local image id):        $CONFIG"
+    echo "podman's own .Digest for the tag (NOT the pin: Harbor"
+    echo "re-serialises Docker v2 into OCI, so it differs):    $PODMAN_DIGEST"
     echo "repo digests podman recorded:"
     "$PODMAN" image inspect --format '{{range .RepoDigests}}  {{println .}}{{end}}' "$REPO:$TAG"
   } | tee "$EV/digest.txt"
-  [ "$LOCAL_MANIFEST" = "$SERVED" ] \
-    || die "the registry serves $SERVED for $TAG but podman recorded $LOCAL_MANIFEST"
-  say "digest OK: $TAG resolves to $SERVED"
+  [ "$BODY_SHA" = "$SERVED" ] \
+    || die "the registry advertises $SERVED for $TAG but serves a manifest hashing to $BODY_SHA"
+  # podman reports the image id without the `sha256:` the manifest carries.
+  [ "${CONFIG#sha256:}" = "$IMAGE_ID" ] \
+    || die "the manifest for $TAG carries config $CONFIG, not this image ($IMAGE_ID)"
+  say "digest OK: $TAG -> $SERVED, whose config is this image ($CONFIG)"
 fi
 
 say "DONE: $LOCAL (push=$PUSH) -- evidence in $EV"
