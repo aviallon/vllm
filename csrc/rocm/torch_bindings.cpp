@@ -87,6 +87,48 @@ TORCH_LIBRARY_EXPAND(TORCH_EXTENSION_NAME, rocm_ops) {
   rocm_ops.impl("rdna_prefill_attn", torch::kCUDA, &rdna_prefill_attn);
 #endif
 
+#ifdef VLLM_ROCM_W4A8_GFX90A
+  // Fused W4A8 (int4 group-128 weights x dynamic per-token int8 activations)
+  // MoE for gfx90a/MI210, all M (the vendored campaign kernel; see
+  // moe_w4a8_gfx90a.cu for the layout contract). weight_layout is the kernel's
+  // --wlayout id (0 = V1, 1 = V2, 4 = V5 + wpad bytes per row-block region).
+  //
+  // export_h asks for the three regions a down_proj LoRA delta needs, RETURNED
+  // rather than handed in: `yq` (int8 [total, I], the activation the down GEMM
+  // consumes), `ys` (its scales, [total, I/32] under the fused pipeline and
+  // [total] under the separate one) and `sorted` (int32 [total], the slot ->
+  // (token, topk) pair map), plus the scale stride. They are views of the
+  // call's own workspace, so asking costs nothing; dequantising them into h is
+  // done in Triton by the caller. This is not a style choice: as a HIP
+  // extension-kernel node, the export faulted on every replay of a
+  // graph-captured forward, while a Triton kernel writing the same buffer
+  // replays (measured 2026-12-17 under FULL_AND_PIECEWISE with an adapter).
+  rocm_ops.def(
+      "moe_w4a8_moe_gfx90a(Tensor! out, Tensor x, Tensor topk_ids, "
+      "Tensor topk_weights, Tensor w13, Tensor w13_scale, Tensor w2, "
+      "Tensor w2_scale, int topk, int weight_layout, int wpad, "
+      "Tensor? rot_signs, bool export_h, Tensor? lora_a, Tensor? lora_b, "
+      "Tensor? lora_slot, Tensor? lora_probe) -> "
+      "(Tensor?, Tensor?, Tensor?, int)");
+  rocm_ops.impl("moe_w4a8_moe_gfx90a", torch::kCUDA, &moe_w4a8_moe_gfx90a);
+#endif
+
+#ifdef VLLM_ROCM_DENSE_GEMM_GFX90A
+  // Dense bf16 GEMM for gfx90a/MI210 at the n = 6..8 decode shapes the shipped
+  // dispatcher serves through hipBLASLt (the vendored campaign kernel; see
+  // dense_gemm_bf16_gfx90a.cu). Shape-keyed: the caller's measured table picks
+  // the shapes, the kernel's own measured plan table picks the configuration.
+  rocm_ops.def("dense_gemm_bf16_gfx90a(Tensor! out, Tensor x, Tensor w) -> ()");
+  rocm_ops.impl("dense_gemm_bf16_gfx90a", torch::kCUDA,
+                &dense_gemm_bf16_gfx90a);
+  rocm_ops.def("dense_gemm_bf16_gfx90a_prewarm(Tensor w, int n) -> int[]");
+  rocm_ops.impl("dense_gemm_bf16_gfx90a_prewarm", torch::kCUDA,
+                &dense_gemm_bf16_gfx90a_prewarm);
+  // No tensor argument, so no dispatch key to hang it on: the schema with a
+  // function pointer IS the catch-all registration (the rdna_*_configs pattern).
+  rocm_ops.def("dense_gemm_bf16_gfx90a_stats() -> int[]",
+               &dense_gemm_bf16_gfx90a_stats);
+#endif
   // The paged attention op (paged_attention) is registered into this
   // namespace by torch_bindings_stable.cpp.
 
