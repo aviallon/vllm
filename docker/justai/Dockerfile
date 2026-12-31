@@ -206,10 +206,15 @@ COPY vllm/ /src/vllm/
 # The MoE pin moved when the fused act rotation landed in moe_quant_row
 # (release/v0.35.0+justai1.6): the file is still the vendored campaign kernel
 # plus that one in-register block, and the pin is what makes any further edit
-# to it deliberate rather than accidental.
+# to it deliberate rather than accidental. It moved again for the 128-row
+# prefill tile (BLOCK_M 128, prefill only): the campaign kernel's own
+# pick_block_m gained the tier, so the vendored copy carries it verbatim.
+# It moved once more for the prefill A-reuse grid (the N tile on blockIdx.x in
+# the separate large-M band, RAPPORT-MOE-TILE.md): one runtime kernel argument
+# and the launch geometry, no arithmetic.
 RUN set -eux; \
     cd /src/vllm; \
-    echo "c2b5d4588412ecbc93c94deffdc6bce8910f838da0d8ae4048647c7bfb565032  csrc/rocm/moe_w4a8_gfx90a_kernel.hip" | sha256sum -c -; \
+    echo "3c3788d199a56fe3c6be409aeee359e265b88c1723b96e2241ee7556733d9bf1  csrc/rocm/moe_w4a8_gfx90a_kernel.hip" | sha256sum -c -; \
     echo "07050040918a5d6416dc3cbe87dcbd6d70771aa7915d7cc81f1ce10d47539c89  csrc/rocm/dense_gemm_bf16_gfx90a_kernel.hip" | sha256sum -c -; \
     grep -q 'moe_gemm_w4a8_kernel' csrc/rocm/moe_w4a8_gfx90a_kernel.hip; \
     grep -q 'dense_gemm_n_kernel' csrc/rocm/dense_gemm_bf16_gfx90a_kernel.hip; \

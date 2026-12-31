@@ -465,7 +465,7 @@ moe_w4a8_moe_gfx90a(
   const bool separate = pick_pipeline_separate(M, total_l, E);
   const int bmode = pick_bmode_auto(total_l, separate, /*reduce_bf16=*/false);
   int BM = (separate && bmode == 2 && total_l > 8192)
-               ? 64
+               ? (pick_block_m(total, E) > 64 ? 128 : 64)
                : pick_block_m(total, E);
   const int WAVES = pick_waves(BM, /*override_waves=*/0);
   const int block_k = 64; // the harness default (wave-3 tile)
@@ -486,6 +486,13 @@ moe_w4a8_moe_gfx90a(
   const int bn1 = wide_up ? 128 : 64;
   const int bn2 = wide_down ? 128 : 64;
   const int nblocks_max = (total + BM - 1) / BM + E;
+  // WAVE 16 (prefill A-reuse): the N tile rides blockIdx.x in the separate
+  // prefill band, so the column tiles of ONE row block are dispatched
+  // adjacently and the blocks of that row group share the A tile out of L2.
+  // Measured at M=32768: expert path −12.9 %, gemm1 −13.7 %, gemm2 −16.9 %
+  // (RAPPORT-MOE-TILE.md). The band is where the row sweep is long enough for
+  // a column tile to return to A rows the cache has already dropped.
+  const bool gnmajor = separate && total_l > 8192;
   const int Ng1 = K / vllm::gfx90a_w4a8::kGroupK;
   const int Ng2 = I / vllm::gfx90a_w4a8::kGroupK;
   const int wlayout_i = static_cast<int>(weight_layout);
@@ -722,7 +729,7 @@ moe_w4a8_moe_gfx90a(
     };
     UP(moe_gemv_up_kernel<kGemvGmax>);
   } else {
-    dim3 grid(nblocks_max, N1 / bn1);
+    dim3 grid(gnmajor ? N1 / bn1 : nblocks_max, gnmajor ? nblocks_max : N1 / bn1);
     void* c1 = separate ? static_cast<void*>(d_inter) : d_c_unused;
     float* ys1 = separate ? nullptr : d_ys32;
     auto L = [&](auto kern, dim3 blk) {
@@ -733,7 +740,8 @@ moe_w4a8_moe_gfx90a(
       hipLaunchKernelGGL(kern, grid, blk, 0, stream, d_xq, d_xscale, 1, d_w13,
                          d_w13s, wlayout_i, wpad_i, d_sorted, d_bexpert, d_brow0,
                          d_bnrows, d_nblocks, c1, K, N1, Ng1, topk_i, 0, -1,
-                         d_ck1, d_yq, ys1, nullptr, nullptr, nullptr, 1, nullptr);
+                         d_ck1, d_yq, ys1, nullptr, nullptr, nullptr, 1, nullptr,
+                         gnmajor ? 1 : 0);
     };
     if (separate)
       dispatch_gemm<0>(L, BM, WAVES, block_k, bmode, pf, bn1);
@@ -779,7 +787,7 @@ moe_w4a8_moe_gfx90a(
                          d_sorted, d_nblocks, d_bexpert, d_brow0, d_bnrows, I,
                          N2, Ng2, topk_i, 1, d_out, d_topkw, -1, d_ck2);
     } else {
-      dim3 grid(nblocks_max, N2 / bn2);
+      dim3 grid(gnmajor ? N2 / bn2 : nblocks_max, gnmajor ? nblocks_max : N2 / bn2);
       void* c2 = separate ? static_cast<void*>(d_eout) : d_c_unused;
       const float* as2 = separate ? d_ys : d_ys32;
       const int as_stride = separate ? 1 : (I / 32);
@@ -788,7 +796,7 @@ moe_w4a8_moe_gfx90a(
                            d_w2, d_w2s, wlayout_i, wpad_i, d_sorted, d_bexpert,
                            d_brow0, d_bnrows, d_nblocks, c2, I, N2, Ng2,
                            topk_i, 1, -1, d_ck2, nullptr, nullptr, d_out,
-                           d_topkw, d_inv, 1, nullptr);
+                           d_topkw, d_inv, 1, nullptr, gnmajor ? 1 : 0);
       };
       if (separate)
         dispatch_gemm<0>(L, BM, WAVES, block_k, bmode, pf, bn2);
